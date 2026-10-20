@@ -85,6 +85,7 @@ export const hooks = {
   afterObservers: (): void => {},
   registerRealm: (_document: number, _R: Realm): void => {},
   reconcileFrames: (): void => {},
+  anyShadowRoots: (): boolean => false,
   frames: (_R: Realm): Realm[] => [],
   contentWindow: (_element: number): object | null => null,
   frameAttributeChanged: (_element: number): void => {},

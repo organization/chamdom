@@ -1,7 +1,9 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::mem;
+use std::rc::Rc;
 
 use chamdom::{DomError, NameContext, NodeId, Page, ParserStep, QuirksMode, Selectors, Tree};
 use napi::Either;
@@ -10,7 +12,11 @@ use napi_derive::napi;
 
 thread_local! {
     static TREE: RefCell<Tree> = RefCell::default();
+    static SELECTORS: RefCell<HashMap<String, std::result::Result<Rc<Selectors>, DomError>>> =
+        RefCell::default();
 }
+
+const SELECTOR_CACHE_LIMIT: usize = 4096;
 
 fn with<R>(f: impl FnOnce(&mut Tree) -> R) -> R {
     TREE.with_borrow_mut(f)
@@ -264,7 +270,12 @@ pub fn get_attribute_ns(
 
 #[napi(catch_unwind)]
 pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
-    with(|tree| status(tree.set_attribute(node(element), &name, &value)))
+    with(
+        |tree| match tree.set_attribute(node(element), &name, &value) {
+            Ok(plain) => i32::from(!plain),
+            Err(error) => code(error),
+        },
+    )
 }
 
 #[napi(catch_unwind)]
@@ -353,8 +364,18 @@ fn select<R>(
     selectors: &str,
     f: impl FnOnce(&Tree, &Selectors) -> R,
 ) -> std::result::Result<R, DomError> {
-    let selectors = Selectors::parse(selectors)?;
-    Ok(with(|tree| f(tree, &selectors)))
+    let parsed = SELECTORS.with_borrow_mut(|cache| {
+        if let Some(parsed) = cache.get(selectors) {
+            return parsed.clone();
+        }
+        if cache.len() >= SELECTOR_CACHE_LIMIT {
+            cache.clear();
+        }
+        let parsed = Selectors::parse(selectors).map(Rc::new);
+        cache.insert(selectors.to_owned(), parsed.clone());
+        parsed
+    })?;
+    Ok(with(|tree| f(tree, &parsed)))
 }
 
 #[napi(catch_unwind)]

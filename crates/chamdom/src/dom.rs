@@ -760,6 +760,7 @@ impl Tree {
         if old_document == document {
             return;
         }
+        self.store.bump_attribute_version();
         let descendants = self.shadow_including_inclusive_descendants(node);
         for descendant in descendants {
             self.store
@@ -833,7 +834,7 @@ impl Tree {
         element: NodeId,
         qualified_name: &str,
         value: &str,
-    ) -> Result<(), DomError> {
+    ) -> Result<bool, DomError> {
         if !is_valid_attribute_local_name(qualified_name) {
             return Err(DomError::InvalidCharacter);
         }
@@ -845,19 +846,26 @@ impl Tree {
             qualified_name
         };
         let record = self.store.element_mut(element);
-        match record
+        let plain = match record
             .attributes
             .iter_mut()
             .find(|attribute| attribute.has_qualified_name(qualified_name))
         {
-            Some(attribute) => value.clone_into(&mut attribute.value),
-            None => record.attributes.push(Attribute {
-                name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
-                value: value.to_owned(),
-            }),
-        }
+            Some(attribute) => {
+                value.clone_into(&mut attribute.value);
+                attribute.name.ns == ns!() && attribute.name.prefix.is_none()
+            }
+            None => {
+                record.attributes.push(Attribute {
+                    name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
+                    value: value.to_owned(),
+                });
+                true
+            }
+        };
         record.refresh_selectors();
-        Ok(())
+        self.store.bump_attribute_version();
+        Ok(plain)
     }
 
     pub fn set_attribute_ns(
@@ -882,6 +890,7 @@ impl Tree {
             }),
         }
         record.refresh_selectors();
+        self.store.bump_attribute_version();
         Ok(())
     }
 
@@ -901,6 +910,7 @@ impl Tree {
         };
         record.attributes.remove(index);
         record.refresh_selectors();
+        self.store.bump_attribute_version();
         true
     }
 
@@ -922,6 +932,7 @@ impl Tree {
         };
         record.attributes.remove(index);
         record.refresh_selectors();
+        self.store.bump_attribute_version();
         true
     }
 

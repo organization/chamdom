@@ -21,7 +21,7 @@ interface StyleState {
   readonly: boolean
   declarations: Declaration[]
   source: string | null
-  computed: Map<string, string> | null
+  computed: ComputedValues | null
 }
 
 class CSSStyleDeclarationImpl extends StateImpl<StyleState> {}
@@ -267,7 +267,7 @@ export const CSSStyleDeclaration = {
   item(_: Realm, self: Platform, index: number): string {
     const state = styleState(self)
     if (state.computed !== null) {
-      return [...state.computed.keys()][index] ?? ''
+      return state.computed.keys()[index] ?? ''
     }
     return declarationsOf(state)[index]?.name ?? ''
   },
@@ -481,32 +481,67 @@ const inlineState = (id: number, cache: Map<number, StyleState>): StyleState => 
   return state
 }
 
+const LONGHANDS = CSS_PROPERTIES.filter(
+  (property) => property[3].length === 0 && property[5] === '' && !property[0].startsWith('-'),
+).map((property) => property[0])
+
+class ComputedValues {
+  readonly #id: number
+  readonly #cache = new Map<number, StyleState>()
+  readonly #values = new Map<string, string>()
+  #names: string[] | undefined
+
+  constructor(id: number) {
+    this.#id = id
+  }
+
+  get(name: string): string | undefined {
+    let value = this.#values.get(name)
+    if (value === undefined) {
+      value = this.#compute(name)
+      if (value !== undefined) {
+        this.#values.set(name, value)
+      }
+    }
+    return value
+  }
+
+  #compute(name: string): string | undefined {
+    if (name.startsWith('--')) {
+      return inlineState(this.#id, this.#cache).declarations.find((declaration) => declaration.name === name)?.value
+    }
+    const longhands = BOX_SHORTHANDS[name]
+    if (longhands !== undefined) {
+      const values = longhands.map((longhand) => this.get(longhand) ?? '')
+      return values[0] === values[1] && values[1] === values[2] && values[2] === values[3]
+        ? values[0]
+        : values.join(' ')
+    }
+    const property = byName.get(name)
+    if (property === undefined || property[3].length > 0 || property[5] !== '' || name.startsWith('-')) {
+      return undefined
+    }
+    return computedValue(this.#id, property, this.#cache)
+  }
+
+  keys(): string[] {
+    return (this.#names ??= [
+      ...LONGHANDS,
+      ...inlineState(this.#id, this.#cache)
+        .declarations.filter((declaration) => declaration.name.startsWith('--'))
+        .map((declaration) => declaration.name),
+      ...Object.keys(BOX_SHORTHANDS),
+    ])
+  }
+
+  get size(): number {
+    return this.keys().length
+  }
+}
+
 export function computedStyle(R: Realm, element: object): object {
-  const id = nodeId(element)
-  const cache = new Map<number, StyleState>()
-  const computed = new Map<string, string>()
-  for (const property of CSS_PROPERTIES) {
-    if (property[3].length > 0 || property[5] !== '' || property[0].startsWith('-')) {
-      continue
-    }
-    computed.set(property[0], computedValue(id, property, cache))
-  }
-  for (const declaration of inlineState(id, cache).declarations) {
-    if (declaration.name.startsWith('--')) {
-      computed.set(declaration.name, declaration.value)
-    }
-  }
-  for (const [shorthand, longhands] of Object.entries(BOX_SHORTHANDS)) {
-    const values = longhands.map((longhand) => computed.get(longhand) ?? '')
-    if (values.every((value) => value !== '')) {
-      computed.set(
-        shorthand,
-        values[0] === values[1] && values[1] === values[2] && values[2] === values[3] ? values[0] : values.join(' '),
-      )
-    }
-  }
   return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
-    { element: 0, readonly: true, declarations: [], source: null, computed },
+    { element: 0, readonly: true, declarations: [], source: null, computed: new ComputedValues(nodeId(element)) },
   ])
 }
 

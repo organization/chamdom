@@ -71,7 +71,10 @@ export function htmlUppercasedQualifiedName(id: number): string {
 }
 
 export const asciiUppercase = (value: string): string => value.replace(/[a-z]+/g, (match) => match.toUpperCase())
-export const asciiLowercase = (value: string): string => value.replace(/[A-Z]+/g, (match) => match.toLowerCase())
+const UPPERCASE = /[A-Z]/
+
+export const asciiLowercase = (value: string): string =>
+  UPPERCASE.test(value) ? value.replace(/[A-Z]+/g, (match) => match.toLowerCase()) : value
 
 export function nodeName(self: Platform): string {
   const id = idOfSelf(self)

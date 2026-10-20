@@ -4,7 +4,7 @@ import { binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, realmOfNode, syncAdopted, wrap } from '../wrap.ts'
+import { nodeId, realmOfNode, syncAdopted, tie, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -240,10 +240,11 @@ interface RecordInit {
 }
 
 class MutationRecordImpl extends StateImpl<{
+  realm: Realm
   type: string
   target: object
-  added: object
-  removed: object
+  added: object[] | object
+  removed: object[] | object
   previous: object | null
   next: object | null
   name: string | null
@@ -293,10 +294,11 @@ function queueRecord(init: RecordInit): void {
     const R = state.realm
     const record = create(R, IFACE.MutationRecord, MutationRecordImpl, [
       {
+        realm: R,
         type: init.type,
         target: wrap(init.target)!,
-        added: staticNodeList(R, init.added ?? []),
-        removed: staticNodeList(R, init.removed ?? []),
+        added: (init.added ?? []).map((id) => wrap(id)!),
+        removed: (init.removed ?? []).map((id) => wrap(id)!),
         previous: wrap(init.previous ?? 0),
         next: wrap(init.next ?? 0),
         name: init.name ?? null,
@@ -476,11 +478,20 @@ export const MutationObserver = {
 
 const recordState = (self: Platform) => StateImpl.state(self as MutationRecordImpl)
 
+function recordNodes(self: Platform, key: 'added' | 'removed'): object {
+  const state = recordState(self)
+  const nodes = state[key]
+  if (Array.isArray(nodes)) {
+    state[key] = tie(staticNodeList(state.realm, nodes.map(nodeId)), nodes)
+  }
+  return state[key] as object
+}
+
 export const MutationRecord = {
   get_type: (_: Realm, self: Platform) => recordState(self).type,
   get_target: (_: Realm, self: Platform) => recordState(self).target,
-  get_addedNodes: (_: Realm, self: Platform) => recordState(self).added,
-  get_removedNodes: (_: Realm, self: Platform) => recordState(self).removed,
+  get_addedNodes: (_: Realm, self: Platform) => recordNodes(self, 'added'),
+  get_removedNodes: (_: Realm, self: Platform) => recordNodes(self, 'removed'),
   get_previousSibling: (_: Realm, self: Platform) => recordState(self).previous,
   get_nextSibling: (_: Realm, self: Platform) => recordState(self).next,
   get_attributeName: (_: Realm, self: Platform) => recordState(self).name,

@@ -213,6 +213,7 @@ hooks.documentLocation = (document) => {
 hooks.activeElement = (document) => activeElement(document)
 hooks.hasFocus = () => true
 hooks.setTimeout = queueTask
+hooks.anyShadowRoots = hasShadowRoots
 hooks.shadowHost = shadowHost
 hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
 hooks.assignedSlot = assignedSlot

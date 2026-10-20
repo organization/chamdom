@@ -1,4 +1,5 @@
 import { getAllByRole } from '@testing-library/dom'
+import { closeWindow, createWindow } from 'chamdom'
 import { Window } from 'happy-dom'
 import { JSDOM } from 'jsdom'
 import { parseHTML } from 'linkedom'
@@ -8,7 +9,19 @@ import { article, table } from './fixtures.ts'
 
 type Parse = (html: string) => Document
 
-const libraries: [string, Parse][] = [
+let chamdomWindow: ReturnType<typeof createWindow> | undefined
+
+const allLibraries: [string, Parse][] = [
+  [
+    'chamdom',
+    (html) => {
+      if (chamdomWindow !== undefined) {
+        closeWindow(chamdomWindow)
+      }
+      chamdomWindow = createWindow({ html })
+      return chamdomWindow.document
+    },
+  ],
   ['linkedom', (html) => parseHTML(html).document as unknown as Document],
   [
     'happy-dom',
@@ -20,6 +33,9 @@ const libraries: [string, Parse][] = [
   ],
   ['jsdom', (html) => new JSDOM(html).window.document],
 ]
+
+const only = process.env.LIBRARIES?.split(',')
+const libraries = allLibraries.filter(([name]) => only === undefined || only.includes(name))
 
 const ARTICLE = article(50_000)
 const TABLE = table(2000)

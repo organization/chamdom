@@ -105,10 +105,11 @@ pub enum Header {
     TreeVersion,
     FramesVersion,
     AdoptedCount,
+    AttributeVersion,
 }
 
 impl Header {
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,6 +451,11 @@ impl Store {
         std::mem::take(&mut self.adopted)
     }
 
+    pub(crate) fn bump_attribute_version(&self) {
+        let version = &self.header[Header::AttributeVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
     pub(crate) fn bump_frames_version(&self) {
         let version = &self.header[Header::FramesVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
@@ -495,6 +501,7 @@ impl Store {
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
+        self.bump_attribute_version();
         let data = self.get(node, Field::Data);
         match self.node_type(node) {
             NodeType::Element => {

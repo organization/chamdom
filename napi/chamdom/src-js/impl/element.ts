@@ -4,6 +4,7 @@ import {
   DOCUMENT_FRAGMENT_NODE,
   DOCUMENT_NODE,
   NS_HTML,
+  attributeVersion,
   binding,
   elementLocalName,
   isXMLDocument,
@@ -47,8 +48,36 @@ export function orderedSet(value: string): string[] {
 
 const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id)
 
-export const getAttributeValue = (id: number, localName: string): string | null =>
-  binding.getAttributeNs(id, null, localName)
+class AttributeCache {
+  readonly #ids = new Uint32Array(4096)
+  readonly #versions = new Uint32Array(4096)
+  readonly #names: (string | undefined)[] = Array.from({ length: 4096 })
+  readonly #values: (string | null)[] = Array.from({ length: 4096 }, () => null)
+  readonly #load: (id: number, name: string) => string | null
+
+  constructor(load: (id: number, name: string) => string | null) {
+    this.#load = load
+  }
+
+  get(id: number, name: string): string | null {
+    const version = attributeVersion() + 1
+    const slot = (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095
+    if (this.#ids[slot] === id && this.#versions[slot] === version && this.#names[slot] === name) {
+      return this.#values[slot]
+    }
+    const value = this.#load(id, name)
+    this.#ids[slot] = id
+    this.#versions[slot] = version
+    this.#names[slot] = name
+    this.#values[slot] = value
+    return value
+  }
+}
+
+const byLocalName = new AttributeCache((id, name) => binding.getAttributeNs(id, null, name))
+const byQualifiedName = new AttributeCache((id, name) => binding.getAttribute(id, name))
+
+export const getAttributeValue = (id: number, localName: string): string | null => byLocalName.get(id, localName)
 
 const changed = (
   R: Realm,
@@ -492,11 +521,20 @@ export const Element = {
     return (extra.attributes ??= create(R, IFACE.NamedNodeMap, NamedNodeMapImpl, [{ element: self }]))
   },
   getAttributeNames: (_: Realm, self: Platform) => binding.attributeNames(idOfSelf(self)),
-  getAttribute: (_: Realm, self: Platform, name: string) => binding.getAttribute(idOfSelf(self), name),
+  getAttribute: (_: Realm, self: Platform, name: string) => byQualifiedName.get(idOfSelf(self), name),
   getAttributeNS: (_: Realm, self: Platform, namespace: string | null, localName: string) =>
     binding.getAttributeNs(idOfSelf(self), namespace === '' ? null : namespace, localName),
   setAttribute(R: Realm, self: Platform, qualifiedName: string, value: string): void {
     const id = idOfSelf(self)
+    if (!wantsOldValue(id) && !qualifiedName.includes(':')) {
+      if (check(R, binding.setAttribute(id, qualifiedName, value)) === 0) {
+        changed(R, id, hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName, null, null, value)
+      } else {
+        const existing = findByQualifiedName(id, qualifiedName)!
+        changed(R, id, existing.localName, existing.namespace, null, value)
+      }
+      return
+    }
     const existing = findByQualifiedName(id, qualifiedName)
     const oldValue = existing?.value ?? null
     check(R, binding.setAttribute(id, qualifiedName, value))

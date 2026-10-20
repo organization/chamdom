@@ -290,7 +290,8 @@ function retarget(a: object | null, b: object): object | null {
   }
 }
 
-const inShadowTree = (value: object): boolean => isNodeObject(value) && isShadowRoot(rootOf(nodeIdOfObject(value)))
+const inShadowTree = (value: object): boolean =>
+  isNodeObject(value) && hooks.anyShadowRoots() && isShadowRoot(rootOf(nodeIdOfObject(value)))
 
 function appendToPath(
   event: EventState,
@@ -302,7 +303,7 @@ function appendToPath(
   const id = isNodeObject(invocationTarget) ? nodeIdOfObject(invocationTarget) : 0
   event.path.push({
     invocationTarget,
-    inShadowTree: id !== 0 && isShadowRoot(rootOf(id)),
+    inShadowTree: id !== 0 && hooks.anyShadowRoots() && isShadowRoot(rootOf(id)),
     shadowAdjustedTarget,
     relatedTarget,
     rootOfClosedTree: id !== 0 && isShadowRoot(id) && hooks.shadowMode(id) === 'closed',
@@ -345,12 +346,12 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
       }
       relatedTarget = retarget(state.relatedTarget, parent)
       const parentImpl = Platform.unwrap(parent)
-      const targetRoot = isNodeObject(currentTarget) ? rootOf(nodeIdOfObject(currentTarget)) : 0
       if (
         parentImpl instanceof WindowImpl ||
         (isNodeObject(parent) &&
-          targetRoot !== 0 &&
-          isShadowIncludingInclusiveAncestor(targetRoot, nodeIdOfObject(parent)))
+          isNodeObject(currentTarget) &&
+          (!hooks.anyShadowRoots() ||
+            isShadowIncludingInclusiveAncestor(rootOf(nodeIdOfObject(currentTarget)), nodeIdOfObject(parent))))
       ) {
         if (isActivationEvent && state.init.bubbles && activationTarget === null && hasActivationBehavior(parent)) {
           activationTarget = parent
