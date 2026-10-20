@@ -7,10 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+html5ever.workspace = true
 memchr-n.workspace = true
+selectors.workspace = true
+style.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 divan.workspace = true
+html5ever.workspace = true
 
 [[bench]]
 name = "escape"

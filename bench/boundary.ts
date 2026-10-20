@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom'
 import { parseHTML } from 'linkedom'
 import { bench, do_not_optimize, group, run, summary } from 'mitata'
 
-import { createDom, type Variant } from './spike/dom.ts'
+import { createDom } from './spike/dom.ts'
 
 interface MiniNode {
   readonly firstChild: MiniNode | null
@@ -27,15 +27,10 @@ interface MiniDocument {
 const HTML = '<!doctype html><html><head></head><body></body></html>'
 const COUNT = 10_000
 
-const chamdom = (variant: Variant): (() => MiniDocument) => {
-  const { Document } = createDom(variant)
-  return () => new Document() as unknown as MiniDocument
-}
+const { Document } = createDom()
 
 const libraries: [string, () => MiniDocument][] = [
-  ['chamdom B (calls)', chamdom('calls')],
-  ['chamdom C (shared reads)', chamdom('shared')],
-  ['chamdom D (shared reads, JS create)', chamdom('shared-create')],
+  ['chamdom', () => new Document() as unknown as MiniDocument],
   ['linkedom', () => parseHTML(HTML).document as unknown as MiniDocument],
   ['happy-dom', () => new Window().document as unknown as MiniDocument],
   ['jsdom', () => new JSDOM(HTML).window.document as unknown as MiniDocument],

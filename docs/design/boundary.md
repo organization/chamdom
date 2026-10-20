@@ -8,7 +8,7 @@ DOM code makes many tiny calls (`firstChild`, `nextSibling`, `getAttribute`), so
 
 ## Variants
 
-Variants measured in the M0 spike (`bench/spike/dom.ts`). All of them share one Rust tree in `crates/chamdom/src/tree.rs`:
+Variants measured in the M0 spike (`bench/spike/dom.ts` at commit 5769f7b; it now keeps only variant C). All of them share one Rust tree in `crates/chamdom/src/tree.rs`:
 
 - B (calls): JS wrappers call Rust for every read and write.
 - C (shared reads): node links live in Rust-owned pages that JS also reads as `Uint32Array` views, so `parentNode`, `firstChild`, `nextSibling`, and `nodeType` never call Rust. Writes call Rust with integer ids.

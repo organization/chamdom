@@ -1,0 +1,124 @@
+use std::ptr::NonNull;
+
+use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use style::Atom;
+
+use crate::tree::{NodeId, Store};
+
+#[derive(Clone)]
+pub struct Attribute {
+    pub name: QualName,
+    pub value: String,
+}
+
+impl Attribute {
+    pub fn qualified_name(&self) -> String {
+        qualified_name(&self.name)
+    }
+
+    pub fn has_qualified_name(&self, qualified_name: &str) -> bool {
+        match &self.name.prefix {
+            Some(prefix) => qualified_name
+                .strip_prefix(&**prefix)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .is_some_and(|local| local == &*self.name.local),
+            None => qualified_name == &*self.name.local,
+        }
+    }
+}
+
+pub fn qualified_name(name: &QualName) -> String {
+    match &name.prefix {
+        Some(prefix) => format!("{prefix}:{}", name.local),
+        None => name.local.to_string(),
+    }
+}
+
+pub struct ElementRecord {
+    pub(crate) node: NodeId,
+    store: NonNull<Store>,
+    pub name: QualName,
+    pub attributes: Vec<Attribute>,
+    pub(crate) id: Option<Atom>,
+    pub(crate) classes: Vec<Atom>,
+    pub(crate) template_contents: Option<NodeId>,
+}
+
+// SAFETY: the back-pointer is only dereferenced through `&ElementRecord`, which borrows the
+// store it points to, so readers on any thread see a store that is alive and not being mutated.
+unsafe impl Send for ElementRecord {}
+
+// SAFETY: as above; records give out shared access only.
+unsafe impl Sync for ElementRecord {}
+
+impl ElementRecord {
+    pub(crate) fn new(
+        node: NodeId,
+        store: NonNull<Store>,
+        name: QualName,
+        attributes: Vec<Attribute>,
+    ) -> Self {
+        let mut record = Self {
+            node,
+            store,
+            name,
+            attributes,
+            id: None,
+            classes: Vec::new(),
+            template_contents: None,
+        };
+        record.refresh_selectors();
+        record
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.attributes = Vec::new();
+        self.id = None;
+        self.classes = Vec::new();
+        self.template_contents = None;
+    }
+
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
+    pub fn store(&self) -> &Store {
+        // SAFETY: records live inside the boxed store they point to, and `&self` borrows that
+        // store, so it is alive and not mutably borrowed for the lifetime of the result.
+        unsafe { self.store.as_ref() }
+    }
+
+    pub fn attribute(&self, namespace: &Namespace, local: &LocalName) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name.ns == *namespace && attribute.name.local == *local)
+            .map(|attribute| attribute.value.as_str())
+    }
+
+    pub fn attribute_by_qualified_name(&self, qualified_name: &str) -> Option<&Attribute> {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.has_qualified_name(qualified_name))
+    }
+
+    pub fn id(&self) -> Option<&Atom> {
+        self.id.as_ref()
+    }
+
+    pub fn classes(&self) -> &[Atom] {
+        &self.classes
+    }
+
+    pub fn template_contents(&self) -> Option<NodeId> {
+        self.template_contents
+    }
+
+    pub(crate) fn refresh_selectors(&mut self) {
+        let id = self.attribute(&ns!(), &local_name!("id"));
+        self.id = id.filter(|id| !id.is_empty()).map(Atom::from);
+        self.classes = self
+            .attribute(&ns!(), &local_name!("class"))
+            .map(|classes| classes.split_ascii_whitespace().map(Atom::from).collect())
+            .unwrap_or_default();
+    }
+}

@@ -21,7 +21,7 @@ const HTML = '<!doctype html><html><head></head><body></body></html>'
 const ROWS = 6000
 
 const libraries: Record<string, () => MiniDocument> = {
-  chamdom: () => new (createDom('shared').Document)() as unknown as MiniDocument,
+  chamdom: () => new (createDom().Document)() as unknown as MiniDocument,
   linkedom: () => parseHTML(HTML).document as unknown as MiniDocument,
   'happy-dom': () => new Window().document as unknown as MiniDocument,
   jsdom: () => new JSDOM(HTML).window.document as unknown as MiniDocument,

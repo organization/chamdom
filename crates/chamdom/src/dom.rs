@@ -1,0 +1,753 @@
+use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+
+use crate::element::Attribute;
+use crate::names::{
+    NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
+    is_valid_element_local_name, is_xml_name, validate_and_extract,
+};
+use crate::tree::{Doctype, DomError, Field, Flags, NodeId, NodeType, Tree, to_u32};
+
+impl Tree {
+    pub fn create_document(&mut self, xml: bool) -> NodeId {
+        let index = self.store.store_document();
+        let flags = if xml { Flags::XML_DOCUMENT } else { 0 };
+        let document = self
+            .store
+            .allocate(NodeType::Document as u32 | Flags::CONNECTED | flags, None);
+        self.store.set(document, Field::Data, index);
+        let content_type = if xml { "application/xml" } else { "text/html" };
+        self.set_content_type(document, content_type);
+        document
+    }
+
+    pub fn set_content_type(&mut self, document: NodeId, content_type: &str) {
+        content_type.clone_into(&mut self.store.document_mut(document).content_type);
+    }
+
+    pub fn document_create_element(
+        &mut self,
+        document: NodeId,
+        local_name: &str,
+    ) -> Result<NodeId, DomError> {
+        if !is_valid_element_local_name(local_name) {
+            return Err(DomError::InvalidCharacter);
+        }
+        let html = !self.is_xml_document(document);
+        let local = if html {
+            local_name.to_ascii_lowercase()
+        } else {
+            local_name.to_owned()
+        };
+        let namespace = if html || self.document(document).content_type == "application/xhtml+xml" {
+            ns!(html)
+        } else {
+            ns!()
+        };
+        Ok(self.create_element(
+            document,
+            QualName::new(None, namespace, LocalName::from(local)),
+            Vec::new(),
+        ))
+    }
+
+    pub fn document_create_cdata_section(
+        &mut self,
+        document: NodeId,
+        data: &str,
+    ) -> Result<NodeId, DomError> {
+        if !self.is_xml_document(document) {
+            return Err(DomError::NotSupported);
+        }
+        if data.contains("]]>") {
+            return Err(DomError::InvalidCharacter);
+        }
+        Ok(self.create_cdata_section(document, data))
+    }
+
+    pub fn document_create_processing_instruction(
+        &mut self,
+        document: NodeId,
+        target: &str,
+        data: &str,
+    ) -> Result<NodeId, DomError> {
+        if !is_xml_name(target) || data.contains("?>") {
+            return Err(DomError::InvalidCharacter);
+        }
+        Ok(self.create_processing_instruction(document, target, data))
+    }
+
+    pub fn create_document_type(
+        &mut self,
+        document: NodeId,
+        name: &str,
+        public_id: &str,
+        system_id: &str,
+    ) -> Result<NodeId, DomError> {
+        if !is_valid_doctype_name(name) {
+            return Err(DomError::InvalidCharacter);
+        }
+        Ok(self.create_doctype(document, name, public_id, system_id))
+    }
+
+    pub fn create_element(
+        &mut self,
+        document: NodeId,
+        name: QualName,
+        attributes: Vec<Attribute>,
+    ) -> NodeId {
+        let namespace = NamespaceKind::of(&name.ns) as u32;
+        let prefixed = if name.prefix.is_some() {
+            Flags::PREFIXED
+        } else {
+            0
+        };
+        let is_template = name.ns == ns!(html) && name.local == local_name!("template");
+        let kind = NodeType::Element as u32 | namespace << Flags::NAMESPACE_SHIFT | prefixed;
+        let element = self.store.allocate(kind, Some(document));
+        let name_id = self.store.names.intern(&name.local);
+        let data = self.store.store_element(element, name, attributes);
+        self.store.set(element, Field::Name, name_id);
+        self.store.set(element, Field::Data, data);
+        if is_template {
+            let owner = self.template_owner(document);
+            let contents = self.create_document_fragment(owner);
+            self.store.element_mut(element).template_contents = Some(contents);
+        }
+        element
+    }
+
+    pub fn create_html_element(&mut self, document: NodeId, local: &str) -> NodeId {
+        self.create_element(
+            document,
+            QualName::new(None, ns!(html), LocalName::from(local)),
+            Vec::new(),
+        )
+    }
+
+    fn template_owner(&mut self, document: NodeId) -> NodeId {
+        if let Some(owner) = self.document(document).template_owner {
+            return owner;
+        }
+        let owner = self.create_document(self.is_xml_document(document));
+        self.store.document_mut(owner).template_owner = Some(owner);
+        self.store.document_mut(document).template_owner = Some(owner);
+        owner
+    }
+
+    fn create_character_data(&mut self, document: NodeId, kind: NodeType, data: &str) -> NodeId {
+        let node = self.store.allocate(kind as u32, Some(document));
+        let index = self.store.store_text(data.to_owned());
+        self.store.set(node, Field::Data, index);
+        node
+    }
+
+    pub fn create_text(&mut self, document: NodeId, data: &str) -> NodeId {
+        self.create_character_data(document, NodeType::Text, data)
+    }
+
+    pub fn create_comment(&mut self, document: NodeId, data: &str) -> NodeId {
+        self.create_character_data(document, NodeType::Comment, data)
+    }
+
+    pub fn create_cdata_section(&mut self, document: NodeId, data: &str) -> NodeId {
+        self.create_character_data(document, NodeType::CDataSection, data)
+    }
+
+    pub fn create_processing_instruction(
+        &mut self,
+        document: NodeId,
+        target: &str,
+        data: &str,
+    ) -> NodeId {
+        let node = self.create_character_data(document, NodeType::ProcessingInstruction, data);
+        let target = self.store.names.intern(&LocalName::from(target));
+        self.store.set(node, Field::Name, target);
+        node
+    }
+
+    pub fn processing_instruction_target(&self, node: NodeId) -> &str {
+        self.store.names.get(self.get(node, Field::Name))
+    }
+
+    pub fn create_document_fragment(&mut self, document: NodeId) -> NodeId {
+        self.store
+            .allocate(NodeType::DocumentFragment as u32, Some(document))
+    }
+
+    pub fn create_doctype(
+        &mut self,
+        document: NodeId,
+        name: &str,
+        public_id: &str,
+        system_id: &str,
+    ) -> NodeId {
+        let index = to_u32(self.store.doctypes.len());
+        self.store.doctypes.push(Doctype {
+            name: name.to_owned(),
+            public_id: public_id.to_owned(),
+            system_id: system_id.to_owned(),
+        });
+        let node = self
+            .store
+            .allocate(NodeType::DocumentType as u32, Some(document));
+        self.store.set(node, Field::Data, index);
+        node
+    }
+
+    pub fn create_element_ns(
+        &mut self,
+        document: NodeId,
+        namespace: Option<&str>,
+        qualified_name: &str,
+    ) -> Result<NodeId, DomError> {
+        let (namespace, prefix, local) =
+            validate_and_extract(namespace, qualified_name, NameContext::Element)?;
+        Ok(self.create_element(
+            document,
+            QualName::new(prefix, namespace, local),
+            Vec::new(),
+        ))
+    }
+
+    fn element_has_html_names(&self, element: NodeId) -> bool {
+        self.qualified_name(element).ns == ns!(html)
+            && !self.is_xml_document(self.owner_document(element))
+    }
+
+    pub fn document_element(&self, document: NodeId) -> Option<NodeId> {
+        self.children(document)
+            .find(|&child| self.node_type(child) == NodeType::Element)
+    }
+
+    pub fn first_html_child(&self, parent: NodeId, local: &LocalName) -> Option<NodeId> {
+        self.children(parent)
+            .find(|&child| self.is_html_element(child, local))
+    }
+
+    pub fn body(&self, document: NodeId) -> Option<NodeId> {
+        let html = self.document_element(document)?;
+        self.children(html).find(|&child| {
+            self.is_html_element(child, &local_name!("body"))
+                || self.is_html_element(child, &local_name!("frameset"))
+        })
+    }
+
+    pub fn head(&self, document: NodeId) -> Option<NodeId> {
+        self.first_html_child(self.document_element(document)?, &local_name!("head"))
+    }
+
+    pub fn element_by_id(&self, root: NodeId, id: &str) -> Option<NodeId> {
+        self.descendants(root).find(|&node| {
+            self.element(node)
+                .and_then(|element| element.id())
+                .is_some_and(|own| &**own == id)
+        })
+    }
+
+    pub fn ensure_pre_insert_validity(
+        &self,
+        node: NodeId,
+        parent: NodeId,
+        child: Option<NodeId>,
+    ) -> Result<(), DomError> {
+        use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
+        let parent_type = self.node_type(parent);
+        if !matches!(parent_type, Document | DocumentFragment | Element)
+            || self
+                .inclusive_ancestors(parent)
+                .any(|ancestor| ancestor == node)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if child.is_some_and(|child| self.parent(child) != Some(parent)) {
+            return Err(DomError::NotFound);
+        }
+        let node_type = self.node_type(node);
+        if matches!(node_type, Document)
+            || (node_type == Text && parent_type == Document)
+            || (node_type == DocumentType && parent_type != Document)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if parent_type == Document && !self.document_accepts(parent, node, child, None) {
+            return Err(DomError::HierarchyRequest);
+        }
+        Ok(())
+    }
+
+    fn document_accepts(
+        &self,
+        document: NodeId,
+        node: NodeId,
+        child: Option<NodeId>,
+        replaced: Option<NodeId>,
+    ) -> bool {
+        let is_element = |node: NodeId| self.node_type(node) == NodeType::Element;
+        let is_doctype = |node: NodeId| self.node_type(node) == NodeType::DocumentType;
+        let others = || {
+            self.children(document)
+                .filter(move |&other| Some(other) != replaced)
+        };
+        let doctype_follows = child.is_some_and(|child| {
+            std::iter::successors(self.next_sibling(child), |&next| self.next_sibling(next))
+                .any(is_doctype)
+        });
+        let element_precedes = child.is_some_and(|child| {
+            std::iter::successors(self.previous_sibling(child), |&previous| {
+                self.previous_sibling(previous)
+            })
+            .filter(|&previous| Some(previous) != replaced)
+            .any(is_element)
+        });
+        let element_slot_free =
+            || !others().any(is_element) && !child.is_some_and(is_doctype) && !doctype_follows;
+        match self.node_type(node) {
+            NodeType::DocumentFragment => {
+                let elements = self
+                    .children(node)
+                    .filter(|&child| is_element(child))
+                    .count();
+                let has_text = self
+                    .children(node)
+                    .any(|child| self.node_type(child) == NodeType::Text);
+                !has_text && (elements == 0 || (elements == 1 && element_slot_free()))
+            }
+            NodeType::Element => element_slot_free(),
+            NodeType::DocumentType => {
+                !others().any(is_doctype)
+                    && !element_precedes
+                    && (child.is_some() || !others().any(is_element))
+            }
+            _ => true,
+        }
+    }
+
+    pub fn insert_before(
+        &mut self,
+        parent: NodeId,
+        node: NodeId,
+        child: Option<NodeId>,
+    ) -> Result<(), DomError> {
+        self.ensure_pre_insert_validity(node, parent, child)?;
+        let child = if child == Some(node) {
+            self.next_sibling(node)
+        } else {
+            child
+        };
+        self.insert(node, parent, child);
+        Ok(())
+    }
+
+    pub fn append_child(&mut self, parent: NodeId, node: NodeId) -> Result<(), DomError> {
+        self.insert_before(parent, node, None)
+    }
+
+    pub fn replace_child(
+        &mut self,
+        parent: NodeId,
+        node: NodeId,
+        child: NodeId,
+    ) -> Result<(), DomError> {
+        use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
+        let parent_type = self.node_type(parent);
+        if !matches!(parent_type, Document | DocumentFragment | Element)
+            || self
+                .inclusive_ancestors(parent)
+                .any(|ancestor| ancestor == node)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if self.parent(child) != Some(parent) {
+            return Err(DomError::NotFound);
+        }
+        let node_type = self.node_type(node);
+        if node_type == Document
+            || (node_type == Text && parent_type == Document)
+            || (node_type == DocumentType && parent_type != Document)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if parent_type == Document && !self.document_accepts(parent, node, Some(child), Some(child))
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        let mut reference = self.next_sibling(child);
+        if reference == Some(node) {
+            reference = self.next_sibling(node);
+        }
+        if self.parent(child).is_some() {
+            self.remove(child);
+        }
+        self.insert(node, parent, reference);
+        Ok(())
+    }
+
+    pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), DomError> {
+        if self.parent(child) != Some(parent) {
+            return Err(DomError::NotFound);
+        }
+        self.remove(child);
+        Ok(())
+    }
+
+    pub fn replace_all(&mut self, parent: NodeId, node: Option<NodeId>) {
+        while let Some(child) = self.first_child(parent) {
+            self.remove(child);
+            self.release_unreachable(child);
+        }
+        if let Some(node) = node {
+            self.insert(node, parent, None);
+        }
+    }
+
+    pub(crate) fn insert(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>) {
+        if self.node_type(node) == NodeType::DocumentFragment {
+            while let Some(first) = self.first_child(node) {
+                self.remove(first);
+                self.insert_one(first, parent, child);
+            }
+        } else {
+            self.insert_one(node, parent, child);
+        }
+    }
+
+    fn insert_one(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>) {
+        let document = self.owner_document(parent);
+        self.adopt(node, document);
+        let previous = child.map_or_else(
+            || self.last_child(parent),
+            |child| self.previous_sibling(child),
+        );
+        self.store.set_link(node, Field::Parent, Some(parent));
+        self.store.set_link(node, Field::PreviousSibling, previous);
+        self.store.set_link(node, Field::NextSibling, child);
+        match previous {
+            Some(previous) => self
+                .store
+                .set_link(previous, Field::NextSibling, Some(node)),
+            None => self.store.set_link(parent, Field::FirstChild, Some(node)),
+        }
+        match child {
+            Some(child) => self
+                .store
+                .set_link(child, Field::PreviousSibling, Some(node)),
+            None => self.store.set_link(parent, Field::LastChild, Some(node)),
+        }
+        self.store.bump_tree_version(parent);
+        if self.is_connected(parent) {
+            self.set_connected(node, true);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, node: NodeId) {
+        let Some(parent) = self.parent(node) else {
+            return;
+        };
+        let previous = self.previous_sibling(node);
+        let next = self.next_sibling(node);
+        match previous {
+            Some(previous) => self.store.set_link(previous, Field::NextSibling, next),
+            None => self.store.set_link(parent, Field::FirstChild, next),
+        }
+        match next {
+            Some(next) => self.store.set_link(next, Field::PreviousSibling, previous),
+            None => self.store.set_link(parent, Field::LastChild, previous),
+        }
+        self.store.set_link(node, Field::Parent, None);
+        self.store.set_link(node, Field::PreviousSibling, None);
+        self.store.set_link(node, Field::NextSibling, None);
+        self.store.bump_tree_version(parent);
+        if self.is_connected(node) {
+            self.set_connected(node, false);
+        }
+    }
+
+    fn set_connected(&self, node: NodeId, connected: bool) {
+        for descendant in self.inclusive_descendants(node) {
+            self.store.set_flag(descendant, Flags::CONNECTED, connected);
+        }
+    }
+
+    pub fn adopt(&mut self, node: NodeId, document: NodeId) {
+        if self.parent(node).is_some() {
+            self.remove(node);
+        }
+        if self.owner_document(node) == document {
+            return;
+        }
+        let descendants: Vec<NodeId> = self.inclusive_descendants(node).collect();
+        for descendant in descendants {
+            self.store
+                .set_link(descendant, Field::OwnerDocument, Some(document));
+            if let Some(contents) = self
+                .element(descendant)
+                .and_then(|element| element.template_contents)
+            {
+                let owner = self.template_owner(document);
+                self.adopt(contents, owner);
+            }
+        }
+    }
+
+    pub(crate) fn release_unreachable(&mut self, root: NodeId) {
+        if self.parent(root).is_some()
+            || self
+                .inclusive_descendants(root)
+                .any(|node| self.flags(node) & Flags::WRAPPED != 0)
+        {
+            return;
+        }
+        let nodes: Vec<NodeId> = self.inclusive_descendants(root).collect();
+        for node in nodes {
+            if let Some(contents) = self
+                .element(node)
+                .and_then(|element| element.template_contents)
+            {
+                self.release_unreachable(contents);
+            }
+            self.store.release(node);
+        }
+    }
+
+    pub fn get_attribute(&self, element: NodeId, qualified_name: &str) -> Option<&str> {
+        let record = self.element(element)?;
+        let attribute = if self.element_has_html_names(element) {
+            record.attribute_by_qualified_name(&qualified_name.to_ascii_lowercase())
+        } else {
+            record.attribute_by_qualified_name(qualified_name)
+        };
+        attribute.map(|attribute| attribute.value.as_str())
+    }
+
+    pub fn get_attribute_ns(
+        &self,
+        element: NodeId,
+        namespace: Option<&str>,
+        local: &str,
+    ) -> Option<&str> {
+        let namespace = Namespace::from(namespace.unwrap_or_default());
+        self.element(element)?
+            .attribute(&namespace, &LocalName::from(local))
+    }
+
+    pub fn attributes(&self, element: NodeId) -> &[Attribute] {
+        self.element(element)
+            .map_or(&[], |element| element.attributes.as_slice())
+    }
+
+    pub fn set_attribute(
+        &mut self,
+        element: NodeId,
+        qualified_name: &str,
+        value: &str,
+    ) -> Result<(), DomError> {
+        if !is_valid_attribute_local_name(qualified_name) {
+            return Err(DomError::InvalidCharacter);
+        }
+        let lowered;
+        let qualified_name = if self.element_has_html_names(element) {
+            lowered = qualified_name.to_ascii_lowercase();
+            lowered.as_str()
+        } else {
+            qualified_name
+        };
+        let record = self.store.element_mut(element);
+        match record
+            .attributes
+            .iter_mut()
+            .find(|attribute| attribute.has_qualified_name(qualified_name))
+        {
+            Some(attribute) => value.clone_into(&mut attribute.value),
+            None => record.attributes.push(Attribute {
+                name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
+                value: value.to_owned(),
+            }),
+        }
+        record.refresh_selectors();
+        Ok(())
+    }
+
+    pub fn set_attribute_ns(
+        &mut self,
+        element: NodeId,
+        namespace: Option<&str>,
+        qualified_name: &str,
+        value: &str,
+    ) -> Result<(), DomError> {
+        let (namespace, prefix, local) =
+            validate_and_extract(namespace, qualified_name, NameContext::Attribute)?;
+        let record = self.store.element_mut(element);
+        match record
+            .attributes
+            .iter_mut()
+            .find(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
+        {
+            Some(attribute) => value.clone_into(&mut attribute.value),
+            None => record.attributes.push(Attribute {
+                name: QualName::new(prefix, namespace, local),
+                value: value.to_owned(),
+            }),
+        }
+        record.refresh_selectors();
+        Ok(())
+    }
+
+    pub fn remove_attribute(&mut self, element: NodeId, qualified_name: &str) -> bool {
+        let qualified_name = if self.element_has_html_names(element) {
+            qualified_name.to_ascii_lowercase()
+        } else {
+            qualified_name.to_owned()
+        };
+        let record = self.store.element_mut(element);
+        let Some(index) = record
+            .attributes
+            .iter()
+            .position(|attribute| attribute.has_qualified_name(&qualified_name))
+        else {
+            return false;
+        };
+        record.attributes.remove(index);
+        record.refresh_selectors();
+        true
+    }
+
+    pub fn remove_attribute_ns(
+        &mut self,
+        element: NodeId,
+        namespace: Option<&str>,
+        local: &str,
+    ) -> bool {
+        let namespace = Namespace::from(namespace.unwrap_or_default());
+        let local = LocalName::from(local);
+        let record = self.store.element_mut(element);
+        let Some(index) = record
+            .attributes
+            .iter()
+            .position(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
+        else {
+            return false;
+        };
+        record.attributes.remove(index);
+        record.refresh_selectors();
+        true
+    }
+
+    pub fn toggle_attribute(
+        &mut self,
+        element: NodeId,
+        qualified_name: &str,
+        force: Option<bool>,
+    ) -> Result<bool, DomError> {
+        if !is_valid_attribute_local_name(qualified_name) {
+            return Err(DomError::InvalidCharacter);
+        }
+        let present = self.get_attribute(element, qualified_name).is_some();
+        match (present, force) {
+            (false, None | Some(true)) => {
+                self.set_attribute(element, qualified_name, "")?;
+                Ok(true)
+            }
+            (true, None | Some(false)) => {
+                self.remove_attribute(element, qualified_name);
+                Ok(false)
+            }
+            (present, Some(_)) => Ok(present),
+        }
+    }
+
+    pub fn text_content(&self, node: NodeId) -> Option<String> {
+        match self.node_type(node) {
+            NodeType::Document | NodeType::DocumentType => None,
+            NodeType::Element | NodeType::DocumentFragment => Some(self.descendant_text(node)),
+            _ => Some(self.data(node).to_owned()),
+        }
+    }
+
+    pub fn descendant_text(&self, node: NodeId) -> String {
+        self.descendants(node)
+            .filter(|&descendant| {
+                matches!(
+                    self.node_type(descendant),
+                    NodeType::Text | NodeType::CDataSection
+                )
+            })
+            .map(|text| self.data(text))
+            .collect()
+    }
+
+    pub fn set_text_content(&mut self, node: NodeId, value: &str) {
+        match self.node_type(node) {
+            NodeType::Document | NodeType::DocumentType => {}
+            NodeType::Element | NodeType::DocumentFragment => {
+                let text =
+                    (!value.is_empty()).then(|| self.create_text(self.owner_document(node), value));
+                self.replace_all(node, text);
+            }
+            _ => self.set_data(node, value),
+        }
+    }
+
+    pub fn set_data(&mut self, node: NodeId, value: &str) {
+        value.clone_into(self.store.data_mut(node));
+    }
+
+    pub fn clone_node(&mut self, node: NodeId, document: NodeId, deep: bool) -> NodeId {
+        let copy = match self.node_type(node) {
+            NodeType::Element => {
+                let record = self.element(node).expect("an element");
+                let (name, attributes) = (record.name.clone(), record.attributes.clone());
+                let template_contents = record.template_contents;
+                let copy = self.create_element(document, name, attributes);
+                if let (true, Some(contents), Some(copied)) = (
+                    deep,
+                    template_contents,
+                    self.element(copy)
+                        .and_then(|element| element.template_contents),
+                ) {
+                    let owner = self.owner_document(copied);
+                    let children: Vec<NodeId> = self.children(contents).collect();
+                    for child in children {
+                        let cloned = self.clone_node(child, owner, true);
+                        self.insert(cloned, copied, None);
+                    }
+                }
+                copy
+            }
+            NodeType::Document => self.create_document(self.is_xml_document(node)),
+            NodeType::DocumentType => {
+                let doctype = self.doctype(node);
+                let (name, public_id, system_id) = (
+                    doctype.name.clone(),
+                    doctype.public_id.clone(),
+                    doctype.system_id.clone(),
+                );
+                self.create_doctype(document, &name, &public_id, &system_id)
+            }
+            NodeType::DocumentFragment => self.create_document_fragment(document),
+            NodeType::ProcessingInstruction => {
+                let (target, data) = (
+                    self.processing_instruction_target(node).to_owned(),
+                    self.data(node).to_owned(),
+                );
+                self.create_processing_instruction(document, &target, &data)
+            }
+            kind => {
+                let data = self.data(node).to_owned();
+                self.create_character_data(document, kind, &data)
+            }
+        };
+        if deep {
+            let copy_document = if self.node_type(copy) == NodeType::Document {
+                copy
+            } else {
+                document
+            };
+            let children: Vec<NodeId> = self.children(node).collect();
+            for child in children {
+                let cloned = self.clone_node(child, copy_document, true);
+                self.insert(cloned, copy, None);
+            }
+        }
+        copy
+    }
+}

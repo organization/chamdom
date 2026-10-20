@@ -3,40 +3,40 @@
 use std::cell::RefCell;
 use std::mem;
 
-use chamdom::{Atoms, DomError, Field, NodeId, Page, Tree};
-use napi::bindgen_prelude::{ArrayBuffer, Env, Error, Result};
+use chamdom::{DomError, NodeId, Page, Selectors, Tree};
+use napi::bindgen_prelude::{ArrayBuffer, Env, Error, Result, Uint32Array};
 use napi_derive::napi;
 
 thread_local! {
-    static ATOMS: RefCell<Atoms> = RefCell::default();
-    static TREES: RefCell<Vec<Tree>> = const { RefCell::new(Vec::new()) };
+    static TREE: RefCell<Tree> = RefCell::default();
 }
 
-const FIELDS: [Field; Field::COUNT] = [
-    Field::Parent,
-    Field::FirstChild,
-    Field::LastChild,
-    Field::PreviousSibling,
-    Field::NextSibling,
-    Field::Kind,
-    Field::Name,
-    Field::ChildVersion,
-];
-
-fn with_tree<R>(store: u32, f: impl FnOnce(&mut Tree) -> R) -> R {
-    TREES.with_borrow_mut(|trees| f(&mut trees[store as usize]))
+fn with<R>(f: impl FnOnce(&mut Tree) -> R) -> R {
+    TREE.with_borrow_mut(f)
 }
 
 fn node(raw: u32) -> NodeId {
     NodeId::new(raw).expect("JS passes a non-zero node id")
 }
 
-fn status(result: std::result::Result<(), DomError>) -> u32 {
-    match result {
-        Ok(()) => 0,
-        Err(DomError::HierarchyRequest) => 1,
-        Err(DomError::NotFound) => 2,
-    }
+fn optional(raw: u32) -> Option<NodeId> {
+    NodeId::new(raw)
+}
+
+fn code(error: DomError) -> i32 {
+    -(error as i32) - 1
+}
+
+fn status(result: std::result::Result<(), DomError>) -> i32 {
+    result.err().map_or(0, code)
+}
+
+fn id_or_error(result: std::result::Result<NodeId, DomError>) -> i32 {
+    result.map_or_else(code, |node| node.get().cast_signed())
+}
+
+fn found(node: Option<NodeId>) -> u32 {
+    node.map_or(0, NodeId::get)
 }
 
 fn share(env: &Env, page: Page) -> Result<ArrayBuffer<'_>> {
@@ -56,87 +56,297 @@ fn share(env: &Env, page: Page) -> Result<ArrayBuffer<'_>> {
 }
 
 #[napi]
-pub fn create_store() -> u32 {
-    TREES.with_borrow_mut(|trees| {
-        let mut tree = Tree::default();
-        tree.create_document();
-        trees.push(tree);
-        u32::try_from(trees.len() - 1).expect("fewer than u32::MAX stores")
+pub fn header(env: &Env) -> Result<ArrayBuffer<'_>> {
+    share(env, with(|tree| tree.header().clone()))
+}
+
+#[napi]
+pub fn page(env: &Env, index: u32) -> Result<ArrayBuffer<'_>> {
+    share(env, with(|tree| tree.pages()[index as usize].clone()))
+}
+
+#[napi]
+pub fn local_name(id: u32) -> String {
+    with(|tree| tree.names().get(id).to_string())
+}
+
+#[napi]
+pub fn create_document(xml: bool) -> u32 {
+    with(|tree| tree.create_document(xml).get())
+}
+
+#[napi]
+pub fn set_content_type(document: u32, content_type: String) {
+    with(|tree| tree.set_content_type(node(document), &content_type));
+}
+
+#[napi]
+pub fn parse_html(html: String, scripting: bool) -> u32 {
+    with(|tree| tree.parse_html_document(&html, scripting).get())
+}
+
+#[napi]
+pub fn parse_fragment(context: u32, html: String) -> u32 {
+    with(|tree| tree.parse_html_fragment(node(context), &html, false).get())
+}
+
+#[napi]
+pub fn set_inner_html(element: u32, html: String) {
+    with(|tree| tree.set_inner_html(node(element), &html));
+}
+
+#[napi]
+pub fn inner_html(target: u32) -> String {
+    with(|tree| tree.inner_html(node(target)))
+}
+
+#[napi]
+pub fn outer_html(target: u32) -> String {
+    with(|tree| tree.outer_html(node(target)))
+}
+
+#[napi]
+pub fn create_element(document: u32, local_name: String) -> i32 {
+    with(|tree| id_or_error(tree.document_create_element(node(document), &local_name)))
+}
+
+#[napi]
+pub fn create_element_ns(document: u32, namespace: Option<String>, qualified_name: String) -> i32 {
+    with(|tree| {
+        id_or_error(tree.create_element_ns(node(document), namespace.as_deref(), &qualified_name))
     })
 }
 
 #[napi]
-pub fn intern(name: String) -> u32 {
-    ATOMS.with_borrow_mut(|atoms| atoms.intern(&name))
+pub fn create_text(document: u32, data: String) -> u32 {
+    with(|tree| tree.create_text(node(document), &data).get())
 }
 
 #[napi]
-pub fn header(env: &Env, store: u32) -> Result<ArrayBuffer<'_>> {
-    share(env, with_tree(store, |tree| tree.header().clone()))
+pub fn create_comment(document: u32, data: String) -> u32 {
+    with(|tree| tree.create_comment(node(document), &data).get())
 }
 
 #[napi]
-pub fn page(env: &Env, store: u32, index: u32) -> Result<ArrayBuffer<'_>> {
-    share(
-        env,
-        with_tree(store, |tree| tree.pages()[index as usize].clone()),
-    )
+pub fn create_cdata_section(document: u32, data: String) -> i32 {
+    with(|tree| id_or_error(tree.document_create_cdata_section(node(document), &data)))
 }
 
 #[napi]
-pub fn reserve(store: u32, slots: u32) {
-    with_tree(store, |tree| tree.reserve(slots as usize));
-}
-
-#[napi]
-pub fn get(store: u32, id: u32, field: u32) -> u32 {
-    with_tree(store, |tree| tree.get(node(id), FIELDS[field as usize]))
-}
-
-#[napi]
-pub fn create_element(store: u32, name: u32) -> u32 {
-    with_tree(store, |tree| tree.create_element(name).get())
-}
-
-#[napi]
-pub fn create_text(store: u32, data: String) -> u32 {
-    with_tree(store, |tree| tree.create_text(&data).get())
-}
-
-#[napi]
-pub fn insert_before(store: u32, parent: u32, id: u32, child: u32) -> u32 {
-    with_tree(store, |tree| {
-        status(tree.insert_before(node(parent), node(id), NodeId::new(child)))
+pub fn create_processing_instruction(document: u32, target: String, data: String) -> i32 {
+    with(|tree| {
+        id_or_error(tree.document_create_processing_instruction(node(document), &target, &data))
     })
 }
 
 #[napi]
-pub fn remove_child(store: u32, parent: u32, child: u32) -> u32 {
-    with_tree(store, |tree| {
-        status(tree.remove_child(node(parent), node(child)))
+pub fn create_document_fragment(document: u32) -> u32 {
+    with(|tree| tree.create_document_fragment(node(document)).get())
+}
+
+#[napi]
+pub fn create_doctype(document: u32, name: String, public_id: String, system_id: String) -> i32 {
+    with(|tree| {
+        id_or_error(tree.create_document_type(node(document), &name, &public_id, &system_id))
     })
 }
 
 #[napi]
-pub fn get_attribute(store: u32, element: u32, name: u32) -> Option<String> {
-    with_tree(store, |tree| {
-        tree.attribute(node(element), name).map(str::to_owned)
+pub fn insert_before(parent: u32, child: u32, reference: u32) -> i32 {
+    with(|tree| status(tree.insert_before(node(parent), node(child), optional(reference))))
+}
+
+#[napi]
+pub fn replace_child(parent: u32, child: u32, replaced: u32) -> i32 {
+    with(|tree| status(tree.replace_child(node(parent), node(child), node(replaced))))
+}
+
+#[napi]
+pub fn remove_child(parent: u32, child: u32) -> i32 {
+    with(|tree| status(tree.remove_child(node(parent), node(child))))
+}
+
+#[napi]
+pub fn adopt(target: u32, document: u32) {
+    with(|tree| tree.adopt(node(target), node(document)));
+}
+
+#[napi]
+pub fn clone_node(target: u32, deep: bool) -> u32 {
+    with(|tree| {
+        let target = node(target);
+        let document = tree.owner_document(target);
+        tree.clone_node(target, document, deep).get()
     })
 }
 
 #[napi]
-pub fn set_attribute(store: u32, element: u32, name: u32, value: String) {
-    with_tree(store, |tree| {
-        tree.set_attribute(node(element), name, &value);
-    });
+pub fn qualified_name(element: u32) -> String {
+    with(|tree| chamdom::qualified_name(tree.qualified_name(node(element))))
 }
 
 #[napi]
-pub fn text_content(store: u32, id: u32) -> Option<String> {
-    with_tree(store, |tree| tree.text_content(node(id)))
+pub fn namespace_uri(element: u32) -> Option<String> {
+    with(|tree| {
+        let namespace = &tree.qualified_name(node(element)).ns;
+        (!namespace.is_empty()).then(|| namespace.to_string())
+    })
 }
 
 #[napi]
-pub fn set_text_content(store: u32, id: u32, value: String) {
-    with_tree(store, |tree| tree.set_text_content(node(id), &value));
+pub fn prefix(element: u32) -> Option<String> {
+    with(|tree| {
+        tree.qualified_name(node(element))
+            .prefix
+            .as_ref()
+            .map(ToString::to_string)
+    })
+}
+
+#[napi]
+pub fn get_attribute(element: u32, name: String) -> Option<String> {
+    with(|tree| tree.get_attribute(node(element), &name).map(str::to_owned))
+}
+
+#[napi]
+pub fn get_attribute_ns(
+    element: u32,
+    namespace: Option<String>,
+    local_name: String,
+) -> Option<String> {
+    with(|tree| {
+        tree.get_attribute_ns(node(element), namespace.as_deref(), &local_name)
+            .map(str::to_owned)
+    })
+}
+
+#[napi]
+pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
+    with(|tree| status(tree.set_attribute(node(element), &name, &value)))
+}
+
+#[napi]
+pub fn set_attribute_ns(
+    element: u32,
+    namespace: Option<String>,
+    qualified_name: String,
+    value: String,
+) -> i32 {
+    with(|tree| {
+        status(tree.set_attribute_ns(node(element), namespace.as_deref(), &qualified_name, &value))
+    })
+}
+
+#[napi]
+pub fn remove_attribute(element: u32, name: String) -> bool {
+    with(|tree| tree.remove_attribute(node(element), &name))
+}
+
+#[napi]
+pub fn remove_attribute_ns(element: u32, namespace: Option<String>, local_name: String) -> bool {
+    with(|tree| tree.remove_attribute_ns(node(element), namespace.as_deref(), &local_name))
+}
+
+#[napi]
+pub fn toggle_attribute(element: u32, name: String, force: Option<bool>) -> i32 {
+    with(|tree| {
+        tree.toggle_attribute(node(element), &name, force)
+            .map_or_else(code, i32::from)
+    })
+}
+
+#[napi]
+pub fn attribute_names(element: u32) -> Vec<String> {
+    with(|tree| {
+        tree.attributes(node(element))
+            .iter()
+            .map(chamdom::Attribute::qualified_name)
+            .collect()
+    })
+}
+
+#[napi]
+pub fn text_content(target: u32) -> Option<String> {
+    with(|tree| tree.text_content(node(target)))
+}
+
+#[napi]
+pub fn set_text_content(target: u32, value: String) {
+    with(|tree| tree.set_text_content(node(target), &value));
+}
+
+#[napi]
+pub fn data(target: u32) -> String {
+    with(|tree| tree.data(node(target)).to_owned())
+}
+
+#[napi]
+pub fn set_data(target: u32, value: String) {
+    with(|tree| tree.set_data(node(target), &value));
+}
+
+#[napi]
+pub fn processing_instruction_target(target: u32) -> String {
+    with(|tree| tree.processing_instruction_target(node(target)).to_owned())
+}
+
+#[napi]
+pub fn doctype(target: u32) -> Vec<String> {
+    with(|tree| {
+        let doctype = tree.doctype(node(target));
+        vec![
+            doctype.name.clone(),
+            doctype.public_id.clone(),
+            doctype.system_id.clone(),
+        ]
+    })
+}
+
+#[napi]
+pub fn element_by_id(root: u32, id: String) -> u32 {
+    with(|tree| found(tree.element_by_id(node(root), &id)))
+}
+
+fn select<R>(
+    selectors: &str,
+    f: impl FnOnce(&Tree, &Selectors) -> R,
+) -> std::result::Result<R, DomError> {
+    let selectors = Selectors::parse(selectors)?;
+    Ok(with(|tree| f(tree, &selectors)))
+}
+
+#[napi]
+pub fn query_selector(root: u32, selectors: String) -> i32 {
+    select(&selectors, |tree, selectors| {
+        found(tree.query_selector(node(root), selectors))
+    })
+    .map_or_else(code, u32::cast_signed)
+}
+
+#[napi]
+pub fn query_selector_all(root: u32, selectors: String) -> Option<Uint32Array> {
+    select(&selectors, |tree, selectors| {
+        tree.query_selector_all(node(root), selectors)
+            .into_iter()
+            .map(NodeId::get)
+            .collect::<Vec<_>>()
+    })
+    .ok()
+    .map(Uint32Array::new)
+}
+
+#[napi]
+pub fn matches(element: u32, selectors: String) -> i32 {
+    select(&selectors, |tree, selectors| {
+        tree.matches(node(element), selectors)
+    })
+    .map_or_else(code, i32::from)
+}
+
+#[napi]
+pub fn closest(element: u32, selectors: String) -> i32 {
+    select(&selectors, |tree, selectors| {
+        found(tree.closest(node(element), selectors))
+    })
+    .map_or_else(code, u32::cast_signed)
 }

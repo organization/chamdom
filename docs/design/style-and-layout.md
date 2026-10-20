@@ -3,7 +3,7 @@
 ## Context
 
 - M0 step 5 of the plan: check that chamdom's node store can drive Stylo (Firefox's style engine, crate `stylo` 0.22.0, library name `style`) and taffy 0.15.0 before M2 builds CSS and layout for real.
-- The spike lives in `spikes/style` and uses the core `Tree` from `crates/chamdom` unchanged, except for one new accessor `Tree::attributes`.
+- The spike lived in `spikes/style` at commit 5769f7b and used the core `Tree` from that commit unchanged, except for one new accessor `Tree::attributes`. It was removed when the M1 core replaced that `Tree`; M2 builds the Stylo integration inside `crates/chamdom`.
 
 ## What was built
 

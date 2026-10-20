@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "napi/*", "spikes/*"]
+members = ["crates/*", "napi/*"]
 resolver = "3"
 
 [workspace.package]
@@ -12,8 +12,12 @@ license = "MIT"
 chamdom = { path = "crates/chamdom" }
 divan = "0.1.21"
 fearless_simd = "1.1.0"
+html5ever = "0.40.1"
 memchr = "2.8.3"
 memchr-n = "=0.1.9"
+selectors = "=0.41.0"
+style = { version = "=0.22.0", package = "stylo" }
+url = "2.5"
 napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
 napi-build = "2.6.0"
 napi-derive = "3.6.12"

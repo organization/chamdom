@@ -30,3 +30,6 @@ node_modules/
 dist/
 napi/chamdom/binding.js
 napi/chamdom/binding.d.ts
+
+# Upstream test suites
+third_party/
