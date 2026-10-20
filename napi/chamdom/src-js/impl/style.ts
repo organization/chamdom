@@ -5,7 +5,7 @@ import { ELEMENT_NODE, NS_HTML, elementLocalName, namespaceOf } from '../native.
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId } from '../wrap.ts'
+import { nodeId, tie } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { kindOf, parentOf } from './tree.ts'
@@ -293,9 +293,12 @@ export const CSSStyleProperties = {
 
 export function inlineStyle(R: Realm, self: Platform): object {
   const extra = NodeImpl.extra(self as NodeImpl)
-  return (extra.style ??= create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
-    { element: idOfSelf(self), readonly: false, declarations: [], source: null, computed: null },
-  ])) as object
+  return (extra.style ??= tie(
+    create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
+      { element: idOfSelf(self), readonly: false, declarations: [], source: null, computed: null },
+    ]),
+    self,
+  )) as object
 }
 
 export function installPropertyAccessors(R: Realm): void {
@@ -508,3 +511,78 @@ export function computedStyle(R: Realm, element: object): object {
 }
 
 export { canonical }
+
+export function escapeIdentifier(identifier: string): string {
+  let result = ''
+  const first = identifier.codePointAt(0)
+  let index = 0
+  for (const character of identifier) {
+    const code = character.codePointAt(0)!
+    if (code === 0) {
+      result += '�'
+    } else if (
+      (code >= 0x1 && code <= 0x1f) ||
+      code === 0x7f ||
+      (index === 0 && code >= 0x30 && code <= 0x39) ||
+      (index === 1 && code >= 0x30 && code <= 0x39 && first === 0x2d)
+    ) {
+      result += `\\${code.toString(16)} `
+    } else if (index === 0 && code === 0x2d && identifier.length === 1) {
+      result += `\\${character}`
+    } else if (
+      code >= 0x80 ||
+      code === 0x2d ||
+      code === 0x5f ||
+      (code >= 0x30 && code <= 0x39) ||
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a)
+    ) {
+      result += character
+    } else {
+      result += `\\${character}`
+    }
+    index++
+  }
+  return result
+}
+
+function supportsDeclaration(property: string, value: string): boolean {
+  const name = canonical(property.trim())
+  return isKnown(name) && value.trim() !== '' && parseDeclarations(`${name}: ${value}`).length === 1
+}
+
+function supportsCondition(condition: string): boolean {
+  const text = condition.trim()
+  const negated = /^not\s+/i.exec(text)
+  if (negated !== null) {
+    return !supportsCondition(text.slice(negated[0].length))
+  }
+  const parts = text.split(/\)\s+(and|or)\s+\(/i)
+  if (parts.length > 1) {
+    const results: boolean[] = []
+    const operators: string[] = []
+    parts.forEach((part, index) => {
+      if (index % 2 === 1) {
+        operators.push(part.toLowerCase())
+      } else {
+        results.push(supportsCondition(`${index === 0 ? '' : '('}${part}${index === parts.length - 1 ? '' : ')'}`))
+      }
+    })
+    return operators.includes('or') ? results.some(Boolean) : results.every(Boolean)
+  }
+  const declaration = /^\(\s*([^:()]+)\s*:\s*(.+)\)$/.exec(text)
+  if (declaration !== null) {
+    return supportsDeclaration(declaration[1], declaration[2])
+  }
+  const selector = /^selector\((.*)\)$/i.exec(text)
+  if (selector !== null) {
+    return true
+  }
+  return false
+}
+
+export const CSS = {
+  escape: (_: Realm, identifier: string) => escapeIdentifier(identifier),
+  supports: (_: Realm, first: string, second?: string) =>
+    second === undefined ? supportsCondition(first) : supportsDeclaration(first, second),
+}

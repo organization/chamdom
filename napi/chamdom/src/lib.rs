@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::mem;
 
-use chamdom::{DomError, NameContext, NodeId, Page, QuirksMode, Selectors, Tree};
+use chamdom::{DomError, NameContext, NodeId, Page, ParserStep, QuirksMode, Selectors, Tree};
 use napi::Either;
 use napi::bindgen_prelude::{ArrayBuffer, Env, Error, Result, Uint32Array};
 use napi_derive::napi;
@@ -56,123 +56,164 @@ fn share(env: &Env, page: Page) -> Result<ArrayBuffer<'_>> {
     }
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn header(env: &Env) -> Result<ArrayBuffer<'_>> {
     share(env, with(|tree| tree.header().clone()))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn page(env: &Env, index: u32) -> Result<ArrayBuffer<'_>> {
     share(env, with(|tree| tree.pages()[index as usize].clone()))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn local_name(id: u32) -> String {
     with(|tree| tree.names().get(id).to_string())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_document(xml: bool) -> u32 {
     with(|tree| tree.create_document(xml).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_content_type(document: u32, content_type: String) {
     with(|tree| tree.set_content_type(node(document), &content_type));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn parse_html(html: String, scripting: bool) -> u32 {
     with(|tree| tree.parse_html_document(&html, scripting).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
+pub fn open_parser(document: u32, scripting: bool) {
+    with(|tree| tree.open_parser(node(document), scripting));
+}
+
+#[napi(catch_unwind)]
+pub fn has_parser(document: u32) -> bool {
+    with(|tree| tree.has_parser(node(document)))
+}
+
+#[napi(catch_unwind)]
+pub fn parser_append(document: u32, text: String) {
+    with(|tree| tree.parser_append(node(document), &text));
+}
+
+#[napi(catch_unwind)]
+pub fn parser_write(document: u32, text: String) {
+    with(|tree| tree.parser_write(node(document), &text));
+}
+
+#[napi(catch_unwind)]
+pub fn close_parser(document: u32) {
+    with(|tree| tree.close_parser(node(document)));
+}
+
+#[napi(catch_unwind)]
+pub fn abort_parser(document: u32) {
+    with(|tree| tree.abort_parser(node(document)));
+}
+
+#[napi(catch_unwind)]
+pub fn parser_step(document: u32, written_only: bool) -> i32 {
+    with(
+        |tree| match tree.parser_step(node(document), written_only) {
+            ParserStep::Script(script) => script.get().cast_signed(),
+            ParserStep::Waiting => 0,
+            ParserStep::Finished => -1,
+        },
+    )
+}
+
+#[napi(catch_unwind)]
 pub fn parse_fragment(context: u32, html: String) -> u32 {
     with(|tree| tree.parse_html_fragment(node(context), &html, false).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_inner_html(element: u32, html: String) {
     with(|tree| tree.set_inner_html(node(element), &html));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn inner_html(target: u32) -> String {
     with(|tree| tree.inner_html(node(target)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn outer_html(target: u32) -> String {
     with(|tree| tree.outer_html(node(target)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_element(document: u32, local_name: String) -> i32 {
     with(|tree| id_or_error(tree.document_create_element(node(document), &local_name)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_element_ns(document: u32, namespace: Option<String>, qualified_name: String) -> i32 {
     with(|tree| {
         id_or_error(tree.create_element_ns(node(document), namespace.as_deref(), &qualified_name))
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_text(document: u32, data: String) -> u32 {
     with(|tree| tree.create_text(node(document), &data).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_comment(document: u32, data: String) -> u32 {
     with(|tree| tree.create_comment(node(document), &data).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_cdata_section(document: u32, data: String) -> i32 {
     with(|tree| id_or_error(tree.document_create_cdata_section(node(document), &data)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_processing_instruction(document: u32, target: String, data: String) -> i32 {
     with(|tree| {
         id_or_error(tree.document_create_processing_instruction(node(document), &target, &data))
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_document_fragment(document: u32) -> u32 {
     with(|tree| tree.create_document_fragment(node(document)).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn create_doctype(document: u32, name: String, public_id: String, system_id: String) -> i32 {
     with(|tree| {
         id_or_error(tree.create_document_type(node(document), &name, &public_id, &system_id))
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn insert_before(parent: u32, child: u32, reference: u32) -> i32 {
     with(|tree| status(tree.insert_before(node(parent), node(child), optional(reference))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn replace_child(parent: u32, child: u32, replaced: u32) -> i32 {
     with(|tree| status(tree.replace_child(node(parent), node(child), node(replaced))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn remove_child(parent: u32, child: u32) -> i32 {
     with(|tree| status(tree.remove_child(node(parent), node(child))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn adopt(target: u32, document: u32) {
     with(|tree| tree.adopt(node(target), node(document)));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn clone_node(target: u32, deep: bool) -> u32 {
     with(|tree| {
         let target = node(target);
@@ -181,12 +222,12 @@ pub fn clone_node(target: u32, deep: bool) -> u32 {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn qualified_name(element: u32) -> String {
     with(|tree| chamdom::qualified_name(tree.qualified_name(node(element))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn namespace_uri(element: u32) -> Option<String> {
     with(|tree| {
         let namespace = &tree.qualified_name(node(element)).ns;
@@ -194,7 +235,7 @@ pub fn namespace_uri(element: u32) -> Option<String> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn prefix(element: u32) -> Option<String> {
     with(|tree| {
         tree.qualified_name(node(element))
@@ -204,12 +245,12 @@ pub fn prefix(element: u32) -> Option<String> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn get_attribute(element: u32, name: String) -> Option<String> {
     with(|tree| tree.get_attribute(node(element), &name).map(str::to_owned))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn get_attribute_ns(
     element: u32,
     namespace: Option<String>,
@@ -221,12 +262,12 @@ pub fn get_attribute_ns(
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
     with(|tree| status(tree.set_attribute(node(element), &name, &value)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_attribute_ns(
     element: u32,
     namespace: Option<String>,
@@ -238,17 +279,17 @@ pub fn set_attribute_ns(
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn remove_attribute(element: u32, name: String) -> bool {
     with(|tree| tree.remove_attribute(node(element), &name))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn remove_attribute_ns(element: u32, namespace: Option<String>, local_name: String) -> bool {
     with(|tree| tree.remove_attribute_ns(node(element), namespace.as_deref(), &local_name))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn toggle_attribute(element: u32, name: String, force: Option<bool>) -> i32 {
     with(|tree| {
         tree.toggle_attribute(node(element), &name, force)
@@ -256,7 +297,7 @@ pub fn toggle_attribute(element: u32, name: String, force: Option<bool>) -> i32 
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn attribute_names(element: u32) -> Vec<String> {
     with(|tree| {
         tree.attributes(node(element))
@@ -266,32 +307,32 @@ pub fn attribute_names(element: u32) -> Vec<String> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn text_content(target: u32) -> Option<String> {
     with(|tree| tree.text_content(node(target)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_text_content(target: u32, value: String) {
     with(|tree| tree.set_text_content(node(target), &value));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn data(target: u32) -> String {
     with(|tree| tree.data(node(target)).to_owned())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_data(target: u32, value: String) {
     with(|tree| tree.set_data(node(target), &value));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn processing_instruction_target(target: u32) -> String {
     with(|tree| tree.processing_instruction_target(node(target)).to_owned())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn doctype(target: u32) -> Vec<String> {
     with(|tree| {
         let doctype = tree.doctype(node(target));
@@ -303,7 +344,7 @@ pub fn doctype(target: u32) -> Vec<String> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn element_by_id(root: u32, id: String) -> u32 {
     with(|tree| found(tree.element_by_id(node(root), &id)))
 }
@@ -316,7 +357,7 @@ fn select<R>(
     Ok(with(|tree| f(tree, &selectors)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn query_selector(root: u32, selectors: String) -> i32 {
     select(&selectors, |tree, selectors| {
         found(tree.query_selector(node(root), selectors))
@@ -324,7 +365,7 @@ pub fn query_selector(root: u32, selectors: String) -> i32 {
     .map_or_else(code, u32::cast_signed)
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn query_selector_all(root: u32, selectors: String) -> Option<Uint32Array> {
     select(&selectors, |tree, selectors| {
         tree.query_selector_all(node(root), selectors)
@@ -336,7 +377,7 @@ pub fn query_selector_all(root: u32, selectors: String) -> Option<Uint32Array> {
     .map(Uint32Array::new)
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn matches(element: u32, selectors: String) -> i32 {
     select(&selectors, |tree, selectors| {
         tree.matches(node(element), selectors)
@@ -344,7 +385,7 @@ pub fn matches(element: u32, selectors: String) -> i32 {
     .map_or_else(code, i32::from)
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn closest(element: u32, selectors: String) -> i32 {
     select(&selectors, |tree, selectors| {
         found(tree.closest(node(element), selectors))
@@ -352,7 +393,7 @@ pub fn closest(element: u32, selectors: String) -> i32 {
     .map_or_else(code, u32::cast_signed)
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn attributes(element: u32) -> Vec<String> {
     with(|tree| {
         tree.attributes(node(element))
@@ -374,7 +415,7 @@ pub fn attributes(element: u32) -> Vec<String> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn quirks_mode(document: u32) -> u32 {
     with(|tree| match tree.document(node(document)).quirks_mode {
         QuirksMode::NoQuirks => 0,
@@ -383,29 +424,29 @@ pub fn quirks_mode(document: u32) -> u32 {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn ensure_pre_insert_validity(child: u32, parent: u32, reference: u32) -> i32 {
     with(|tree| {
         status(tree.ensure_pre_insert_validity(node(child), node(parent), optional(reference)))
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn replace_all(parent: u32, child: u32) {
     with(|tree| tree.replace_all(node(parent), optional(child)));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn clone_node_into(target: u32, document: u32, deep: bool) -> u32 {
     with(|tree| tree.clone_node(node(target), node(document), deep).get())
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn is_valid_attribute_local_name(name: String) -> bool {
     chamdom::is_valid_attribute_local_name(&name)
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn validate_and_extract(
     namespace: Option<String>,
     qualified_name: String,
@@ -426,7 +467,7 @@ pub fn validate_and_extract(
     }
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn template_contents(element: u32) -> u32 {
     with(|tree| {
         found(
@@ -436,27 +477,27 @@ pub fn template_contents(element: u32) -> u32 {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_mutation_log(enabled: bool) {
     with(|tree| tree.set_mutation_log(enabled));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn take_mutation_log() -> Uint32Array {
     Uint32Array::new(with(Tree::take_mutation_log))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn move_before(parent: u32, child: u32, reference: u32) -> i32 {
     with(|tree| status(tree.move_before(node(parent), node(child), optional(reference))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn set_html_unsafe(element: u32, html: String) {
     with(|tree| tree.set_html_unsafe(node(element), &html));
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn attach_shadow(host: u32, flags: u32) -> i32 {
     let init = chamdom::ShadowRootInit {
         mode: if flags & 1 == 0 {
@@ -476,12 +517,12 @@ pub fn attach_shadow(host: u32, flags: u32) -> i32 {
     with(|tree| id_or_error(tree.attach_shadow(node(host), init, false)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn shadow_root(host: u32) -> u32 {
     with(|tree| found(tree.shadow_root(node(host))))
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn shadow_info(root: u32) -> Vec<u32> {
     with(|tree| {
         let record = tree.shadow_record(node(root));
@@ -496,12 +537,32 @@ pub fn shadow_info(root: u32) -> Vec<u32> {
     })
 }
 
-#[napi]
+#[napi(catch_unwind)]
 pub fn is_valid_shadow_host(element: u32) -> bool {
     with(|tree| tree.is_valid_shadow_host(node(element)))
 }
 
-#[napi]
+#[napi(catch_unwind)]
+pub fn take_adopted() -> Uint32Array {
+    Uint32Array::new(with(Tree::take_adopted))
+}
+
+#[napi(catch_unwind)]
+pub fn is_template_owner(document: u32) -> bool {
+    with(|tree| tree.is_template_owner(node(document)))
+}
+
+#[napi(catch_unwind)]
+pub fn connected_frames() -> Uint32Array {
+    Uint32Array::new(with(|tree| {
+        tree.connected_frames()
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
+    }))
+}
+
+#[napi(catch_unwind)]
 pub fn release_documents(documents: Vec<u32>) -> Uint32Array {
     let documents: Vec<NodeId> = documents.into_iter().filter_map(NodeId::new).collect();
     Uint32Array::new(with(|tree| {
@@ -510,4 +571,32 @@ pub fn release_documents(documents: Vec<u32>) -> Uint32Array {
             .map(NodeId::get)
             .collect()
     }))
+}
+
+#[napi(catch_unwind)]
+pub fn parse_xml(xml: String) -> Either<u32, String> {
+    with(|tree| match tree.parse_xml_document(&xml) {
+        Ok(document) => Either::A(document.get()),
+        Err(message) => Either::B(message),
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn serialize_xml(target: u32, require_well_formed: bool) -> Either<String, i32> {
+    with(
+        |tree| match tree.serialize_xml(node(target), require_well_formed) {
+            Ok(markup) => Either::A(markup),
+            Err(error) => Either::B(code(error)),
+        },
+    )
+}
+
+#[napi(catch_unwind)]
+pub fn serialize_xml_children(target: u32, require_well_formed: bool) -> Either<String, i32> {
+    with(
+        |tree| match tree.serialize_xml_children(node(target), require_well_formed) {
+            Ok(markup) => Either::A(markup),
+            Err(error) => Either::B(code(error)),
+        },
+    )
 }

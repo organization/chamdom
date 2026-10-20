@@ -16,7 +16,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { mutations } from './mutations.ts'
 import { type LiveRange, registerRange } from './observers.ts'
 import {
@@ -118,7 +118,7 @@ class StaticRangeImpl extends StateImpl<LiveRange> {}
 const rangeState = (self: Platform): LiveRange => StateImpl.state(self as RangeImpl)
 
 export function createRange(R: Realm, document: number, newTarget?: Function): object {
-  const state: LiveRange = { start: document, startOffset: 0, end: document, endOffset: 0 }
+  const state: LiveRange = { start: document, startOffset: 0, end: document, endOffset: 0, keep: retain(document) }
   const range = create(R, IFACE.Range, RangeImpl, [state], newTarget)
   registerRange(state)
   return range
@@ -136,6 +136,7 @@ function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, s
   if (offset > nodeLength(node)) {
     throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
   }
+  state.keep = retain(node)
   if (start) {
     if (rootOfRange(state) !== rootOf(node) || comparePoints(node, offset, state.end, state.endOffset) === AFTER) {
       state.end = node
@@ -422,12 +423,15 @@ export const StaticRange = {
         throw domException(R, 'InvalidNodeTypeError', 'DocumentType and Attr nodes cannot be range boundaries.')
       }
     }
-    return create(
-      R,
-      IFACE.StaticRange,
-      StaticRangeImpl,
-      [{ start, startOffset: init.startOffset, end, endOffset: init.endOffset }],
-      newTarget,
+    return tie(
+      create(
+        R,
+        IFACE.StaticRange,
+        StaticRangeImpl,
+        [{ start, startOffset: init.startOffset, end, endOffset: init.endOffset }],
+        newTarget,
+      ),
+      [init.startContainer, init.endContainer],
     )
   },
 }

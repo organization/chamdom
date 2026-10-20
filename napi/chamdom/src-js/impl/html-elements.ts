@@ -160,6 +160,26 @@ export const isValidCustomElementName = (name: string): boolean => {
 }
 
 const cache = new Map<string, number>()
+const svgCache = new Map<string, number>()
+
+const ABSTRACT_SVG = new Set(['gradient', 'graphics', 'geometry', 'textContent', 'textPositioning'])
+
+export function svgInterface(localName: string): number {
+  let iface = svgCache.get(localName)
+  if (iface === undefined) {
+    const name =
+      localName === 'svg'
+        ? 'SVGSVGElement'
+        : localName === 'tspan'
+          ? 'SVGTSpanElement'
+          : `SVG${localName.charAt(0).toUpperCase()}${localName.slice(1)}Element`
+    iface = ABSTRACT_SVG.has(localName)
+      ? IFACE.SVGElement
+      : ((IFACE as Record<string, number>)[name] ?? IFACE.SVGElement)
+    svgCache.set(localName, iface)
+  }
+  return iface
+}
 
 export function htmlInterface(localName: string): number {
   let iface = cache.get(localName)

@@ -3,7 +3,7 @@ import { domException } from '../errors.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, wrap } from '../wrap.ts'
+import { nodeId, tie, wrap } from '../wrap.ts'
 import { callUserObject } from './events.ts'
 import { enableMutationLog, registerIterator } from './observers.ts'
 import {
@@ -59,18 +59,24 @@ function filterNode(state: TraversalState, node: number): number {
 export function createNodeIterator(R: Realm, root: object, whatToShow: number, filter: object | null): object {
   enableMutationLog()
   const id = nodeId(root)
-  const iterator = create(R, IFACE.NodeIterator, NodeIteratorImpl, [
-    { realm: R, root: id, whatToShow, filter, active: false, current: id, pointerBeforeReference: true },
-  ])
+  const iterator = tie(
+    create(R, IFACE.NodeIterator, NodeIteratorImpl, [
+      { realm: R, root: id, whatToShow, filter, active: false, current: id, pointerBeforeReference: true },
+    ]),
+    root,
+  )
   registerIterator(iterator as NodeIteratorImpl)
   return iterator
 }
 
 export function createTreeWalker(R: Realm, root: object, whatToShow: number, filter: object | null): object {
   const id = nodeId(root)
-  return create(R, IFACE.TreeWalker, TreeWalkerImpl, [
-    { realm: R, root: id, whatToShow, filter, active: false, current: id, pointerBeforeReference: false },
-  ])
+  return tie(
+    create(R, IFACE.TreeWalker, TreeWalkerImpl, [
+      { realm: R, root: id, whatToShow, filter, active: false, current: id, pointerBeforeReference: false },
+    ]),
+    root,
+  )
 }
 
 export function iteratorPreRemove(

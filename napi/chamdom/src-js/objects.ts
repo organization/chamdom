@@ -109,4 +109,10 @@ export interface WindowState {
   [key: string]: unknown
 }
 
-export class WindowImpl extends EventTargetStateImpl<WindowState> {}
+export class WindowImpl extends EventTargetStateImpl<WindowState> {
+  #window = true
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && #window in value && value.#window
+  }
+}

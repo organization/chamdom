@@ -13,7 +13,16 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentInterfaces, documentRealms, nodeId, realmOfNode, wrap, wrappers } from '../wrap.ts'
+import {
+  documentInterfaces,
+  documentRealms,
+  nodeId,
+  pinDocument,
+  realmOfNode,
+  registerWrapper,
+  tie,
+  wrap,
+} from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { createCollection } from './collections.ts'
 import { GetElements, getAttributeValue, setAttributeValue } from './element.ts'
@@ -64,6 +73,9 @@ export function documentState(document: number): DocumentState {
 export function registerDocument(R: Realm, document: number, state: Partial<DocumentState> = {}, iface?: number): void {
   documentRealms[document] = R
   Object.assign(documentState(document), state)
+  if (state.browsingContext === true) {
+    pinDocument(document)
+  }
   if (state.contentType !== undefined) {
     binding.setContentType(document, state.contentType)
   }
@@ -288,14 +300,15 @@ export const Document = {
   construct(R: Realm, newTarget: Function): object {
     const document = newDocument(R, true, { contentType: 'application/xml', url: documentState(R.document).url })
     const object = create(R, IFACE.Document, NodeImpl, [document], newTarget)
-    wrappers[document] = object
+    registerWrapper(document, object)
     return object
   },
   get_implementation(R: Realm, self: Platform): object {
     const state = documentState(docOf(self))
-    return (state.implementation ??= create(R, IFACE.DOMImplementation, DOMImplementationImpl, [
-      { document: docOf(self) },
-    ]))
+    return (state.implementation ??= tie(
+      create(R, IFACE.DOMImplementation, DOMImplementationImpl, [{ document: docOf(self) }]),
+      self,
+    ))
   },
   get_URL: (_: Realm, self: Platform) => documentState(docOf(self)).url,
   get_documentURI: (_: Realm, self: Platform) => documentState(docOf(self)).url,

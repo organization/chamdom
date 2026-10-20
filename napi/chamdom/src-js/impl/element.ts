@@ -12,7 +12,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
@@ -98,9 +98,10 @@ class DOMTokenListImpl extends StateImpl<TokenListState> {}
 export function tokenList(R: Realm, self: Platform, localName: string, supported?: readonly string[]): object {
   const extra = NodeImpl.extra(self as NodeImpl)
   const key = `tokenList:${localName}`
-  return (extra[key] ??= create(R, IFACE.DOMTokenList, DOMTokenListImpl, [
-    { element: idOfSelf(self), localName, supported },
-  ])) as object
+  return (extra[key] ??= tie(
+    create(R, IFACE.DOMTokenList, DOMTokenListImpl, [{ element: idOfSelf(self), localName, supported }]),
+    self,
+  )) as object
 }
 
 const tokenState = (self: Platform): TokenListState => StateImpl.state(self as DOMTokenListImpl)

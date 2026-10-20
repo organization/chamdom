@@ -23,7 +23,7 @@ import {
 import { NodeImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap, wrappers } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, registerWrapper, wrap } from '../wrap.ts'
 import { attrState, attrValue, isAttr } from './attr.ts'
 import { childNodesList, createCollection, staticNodeList } from './collections.ts'
 import { mutations } from './mutations.ts'
@@ -791,7 +791,7 @@ const createCharacterData =
   (R: Realm, newTarget: Function, data: string): object => {
     const id = factory(R.document, data)
     const object = create(R, iface, NodeImpl, [id], newTarget)
-    wrappers[id] = object
+    registerWrapper(id, object)
     return object
   }
 
@@ -835,7 +835,7 @@ export const DocumentFragment = {
   construct(R: Realm, newTarget: Function): object {
     const id = binding.createDocumentFragment(R.document)
     const object = create(R, IFACE.DocumentFragment, NodeImpl, [id], newTarget)
-    wrappers[id] = object
+    registerWrapper(id, object)
     return object
   },
   ...ParentNode,

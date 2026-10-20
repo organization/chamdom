@@ -4,7 +4,7 @@ import { DOCUMENT_FRAGMENT_NODE, DOCUMENT_NODE, ELEMENT_NODE, KIND, PARENT, SHAD
 import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { realmOfNode, wrap, wrappers } from '../wrap.ts'
+import { peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { hooks } from './hooks.ts'
 
 export const NONE = 0
@@ -185,7 +185,7 @@ export function removeEventListener(
 
 export const objectOf = (target: EventTargetImpl): object =>
   NodeImpl.isNode(target)
-    ? (wrappers[NodeImpl.id(target)] ?? proxyOf(target))
+    ? (peekWrapper(NodeImpl.id(target)) ?? proxyOf(target))
     : target instanceof WindowImpl
       ? windowObject(target)
       : proxyOf(target)
@@ -641,6 +641,9 @@ const EVENT_INTERFACES = [
   'TrackEvent',
   'MediaQueryListEvent',
   'TextEvent',
+  'AnimationEvent',
+  'TransitionEvent',
+  'ClipboardEvent',
 ] as const
 
 const Event = {

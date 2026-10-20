@@ -5,7 +5,11 @@ import { domException } from '../errors.ts'
 import { EventTargetStateImpl, StateImpl, WindowImpl, type WindowState } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
+import { binding, isHTMLElement } from '../native.ts'
 import { wrap } from '../wrap.ts'
+import { createCollection } from './collections.ts'
+import { getAttributeValue } from './element.ts'
+import { hooks } from './hooks.ts'
 import { documentState, parseURL } from './document.ts'
 import { addEventListener, callUserObject, fire, removeEventListener, reportException, windowObject } from './events.ts'
 
@@ -92,6 +96,75 @@ function clearTimer(self: Platform, id: number): void {
     }
     timers.delete(id)
   }
+}
+
+const cssString = (value: string): string => `"${value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`
+
+function namedProperty(R: Realm, name: string): object | undefined {
+  const document = windowState(R.window!).document
+  const frame = hooks.frames(R).find((child) => getAttributeValue(child.frame!.element, 'name') === name)
+  if (frame !== undefined) {
+    return frame.global
+  }
+  const quoted = cssString(name)
+  const selector = `[id=${quoted}],:is(embed,form,img,object)[name=${quoted}]`
+  const found = binding.querySelectorAll(document, selector)
+  const matches = found === null ? [] : Array.from(found).filter(isHTMLElement)
+  if (matches.length === 0) {
+    return undefined
+  }
+  if (matches.length === 1) {
+    return wrap(matches[0])!
+  }
+  return createCollection(R, document, (id) => isHTMLElement(id) && binding.matches(id, selector) === 1, {
+    attributeSensitive: true,
+  })
+}
+
+export function installNamedProperties(R: Realm): void {
+  const prototype = R.classes[IFACE.Window].prototype as object
+  const target = Object.create(Object.getPrototypeOf(prototype)) as object
+  Object.defineProperty(target, Symbol.toStringTag, { value: 'WindowProperties', configurable: true })
+  const lookup = (property: string | symbol): object | undefined =>
+    typeof property === 'string' && !Object.hasOwn(target, property) ? namedProperty(R, property) : undefined
+  const properties = new Proxy(target, {
+    getOwnPropertyDescriptor(object, property) {
+      const value = lookup(property)
+      return value === undefined
+        ? Reflect.getOwnPropertyDescriptor(object, property)
+        : { value, writable: true, enumerable: false, configurable: true }
+    },
+    get: (object, property, receiver) => lookup(property) ?? Reflect.get(object, property, receiver),
+    has: (object, property) => lookup(property) !== undefined || Reflect.has(object, property),
+    defineProperty: () => false,
+    deleteProperty: (object, property) => lookup(property) === undefined && Reflect.deleteProperty(object, property),
+    setPrototypeOf: (object, value) => Object.getPrototypeOf(object) === value,
+  })
+  Object.setPrototypeOf(prototype, properties)
+}
+
+let lastTask = 0
+
+export function queueTask(R: Realm, callback: () => void, milliseconds: number): void {
+  if (R.window === undefined) {
+    setTimeout(callback, milliseconds)
+    return
+  }
+  const state = windowState(R.window)
+  if (state.closed) {
+    return
+  }
+  const timers = runtime(state).timers
+  const id = --lastTask
+  timers.set(id, {
+    handle: setTimeout(() => {
+      timers.delete(id)
+      if (!state.closed) {
+        callback()
+      }
+    }, milliseconds),
+    repeat: false,
+  })
 }
 
 export function closeWindow(state: WindowState): void {
@@ -396,8 +469,17 @@ const Window = {
   get_window: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_self: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_frames: (_: Realm, self: Platform) => globalOf(windowState(self)),
-  get_parent: (_: Realm, self: Platform) => globalOf(windowState(self)),
-  get_top: (_: Realm, self: Platform) => globalOf(windowState(self)),
+  get_parent(_: Realm, self: Platform): object {
+    const R = windowState(self).realm
+    return R.frame === undefined ? globalOf(windowState(self)) : R.frame.parent.global
+  },
+  get_top(_: Realm, self: Platform): object {
+    let R = windowState(self).realm
+    while (R.frame !== undefined) {
+      R = R.frame.parent
+    }
+    return R.global
+  },
   get_document: (_: Realm, self: Platform) => wrap(windowState(self).document),
   get_name: (_: Realm, self: Platform) => windowState(self).name,
   set_name(_: Realm, self: Platform, value: string): void {
@@ -435,10 +517,13 @@ const Window = {
   stop: () => {},
   focus: () => {},
   blur: () => {},
-  get_length: () => 0,
+  get_length: (_: Realm, self: Platform) => hooks.frames(windowState(self).realm).length,
   get_opener: () => null,
   set_opener: () => {},
-  get_frameElement: () => null,
+  get_frameElement(_: Realm, self: Platform): object | null {
+    const frame = windowState(self).realm.frame
+    return frame === undefined ? null : wrap(frame.element)
+  },
   open: () => null,
   get_originAgentCluster: () => false,
   alert(R: Realm): void {

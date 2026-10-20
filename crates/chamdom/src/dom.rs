@@ -735,14 +735,20 @@ impl Tree {
     }
 
     fn set_connected(&self, node: NodeId, connected: bool) {
+        let mut frames = false;
         if self.store.shadow_roots.is_empty() {
             for descendant in self.inclusive_descendants(node) {
                 self.store.set_flag(descendant, Flags::CONNECTED, connected);
+                frames |= self.store.is_frame(descendant);
             }
-            return;
+        } else {
+            for descendant in self.shadow_including_inclusive_descendants(node) {
+                self.store.set_flag(descendant, Flags::CONNECTED, connected);
+                frames |= self.store.is_frame(descendant);
+            }
         }
-        for descendant in self.shadow_including_inclusive_descendants(node) {
-            self.store.set_flag(descendant, Flags::CONNECTED, connected);
+        if frames {
+            self.store.bump_frames_version();
         }
     }
 
@@ -758,6 +764,9 @@ impl Tree {
         for descendant in descendants {
             self.store
                 .set_link(descendant, Field::OwnerDocument, Some(document));
+            if self.flags(descendant) & Flags::WRAPPED != 0 {
+                self.store.record_adopted(descendant, old_document);
+            }
             if let Some(contents) = self
                 .element(descendant)
                 .and_then(|element| element.template_contents)
@@ -772,7 +781,7 @@ impl Tree {
     }
 
     pub(crate) fn release_unreachable(&mut self, root: NodeId) {
-        if self.parent(root).is_some() {
+        if self.parent(root).is_some() || self.parsers.contains_key(&self.owner_document(root)) {
             return;
         }
         let nodes = self.shadow_including_inclusive_descendants(root);

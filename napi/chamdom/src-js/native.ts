@@ -40,6 +40,8 @@ export const DOCUMENT_FRAGMENT_NODE = 11
 const FIELDS = 10
 const PAGE_COUNT = 0
 const TREE_VERSION = 1
+const FRAMES_VERSION = 2
+const ADOPTED_COUNT = 3
 
 const header = new Uint32Array(binding.header())
 const pages: Uint32Array[] = []
@@ -62,6 +64,10 @@ export function write(id: number, field: number, value: number): void {
 }
 
 export const treeVersion = (): number => header[TREE_VERSION]
+
+export const framesVersion = (): number => header[FRAMES_VERSION]
+
+export const adoptedCount = (): number => header[ADOPTED_COUNT]
 
 export const nodeType = (id: number): number => read(id, KIND) & TYPE_MASK
 

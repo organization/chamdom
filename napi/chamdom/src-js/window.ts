@@ -1,14 +1,17 @@
 import { IFACE } from './generated/ids.ts'
-import { registerDocument } from './impl/document.ts'
+import { parseURL, registerDocument } from './impl/document.ts'
+import { getAttributeValue } from './impl/element.ts'
+import { fire } from './impl/events.ts'
+import { hostBlobOf } from './impl/file.ts'
 import { hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
-import { closeWindow, newRuntime } from './impl/window.ts'
-import { binding } from './native.ts'
+import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
+import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { createRealm, type Realm } from './realm.ts'
-import { documentRealms } from './wrap.ts'
-import { loadDocument, type ScriptLoader } from './loader.ts'
+import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
+import { loadDocument, startParser, type ResourceLoader } from './loader.ts'
 
 export interface WindowOptions {
   url?: string
@@ -21,8 +24,14 @@ export interface WindowOptions {
   console?: Console
   onNotImplemented?: (message: string) => void
   runScripts?: boolean
-  loadScript?: ScriptLoader
+  loadResource?: ResourceLoader
   beforeLoad?: (window: Window & typeof globalThis) => void
+}
+
+class WindowURL extends URL {
+  static override createObjectURL(object: Blob): string {
+    return URL.createObjectURL(hostBlobOf(object) as unknown as Blob)
+  }
 }
 
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36 (KHTML, like Gecko) chamdom/0.0.0`
@@ -32,11 +41,23 @@ hooks.registerRealm = (document, R) => {
 }
 
 export function createWindow(options: WindowOptions = {}): Window & typeof globalThis {
-  const isolated = options.isolated === true || options.runScripts === true
+  const window = openWindow(options, undefined)
+  hooks.reconcileFrames()
+  return window
+}
+
+function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typeof globalThis {
+  const isolated = frame !== undefined || options.isolated === true || options.runScripts === true
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
-  const document = binding.parseHtml(options.html ?? '', false)
-  hooks.registerParsedShadowRoots(document)
+  const runScripts = options.runScripts === true
+  const streaming = runScripts && frame === undefined
+  const document = streaming ? binding.createDocument(false) : binding.parseHtml(options.html ?? '', false)
+  if (streaming) {
+    startParser(document, options.html ?? '')
+  } else {
+    hooks.registerParsedShadowRoots(document)
+  }
   registerDocument(R, document, {
     url,
     contentType: 'text/html',
@@ -46,6 +67,10 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   })
   R.document = document
   R.notImplemented = options.onNotImplemented
+  R.runScripts = runScripts
+  R.loadResource = options.loadResource
+  R.frame = frame
+  frame?.parent.children.push(R)
   const state: WindowState = {
     realm: R,
     document,
@@ -64,6 +89,7 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   state.global = global
   R.global = global
   R.window = windowImpl
+  installNamedProperties(R)
   for (const [name, value] of Object.entries(R.exposed)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
@@ -74,17 +100,164 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   if (unforgeable !== undefined && R.context !== undefined) {
     Object.defineProperties(global, Object.getOwnPropertyDescriptors(unforgeable))
   }
-  const extras: Record<string, unknown> = { console: options.console ?? console, performance }
+  const extras: Record<string, unknown> = {
+    console: options.console ?? console,
+    performance,
+    URL: WindowURL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+  }
   for (const [name, value] of Object.entries(extras)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
   const window = global as unknown as Window & typeof globalThis
   options.beforeLoad?.(window)
-  if (options.runScripts === true) {
-    loadDocument(R, options.loadScript)
+  if (streaming) {
+    loadDocument(R)
   }
   return window
 }
+
+const frames = new Map<number, Realm>()
+let seenFrames = -1
+
+const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!)
+
+const isActive = (R: Realm | undefined, document: number): R is Realm =>
+  R !== undefined && R.window !== undefined && R.document === document && !windowOf(R).closed
+
+function navigateFrame(R: Realm, url: string, html: string): void {
+  if (windowOf(R).closed) {
+    return
+  }
+  const document = binding.createDocument(false)
+  registerDocument(R, document, {
+    url,
+    contentType: 'text/html',
+    readyState: 'loading',
+    browsingContext: true,
+    referrer: '',
+  })
+  R.document = document
+  windowOf(R).document = document
+  startParser(document, html)
+  loadDocument(R)
+}
+
+function processFrameAttributes(element: number, R: Realm, initial: boolean): void {
+  const parent = R.frame!.parent
+  const srcdoc = getAttributeValue(element, 'srcdoc')
+  if (srcdoc !== null) {
+    hooks.setTimeout(parent, () => navigateFrame(R, 'about:srcdoc', srcdoc), 0)
+    return
+  }
+  const source = getAttributeValue(element, 'src')
+  const url = source === null || source === '' ? null : parseURL(ownerDocumentOf(element), source)
+  if (url === null || url.href === 'about:blank') {
+    if (initial) {
+      fire(parent, wrap(element)!, 'load')
+    } else {
+      hooks.setTimeout(parent, () => navigateFrame(R, 'about:blank', ''), 0)
+    }
+    return
+  }
+  hooks.setTimeout(parent, () => navigateFrame(R, url.href, R.loadResource?.(url.href) ?? ''), 0)
+}
+
+function openFrame(parent: Realm, element: number): Realm {
+  const window = openWindow(
+    {
+      runScripts: parent.runScripts,
+      loadResource: parent.loadResource,
+      onNotImplemented: parent.notImplemented,
+      console: Reflect.get(parent.global, 'console') as Console,
+    },
+    { element, parent },
+  )
+  const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
+  windowOf(R).name = getAttributeValue(element, 'name') ?? ''
+  return R
+}
+
+const frameList = (R: Realm): Realm[] =>
+  R.children.length === 0
+    ? []
+    : Array.from(binding.querySelectorAll(R.document, 'iframe,frame') ?? [])
+        .map((element) => frames.get(element))
+        .filter((child): child is Realm => child !== undefined && !windowOf(child).closed)
+
+function refreshFrameIndices(R: Realm): void {
+  const list = frameList(R)
+  const global = R.global
+  for (let index = 0; ; index++) {
+    const key = `${index}`
+    if (index < list.length) {
+      const child = list[index]
+      Object.defineProperty(global, key, { get: () => child.global, enumerable: true, configurable: true })
+    } else if (Object.hasOwn(global, key)) {
+      delete global[key]
+    } else {
+      break
+    }
+  }
+}
+
+hooks.reconcileFrames = () => {
+  const version = framesVersion()
+  if (version === seenFrames) {
+    return
+  }
+  seenFrames = version
+  const connected = new Set(binding.connectedFrames())
+  const touched = new Set<Realm>()
+  for (const [element, child] of frames) {
+    if (!connected.has(element)) {
+      frames.delete(element)
+      closeWindow(windowOf(child))
+      touched.add(child.frame!.parent)
+    }
+  }
+  for (const element of connected) {
+    const document = ownerDocumentOf(element)
+    const parent = documentRealms[document]
+    if (frames.has(element) || !isActive(parent, document)) {
+      continue
+    }
+    const child = openFrame(parent, element)
+    frames.set(element, child)
+    touched.add(parent)
+    refreshFrameIndices(parent)
+    processFrameAttributes(element, child, true)
+  }
+  for (const R of touched) {
+    if (R.window !== undefined && !windowOf(R).closed) {
+      refreshFrameIndices(R)
+    }
+  }
+}
+
+hooks.contentWindow = (element) => {
+  const child = frames.get(element)
+  return child === undefined || windowOf(child).closed ? null : child.global
+}
+
+hooks.frameAttributeChanged = (element) => {
+  const child = frames.get(element)
+  if (child !== undefined) {
+    processFrameAttributes(element, child, false)
+  }
+}
+
+hooks.forgetFrames = (R) => {
+  for (const [element, child] of frames) {
+    if (child.frame!.parent === R) {
+      frames.delete(element)
+    }
+  }
+}
+
+hooks.frames = frameList
 
 export function closeChamdomWindow(window: object): void {
   const target = Platform.unwrap(window)

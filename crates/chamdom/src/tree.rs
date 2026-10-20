@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::iter;
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
@@ -5,10 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
-use html5ever::{LocalName, Namespace, QualName, ns};
+use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 
 use crate::element::{Attribute, ElementRecord};
 use crate::names::Names;
+use crate::parse::DocumentParser;
 use crate::shadow::ShadowRootRecord;
 
 pub type Page = Arc<[AtomicU32]>;
@@ -101,10 +103,12 @@ impl Flags {
 pub enum Header {
     PageCount,
     TreeVersion,
+    FramesVersion,
+    AdoptedCount,
 }
 
 impl Header {
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 4;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,10 +160,12 @@ pub struct Store {
     pub(crate) log: Option<Vec<u32>>,
     pub(crate) shadow_roots: Vec<ShadowRootRecord>,
     free_shadow_roots: Vec<u32>,
+    adopted: Vec<u32>,
 }
 
 pub struct Tree {
     pub(crate) store: Box<Store>,
+    pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
 }
 
 impl Default for Tree {
@@ -178,10 +184,14 @@ impl Default for Tree {
             free_documents: Vec::new(),
             names: Names::default(),
             log: None,
+            adopted: Vec::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
-        Self { store }
+        Self {
+            store,
+            parsers: HashMap::new(),
+        }
     }
 }
 
@@ -430,6 +440,38 @@ impl Store {
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
 
+    pub(crate) fn record_adopted(&mut self, node: NodeId, old_document: NodeId) {
+        self.adopted.extend([node.get(), old_document.get()]);
+        self.header[Header::AdoptedCount as usize].store(to_u32(self.adopted.len()), Relaxed);
+    }
+
+    pub(crate) fn take_adopted(&mut self) -> Vec<u32> {
+        self.header[Header::AdoptedCount as usize].store(0, Relaxed);
+        std::mem::take(&mut self.adopted)
+    }
+
+    pub(crate) fn bump_frames_version(&self) {
+        let version = &self.header[Header::FramesVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
+    pub(crate) fn is_frame(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|element| {
+            element.name.ns == ns!(html)
+                && (element.name.local == local_name!("iframe")
+                    || element.name.local == local_name!("frame"))
+        })
+    }
+
+    pub(crate) fn connected_frames(&self) -> Vec<NodeId> {
+        (1..self.next_slot)
+            .filter_map(NodeId::new)
+            .filter(|&node| {
+                self.get(node, Field::Kind) & Flags::CONNECTED != 0 && self.is_frame(node)
+            })
+            .collect()
+    }
+
     pub(crate) fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
         let mut released = Vec::new();
         for slot in 1..self.next_slot {
@@ -478,8 +520,29 @@ impl Store {
 }
 
 impl Tree {
+    pub fn connected_frames(&self) -> Vec<NodeId> {
+        self.store.connected_frames()
+    }
+
+    pub fn take_adopted(&mut self) -> Vec<u32> {
+        self.store.take_adopted()
+    }
+
+    pub fn is_template_owner(&self, document: NodeId) -> bool {
+        self.document(document).template_owner == Some(document)
+    }
+
     pub fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
-        self.store.release_documents(documents)
+        let mut all = documents.to_vec();
+        for &document in documents {
+            self.parsers.remove(&document);
+            if let Some(owner) = self.document(document).template_owner
+                && !all.contains(&owner)
+            {
+                all.push(owner);
+            }
+        }
+        self.store.release_documents(&all)
     }
 
     pub fn header(&self) -> &Page {

@@ -14,15 +14,30 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
-import { HTMLCollectionImpl, collectionIds, createCollection, staticNodeList } from './collections.ts'
+import { nodeId, ownerDocumentOf, tie, wrap } from '../wrap.ts'
+import {
+  HTMLCollection,
+  HTMLCollectionImpl,
+  collectionIds,
+  collectionState,
+  createCollection,
+  liveNodeList,
+  namedMatch,
+  nodeListIds,
+  staticNodeList,
+} from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { createEvent, dispatch, fire, windowObject } from './events.ts'
 import { documentState, parseURL } from './document.ts'
+import { File as HostFile } from 'node:buffer'
+
+import { createBlob, createFileList, hostBlobOf } from './file.ts'
+import { isFormAssociatedCustomElement } from './custom-elements.ts'
+import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseFloatingPoint } from './reflect.ts'
-import { childrenOf, following, isInclusiveAncestor, kindOf, parentOf } from './tree.ts'
+import { bumpAttributeVersion, childrenOf, following, isInclusiveAncestor, kindOf, parentOf } from './tree.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -259,6 +274,7 @@ export function setInputValue(R: Realm, id: number, value: string, user = false)
         state.selectionStart = state.value.length
         state.selectionEnd = state.value.length
         state.selectionDirection = 'none'
+        state.selectionSet = true
       }
     }
   }
@@ -389,7 +405,8 @@ function labeledControl(label: number): number {
 }
 
 const isLabelable = (id: number): boolean =>
-  isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')
+  (isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')) ||
+  isFormAssociatedCustomElement(id)
 
 function labelsOf(R: Realm, id: number): object {
   let root = id
@@ -466,6 +483,9 @@ const displaySize = (select: number): number => {
 
 function setSelected(option: number, selected: boolean): void {
   const state = controlState(option)
+  if (state.selected !== selected || !state.selectedSet) {
+    bumpAttributeVersion()
+  }
   state.selected = selected
   state.selectedSet = true
 }
@@ -832,9 +852,10 @@ const validation = {
   get_willValidate: (_: Realm, self: Platform) => isCandidateForValidation(idOfSelf(self)),
   get_validity(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
-    return (extra.validity ??= create(R, IFACE.ValidityState, ValidityStateImpl, [
-      { element: idOfSelf(self) },
-    ])) as object
+    return (extra.validity ??= tie(
+      create(R, IFACE.ValidityState, ValidityStateImpl, [{ element: idOfSelf(self) }]),
+      self,
+    )) as object
   },
   get_validationMessage: (_: Realm, self: Platform) => validationMessage(idOfSelf(self)),
   checkValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
@@ -843,7 +864,10 @@ const validation = {
     controlState(idOfSelf(self)).customValidity = error
   },
   get_form: (_: Realm, self: Platform) => wrap(formOwner(idOfSelf(self))),
-  get_labels: (R: Realm, self: Platform) => labelsOf(R, idOfSelf(self)),
+  get_labels(R: Realm, self: Platform): object | null {
+    const id = idOfSelf(self)
+    return isLabelable(id) ? labelsOf(R, id) : null
+  },
 }
 
 function selectionTarget(R: Realm, id: number): ControlState {
@@ -857,6 +881,7 @@ const controlValue = (id: number): string => (isHTML(id, 'textarea') ? textareaV
 
 function setSelectionRange(R: Realm, id: number, start: number, end: number, direction: string | undefined): void {
   const state = selectionTarget(R, id)
+  state.selectionSet = true
   const length = controlValue(id).length
   const clampedEnd = Math.min(end, length)
   const clampedStart = Math.min(start, clampedEnd)
@@ -875,22 +900,15 @@ function setSelectionRange(R: Realm, id: number, start: number, end: number, dir
 
 function queueSelectEvent(R: Realm, id: number): void {
   const element = wrap(id)!
-  setTimeout(() => fire(R, element, 'select', { bubbles: true }), 0)
+  hooks.setTimeout(R, () => fire(R, element, 'select', { bubbles: true }), 0)
 }
 
 const selectionInfo = (R: Realm, id: number): ControlState | null => {
   if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
     return null
   }
-  const state = controlState(id)
-  if (!state.selectionSet) {
-    const length = controlValue(id).length
-    state.selectionStart = length
-    state.selectionEnd = length
-    state.selectionSet = true
-  }
   void R
-  return state
+  return controlState(id)
 }
 
 function setRangeText(
@@ -976,6 +994,7 @@ const selectionMembers = {
   },
   set_selectionStart(R: Realm, self: Platform, value: number | null): void {
     const id = idOfSelf(self)
+    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     const start = value ?? 0
     setSelectionRange(R, id, start, Math.max(start, state.selectionEnd), state.selectionDirection)
@@ -985,6 +1004,7 @@ const selectionMembers = {
   },
   set_selectionEnd(R: Realm, self: Platform, value: number | null): void {
     const id = idOfSelf(self)
+    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     setSelectionRange(R, id, state.selectionStart, value ?? 0, state.selectionDirection)
   },
@@ -993,6 +1013,7 @@ const selectionMembers = {
   },
   set_selectionDirection(R: Realm, self: Platform, value: string | null): void {
     const id = idOfSelf(self)
+    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     setSelectionRange(R, id, state.selectionStart, state.selectionEnd, value ?? undefined)
   },
@@ -1063,9 +1084,13 @@ const HTMLInputElement = {
   set_indeterminate(_: Realm, self: Platform, value: boolean): void {
     controlState(idOfSelf(self)).indeterminate = value
   },
-  get_files(_: Realm, self: Platform): object | null {
+  get_files(R: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
-    return inputType(id) === 'file' ? (controlState(id).files ?? null) : null
+    if (inputType(id) !== 'file') {
+      return null
+    }
+    const state = controlState(id)
+    return (state.files ??= createFileList(R, []))
   },
   set_files(_: Realm, self: Platform, files: object | null): void {
     const id = idOfSelf(self)
@@ -1487,16 +1512,8 @@ const HTMLFormElement = {
     )
     return index < ids.length ? wrap(ids[index]) : null
   },
-  namedGetter(R: Realm, self: Platform, name: string): object | null {
-    const ids = collectionIds(
-      StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
-    )
-    const matches = ids.filter((id) => getAttributeValue(id, 'id') === name || getAttributeValue(id, 'name') === name)
-    if (matches.length === 0) {
-      return null
-    }
-    return wrap(matches[0])
-  },
+  namedGetter: (R: Realm, self: Platform, name: string): object | null =>
+    HTMLFormControlsCollection.namedItem(R, Platform.unwrap(HTMLFormElement.get_elements(R, self))!, name),
   supportedPropertyNames(R: Realm, self: Platform): string[] {
     const names: string[] = []
     const ids = collectionIds(
@@ -1517,10 +1534,7 @@ const HTMLFormElement = {
     let submitterId = form
     if (submitter !== null) {
       submitterId = nodeId(submitter)
-      const isSubmitButton =
-        (isHTML(submitterId, 'button') && buttonType(submitterId) === 'submit') ||
-        (isHTML(submitterId, 'input') && ['submit', 'image'].includes(inputType(submitterId)))
-      if (!isSubmitButton) {
+      if (!isSubmitButton(submitterId)) {
         throw typeError(R, 'The submitter is not a submit button.')
       }
       if (formOwner(submitterId) !== form) {
@@ -1614,6 +1628,193 @@ const HTMLLegendElement = {
   },
 }
 
+const HTMLFormControlsCollection = {
+  namedItem(R: Realm, self: Platform, name: string): object | null {
+    if (name === '') {
+      return null
+    }
+    const state = collectionState(self)
+    const matches = (): number[] => collectionIds(state).filter((id) => namedMatch(id, name))
+    const found = matches()
+    if (found.length === 0) {
+      return null
+    }
+    return found.length === 1 ? wrap(found[0]) : liveNodeList(R, IFACE.RadioNodeList, matches)
+  },
+  supportedPropertyNames: HTMLCollection.supportedPropertyNames,
+}
+
+const radiosOf = (self: Platform): number[] =>
+  nodeListIds(self).filter((id) => isHTML(id, 'input') && inputType(id) === 'radio')
+
+const RadioNodeList = {
+  get_value(_: Realm, self: Platform): string {
+    const checked = radiosOf(self).find(isChecked)
+    return checked === undefined ? '' : (getAttributeValue(checked, 'value') ?? 'on')
+  },
+  set_value(_: Realm, self: Platform, value: string): void {
+    const element = radiosOf(self).find((id) => {
+      const own = getAttributeValue(id, 'value')
+      return value === 'on' ? own === null || own === value : own === value
+    })
+    if (element !== undefined) {
+      setChecked(element, true, true)
+    }
+  },
+}
+
+const isSubmitButton = (id: number): boolean =>
+  (isHTML(id, 'button') && buttonType(id) === 'submit') ||
+  (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
+
+type Entry = [string, string | object]
+
+class FormDataImpl extends StateImpl<{ entries: Entry[] }> {}
+
+const entriesOf = (self: Platform): Entry[] => StateImpl.state(self as FormDataImpl).entries
+
+const constructing = new Set<number>()
+
+function entryValue(R: Realm, value: string | object, filename: string | undefined): string | object {
+  if (typeof value === 'string') {
+    return value
+  }
+  const iface = Platform.iface(Platform.unwrap(value)!)
+  if (iface === IFACE.File && filename === undefined) {
+    return value
+  }
+  const blob = hostBlobOf(value)
+  const name = filename ?? (iface === IFACE.File ? (blob as HostFile).name : 'blob')
+  return createBlob(R, new HostFile([blob], name, { type: blob.type }), name)
+}
+
+function constructEntryList(R: Realm, form: number, submitter: number): Entry[] | null {
+  if (constructing.has(form)) {
+    return null
+  }
+  constructing.add(form)
+  const entries: Entry[] = []
+  for (const field of submittableElements(form)) {
+    if (!isHTML(field, 'button', 'input', 'select', 'textarea') || isDisabled(field)) {
+      continue
+    }
+    let inDatalist = false
+    for (let ancestor = parentOf(field); ancestor !== 0; ancestor = parentOf(ancestor)) {
+      inDatalist ||= isHTML(ancestor, 'datalist')
+    }
+    const type = isHTML(field, 'input') ? inputType(field) : ''
+    const isButton = isHTML(field, 'button') || ['submit', 'reset', 'button', 'image'].includes(type)
+    if (
+      inDatalist ||
+      (isButton && field !== submitter) ||
+      ((type === 'checkbox' || type === 'radio') && !isChecked(field))
+    ) {
+      continue
+    }
+    const name = getAttributeValue(field, 'name') ?? ''
+    if (type === 'image') {
+      const prefix = name === '' ? '' : `${name}.`
+      entries.push([`${prefix}x`, '0'], [`${prefix}y`, '0'])
+      continue
+    }
+    if (name === '') {
+      continue
+    }
+    if (isHTML(field, 'select')) {
+      for (const option of optionsOf(field)) {
+        if (isOptionSelected(option) && !isDisabled(option)) {
+          entries.push([name, optionValue(option)])
+        }
+      }
+    } else if (type === 'checkbox' || type === 'radio') {
+      entries.push([name, getAttributeValue(field, 'value') ?? 'on'])
+    } else if (type === 'file') {
+      const files = peekState(field)?.files as { length: number; [index: number]: object } | null | undefined
+      if (files === null || files === undefined || files.length === 0) {
+        entries.push([name, createBlob(R, new HostFile([], '', { type: 'application/octet-stream' }), '')])
+      } else {
+        for (let index = 0; index < files.length; index++) {
+          entries.push([name, files[index]])
+        }
+      }
+    } else if (type === 'hidden' && asciiLowercase(name) === '_charset_') {
+      entries.push([name, 'UTF-8'])
+    } else if (isHTML(field, 'textarea')) {
+      entries.push([name, textareaValue(field)])
+    } else if (isHTML(field, 'button')) {
+      entries.push([name, getAttributeValue(field, 'value') ?? ''])
+    } else {
+      entries.push([name, inputValue(field)])
+    }
+    const dirname = getAttributeValue(field, 'dirname')
+    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || type === 'text' || type === 'search')) {
+      entries.push([dirname, 'ltr'])
+    }
+  }
+  const formData = create(R, IFACE.FormData, FormDataImpl, [{ entries }])
+  const event = createEvent(R, IFACE.FormDataEvent, 'formdata', { bubbles: true, formData }, undefined, true)
+  dispatch(R, Platform.unwrap(event)!, wrap(form)!)
+  constructing.delete(form)
+  return entries
+}
+
+const FormData = {
+  construct(R: Realm, newTarget: Function, form: object | undefined, submitter: object | null): object {
+    let entries: Entry[] = []
+    if (form !== undefined) {
+      const formId = nodeId(form)
+      const submitterId = submitter === null ? 0 : nodeId(submitter)
+      if (submitterId !== 0) {
+        if (!isSubmitButton(submitterId)) {
+          throw typeError(R, 'The submitter is not a submit button.')
+        }
+        if (formOwner(submitterId) !== formId) {
+          throw domException(R, 'NotFoundError', 'The submitter does not belong to the form.')
+        }
+      }
+      const list = constructEntryList(R, formId, submitterId)
+      if (list === null) {
+        throw domException(R, 'InvalidStateError', 'The form is already constructing an entry list.')
+      }
+      entries = list
+    }
+    return create(R, IFACE.FormData, FormDataImpl, [{ entries }], newTarget)
+  },
+  append(R: Realm, self: Platform, name: string, value: string | object, filename?: string): void {
+    entriesOf(self).push([name, entryValue(R, value, filename)])
+  },
+  delete(_: Realm, self: Platform, name: string): void {
+    const entries = entriesOf(self)
+    for (let index = entries.length - 1; index >= 0; index--) {
+      if (entries[index][0] === name) {
+        entries.splice(index, 1)
+      }
+    }
+  },
+  get: (_: Realm, self: Platform, name: string) => entriesOf(self).find(([key]) => key === name)?.[1] ?? null,
+  getAll: (_: Realm, self: Platform, name: string) =>
+    entriesOf(self)
+      .filter(([key]) => key === name)
+      .map(([, value]) => value),
+  has: (_: Realm, self: Platform, name: string) => entriesOf(self).some(([key]) => key === name),
+  set(R: Realm, self: Platform, name: string, value: string | object, filename?: string): void {
+    const entries = entriesOf(self)
+    const entry: Entry = [name, entryValue(R, value, filename)]
+    const first = entries.findIndex(([key]) => key === name)
+    if (first === -1) {
+      entries.push(entry)
+      return
+    }
+    entries[first] = entry
+    for (let index = entries.length - 1; index > first; index--) {
+      if (entries[index][0] === name) {
+        entries.splice(index, 1)
+      }
+    }
+  },
+  pairs: (_: Realm, self: Platform) => entriesOf(self),
+}
+
 export const formImplementations = {
   HTMLInputElement,
   HTMLTextAreaElement,
@@ -1622,7 +1823,9 @@ export const formImplementations = {
   HTMLOptionElement,
   HTMLButtonElement,
   HTMLFormElement,
-  HTMLFormControlsCollection: {},
+  HTMLFormControlsCollection,
+  RadioNodeList,
+  FormData,
   HTMLLabelElement,
   HTMLFieldSetElement,
   HTMLOutputElement,

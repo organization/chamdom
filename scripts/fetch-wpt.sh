@@ -11,4 +11,5 @@ if [ ! -d "$target/.git" ]; then
 fi
 
 git -C "$target" sparse-checkout set --no-cone \
-  /html/syntax/ /resources/ /dom/ /domparsing/ /html/dom/ /shadow-dom/ /custom-elements/ /common/
+  /html/syntax/ /resources/ /dom/ /domparsing/ /html/dom/ /shadow-dom/ /custom-elements/ /common/ \
+  /html/semantics/ /xhr/formdata/ /FileAPI/

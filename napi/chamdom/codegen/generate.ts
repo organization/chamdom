@@ -237,6 +237,12 @@ function ${helperName}(v, c) {
   })
 }
 
+// HACK: test libraries pass plain objects as dataTransfer and clipboardData, which jsdom and happy-dom accept.
+const LENIENT_MEMBERS: Record<string, string[]> = {
+  DragEventInit: ['dataTransfer'],
+  ClipboardEventInit: ['clipboardData'],
+}
+
 function dictionaryHelper(name: string): string {
   return helper(`dictionary:${name}`, (helperName) => {
     const dictionary = model.dictionaries.get(name)!
@@ -251,7 +257,10 @@ function dictionaryHelper(name: string): string {
       lines.push(`  m = v === undefined || v === null ? undefined : v[${json(member.name)}]`)
       const context = `\`\${c}: member ${member.name}\``
       lines.push(`  if (m !== undefined) {`)
-      lines.push(`    r[${json(member.name)}] = ${convert(member.idlType, 'm', context, member.extAttrs)}`)
+      const lenient = LENIENT_MEMBERS[name]?.includes(member.name) === true
+      lines.push(
+        `    r[${json(member.name)}] = ${lenient ? 'm' : convert(member.idlType, 'm', context, member.extAttrs)}`,
+      )
       if (member.default !== null) {
         lines.push(`  } else {`)
         lines.push(`    r[${json(member.name)}] = ${defaultValue(member.default, member.idlType)}`)
@@ -618,22 +627,26 @@ function operationBody(
       continue
     }
     lines.push(`if (args.length >= ${count}) {`)
-    candidates.forEach((operation, index) => {
-      let test = 'true'
-      if (candidates.length > 1 && index < candidates.length - 1) {
-        const distinguishing = operation.arguments.findIndex((argument, position) =>
-          candidates.some(
-            (other) =>
-              other !== operation &&
-              other.arguments[position] !== undefined &&
-              typeName(other.arguments[position].idlType) !== typeName(argument.idlType),
-          ),
-        )
-        test =
-          distinguishing === -1
+    const tested = candidates.map((operation) => {
+      const distinguishing = operation.arguments.findIndex((argument, position) =>
+        candidates.some(
+          (other) =>
+            other !== operation &&
+            other.arguments[position] !== undefined &&
+            typeName(other.arguments[position].idlType) !== typeName(argument.idlType),
+        ),
+      )
+      return {
+        operation,
+        test:
+          candidates.length === 1 || distinguishing === -1
             ? 'true'
-            : typeTest(operation.arguments[distinguishing].idlType, `args[${distinguishing}]`)
+            : typeTest(operation.arguments[distinguishing].idlType, `args[${distinguishing}]`),
       }
+    })
+    const ordered = [...tested.filter(({ test }) => test !== 'true'), ...tested.filter(({ test }) => test === 'true')]
+    ordered.forEach(({ operation, test: candidateTest }, index) => {
+      const test = index === ordered.length - 1 ? 'true' : candidateTest
       const converted = convertArguments(`${name}' on '${iface.name}`, operation.arguments)
       lines.push(`  if (${test}) {`)
       lines.push(
@@ -908,6 +921,16 @@ function emitInterface(iface: Interface): string {
   if (isLegacyPlatformObject(iface) && !global) {
     lines.push(`  ${legacyHandler(iface)}`)
   }
+  const ownIndexedGetter = iface.members.some(
+    (member) =>
+      member.type === 'operation' &&
+      member.special === 'getter' &&
+      member.arguments.length > 0 &&
+      (resolve(member.arguments[0].idlType).idlType as string) === 'unsigned long',
+  )
+  if (ownIndexedGetter && !iface.members.some((member) => member.type === 'iterable')) {
+    lines.push(`  $method(P, $iterator, $ArrayPrototype.values)`)
+  }
   for (const attribute of iface.extAttrs.filter((item) => item.name === 'LegacyFactoryFunction')) {
     if (attribute.rhs?.type !== 'identifier') {
       continue
@@ -1113,6 +1136,46 @@ function emitCallbackInterfaceObjects(): string {
   return lines.join('\n')
 }
 
+function emitNamespaces(): string {
+  const lines: string[] = []
+  for (const [name, members] of model.namespaces) {
+    const impl = `I.${name}`
+    const pseudo = { name, index: -1, end: -1 } as unknown as Interface
+    lines.push(`if (${impl} !== undefined) {`)
+    lines.push('  const N = {}')
+    lines.push(`  $defineProperty(N, $toStringTag, { value: ${json(name)}, configurable: true })`)
+    const byName = new Map<string, W.OperationMemberType[]>()
+    for (const member of members) {
+      if (member.type === 'operation' && member.name) {
+        byName.set(member.name, [...(byName.get(member.name) ?? []), member])
+      }
+    }
+    for (const [operationName, overloads] of byName) {
+      const { params, body } = operationBody(
+        pseudo,
+        operationName,
+        overloads,
+        (_, args) => `${impl}[${json(operationName)}](R${args === '' ? '' : `, ${args}`})`,
+      )
+      lines.push(
+        `  if (typeof ${impl}[${json(operationName)}] === 'function') $method(N, ${json(operationName)}, { ${json(operationName)}(${params}) {`,
+      )
+      lines.push(`    ${body}`)
+      lines.push(`  } }[${json(operationName)}])`)
+    }
+    for (const member of members) {
+      if (member.type === 'attribute') {
+        lines.push(
+          `  if (${impl}.get_${member.name} !== undefined) $accessor(N, ${json(member.name)}, { get ${json(member.name)}() { return ${impl}.get_${member.name}(R) } })`,
+        )
+      }
+    }
+    lines.push(`  R.exposed[${json(name)}] = N`)
+    lines.push('}')
+  }
+  return lines.join('\n')
+}
+
 const body = model.order.map(emitInterface).join('\n')
 const callbackObjects = emitCallbackInterfaceObjects()
 const helperSources = [...helpers].filter(([key]) => key.endsWith('#source')).map(([, source]) => source)
@@ -1123,6 +1186,7 @@ ${helperSources.join('\n')}
 const C = R.classes
 ${body}
 ${callbackObjects}
+${emitNamespaces()}
 return R
 })`
 

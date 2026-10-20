@@ -4,7 +4,7 @@ import { binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, realmOfNode, wrap } from '../wrap.ts'
+import { nodeId, realmOfNode, syncAdopted, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -35,6 +35,7 @@ export interface LiveRange {
   startOffset: number
   end: number
   endOffset: number
+  keep?: object
 }
 
 const ranges = new Set<WeakRef<LiveRange>>()
@@ -104,6 +105,7 @@ function rangeInsertSteps(parent: number, index: number, count: number): void {
 }
 
 export function processMutationLog(): void {
+  syncAdopted()
   if (!logging) {
     return
   }

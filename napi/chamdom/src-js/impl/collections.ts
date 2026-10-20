@@ -3,7 +3,7 @@ import { binding, isHTMLElement } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { wrap } from '../wrap.ts'
+import { tie, wrap } from '../wrap.ts'
 import {
   childVersionOf,
   currentAttributeVersion,
@@ -19,11 +19,15 @@ interface NodeListState {
   parent: number
   version: number
   ids: number[] | null
+  source?: () => number[]
 }
 
 export class NodeListImpl extends StateImpl<NodeListState> {}
 
 const listIds = (state: NodeListState): number[] => {
+  if (state.source !== undefined) {
+    return state.source()
+  }
   if (state.parent === 0) {
     return state.ids!
   }
@@ -40,10 +44,15 @@ const listIds = (state: NodeListState): number[] => {
 }
 
 export const childNodesList = (R: Realm, parent: number): object =>
-  create(R, IFACE.NodeList, NodeListImpl, [{ parent, version: -1, ids: null }])
+  tie(create(R, IFACE.NodeList, NodeListImpl, [{ parent, version: -1, ids: null }]), parent)
 
 export const staticNodeList = (R: Realm, ids: number[]): object =>
-  create(R, IFACE.NodeList, NodeListImpl, [{ parent: 0, version: 0, ids }])
+  tie(create(R, IFACE.NodeList, NodeListImpl, [{ parent: 0, version: 0, ids }]), ids[0] ?? 0)
+
+export const liveNodeList = (R: Realm, iface: number, source: () => number[]): object =>
+  create(R, iface, NodeListImpl, [{ parent: 0, version: 0, ids: null, source }])
+
+export const nodeListIds = (self: Platform): number[] => listIds(nodeListState(self))
 
 const nodeListState = (self: Platform): NodeListState => StateImpl.state(self as NodeListImpl)
 
@@ -105,23 +114,26 @@ export function createCollection(
   filter: (id: number) => boolean,
   options: { childrenOnly?: boolean; attributeSensitive?: boolean; iface?: number; treeRoot?: boolean } = {},
 ): object {
-  return create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [
-    {
-      root,
-      treeRoot: options.treeRoot === true,
-      filter,
-      childrenOnly: options.childrenOnly === true,
-      attributeSensitive: options.attributeSensitive === true,
-      treeVersion: -1,
-      attributeVersion: -1,
-      ids: null,
-    },
-  ])
+  return tie(
+    create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [
+      {
+        root,
+        treeRoot: options.treeRoot === true,
+        filter,
+        childrenOnly: options.childrenOnly === true,
+        attributeSensitive: options.attributeSensitive === true,
+        treeVersion: -1,
+        attributeVersion: -1,
+        ids: null,
+      },
+    ]),
+    root,
+  )
 }
 
 export const collectionState = (self: Platform): CollectionState => StateImpl.state(self as HTMLCollectionImpl)
 
-const namedMatch = (id: number, name: string): boolean =>
+export const namedMatch = (id: number, name: string): boolean =>
   binding.getAttributeNs(id, null, 'id') === name ||
   (isHTMLElement(id) && binding.getAttributeNs(id, null, 'name') === name)
 

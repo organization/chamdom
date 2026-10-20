@@ -7,6 +7,7 @@ mod select;
 mod serialize;
 mod shadow;
 mod tree;
+mod xml;
 
 pub use dom::{
     LOG_ADOPTED, LOG_INSERTED, LOG_MOVE_REMOVE, LOG_MOVED, LOG_RANGE_INSERT, LOG_RECORD, LOG_REMOVE,
@@ -18,6 +19,7 @@ pub use names::{
     NameContext, Names, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
     is_valid_element_local_name, validate_and_extract,
 };
+pub use parse::{DocumentParser, ParserStep};
 pub use select::{ElementRef, Selectors};
 pub use shadow::{ShadowRootInit, ShadowRootMode, ShadowRootRecord, SlotAssignment};
 pub use tree::{

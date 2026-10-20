@@ -1,0 +1,237 @@
+import { Blob as HostBlob, File as HostFile } from 'node:buffer'
+
+import { IFACE } from '../generated/ids.ts'
+import { domException } from '../errors.ts'
+import { EventTargetStateImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { fire, objectOf } from './events.ts'
+
+interface BlobState {
+  blob: HostBlob
+  name: string
+  lastModified: number
+}
+
+export class BlobImpl extends StateImpl<BlobState> {
+  #blob = true
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && #blob in value && value.#blob
+  }
+}
+
+const blobState = (self: Platform): BlobState => StateImpl.state(self as BlobImpl)
+
+export const hostBlobOf = (value: object): HostBlob => {
+  const target = Platform.unwrap(value)
+  if (target !== null && target instanceof BlobImpl) {
+    return blobState(target).blob
+  }
+  return value as HostBlob
+}
+
+function toParts(parts: unknown[] | undefined): (HostBlob | ArrayBufferView | ArrayBuffer | string)[] {
+  return (parts ?? []).map((part) => {
+    if (typeof part === 'object' && part !== null && !ArrayBuffer.isView(part) && !(part instanceof ArrayBuffer)) {
+      return hostBlobOf(part)
+    }
+    return part as ArrayBufferView | ArrayBuffer | string
+  })
+}
+
+export function createBlob(R: Realm, blob: HostBlob, name?: string, lastModified?: number): object {
+  if (name !== undefined) {
+    return create(R, IFACE.File, BlobImpl, [{ blob, name, lastModified: lastModified ?? Date.now() }])
+  }
+  return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0 }])
+}
+
+const Blob = {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    parts: unknown[] | undefined,
+    options: { type: string; endings: string },
+  ): object {
+    const blob = new HostBlob(toParts(parts) as never, {
+      type: options.type,
+      endings: options.endings as 'transparent',
+    })
+    return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0 }], newTarget)
+  },
+  get_size: (_: Realm, self: Platform) => blobState(self).blob.size,
+  get_type: (_: Realm, self: Platform) => blobState(self).blob.type,
+  slice(
+    R: Realm,
+    self: Platform,
+    start: number | undefined,
+    end: number | undefined,
+    contentType: string | undefined,
+  ): object {
+    return createBlob(R, blobState(self).blob.slice(start, end, contentType))
+  },
+  stream: (_: Realm, self: Platform) => blobState(self).blob.stream(),
+  text: (_: Realm, self: Platform) => blobState(self).blob.text(),
+  arrayBuffer: (_: Realm, self: Platform) => blobState(self).blob.arrayBuffer(),
+  bytes: (_: Realm, self: Platform) => blobState(self).blob.bytes(),
+}
+
+const File = {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    parts: unknown[],
+    name: string,
+    options: { type: string; endings: string; lastModified?: number },
+  ): object {
+    const blob = new HostFile(toParts(parts) as never, name, {
+      type: options.type,
+      endings: options.endings as 'transparent',
+    })
+    return create(
+      R,
+      IFACE.File,
+      BlobImpl,
+      [{ blob, name, lastModified: options.lastModified ?? Date.now() }],
+      newTarget,
+    )
+  },
+  get_name: (_: Realm, self: Platform) => blobState(self).name,
+  get_lastModified: (_: Realm, self: Platform) => blobState(self).lastModified,
+  get_webkitRelativePath: () => '',
+}
+
+class FileListImpl extends StateImpl<{ files: object[] }> {}
+
+export const createFileList = (R: Realm, files: object[]): object =>
+  create(R, IFACE.FileList, FileListImpl, [{ files }])
+
+const FileList = {
+  item: (_: Realm, self: Platform, index: number) => StateImpl.state(self as FileListImpl).files[index] ?? null,
+  get_length: (_: Realm, self: Platform) => StateImpl.state(self as FileListImpl).files.length,
+}
+
+interface ReaderState {
+  realm: Realm
+  readyState: number
+  result: string | ArrayBuffer | null
+  error: unknown
+  generation: number
+}
+
+class FileReaderImpl extends EventTargetStateImpl<ReaderState> {}
+
+const readerState = (self: Platform): ReaderState => EventTargetStateImpl.state(self as FileReaderImpl)
+
+function read(
+  R: Realm,
+  self: Platform,
+  blob: object,
+  kind: 'buffer' | 'binary' | 'text' | 'url',
+  encoding?: string,
+): void {
+  const state = readerState(self)
+  if (state.readyState === 1) {
+    throw domException(R, 'InvalidStateError', 'The reader is already loading.')
+  }
+  state.readyState = 1
+  state.result = null
+  state.error = null
+  const generation = ++state.generation
+  const target = objectOf(self as FileReaderImpl)
+  const host = hostBlobOf(blob)
+  queueMicrotask(() => {
+    if (state.generation === generation) {
+      fire(R, target, 'loadstart', {}, IFACE.ProgressEvent)
+    }
+  })
+  host.arrayBuffer().then(
+    (buffer) => {
+      if (state.generation !== generation) {
+        return
+      }
+      const bytes = Buffer.from(buffer)
+      switch (kind) {
+        case 'buffer':
+          state.result = buffer
+          break
+        case 'binary':
+          state.result = bytes.toString('latin1')
+          break
+        case 'text':
+          state.result = new TextDecoder(encoding ?? 'utf-8').decode(bytes)
+          break
+        default:
+          state.result = `data:${host.type === '' ? 'application/octet-stream' : host.type};base64,${bytes.toString('base64')}`
+      }
+      state.readyState = 2
+      fire(
+        R,
+        target,
+        'progress',
+        { lengthComputable: true, loaded: bytes.length, total: bytes.length },
+        IFACE.ProgressEvent,
+      )
+      fire(
+        R,
+        target,
+        'load',
+        { lengthComputable: true, loaded: bytes.length, total: bytes.length },
+        IFACE.ProgressEvent,
+      )
+      if (state.readyState !== 1) {
+        fire(
+          R,
+          target,
+          'loadend',
+          { lengthComputable: true, loaded: bytes.length, total: bytes.length },
+          IFACE.ProgressEvent,
+        )
+      }
+    },
+    (error: unknown) => {
+      if (state.generation !== generation) {
+        return
+      }
+      state.readyState = 2
+      state.error = domException(R, 'NotReadableError', String(error))
+      fire(R, target, 'error', {}, IFACE.ProgressEvent)
+      fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
+    },
+  )
+}
+
+const FileReader = {
+  construct(R: Realm, newTarget: Function): object {
+    return create(
+      R,
+      IFACE.FileReader,
+      FileReaderImpl,
+      [{ realm: R, readyState: 0, result: null, error: null, generation: 0 }],
+      newTarget,
+    )
+  },
+  readAsArrayBuffer: (R: Realm, self: Platform, blob: object) => read(R, self, blob, 'buffer'),
+  readAsBinaryString: (R: Realm, self: Platform, blob: object) => read(R, self, blob, 'binary'),
+  readAsText: (R: Realm, self: Platform, blob: object, encoding?: string) => read(R, self, blob, 'text', encoding),
+  readAsDataURL: (R: Realm, self: Platform, blob: object) => read(R, self, blob, 'url'),
+  abort(R: Realm, self: Platform): void {
+    const state = readerState(self)
+    if (state.readyState === 0 || state.readyState === 2) {
+      state.result = null
+      return
+    }
+    state.generation++
+    state.readyState = 2
+    state.result = null
+    const target = objectOf(self as FileReaderImpl)
+    fire(R, target, 'abort', {}, IFACE.ProgressEvent)
+    fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
+  },
+  get_readyState: (_: Realm, self: Platform) => readerState(self).readyState,
+  get_result: (_: Realm, self: Platform) => readerState(self).result,
+  get_error: (_: Realm, self: Platform) => readerState(self).error,
+}
+
+export const fileImplementations = { Blob, File, FileList, FileReader }

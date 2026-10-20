@@ -1,0 +1,342 @@
+import { IFACE } from '../generated/ids.ts'
+import { domException } from '../errors.ts'
+import { DOCUMENT_TYPE_NODE, ELEMENT_NODE } from '../native.ts'
+import { StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentState } from './document.ts'
+import { fire } from './events.ts'
+import { inputType, textareaValue, inputValue } from './forms.ts'
+import { hooks } from './hooks.ts'
+import { type LiveRange } from './observers.ts'
+import { RangeImpl, comparePoints, createRange, nodeLength } from './range.ts'
+import { indexOf, isInclusiveAncestor, kindOf, parentOf, rootOf } from './tree.ts'
+import { isHTMLName } from './html.ts'
+
+interface SelectionState {
+  realm: Realm
+  document: number
+  range: object | null
+  direction: 'forwards' | 'backwards' | 'directionless'
+  pending: boolean
+}
+
+class SelectionImpl extends StateImpl<SelectionState> {}
+
+const selections = new Map<number, object>()
+
+const selectionState = (self: Platform): SelectionState => StateImpl.state(self as SelectionImpl)
+
+const rangeOf = (state: SelectionState): LiveRange | null =>
+  state.range === null ? null : StateImpl.state(Platform.unwrap(state.range) as RangeImpl)
+
+export function selectionFor(R: Realm, document: number): object | null {
+  if (!documentState(document).browsingContext) {
+    return null
+  }
+  let selection = selections.get(document)
+  if (selection === undefined) {
+    selection = create(R, IFACE.Selection, SelectionImpl, [
+      { realm: R, document, range: null, direction: 'directionless', pending: false },
+    ])
+    selections.set(document, selection)
+  }
+  return selection
+}
+
+export const forgetSelection = (document: number): void => {
+  selections.delete(document)
+}
+
+function changed(state: SelectionState): void {
+  if (state.pending) {
+    return
+  }
+  state.pending = true
+  hooks.setTimeout(
+    state.realm,
+    () => {
+      state.pending = false
+      fire(state.realm, wrap(state.document)!, 'selectionchange')
+    },
+    0,
+  )
+}
+
+function setRange(
+  state: SelectionState,
+  start: number,
+  startOffset: number,
+  end: number,
+  endOffset: number,
+  direction: SelectionState['direction'],
+): void {
+  const range = createRange(state.realm, state.document)
+  const live = StateImpl.state(Platform.unwrap(range) as RangeImpl)
+  live.start = start
+  live.startOffset = startOffset
+  live.end = end
+  live.endOffset = endOffset
+  state.range = range
+  state.direction = direction
+  changed(state)
+}
+
+const anchor = (state: SelectionState): [number, number] | null => {
+  const range = rangeOf(state)
+  if (range === null) {
+    return null
+  }
+  return state.direction === 'backwards' ? [range.end, range.endOffset] : [range.start, range.startOffset]
+}
+
+const focusPoint = (state: SelectionState): [number, number] | null => {
+  const range = rangeOf(state)
+  if (range === null) {
+    return null
+  }
+  return state.direction === 'backwards' ? [range.start, range.startOffset] : [range.end, range.endOffset]
+}
+
+function checkBoundary(R: Realm, node: number, offset: number): void {
+  if (node === 0 || kindOf(node) === DOCUMENT_TYPE_NODE) {
+    throw domException(R, 'InvalidNodeTypeError', 'The node is a doctype or an attribute.')
+  }
+  if (offset > nodeLength(node)) {
+    throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
+  }
+}
+
+const inDocument = (state: SelectionState, node: number): boolean => rootOf(node) === state.document
+
+function collapse(R: Realm, state: SelectionState, node: object | null, offset: number): void {
+  if (node === null) {
+    state.range = null
+    changed(state)
+    return
+  }
+  const id = nodeId(node)
+  checkBoundary(R, id, offset)
+  if (!inDocument(state, id)) {
+    return
+  }
+  setRange(state, id, offset, id, offset, 'directionless')
+}
+
+function focusedTextControl(document: number): number {
+  const focused = documentState(document).activeElement
+  if (focused === 0) {
+    return 0
+  }
+  if (isHTMLName(focused, 'textarea')) {
+    return focused
+  }
+  if (isHTMLName(focused, 'input') && ['text', 'search', 'url', 'tel', 'password'].includes(inputType(focused))) {
+    return focused
+  }
+  return 0
+}
+
+export const Selection = {
+  get_anchorNode: (_: Realm, self: Platform) => wrap(anchor(selectionState(self))?.[0] ?? 0),
+  get_anchorOffset: (_: Realm, self: Platform) => anchor(selectionState(self))?.[1] ?? 0,
+  get_focusNode: (_: Realm, self: Platform) => wrap(focusPoint(selectionState(self))?.[0] ?? 0),
+  get_focusOffset: (_: Realm, self: Platform) => focusPoint(selectionState(self))?.[1] ?? 0,
+  get_isCollapsed(_: Realm, self: Platform): boolean {
+    const range = rangeOf(selectionState(self))
+    return range === null || (range.start === range.end && range.startOffset === range.endOffset)
+  },
+  get_rangeCount: (_: Realm, self: Platform) => (selectionState(self).range === null ? 0 : 1),
+  get_type(_: Realm, self: Platform): string {
+    const range = rangeOf(selectionState(self))
+    if (range === null) {
+      return 'None'
+    }
+    return range.start === range.end && range.startOffset === range.endOffset ? 'Caret' : 'Range'
+  },
+  get_direction: (_: Realm, self: Platform) => {
+    const state = selectionState(self)
+    return state.range === null
+      ? 'none'
+      : state.direction === 'directionless'
+        ? 'none'
+        : state.direction === 'forwards'
+          ? 'forward'
+          : 'backward'
+  },
+  getRangeAt(R: Realm, self: Platform, index: number): object {
+    const state = selectionState(self)
+    if (index !== 0 || state.range === null) {
+      throw domException(R, 'IndexSizeError', `The index ${index} is out of range.`)
+    }
+    return state.range
+  },
+  addRange(_: Realm, self: Platform, range: object): void {
+    const state = selectionState(self)
+    const live = StateImpl.state(Platform.unwrap(range) as RangeImpl)
+    if (rootOf(live.start) !== state.document || state.range !== null) {
+      return
+    }
+    state.range = range
+    state.direction = 'forwards'
+    changed(state)
+  },
+  removeRange(R: Realm, self: Platform, range: object): void {
+    const state = selectionState(self)
+    if (state.range !== range) {
+      throw domException(R, 'NotFoundError', 'The range is not part of this selection.')
+    }
+    state.range = null
+    changed(state)
+  },
+  removeAllRanges(_: Realm, self: Platform): void {
+    const state = selectionState(self)
+    if (state.range !== null) {
+      state.range = null
+      changed(state)
+    }
+  },
+  empty: (R: Realm, self: Platform) => Selection.removeAllRanges(R, self),
+  getComposedRanges(R: Realm, self: Platform): object[] {
+    const range = rangeOf(selectionState(self))
+    if (range === null) {
+      return []
+    }
+    const StaticRange = R.classes[IFACE.StaticRange] as new (init: object) => object
+    return [
+      new StaticRange({
+        startContainer: wrap(range.start),
+        startOffset: range.startOffset,
+        endContainer: wrap(range.end),
+        endOffset: range.endOffset,
+      }),
+    ]
+  },
+  collapse: (R: Realm, self: Platform, node: object | null, offset: number) =>
+    collapse(R, selectionState(self), node, offset),
+  setPosition: (R: Realm, self: Platform, node: object | null, offset: number) =>
+    collapse(R, selectionState(self), node, offset),
+  collapseToStart(R: Realm, self: Platform): void {
+    const state = selectionState(self)
+    const range = rangeOf(state)
+    if (range === null) {
+      throw domException(R, 'InvalidStateError', 'The selection has no range.')
+    }
+    setRange(state, range.start, range.startOffset, range.start, range.startOffset, 'directionless')
+  },
+  collapseToEnd(R: Realm, self: Platform): void {
+    const state = selectionState(self)
+    const range = rangeOf(state)
+    if (range === null) {
+      throw domException(R, 'InvalidStateError', 'The selection has no range.')
+    }
+    setRange(state, range.end, range.endOffset, range.end, range.endOffset, 'directionless')
+  },
+  extend(R: Realm, self: Platform, node: object, offset: number): void {
+    const state = selectionState(self)
+    const id = nodeId(node)
+    if (!inDocument(state, id)) {
+      return
+    }
+    const anchorPoint = anchor(state)
+    if (anchorPoint === null) {
+      throw domException(R, 'InvalidStateError', 'The selection has no range.')
+    }
+    checkBoundary(R, id, offset)
+    const [anchorNode, anchorOffset] = anchorPoint
+    if (rootOf(anchorNode) !== rootOf(id)) {
+      setRange(state, id, offset, id, offset, 'forwards')
+      return
+    }
+    if (comparePoints(anchorNode, anchorOffset, id, offset) <= 0) {
+      setRange(state, anchorNode, anchorOffset, id, offset, 'forwards')
+    } else {
+      setRange(state, id, offset, anchorNode, anchorOffset, 'backwards')
+    }
+  },
+  setBaseAndExtent(
+    R: Realm,
+    self: Platform,
+    anchorNode: object,
+    anchorOffset: number,
+    focusNode: object,
+    focusOffset: number,
+  ): void {
+    const state = selectionState(self)
+    const anchorId = nodeId(anchorNode)
+    const focusId = nodeId(focusNode)
+    checkBoundary(R, anchorId, anchorOffset)
+    checkBoundary(R, focusId, focusOffset)
+    if (!inDocument(state, anchorId) || !inDocument(state, focusId)) {
+      return
+    }
+    if (comparePoints(anchorId, anchorOffset, focusId, focusOffset) <= 0) {
+      setRange(state, anchorId, anchorOffset, focusId, focusOffset, 'forwards')
+    } else {
+      setRange(state, focusId, focusOffset, anchorId, anchorOffset, 'backwards')
+    }
+  },
+  selectAllChildren(R: Realm, self: Platform, node: object): void {
+    const state = selectionState(self)
+    const id = nodeId(node)
+    if (id === 0 || kindOf(id) === DOCUMENT_TYPE_NODE) {
+      throw domException(R, 'InvalidNodeTypeError', 'The node is a doctype or an attribute.')
+    }
+    if (!inDocument(state, id)) {
+      return
+    }
+    setRange(state, id, 0, id, nodeLength(id), 'forwards')
+  },
+  modify: () => {},
+  deleteFromDocument(R: Realm, self: Platform): void {
+    const range = selectionState(self).range
+    if (range !== null) {
+      Reflect.apply(Reflect.get(range, 'deleteContents') as Function, range, [])
+      void R
+    }
+  },
+  containsNode(_: Realm, self: Platform, node: object, allowPartial: boolean): boolean {
+    const state = selectionState(self)
+    const range = rangeOf(state)
+    const id = nodeId(node)
+    if (range === null || id === 0 || rootOf(id) !== rootOf(range.start)) {
+      return false
+    }
+    const parent = parentOf(id)
+    if (parent === 0) {
+      return allowPartial
+    }
+    const index = indexOf(id)
+    const startsBefore = comparePoints(range.start, range.startOffset, parent, index) <= 0
+    const endsAfter = comparePoints(range.end, range.endOffset, parent, index + 1) >= 0
+    if (startsBefore && endsAfter) {
+      return true
+    }
+    if (!allowPartial) {
+      return false
+    }
+    return (
+      comparePoints(range.start, range.startOffset, parent, index + 1) < 0 &&
+      comparePoints(range.end, range.endOffset, parent, index) > 0
+    )
+  },
+  toString(_: Realm, self: Platform): string {
+    const state = selectionState(self)
+    const control = focusedTextControl(state.document)
+    if (control !== 0) {
+      const value = isHTMLName(control, 'textarea') ? textareaValue(control) : inputValue(control)
+      const start = (Reflect.get(wrap(control)!, 'selectionStart') as number | null) ?? 0
+      const end = (Reflect.get(wrap(control)!, 'selectionEnd') as number | null) ?? 0
+      return value.slice(start, end)
+    }
+    if (state.range === null) {
+      return ''
+    }
+    return `${Reflect.apply(Reflect.get(state.range, 'toString') as Function, state.range, []) as string}`
+  },
+}
+
+export const getSelection = (R: Realm, document: number): object | null => selectionFor(R, document)
+
+export { ELEMENT_NODE, isInclusiveAncestor, ownerDocumentOf }

@@ -1,7 +1,8 @@
 import { IFACE } from '../generated/ids.ts'
 import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, elementLocalName, namespaceOf, read } from '../native.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
@@ -87,6 +88,42 @@ const withFocus = new Set<number>()
 
 export const focusedDocuments = (): Set<number> => withFocus
 
+const frameOf = (document: number): Realm['frame'] => {
+  const R = documentRealms[document]
+  return R !== undefined && R.document === document ? R.frame : undefined
+}
+
+function blurFrameContents(element: number): void {
+  const window = hooks.contentWindow(element)
+  const document = window === null ? 0 : nodeId(Reflect.get(window, 'document') as object)
+  if (document !== 0 && documentState(document).activeElement !== 0) {
+    setFocus(realmOfNode(document), document, 0)
+  }
+}
+
+function focusContainers(document: number): void {
+  for (let frame = frameOf(document); frame !== undefined; frame = frameOf(ownerDocumentOf(frame.element))) {
+    const parent = ownerDocumentOf(frame.element)
+    const state = documentState(parent)
+    const previous = state.activeElement
+    if (previous === frame.element) {
+      return
+    }
+    state.activeElement = frame.element
+    withFocus.add(parent)
+    if (previous !== 0) {
+      fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
+      fire(
+        frame.parent,
+        wrap(previous)!,
+        'focusout',
+        { bubbles: true, composed: true, relatedTarget: null },
+        IFACE.FocusEvent,
+      )
+    }
+  }
+}
+
 function setFocus(R: Realm, document: number, target: number): void {
   const state = documentState(document)
   const old = state.activeElement
@@ -100,6 +137,9 @@ function setFocus(R: Realm, document: number, target: number): void {
   }
   if (old !== 0) {
     state.activeElement = 0
+    if (namespaceOf(old) === NS_HTML && ['iframe', 'frame'].includes(elementLocalName(old))) {
+      blurFrameContents(old)
+    }
     fire(R, wrap(old)!, 'blur', { composed: true, relatedTarget: target === 0 ? null : wrap(target) }, IFACE.FocusEvent)
     fire(
       R,
@@ -108,10 +148,17 @@ function setFocus(R: Realm, document: number, target: number): void {
       { bubbles: true, composed: true, relatedTarget: target === 0 ? null : wrap(target) },
       IFACE.FocusEvent,
     )
+    if (state.activeElement !== 0) {
+      return
+    }
   }
   if (target !== 0) {
     state.activeElement = target
+    focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
+    if (state.activeElement !== target) {
+      return
+    }
     fire(
       R,
       wrap(target)!,

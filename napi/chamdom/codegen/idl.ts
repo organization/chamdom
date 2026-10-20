@@ -18,10 +18,16 @@ export const SPECS = [
   'geometry',
   'cssom',
   'cssom-view',
+  'css-conditional',
   'FileAPI',
   'xhr',
   'url',
   'encoding',
+  'SVG',
+  'svg-paths',
+  'css-animations',
+  'css-transitions',
+  'clipboard-apis',
 ]
 
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
@@ -44,6 +50,7 @@ export interface Model {
   typedefs: Map<string, W.IDLTypeDescription>
   callbacks: Map<string, W.CallbackType>
   callbackInterfaces: Map<string, W.CallbackInterfaceType>
+  namespaces: Map<string, Member[]>
 }
 
 export const extAttr = (node: { extAttrs: W.ExtendedAttribute[] }, name: string): W.ExtendedAttribute | undefined =>
@@ -83,6 +90,7 @@ export function load(): Model {
   const callbacks = new Map<string, W.CallbackType>()
   const callbackInterfaces = new Map<string, W.CallbackInterfaceType>()
   const pending: W.InterfaceType[] = []
+  const namespaces = new Map<string, Member[]>()
 
   for (const root of roots) {
     switch (root.type) {
@@ -135,6 +143,12 @@ export function load(): Model {
       case 'callback interface':
         callbackInterfaces.set(root.name, root)
         break
+      case 'namespace':
+        if (exposedOnWindow(root, true)) {
+          const members = root.members.filter((member) => exposedOnWindow(member, true)) as Member[]
+          namespaces.set(root.name, [...(namespaces.get(root.name) ?? []), ...members])
+        }
+        break
       default:
         break
     }
@@ -178,5 +192,5 @@ export function load(): Model {
       interfaces.delete(name)
     }
   }
-  return { interfaces, order, dictionaries, enums, typedefs, callbacks, callbackInterfaces }
+  return { interfaces, order, dictionaries, enums, typedefs, callbacks, callbackInterfaces, namespaces }
 }

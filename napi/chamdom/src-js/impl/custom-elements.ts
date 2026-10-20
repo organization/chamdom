@@ -15,7 +15,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, realmOfNode, wrap, wrappers } from '../wrap.ts'
+import { ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -431,7 +431,7 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     const id = check(R, binding.createElement(R.document, definition.localName))
     const object = create(R, iface, NodeImpl, [id])
     Object.setPrototypeOf(object, prototype as object)
-    wrappers[id] = object
+    registerWrapper(id, object)
     const state = elementState(id)
     state.state = 'custom'
     state.definition = definition
@@ -638,4 +638,9 @@ export function forgetNodes(ids: Uint32Array): void {
   for (const id of ids) {
     elementStates.delete(id)
   }
+}
+
+export const isFormAssociatedCustomElement = (id: number): boolean => {
+  const state = elementStates.get(id)
+  return state !== undefined && state.state === 'custom' && state.definition?.formAssociated === true
 }

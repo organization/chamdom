@@ -1,10 +1,31 @@
-import { IFACE } from '../generated/ids.ts'
+import { IFACE, NAMES } from '../generated/ids.ts'
 import { DOMExceptionImpl } from '../errors.ts'
-import { CONNECTED, KIND, binding, elementLocalName, namespaceOf, NS_HTML, read } from '../native.ts'
+import {
+  CONNECTED,
+  ELEMENT_NODE,
+  KIND,
+  NS_HTML,
+  NS_SVG,
+  binding,
+  elementLocalName,
+  namespaceOf,
+  read,
+} from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentInterfaces, documentRealms, ownerDocumentOf, realmOf, wrap, wrappers } from '../wrap.ts'
+import {
+  documentRealms,
+  forgetReleased,
+  onCollected,
+  ownerDocumentOf,
+  peekWrapper,
+  realmOf,
+  retain,
+  retainDocument,
+  tie,
+  wrap,
+} from '../wrap.ts'
 import { Attr, createAttr } from './attr.ts'
 import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
 import { DOMImplementation, Document, XMLDocument, baseURL, bodyOf, documentState, documentStates } from './document.ts'
@@ -12,7 +33,7 @@ import { DOMTokenList, Element, NamedNodeMap } from './element.ts'
 import { createEvent, dispatch, eventImplementations, windowObject } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments } from './focus.ts'
 import { hooks } from './hooks.ts'
-import { DOMStringMap, HTMLElement } from './html.ts'
+import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
 import {
   CDATASection,
@@ -24,10 +45,15 @@ import {
   ProcessingInstruction,
   Text,
 } from './node.ts'
-import { documentElementOf } from './node.ts'
-import { forEachDescendant } from './tree.ts'
-import { windowImplementations } from './window.ts'
-import { CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
+import { documentElementOf, idOfSelf } from './node.ts'
+import { documentClose, documentOpen, documentWrite } from '../loader.ts'
+import { forEachDescendant, kindOf, parentOf } from './tree.ts'
+import { closeWindow, queueTask, windowImplementations } from './window.ts'
+import { Selection, forgetSelection, getSelection } from './selection.ts'
+import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
+import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
+import { fileImplementations } from './file.ts'
+import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
 import {
   activationBehavior,
   cloneControlState,
@@ -110,7 +136,12 @@ const HTMLTemplateElement = {
     const id = NodeImpl.id(self as NodeImpl)
     const contents = binding.templateContents(id)
     hooks.adoptRealm(ownerDocumentOf(contents), R)
-    return wrap(contents)!
+    retainDocument(ownerDocumentOf(contents), retain(id))
+    const extra = NodeImpl.extra(self as NodeImpl)
+    if (extra.content === undefined || nodeIdOf(extra.content as object) !== contents) {
+      extra.content = wrap(contents)!
+    }
+    return extra.content as object
   },
 }
 
@@ -181,6 +212,7 @@ hooks.documentLocation = (document) => {
 }
 hooks.activeElement = (document) => activeElement(document)
 hooks.hasFocus = () => true
+hooks.setTimeout = queueTask
 hooks.shadowHost = shadowHost
 hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
 hooks.assignedSlot = assignedSlot
@@ -194,11 +226,15 @@ hooks.attributeChanged = (_R, id, localName, _namespace, _oldValue, value) => {
   if (localName === 'checked' || localName === 'selected') {
     controlAttributeChanged(id, localName, value)
   }
+  if (localName === 'src' || localName === 'srcdoc') {
+    hooks.frameAttributeChanged(id)
+  }
 }
 Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = () => {
+  hooks.reconcileFrames()
   if (hasShadowRoots()) {
     refreshSlots()
   }
@@ -245,7 +281,7 @@ hooks.hasActivationBehavior = hasActivationBehavior
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
 hooks.activationBehavior = activationBehavior
-setWrapperLookup((id) => wrappers[id])
+setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {
   const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
   const targetId = target === null ? 0 : nodeIdOf(target)
@@ -290,8 +326,67 @@ const clickElement = (R: Realm, id: number): void => {
 }
 
 implementations.CSSStyleDeclaration = CSSStyleDeclaration
+implementations.Selection = Selection
+implementations.CSS = CSS
+for (const name of ['HTMLAnchorElement', 'HTMLAreaElement']) {
+  implementations[name] = { ...implementations[name], ...HyperlinkElementUtils }
+}
+implementations.XPathResult = XPathResult
+implementations.XPathExpression = XPathExpression
+implementations.XPathEvaluator = XPathEvaluator
+implementations.DOMParser = DOMParser
+implementations.XMLSerializer = XMLSerializer
+Object.assign(implementations, fileImplementations)
+Object.assign(implementations.Document, XPathEvaluatorBase)
+implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
+implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document)
+implementations.Document.write = (R: Realm, self: Platform, ...text: string[]) =>
+  documentWrite(R, idOfSelf(self), text.join(''))
+implementations.Document.writeln = (R: Realm, self: Platform, ...text: string[]) =>
+  documentWrite(R, idOfSelf(self), `${text.join('')}\n`)
+implementations.Document.close = (R: Realm, self: Platform) => documentClose(R, idOfSelf(self))
+implementations.Document.open = (R: Realm, self: Platform, ...args: string[]) => {
+  if (args.length === 3) {
+    return Reflect.apply(Reflect.get(R.global, 'open') as Function, R.global, args)
+  }
+  documentOpen(R, idOfSelf(self))
+  return self
+}
+implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarkup(R, self)
+implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
 implementations.CSSStyleProperties = CSSStyleProperties
 implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
+const frameElement = {
+  get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
+  get_contentDocument(_: Realm, self: Platform): object | null {
+    const window = hooks.contentWindow(idOfSelf(self))
+    return window === null ? null : (Reflect.get(window, 'document') as object)
+  },
+  getSVGDocument: () => null,
+}
+implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement }
+implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement }
+implementations.SVGElement = {
+  get_dataset: HTMLElement.get_dataset,
+  get_tabIndex: HTMLElement.get_tabIndex,
+  get_autofocus: HTMLElement.get_autofocus,
+  focus: HTMLElement.focus,
+  blur: HTMLElement.blur,
+  get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
+  get_ownerSVGElement(_: Realm, self: Platform): object | null {
+    for (let id = parentOf(idOfSelf(self)); id !== 0 && kindOf(id) === ELEMENT_NODE; id = parentOf(id)) {
+      if (namespaceOf(id) === NS_SVG && elementLocalName(id) === 'svg') {
+        return wrap(id)
+      }
+    }
+    return null
+  },
+}
+for (const name of NAMES) {
+  if (name.startsWith('SVG') && name.endsWith('Element')) {
+    implementations[name] ??= {}
+  }
+}
 implementations.Window.getComputedStyle = (R: Realm, _self: Platform, element: object) => computedStyle(R, element)
 
 for (const [name, entry] of Object.entries(formImplementations)) {
@@ -299,7 +394,7 @@ for (const [name, entry] of Object.entries(formImplementations)) {
 }
 
 function staticNodeListLive(R: Realm, root: number, filter: (id: number) => boolean): object {
-  const list = staticNodeList(R, [])
+  const list = tie(staticNodeList(R, []), root)
   const state = StateImpl.state(
     Platform.unwrap(list) as StateImpl<{ parent: number; ids: number[] | null; version: number }>,
   )
@@ -318,7 +413,7 @@ function staticNodeListLive(R: Realm, root: number, filter: (id: number) => bool
   return list
 }
 
-export { wrappers, namespaceOf, NS_HTML, elementLocalName }
+export { namespaceOf, NS_HTML, elementLocalName }
 
 hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => connected(node)
@@ -362,25 +457,40 @@ hooks.reportException = (R, error) => {
 }
 
 export function releaseRealm(R: Realm): void {
+  for (const child of R.children) {
+    closeWindow(EventTargetStateImpl.state(child.window!))
+    releaseRealm(child)
+  }
+  R.children = []
+  hooks.forgetFrames(R)
   const documents: number[] = []
   documentRealms.forEach((realm, id) => {
     if (realm === R) {
       documents.push(id)
     }
   })
+  releaseDocuments(documents)
+}
+
+function releaseDocuments(documents: number[]): void {
   const released = binding.releaseDocuments(documents)
   for (const id of released) {
-    wrappers[id] = undefined
-    documentRealms[id] = undefined
     documentStates[id] = undefined
-    documentInterfaces[id] = undefined
   }
+  forgetReleased(released)
   for (const document of documents) {
     focusedDocuments().delete(document)
+    forgetSelection(document)
   }
   forgetNodes(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
 }
+
+onCollected((document) => {
+  if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {
+    releaseDocuments([document])
+  }
+})
 
 export { installPropertyAccessors } from './style.ts'

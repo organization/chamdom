@@ -8,7 +8,17 @@ import type { TestResult } from './worker.ts'
 
 const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
 const EXPECTATIONS = fileURLToPath(new URL('./expectations.json', import.meta.url))
-const DEFAULT_DIRECTORIES = ['dom', 'domparsing', 'html/dom', 'html/syntax', 'shadow-dom', 'custom-elements']
+const DEFAULT_DIRECTORIES = [
+  'dom',
+  'domparsing',
+  'html/dom',
+  'html/syntax',
+  'html/semantics',
+  'shadow-dom',
+  'custom-elements',
+  'xhr/formdata',
+  'FileAPI',
+]
 const SKIPPED_DIRECTORIES = new Set([
   'resources',
   'support',
@@ -168,6 +178,16 @@ for (const path of tests) {
 
 console.log(`${passed} of ${total} subtests pass in ${tests.length} files`)
 
+if (improvements.length > 0) {
+  console.log(`${improvements.length} files improved${update ? '' : '; run with --update to record them'}`)
+}
+if (regressions.length > 0) {
+  console.log(`${regressions.length} files regressed:`)
+  for (const line of regressions.slice(0, 200)) {
+    console.log(`  ${line}`)
+  }
+}
+
 if (update) {
   const merged: Expectations = filters.length > 0 ? { ...expectations } : {}
   for (const path of tests) {
@@ -177,15 +197,6 @@ if (update) {
   const sorted = Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
   writeFileSync(EXPECTATIONS, `${JSON.stringify(sorted, null, 2)}\n`)
   console.log(`wrote ${Object.keys(sorted).length} entries to expectations.json`)
-} else {
-  if (improvements.length > 0) {
-    console.log(`${improvements.length} files improved; run with --update to record them`)
-  }
-  if (regressions.length > 0) {
-    console.log(`${regressions.length} files regressed:`)
-    for (const line of regressions.slice(0, 200)) {
-      console.log(`  ${line}`)
-    }
-    process.exitCode = 1
-  }
+} else if (regressions.length > 0) {
+  process.exitCode = 1
 }

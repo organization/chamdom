@@ -9,9 +9,7 @@ export interface EnvironmentOptions {
 }
 
 const HOST_GLOBALS = [
-  'Blob',
   'BroadcastChannel',
-  'File',
   'FormData',
   'Headers',
   'MessageChannel',

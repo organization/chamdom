@@ -1,10 +1,13 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::HashSet;
+use std::ptr::NonNull;
 
+use html5ever::TokenizerResult;
 use html5ever::tendril::{StrTendril, TendrilSink};
+use html5ever::tokenizer::{BufferQueue, Tokenizer};
 use html5ever::tree_builder::{
-    ElemName, ElementFlags, NodeOrText, QuirksMode as ParserQuirksMode, TreeSink,
+    ElemName, ElementFlags, NodeOrText, QuirksMode as ParserQuirksMode, TreeBuilder, TreeSink,
 };
 use html5ever::{Attribute as ParserAttribute, LocalName, Namespace, ParseOpts, QualName, ns};
 
@@ -12,8 +15,8 @@ use crate::element::Attribute;
 use crate::shadow::{ShadowRootInit, ShadowRootMode, SlotAssignment};
 use crate::tree::{NodeId, NodeType, QuirksMode, Tree};
 
-struct Sink<'a> {
-    tree: RefCell<&'a mut Tree>,
+struct Sink {
+    tree: RefCell<Option<NonNull<Tree>>>,
     document: NodeId,
     annotation_xml_integration_points: RefCell<HashSet<NodeId>>,
     allow_shadow_roots: bool,
@@ -35,14 +38,24 @@ impl ElemName for ElementName {
     }
 }
 
-impl<'a> Sink<'a> {
-    fn new(tree: &'a mut Tree, document: NodeId, allow_shadow_roots: bool) -> Self {
+impl Sink {
+    fn new(tree: &mut Tree, document: NodeId, allow_shadow_roots: bool) -> Self {
         Self {
-            tree: RefCell::new(tree),
+            tree: RefCell::new(Some(NonNull::from(tree))),
             document,
             annotation_xml_integration_points: RefCell::default(),
             allow_shadow_roots,
         }
+    }
+
+    fn tree(&self) -> RefMut<'_, Tree> {
+        RefMut::map(self.tree.borrow_mut(), |slot| {
+            let mut tree = slot.expect("the parser is attached to a tree while it runs");
+            // SAFETY: the pointer comes from a `&mut Tree` whose owner does not touch the tree
+            // until the parse step that uses this sink returns and detaches it, and the
+            // `RefCell` guard keeps at most one reference alive at a time.
+            unsafe { tree.as_mut() }
+        })
     }
 
     fn append_text_after(
@@ -64,7 +77,7 @@ impl<'a> Sink<'a> {
     }
 }
 
-impl TreeSink for Sink<'_> {
+impl TreeSink for Sink {
     type Handle = NodeId;
     type Output = ();
     type ElemName<'b>
@@ -81,7 +94,7 @@ impl TreeSink for Sink<'_> {
     }
 
     fn elem_name<'b>(&'b self, target: &'b NodeId) -> ElementName {
-        let tree = self.tree.borrow();
+        let tree = self.tree();
         let name = tree.qualified_name(*target);
         ElementName {
             namespace: name.ns.clone(),
@@ -102,10 +115,7 @@ impl TreeSink for Sink<'_> {
                 value: attribute.value.into(),
             })
             .collect();
-        let element = self
-            .tree
-            .borrow_mut()
-            .create_element(self.document, name, attributes);
+        let element = self.tree().create_element(self.document, name, attributes);
         if flags.mathml_annotation_xml_integration_point {
             self.annotation_xml_integration_points
                 .borrow_mut()
@@ -115,17 +125,16 @@ impl TreeSink for Sink<'_> {
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
-        self.tree.borrow_mut().create_comment(self.document, &text)
+        self.tree().create_comment(self.document, &text)
     }
 
     fn create_pi(&self, target: StrTendril, data: StrTendril) -> NodeId {
-        self.tree
-            .borrow_mut()
+        self.tree()
             .create_processing_instruction(self.document, &target, &data)
     }
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         match child {
             NodeOrText::AppendNode(node) => tree.insert(node, *parent, None),
             NodeOrText::AppendText(text) => {
@@ -141,7 +150,7 @@ impl TreeSink for Sink<'_> {
         previous: &NodeId,
         child: NodeOrText<NodeId>,
     ) {
-        let has_parent = self.tree.borrow().parent(*element).is_some();
+        let has_parent = self.tree().parent(*element).is_some();
         if has_parent {
             self.append_before_sibling(element, child);
         } else {
@@ -155,14 +164,13 @@ impl TreeSink for Sink<'_> {
         public_id: StrTendril,
         system_id: StrTendril,
     ) {
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         let doctype = tree.create_doctype(self.document, &name, &public_id, &system_id);
         tree.insert(doctype, self.document, None);
     }
 
     fn get_template_contents(&self, target: &NodeId) -> NodeId {
-        self.tree
-            .borrow()
+        self.tree()
             .element(*target)
             .and_then(|element| element.template_contents)
             .expect("template elements have contents")
@@ -173,11 +181,7 @@ impl TreeSink for Sink<'_> {
     }
 
     fn set_quirks_mode(&self, mode: ParserQuirksMode) {
-        self.tree
-            .borrow_mut()
-            .store
-            .document_mut(self.document)
-            .quirks_mode = match mode {
+        self.tree().store.document_mut(self.document).quirks_mode = match mode {
             ParserQuirksMode::Quirks => QuirksMode::Quirks,
             ParserQuirksMode::LimitedQuirks => QuirksMode::LimitedQuirks,
             ParserQuirksMode::NoQuirks => QuirksMode::NoQuirks,
@@ -185,7 +189,7 @@ impl TreeSink for Sink<'_> {
     }
 
     fn append_before_sibling(&self, sibling: &NodeId, child: NodeOrText<NodeId>) {
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         let parent = tree.parent(*sibling).expect("siblings have a parent");
         match child {
             NodeOrText::AppendNode(node) => tree.insert(node, parent, Some(*sibling)),
@@ -197,7 +201,7 @@ impl TreeSink for Sink<'_> {
     }
 
     fn add_attrs_if_missing(&self, target: &NodeId, attributes: Vec<ParserAttribute>) {
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         let element = tree.store.element_mut(*target);
         for attribute in attributes {
             if !element
@@ -215,11 +219,11 @@ impl TreeSink for Sink<'_> {
     }
 
     fn remove_from_parent(&self, target: &NodeId) {
-        self.tree.borrow_mut().remove(*target);
+        self.tree().remove(*target);
     }
 
     fn reparent_children(&self, node: &NodeId, new_parent: &NodeId) {
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         while let Some(child) = tree.first_child(*node) {
             tree.insert(child, *new_parent, None);
         }
@@ -253,7 +257,7 @@ impl TreeSink for Sink<'_> {
             clonable: value("shadowrootclonable").is_some(),
             serializable: value("shadowrootserializable").is_some(),
         };
-        let mut tree = self.tree.borrow_mut();
+        let mut tree = self.tree();
         if tree.shadow_root(*host).is_some() {
             return false;
         }
@@ -278,6 +282,34 @@ impl TreeSink for Sink<'_> {
     }
 }
 
+pub enum ParserStep {
+    Script(NodeId),
+    Waiting,
+    Finished,
+}
+
+pub struct DocumentParser {
+    tokenizer: Tokenizer<TreeBuilder<NodeId, Sink>>,
+    input: BufferQueue,
+    written: BufferQueue,
+    closed: bool,
+}
+
+impl DocumentParser {
+    fn feed(&self, tree: &mut Tree, input: &BufferQueue) -> Option<NodeId> {
+        *self.tokenizer.sink.sink.tree.borrow_mut() = Some(NonNull::from(tree));
+        let mut script = None;
+        while !input.is_empty() {
+            if let TokenizerResult::Script(node) = self.tokenizer.feed(input) {
+                script = Some(node);
+                break;
+            }
+        }
+        *self.tokenizer.sink.sink.tree.borrow_mut() = None;
+        script
+    }
+}
+
 fn options(scripting: bool) -> ParseOpts {
     let mut options = ParseOpts::default();
     options.tree_builder.scripting_enabled = scripting;
@@ -286,9 +318,11 @@ fn options(scripting: bool) -> ParseOpts {
 
 impl Tree {
     pub fn parse_html_document(&mut self, html: &str, scripting: bool) -> NodeId {
+        let log = self.suspend_mutation_log();
         let document = self.create_document(false);
         html5ever::parse_document(Sink::new(self, document, true), options(scripting))
             .one(StrTendril::from(html));
+        self.resume_mutation_log(log);
         document
     }
 
@@ -325,6 +359,72 @@ impl Tree {
         self.release_unreachable(scratch);
         self.resume_mutation_log(log);
         fragment
+    }
+
+    pub fn open_parser(&mut self, document: NodeId, scripting: bool) {
+        let options = options(scripting);
+        let sink = Sink::new(self, document, true);
+        *sink.tree.borrow_mut() = None;
+        let parser = DocumentParser {
+            tokenizer: Tokenizer::new(
+                TreeBuilder::new(sink, options.tree_builder),
+                options.tokenizer,
+            ),
+            input: BufferQueue::default(),
+            written: BufferQueue::default(),
+            closed: false,
+        };
+        self.parsers.insert(document, Box::new(parser));
+    }
+
+    pub fn has_parser(&self, document: NodeId) -> bool {
+        self.parsers.contains_key(&document)
+    }
+
+    pub fn parser_append(&mut self, document: NodeId, text: &str) {
+        if let Some(parser) = self.parsers.get(&document) {
+            parser.input.push_back(StrTendril::from(text));
+        }
+    }
+
+    pub fn parser_write(&mut self, document: NodeId, text: &str) {
+        if let Some(parser) = self.parsers.get(&document)
+            && !text.is_empty()
+        {
+            parser.written.push_front(StrTendril::from(text));
+        }
+    }
+
+    pub fn close_parser(&mut self, document: NodeId) {
+        if let Some(parser) = self.parsers.get_mut(&document) {
+            parser.closed = true;
+        }
+    }
+
+    pub fn abort_parser(&mut self, document: NodeId) {
+        self.parsers.remove(&document);
+    }
+
+    pub fn parser_step(&mut self, document: NodeId, written_only: bool) -> ParserStep {
+        let Some(parser) = self.parsers.remove(&document) else {
+            return ParserStep::Finished;
+        };
+        let mut script = parser.feed(self, &parser.written);
+        if script.is_none() && !written_only {
+            script = parser.feed(self, &parser.input);
+        }
+        if let Some(node) = script {
+            self.parsers.insert(document, parser);
+            return ParserStep::Script(node);
+        }
+        if written_only || !parser.closed {
+            self.parsers.insert(document, parser);
+            return ParserStep::Waiting;
+        }
+        *parser.tokenizer.sink.sink.tree.borrow_mut() = Some(NonNull::from(&mut *self));
+        parser.tokenizer.end();
+        *parser.tokenizer.sink.sink.tree.borrow_mut() = None;
+        ParserStep::Finished
     }
 
     pub fn set_inner_html(&mut self, element: NodeId, html: &str) {

@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 html5ever.workspace = true
 memchr-n.workspace = true
+quick-xml.workspace = true
 selectors.workspace = true
 style.workspace = true
 url.workspace = true

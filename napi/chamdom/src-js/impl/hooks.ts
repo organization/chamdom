@@ -84,4 +84,9 @@ export const hooks = {
   registerParsedShadowRoots: (_root: number): void => {},
   afterObservers: (): void => {},
   registerRealm: (_document: number, _R: Realm): void => {},
+  reconcileFrames: (): void => {},
+  frames: (_R: Realm): Realm[] => [],
+  contentWindow: (_element: number): object | null => null,
+  frameAttributeChanged: (_element: number): void => {},
+  forgetFrames: (_R: Realm): void => {},
 }

@@ -3,7 +3,8 @@ import { binding } from '../native.ts'
 import { type AttrState, NodeImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { wrap } from '../wrap.ts'
+import { tie, wrap } from '../wrap.ts'
+import { mutations } from './mutations.ts'
 
 export const isAttr = (self: Platform): boolean => NodeImpl.id(self as NodeImpl) === 0
 
@@ -26,7 +27,7 @@ export function createAttr(
   value: string,
   element = 0,
 ): object {
-  const attr = create(R, IFACE.Attr, NodeImpl, [0])
+  const attr = tie(create(R, IFACE.Attr, NodeImpl, [0]), element === 0 ? document : element)
   NodeImpl.extra(attr).attr = { element, namespace, prefix, localName, value, document }
   return attr
 }
@@ -40,6 +41,7 @@ export const Attr = {
     return state.prefix === null ? state.localName : `${state.prefix}:${state.localName}`
   },
   get_value: (_: Realm, self: Platform) => attrValue(self),
+  set_value: (R: Realm, self: Platform, value: string) => mutations.setAttrValue(R, self, value),
   get_ownerElement: (_: Realm, self: Platform) => wrap(attrState(self).element),
   get_specified: () => true,
 }

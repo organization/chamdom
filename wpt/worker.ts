@@ -92,7 +92,7 @@ export function runTest(path: string): Promise<TestResult> {
         url,
         html,
         runScripts: true,
-        loadScript: load,
+        loadResource: load,
         console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
         beforeLoad(created) {
           Object.defineProperty(created, '__chamdomReport', {

@@ -21,6 +21,7 @@ url = "2.5"
 napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
 napi-build = "2.6.0"
 napi-derive = "3.6.12"
+quick-xml = "0.42.0"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

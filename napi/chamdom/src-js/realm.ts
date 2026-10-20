@@ -18,6 +18,10 @@ export interface Realm {
   context: object | undefined
   timeOrigin: number
   notImplemented: ((message: string) => void) | undefined
+  runScripts: boolean
+  frame: { element: number; parent: Realm } | undefined
+  children: Realm[]
+  loadResource: ((url: string) => string | null) | undefined
   evaluate: (code: string) => unknown
   intrinsics: {
     Array: ArrayConstructor
@@ -58,6 +62,10 @@ export function createRealm(isolated: boolean): Realm {
     context,
     timeOrigin: performance.timeOrigin + performance.now(),
     notImplemented: undefined,
+    runScripts: false,
+    frame: undefined,
+    children: [],
+    loadResource: undefined,
     evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
     intrinsics,
   }

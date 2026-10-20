@@ -4,10 +4,11 @@ import { ELEMENT_NODE, NS_HTML, TEXT_NODE, binding, elementLocalName, namespaceO
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf } from '../wrap.ts'
+import { ownerDocumentOf, tie } from '../wrap.ts'
 import { attributeList, getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { blur, focus, isFocusable } from './focus.ts'
 import { hooks } from './hooks.ts'
+import { parseURL } from './document.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { childrenOf, firstChildOf, kindOf, parentOf } from './tree.ts'
@@ -346,7 +347,7 @@ export const HTMLElement = {
   },
   get_dataset(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
-    return (extra.dataset ??= create(R, IFACE.DOMStringMap, DOMStringMapImpl, [{ element: idOfSelf(self) }]))
+    return (extra.dataset ??= tie(create(R, IFACE.DOMStringMap, DOMStringMapImpl, [{ element: idOfSelf(self) }]), self))
   },
   get_tabIndex(_: Realm, self: Platform): number {
     const id = idOfSelf(self)
@@ -418,3 +419,78 @@ export function isEditingHost(id: number): boolean {
 }
 
 export { isHTMLName }
+
+const hyperlinkURL = (id: number): URL | null => {
+  const href = getAttributeValue(id, 'href')
+  if (href === null) {
+    return null
+  }
+  return parseURL(ownerDocumentOf(id), href)
+}
+
+const urlGetter =
+  (
+    part:
+      | 'origin'
+      | 'protocol'
+      | 'username'
+      | 'password'
+      | 'host'
+      | 'hostname'
+      | 'port'
+      | 'pathname'
+      | 'search'
+      | 'hash',
+  ) =>
+  (_: Realm, self: Platform): string => {
+    const url = hyperlinkURL(idOfSelf(self))
+    if (url === null) {
+      return part === 'protocol' ? ':' : ''
+    }
+    if (part === 'search' || part === 'hash') {
+      return url[part].length <= 1 ? '' : url[part]
+    }
+    return url[part]
+  }
+
+const urlSetter =
+  (part: 'protocol' | 'username' | 'password' | 'host' | 'hostname' | 'port' | 'pathname' | 'search' | 'hash') =>
+  (R: Realm, self: Platform, value: string): void => {
+    const id = idOfSelf(self)
+    const url = hyperlinkURL(id)
+    if (url === null) {
+      return
+    }
+    url[part] = value
+    setAttributeValue(R, id, 'href', url.href)
+  }
+
+export const HyperlinkElementUtils = {
+  get_href(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    const href = getAttributeValue(id, 'href')
+    if (href === null) {
+      return ''
+    }
+    return parseURL(ownerDocumentOf(id), href)?.href ?? href
+  },
+  get_origin: urlGetter('origin'),
+  get_protocol: urlGetter('protocol'),
+  set_protocol: urlSetter('protocol'),
+  get_username: urlGetter('username'),
+  set_username: urlSetter('username'),
+  get_password: urlGetter('password'),
+  set_password: urlSetter('password'),
+  get_host: urlGetter('host'),
+  set_host: urlSetter('host'),
+  get_hostname: urlGetter('hostname'),
+  set_hostname: urlSetter('hostname'),
+  get_port: urlGetter('port'),
+  set_port: urlSetter('port'),
+  get_pathname: urlGetter('pathname'),
+  set_pathname: urlSetter('pathname'),
+  get_search: urlGetter('search'),
+  set_search: urlSetter('search'),
+  get_hash: urlGetter('hash'),
+  set_hash: urlSetter('hash'),
+}
