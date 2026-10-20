@@ -1,0 +1,20 @@
+{
+  "name": "chamdom",
+  "version": "0.0.0",
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "napi build --platform --release --esm --js binding.js --dts binding.d.ts",
+    "build:debug": "napi build --platform --esm --js binding.js --dts binding.d.ts"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "catalog:"
+  },
+  "napi": {
+    "binaryName": "chamdom"
+  },
+  "engines": {
+    "node": ">=22.14"
+  }
+}

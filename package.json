@@ -1,0 +1,21 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter chamdom build",
+    "bench": "pnpm --filter @chamdom/bench bench",
+    "lint": "oxlint && cargo clippy --workspace --all-targets -- -D warnings",
+    "fmt": "oxfmt && cargo fmt --all",
+    "typecheck": "tsc -p bench",
+    "fmt:check": "oxfmt --check && cargo fmt --all -- --check"
+  },
+  "devDependencies": {
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.14"
+  },
+  "packageManager": "pnpm@12.14.0"
+}

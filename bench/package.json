@@ -1,0 +1,24 @@
+{
+  "name": "@chamdom/bench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node boundary.ts",
+    "baseline": "node baseline.ts",
+    "startup": "node startup.ts",
+    "memory": "node memory.ts",
+    "large": "node large.ts"
+  },
+  "dependencies": {
+    "@testing-library/dom": "catalog:",
+    "chamdom": "workspace:*",
+    "happy-dom": "catalog:",
+    "jsdom": "catalog:",
+    "linkedom": "catalog:",
+    "mitata": "catalog:"
+  },
+  "devDependencies": {
+    "@types/jsdom": "catalog:",
+    "@types/node": "catalog:"
+  }
+}

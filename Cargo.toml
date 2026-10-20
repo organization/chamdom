@@ -1,0 +1,36 @@
+[workspace]
+members = ["crates/*", "napi/*", "spikes/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+[workspace.dependencies]
+chamdom = { path = "crates/chamdom" }
+divan = "0.1.21"
+fearless_simd = "1.1.0"
+memchr = "2.8.3"
+memchr-n = "=0.1.9"
+napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
+napi-build = "2.6.0"
+napi-derive = "3.6.12"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

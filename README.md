@@ -1,2 +1,3 @@
-# rsdom
-Fastest jsdom written in Rust
+# chamdom
+
+A DOM implementation for Node.js and Bun, written in Rust.

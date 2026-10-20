@@ -1,0 +1,20 @@
+[package]
+name = "chamdom"
+description = "A WHATWG DOM implementation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+memchr-n.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+
+[[bench]]
+name = "escape"
+harness = false
+
+[lints]
+workspace = true
