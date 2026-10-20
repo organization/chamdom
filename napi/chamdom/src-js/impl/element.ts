@@ -1,0 +1,665 @@
+import { IFACE } from '../generated/ids.ts'
+import { check, domException, typeError } from '../errors.ts'
+import {
+  DOCUMENT_FRAGMENT_NODE,
+  DOCUMENT_NODE,
+  NS_HTML,
+  binding,
+  elementLocalName,
+  isXMLDocument,
+  namespaceOf,
+} from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { attrState, createAttr } from './attr.ts'
+import { createCollection } from './collections.ts'
+import { hooks } from './hooks.ts'
+import { mutations } from './mutations.ts'
+import { hasObservers, queueAttributeRecord } from './observers.ts'
+import { attributeChanged, isCustom } from './custom-elements.ts'
+import {
+  ChildNode,
+  ParentNode,
+  asciiLowercase,
+  htmlUppercasedQualifiedName,
+  idOfSelf,
+  qualifiedNameOf,
+  selectorError,
+} from './node.ts'
+import { bumpAttributeVersion, firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+
+export const ASCII_WHITESPACE = /[\t\n\f\r ]+/
+
+export const splitOnWhitespace = (value: string): string[] =>
+  value.split(ASCII_WHITESPACE).filter((token) => token !== '')
+
+export function orderedSet(value: string): string[] {
+  const tokens: string[] = []
+  for (const token of splitOnWhitespace(value)) {
+    if (!tokens.includes(token)) {
+      tokens.push(token)
+    }
+  }
+  return tokens
+}
+
+const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id)
+
+export const getAttributeValue = (id: number, localName: string): string | null =>
+  binding.getAttributeNs(id, null, localName)
+
+const changed = (
+  R: Realm,
+  id: number,
+  localName: string,
+  namespace: string | null,
+  oldValue: string | null,
+  value: string | null,
+): void => {
+  bumpAttributeVersion()
+  queueAttributeRecord(id, localName, namespace, oldValue)
+  attributeChanged(id, localName, namespace, oldValue, value)
+  hooks.attributeChanged(R, id, localName, namespace, oldValue, value)
+}
+
+export function setAttributeValue(
+  R: Realm,
+  id: number,
+  localName: string,
+  value: string,
+  prefix: string | null = null,
+  namespace: string | null = null,
+): void {
+  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
+  const qualifiedName = prefix === null ? localName : `${prefix}:${localName}`
+  check(R, binding.setAttributeNs(id, namespace, qualifiedName, value))
+  changed(R, id, localName, namespace, oldValue, value)
+}
+
+export function removeAttributeValue(R: Realm, id: number, localName: string, namespace: string | null = null): void {
+  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
+  if (binding.removeAttributeNs(id, namespace, localName)) {
+    changed(R, id, localName, namespace, oldValue, null)
+  }
+}
+
+const hasHTMLNames = (id: number): boolean => namespaceOf(id) === NS_HTML && !isXMLDocument(ownerDocumentOf(id))
+
+interface TokenListState {
+  element: number
+  localName: string
+  supported: readonly string[] | undefined
+}
+
+class DOMTokenListImpl extends StateImpl<TokenListState> {}
+
+export function tokenList(R: Realm, self: Platform, localName: string, supported?: readonly string[]): object {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  const key = `tokenList:${localName}`
+  return (extra[key] ??= create(R, IFACE.DOMTokenList, DOMTokenListImpl, [
+    { element: idOfSelf(self), localName, supported },
+  ])) as object
+}
+
+const tokenState = (self: Platform): TokenListState => StateImpl.state(self as DOMTokenListImpl)
+
+const tokensOf = (state: TokenListState): string[] =>
+  orderedSet(getAttributeValue(state.element, state.localName) ?? '')
+
+const validateToken = (R: Realm, token: string): void => {
+  if (token === '') {
+    throw domException(R, 'SyntaxError', 'The token must not be empty.')
+  }
+  if (/[\t\n\f\r ]/.test(token)) {
+    throw domException(R, 'InvalidCharacterError', 'The token must not contain ASCII whitespace.')
+  }
+}
+
+const updateTokens = (R: Realm, state: TokenListState, tokens: string[]): void => {
+  if (getAttributeValue(state.element, state.localName) === null && tokens.length === 0) {
+    return
+  }
+  setAttributeValue(R, state.element, state.localName, tokens.join(' '))
+}
+
+export const DOMTokenList = {
+  get_length: (_: Realm, self: Platform) => tokensOf(tokenState(self)).length,
+  item(_: Realm, self: Platform, index: number): string | null {
+    return tokensOf(tokenState(self))[index] ?? null
+  },
+  contains: (_: Realm, self: Platform, token: string) => tokensOf(tokenState(self)).includes(token),
+  add(R: Realm, self: Platform, ...tokens: string[]): void {
+    for (const token of tokens) {
+      validateToken(R, token)
+    }
+    const state = tokenState(self)
+    const set = tokensOf(state)
+    for (const token of tokens) {
+      if (!set.includes(token)) {
+        set.push(token)
+      }
+    }
+    updateTokens(R, state, set)
+  },
+  remove(R: Realm, self: Platform, ...tokens: string[]): void {
+    for (const token of tokens) {
+      validateToken(R, token)
+    }
+    const state = tokenState(self)
+    updateTokens(
+      R,
+      state,
+      tokensOf(state).filter((token) => !tokens.includes(token)),
+    )
+  },
+  toggle(R: Realm, self: Platform, token: string, force: boolean | undefined): boolean {
+    validateToken(R, token)
+    const state = tokenState(self)
+    const set = tokensOf(state)
+    if (set.includes(token)) {
+      if (force === undefined || !force) {
+        updateTokens(
+          R,
+          state,
+          set.filter((item) => item !== token),
+        )
+        return false
+      }
+      return true
+    }
+    if (force === undefined || force) {
+      set.push(token)
+      updateTokens(R, state, set)
+      return true
+    }
+    return false
+  },
+  replace(R: Realm, self: Platform, token: string, newToken: string): boolean {
+    validateToken(R, token)
+    validateToken(R, newToken)
+    const state = tokenState(self)
+    const set = tokensOf(state)
+    const index = set.indexOf(token)
+    if (index === -1) {
+      return false
+    }
+    if (set.includes(newToken)) {
+      set.splice(index, 1)
+      if (!set.includes(newToken)) {
+        set.splice(index, 0, newToken)
+      }
+      const result: string[] = []
+      for (const item of set) {
+        if (!result.includes(item)) {
+          result.push(item)
+        }
+      }
+      updateTokens(R, state, result)
+    } else {
+      set[index] = newToken
+      updateTokens(R, state, set)
+    }
+    return true
+  },
+  supports(R: Realm, self: Platform, token: string): boolean {
+    const supported = tokenState(self).supported
+    if (supported === undefined) {
+      throw typeError(R, `The attribute has no supported tokens.`)
+    }
+    return supported.includes(asciiLowercase(token))
+  },
+  get_value: (_: Realm, self: Platform) => {
+    const state = tokenState(self)
+    return getAttributeValue(state.element, state.localName) ?? ''
+  },
+  set_value(R: Realm, self: Platform, value: string): void {
+    const state = tokenState(self)
+    setAttributeValue(R, state.element, state.localName, value)
+  },
+  toString: (_: Realm, self: Platform) => {
+    const state = tokenState(self)
+    return getAttributeValue(state.element, state.localName) ?? ''
+  },
+}
+
+const attrKey = (namespace: string | null, localName: string): string => `${namespace ?? ''}\0${localName}`
+
+function attrNodes(self: Platform): Map<string, object> {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  return ((extra.attrNodes as Map<string, object> | undefined) ??= new Map())
+}
+
+function attrNodeFor(
+  R: Realm,
+  element: Platform,
+  namespace: string | null,
+  prefix: string | null,
+  localName: string,
+  value: string,
+): object {
+  const nodes = attrNodes(element)
+  const key = attrKey(namespace, localName)
+  let attr = nodes.get(key)
+  if (attr === undefined) {
+    const id = idOfSelf(element)
+    attr = createAttr(realmOfNode(id), ownerDocumentOf(id), namespace, prefix, localName, value, id)
+    nodes.set(key, attr)
+  }
+  void R
+  return attr
+}
+
+export function attributeList(
+  id: number,
+): { namespace: string | null; prefix: string | null; localName: string; value: string }[] {
+  const flat = binding.attributes(id)
+  const list = []
+  for (let i = 0; i < flat.length; i += 4) {
+    list.push({
+      namespace: flat[i] === '' ? null : flat[i],
+      prefix: flat[i + 1] === '' ? null : flat[i + 1],
+      localName: flat[i + 2],
+      value: flat[i + 3],
+    })
+  }
+  return list
+}
+
+const findByQualifiedName = (id: number, qualifiedName: string) => {
+  const name = hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName
+  return attributeList(id).find(
+    (attribute) =>
+      (attribute.prefix === null ? attribute.localName : `${attribute.prefix}:${attribute.localName}`) === name,
+  )
+}
+
+function detachAttr(element: Platform, namespace: string | null, localName: string, value: string): void {
+  const nodes = attrNodes(element)
+  const key = attrKey(namespace, localName)
+  const attr = nodes.get(key)
+  if (attr !== undefined) {
+    const state = attrState(Platform.unwrap(attr)!)
+    state.element = 0
+    state.value = value
+    nodes.delete(key)
+  }
+}
+
+function setAttributeNode(R: Realm, self: Platform, attr: object): object | null {
+  const attrImpl = Platform.unwrap(attr)!
+  const state = attrState(attrImpl)
+  const id = idOfSelf(self)
+  if (state.element !== 0 && state.element !== id) {
+    throw domException(R, 'InUseAttributeError', 'The attribute is in use by another element.')
+  }
+  const existing = attributeList(id).find(
+    (item) => item.namespace === state.namespace && item.localName === state.localName,
+  )
+  if (existing !== undefined && state.element === id) {
+    return attr
+  }
+  const value = state.value
+  let old: object | null = null
+  if (existing !== undefined) {
+    old = attrNodeFor(R, self, existing.namespace, existing.prefix, existing.localName, existing.value)
+    detachAttr(self, existing.namespace, existing.localName, existing.value)
+  }
+  if (state.document !== ownerDocumentOf(id)) {
+    state.document = ownerDocumentOf(id)
+  }
+  setAttributeValue(R, id, state.localName, value, state.prefix, state.namespace)
+  state.element = id
+  attrNodes(self).set(attrKey(state.namespace, state.localName), attr)
+  return old
+}
+
+interface NamedNodeMapState {
+  element: Platform
+}
+
+class NamedNodeMapImpl extends StateImpl<NamedNodeMapState> {}
+
+const mapElement = (self: Platform): Platform => StateImpl.state(self as NamedNodeMapImpl).element
+
+export const NamedNodeMap = {
+  get_length: (_: Realm, self: Platform) => binding.attributes(idOfSelf(mapElement(self))).length / 4,
+  item(R: Realm, self: Platform, index: number): object | null {
+    const element = mapElement(self)
+    const attribute = attributeList(idOfSelf(element))[index]
+    return attribute === undefined
+      ? null
+      : attrNodeFor(R, element, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+  },
+  getNamedItem(R: Realm, self: Platform, qualifiedName: string): object | null {
+    return Element.getAttributeNode(R, mapElement(self), qualifiedName)
+  },
+  getNamedItemNS(R: Realm, self: Platform, namespace: string | null, localName: string): object | null {
+    return Element.getAttributeNodeNS(R, mapElement(self), namespace, localName)
+  },
+  setNamedItem: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, mapElement(self), attr),
+  setNamedItemNS: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, mapElement(self), attr),
+  removeNamedItem(R: Realm, self: Platform, qualifiedName: string): object {
+    const element = mapElement(self)
+    const attr = Element.getAttributeNode(R, element, qualifiedName)
+    if (attr === null) {
+      throw domException(R, 'NotFoundError', `No attribute named '${qualifiedName}'.`)
+    }
+    return Element.removeAttributeNode(R, element, attr)
+  },
+  removeNamedItemNS(R: Realm, self: Platform, namespace: string | null, localName: string): object {
+    const element = mapElement(self)
+    const attr = Element.getAttributeNodeNS(R, element, namespace, localName)
+    if (attr === null) {
+      throw domException(R, 'NotFoundError', `No attribute named '${localName}'.`)
+    }
+    return Element.removeAttributeNode(R, element, attr)
+  },
+  supportedPropertyNames(_: Realm, self: Platform): string[] {
+    const id = idOfSelf(mapElement(self))
+    const names: string[] = []
+    for (const attribute of attributeList(id)) {
+      const name = attribute.prefix === null ? attribute.localName : `${attribute.prefix}:${attribute.localName}`
+      if (names.includes(name)) {
+        continue
+      }
+      if (hasHTMLNames(id) && /[A-Z]/.test(name)) {
+        continue
+      }
+      names.push(name)
+    }
+    return names
+  },
+}
+
+function tagNameCollection(R: Realm, root: number, qualifiedName: string): object {
+  if (qualifiedName === '*') {
+    return createCollection(R, root, () => true)
+  }
+  const lowered = asciiLowercase(qualifiedName)
+  return createCollection(R, root, (id) => {
+    const name = qualifiedNameOf(id)
+    return hasHTMLNames(id) ? name === lowered : name === qualifiedName
+  })
+}
+
+function tagNameNSCollection(R: Realm, root: number, namespace: string | null, localName: string): object {
+  const ns = namespace === '' ? null : namespace
+  return createCollection(R, root, (id) => {
+    if (ns !== '*' && binding.namespaceUri(id) !== ns) {
+      return false
+    }
+    return localName === '*' || elementLocalName(id) === localName
+  })
+}
+
+function classNameCollection(R: Realm, root: number, classNames: string): object {
+  const classes = orderedSet(classNames)
+  const document = kindOf(root) === DOCUMENT_NODE ? root : ownerDocumentOf(root)
+  const quirks = binding.quirksMode(document) === 2
+  if (classes.length === 0) {
+    return createCollection(R, root, () => false)
+  }
+  const wanted = quirks ? classes.map(asciiLowercase) : classes
+  return createCollection(
+    R,
+    root,
+    (id) => {
+      const value = getAttributeValue(id, 'class')
+      if (value === null) {
+        return false
+      }
+      const own = splitOnWhitespace(quirks ? asciiLowercase(value) : value)
+      return wanted.every((name) => own.includes(name))
+    },
+    { attributeSensitive: true },
+  )
+}
+
+const cachedCollection = (self: Platform, key: string, build: () => object): object => {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  const collections = (extra.collections ??= new Map())
+  let collection = collections.get(key)
+  if (collection === undefined) {
+    collection = build()
+    collections.set(key, collection)
+  }
+  return collection
+}
+
+export const GetElements = {
+  getElementsByTagName: (R: Realm, self: Platform, qualifiedName: string) =>
+    cachedCollection(self, `tag:${qualifiedName}`, () => tagNameCollection(R, idOfSelf(self), qualifiedName)),
+  getElementsByTagNameNS: (R: Realm, self: Platform, namespace: string | null, localName: string) =>
+    cachedCollection(self, `tagNS:${namespace}\0${localName}`, () =>
+      tagNameNSCollection(R, idOfSelf(self), namespace, localName),
+    ),
+  getElementsByClassName: (R: Realm, self: Platform, classNames: string) =>
+    cachedCollection(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
+}
+
+function fragmentContext(R: Realm, id: number): number {
+  void R
+  return id
+}
+
+export function insertAdjacent(R: Realm, id: number, where: string, node: number): number | null {
+  switch (asciiLowercase(where)) {
+    case 'beforebegin': {
+      const parent = parentOf(id)
+      if (parent === 0) {
+        return null
+      }
+      mutations.preInsert(R, node, parent, id)
+      return node
+    }
+    case 'afterbegin':
+      mutations.preInsert(R, node, id, firstChildOf(id))
+      return node
+    case 'beforeend':
+      mutations.preInsert(R, node, id, 0)
+      return node
+    case 'afterend': {
+      const parent = parentOf(id)
+      if (parent === 0) {
+        return null
+      }
+      mutations.preInsert(R, node, parent, nextSiblingOf(id))
+      return node
+    }
+    default:
+      throw domException(R, 'SyntaxError', `'${where}' is not a valid position.`)
+  }
+}
+
+export const Element = {
+  get_namespaceURI: (_: Realm, self: Platform) => binding.namespaceUri(idOfSelf(self)),
+  get_prefix: (_: Realm, self: Platform) => binding.prefix(idOfSelf(self)),
+  get_localName: (_: Realm, self: Platform) => elementLocalName(idOfSelf(self)),
+  get_tagName: (_: Realm, self: Platform) => htmlUppercasedQualifiedName(idOfSelf(self)),
+  get_id: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'id') ?? '',
+  set_id: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'id', value),
+  get_className: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'class') ?? '',
+  set_className: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'class', value),
+  get_classList: (R: Realm, self: Platform) => tokenList(R, self, 'class'),
+  get_slot: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'slot') ?? '',
+  set_slot: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'slot', value),
+  hasAttributes: (_: Realm, self: Platform) => binding.attributes(idOfSelf(self)).length > 0,
+  get_attributes(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.attributes ??= create(R, IFACE.NamedNodeMap, NamedNodeMapImpl, [{ element: self }]))
+  },
+  getAttributeNames: (_: Realm, self: Platform) => binding.attributeNames(idOfSelf(self)),
+  getAttribute: (_: Realm, self: Platform, name: string) => binding.getAttribute(idOfSelf(self), name),
+  getAttributeNS: (_: Realm, self: Platform, namespace: string | null, localName: string) =>
+    binding.getAttributeNs(idOfSelf(self), namespace === '' ? null : namespace, localName),
+  setAttribute(R: Realm, self: Platform, qualifiedName: string, value: string): void {
+    const id = idOfSelf(self)
+    const existing = findByQualifiedName(id, qualifiedName)
+    const oldValue = existing?.value ?? null
+    check(R, binding.setAttribute(id, qualifiedName, value))
+    changed(
+      R,
+      id,
+      existing?.localName ?? (hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName),
+      existing?.namespace ?? null,
+      oldValue,
+      value,
+    )
+  },
+  setAttributeNS(R: Realm, self: Platform, namespace: string | null, qualifiedName: string, value: string): void {
+    const id = idOfSelf(self)
+    const ns = namespace === '' ? null : namespace
+    const localName = qualifiedName.includes(':') ? qualifiedName.slice(qualifiedName.indexOf(':') + 1) : qualifiedName
+    const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, ns, localName) : null
+    check(R, binding.setAttributeNs(id, ns, qualifiedName, value))
+    changed(R, id, localName, ns, oldValue, value)
+  },
+  removeAttribute(R: Realm, self: Platform, qualifiedName: string): void {
+    const id = idOfSelf(self)
+    const existing = findByQualifiedName(id, qualifiedName)
+    if (existing === undefined) {
+      return
+    }
+    detachAttr(self, existing.namespace, existing.localName, existing.value)
+    binding.removeAttributeNs(id, existing.namespace, existing.localName)
+    changed(R, id, existing.localName, existing.namespace, existing.value, null)
+  },
+  removeAttributeNS(R: Realm, self: Platform, namespace: string | null, localName: string): void {
+    const id = idOfSelf(self)
+    const ns = namespace === '' ? null : namespace
+    const value = binding.getAttributeNs(id, ns, localName)
+    if (value === null) {
+      return
+    }
+    detachAttr(self, ns, localName, value)
+    binding.removeAttributeNs(id, ns, localName)
+    changed(R, id, localName, ns, value, null)
+  },
+  toggleAttribute(R: Realm, self: Platform, qualifiedName: string, force: boolean | undefined): boolean {
+    const id = idOfSelf(self)
+    const existing = findByQualifiedName(id, qualifiedName)
+    const result = check(R, binding.toggleAttribute(id, qualifiedName, force))
+    const present = result === 1
+    if (existing === undefined && present) {
+      changed(R, id, hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName, null, null, '')
+    } else if (existing !== undefined && !present) {
+      detachAttr(self, existing.namespace, existing.localName, existing.value)
+      changed(R, id, existing.localName, existing.namespace, existing.value, null)
+    }
+    return present
+  },
+  hasAttribute: (_: Realm, self: Platform, name: string) => binding.getAttribute(idOfSelf(self), name) !== null,
+  hasAttributeNS: (_: Realm, self: Platform, namespace: string | null, localName: string) =>
+    binding.getAttributeNs(idOfSelf(self), namespace === '' ? null : namespace, localName) !== null,
+  getAttributeNode(R: Realm, self: Platform, qualifiedName: string): object | null {
+    const attribute = findByQualifiedName(idOfSelf(self), qualifiedName)
+    return attribute === undefined
+      ? null
+      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+  },
+  getAttributeNodeNS(R: Realm, self: Platform, namespace: string | null, localName: string): object | null {
+    const ns = namespace === '' ? null : namespace
+    const attribute = attributeList(idOfSelf(self)).find(
+      (item) => item.namespace === ns && item.localName === localName,
+    )
+    return attribute === undefined
+      ? null
+      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+  },
+  setAttributeNode: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
+  setAttributeNodeNS: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
+  removeAttributeNode(R: Realm, self: Platform, attr: object): object {
+    const state = attrState(Platform.unwrap(attr)!)
+    const id = idOfSelf(self)
+    if (state.element !== id) {
+      throw domException(R, 'NotFoundError', 'The attribute is not owned by this element.')
+    }
+    const value = binding.getAttributeNs(id, state.namespace, state.localName) ?? ''
+    attrNodes(self).delete(attrKey(state.namespace, state.localName))
+    state.element = 0
+    state.value = value
+    binding.removeAttributeNs(id, state.namespace, state.localName)
+    changed(R, id, state.localName, state.namespace, value, null)
+    return attr
+  },
+  closest(R: Realm, self: Platform, selectors: string): object | null {
+    const result = binding.closest(idOfSelf(self), selectors)
+    if (result < 0) {
+      throw selectorError(R, selectors)
+    }
+    return wrap(result)
+  },
+  matches(R: Realm, self: Platform, selectors: string): boolean {
+    const result = binding.matches(idOfSelf(self), selectors)
+    if (result < 0) {
+      throw selectorError(R, selectors)
+    }
+    return result === 1
+  },
+  webkitMatchesSelector: (R: Realm, self: Platform, selectors: string) => Element.matches(R, self, selectors),
+  ...GetElements,
+  insertAdjacentElement(R: Realm, self: Platform, where: string, element: object): object | null {
+    const result = insertAdjacent(R, idOfSelf(self), where, nodeId(element))
+    return result === null ? null : element
+  },
+  insertAdjacentText(R: Realm, self: Platform, where: string, data: string): void {
+    const id = idOfSelf(self)
+    insertAdjacent(R, id, where, binding.createText(ownerDocumentOf(id), data))
+  },
+  get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
+  set_innerHTML(R: Realm, self: Platform, html: string): void {
+    const id = idOfSelf(self)
+    mutations.setInnerHTML(R, fragmentContext(R, id), html)
+  },
+  get_outerHTML: (_: Realm, self: Platform) => binding.outerHtml(idOfSelf(self)),
+  set_outerHTML(R: Realm, self: Platform, html: string): void {
+    const id = idOfSelf(self)
+    let parent = parentOf(id)
+    if (parent === 0) {
+      return
+    }
+    if (kindOf(parent) === DOCUMENT_NODE) {
+      throw domException(R, 'NoModificationAllowedError', 'Cannot set outerHTML on the document element.')
+    }
+    if (kindOf(parent) === DOCUMENT_FRAGMENT_NODE) {
+      parent = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
+    }
+    const fragment = binding.parseFragment(parent, html)
+    mutations.replace(R, id, fragment, parentOf(id))
+  },
+  insertAdjacentHTML(R: Realm, self: Platform, position: string, html: string): void {
+    const id = idOfSelf(self)
+    const where = asciiLowercase(position)
+    let context: number
+    if (where === 'beforebegin' || where === 'afterend') {
+      context = parentOf(id)
+      if (context === 0 || kindOf(context) === DOCUMENT_NODE) {
+        throw domException(R, 'NoModificationAllowedError', 'The element has no parent element.')
+      }
+    } else if (where === 'afterbegin' || where === 'beforeend') {
+      context = id
+    } else {
+      throw domException(R, 'SyntaxError', `'${position}' is not a valid position.`)
+    }
+    if (
+      kindOf(context) !== 1 ||
+      (binding.namespaceUri(context) === 'http://www.w3.org/1999/xhtml' &&
+        elementLocalName(context) === 'html' &&
+        !isXMLDocument(ownerDocumentOf(context)))
+    ) {
+      context = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
+    }
+    insertAdjacent(R, id, where, binding.parseFragment(context, html))
+  },
+  getHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
+  setHTMLUnsafe(R: Realm, self: Platform, html: string): void {
+    mutations.setHTMLUnsafe(R, idOfSelf(self), html)
+    hooks.registerParsedShadowRoots(idOfSelf(self))
+  },
+  ...ParentNode,
+  ...ChildNode,
+}
+
+export { hasHTMLNames, DOMTokenListImpl }

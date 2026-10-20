@@ -1,0 +1,8 @@
+{
+  "ignorePatterns": [
+    "napi/chamdom/codegen/prelude.js",
+    "napi/chamdom/src-js/generated/**",
+    "napi/chamdom/dist/**",
+    "third_party/**"
+  ]
+}

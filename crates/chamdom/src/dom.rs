@@ -2,10 +2,18 @@ use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 
 use crate::element::Attribute;
 use crate::names::{
-    NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
-    is_valid_element_local_name, is_xml_name, validate_and_extract,
+    NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
+    is_valid_doctype_name, is_valid_element_local_name, is_xml_name, validate_and_extract,
 };
 use crate::tree::{Doctype, DomError, Field, Flags, NodeId, NodeType, Tree, to_u32};
+
+pub const LOG_RANGE_INSERT: u32 = 1;
+pub const LOG_REMOVE: u32 = 2;
+pub const LOG_INSERTED: u32 = 3;
+pub const LOG_RECORD: u32 = 4;
+pub const LOG_ADOPTED: u32 = 5;
+pub const LOG_MOVE_REMOVE: u32 = 6;
+pub const LOG_MOVED: u32 = 7;
 
 impl Tree {
     pub fn create_document(&mut self, xml: bool) -> NodeId {
@@ -102,7 +110,15 @@ impl Tree {
             0
         };
         let is_template = name.ns == ns!(html) && name.local == local_name!("template");
-        let kind = NodeType::Element as u32 | namespace << Flags::NAMESPACE_SHIFT | prefixed;
+        let not_defined = name.ns == ns!(html)
+            && (is_valid_custom_element_name(&name.local)
+                || attributes
+                    .iter()
+                    .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "is"));
+        let kind = NodeType::Element as u32
+            | namespace << Flags::NAMESPACE_SHIFT
+            | prefixed
+            | if not_defined { Flags::NOT_DEFINED } else { 0 };
         let element = self.store.allocate(kind, Some(document));
         let name_id = self.store.names.intern(&name.local);
         let data = self.store.store_element(element, name, attributes);
@@ -375,11 +391,136 @@ impl Tree {
         if reference == Some(node) {
             reference = self.next_sibling(node);
         }
-        if self.parent(child).is_some() {
-            self.remove(child);
-        }
-        self.insert(node, parent, reference);
+        let previous = self.previous_sibling(child);
+        let removed = [child];
+        let removed: &[NodeId] = if self.parent(child).is_some() {
+            self.remove_node(child, true);
+            &removed
+        } else {
+            &[]
+        };
+        let added = self.inserted_nodes(node);
+        self.insert_node(node, parent, reference, true);
+        self.log_record(parent, &added, removed, previous, reference);
         Ok(())
+    }
+
+    pub fn move_before(
+        &mut self,
+        parent: NodeId,
+        node: NodeId,
+        child: Option<NodeId>,
+    ) -> Result<(), DomError> {
+        use NodeType::{Document, DocumentType, Element, Text};
+        if self.root(parent) != self.root(node)
+            || self
+                .inclusive_ancestors(parent)
+                .any(|ancestor| ancestor == node)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if child.is_some_and(|child| self.parent(child) != Some(parent)) {
+            return Err(DomError::NotFound);
+        }
+        let node_type = self.node_type(node);
+        let parent_type = self.node_type(parent);
+        if !(node_type == Element || node_type.is_character_data())
+            || (node_type == Text && parent_type == Document)
+        {
+            return Err(DomError::HierarchyRequest);
+        }
+        if parent_type == Document && node_type == Element {
+            let doctype_follows = child.is_some_and(|child| {
+                std::iter::successors(Some(child), |&next| self.next_sibling(next))
+                    .any(|sibling| self.node_type(sibling) == DocumentType)
+            });
+            if self
+                .children(parent)
+                .any(|existing| existing != node && self.node_type(existing) == Element)
+                || doctype_follows
+            {
+                return Err(DomError::HierarchyRequest);
+            }
+        }
+        let child = if child == Some(node) {
+            self.next_sibling(node)
+        } else {
+            child
+        };
+        let old_parent = self.parent(node).ok_or(DomError::HierarchyRequest)?;
+        let old_previous = self.previous_sibling(node);
+        let old_next = self.next_sibling(node);
+        if self.store.log.is_some() {
+            let index = to_u32(self.index(node));
+            let link = |node: Option<NodeId>| node.map_or(0, NodeId::get);
+            if let Some(log) = &mut self.store.log {
+                log.extend([
+                    LOG_MOVE_REMOVE,
+                    node.get(),
+                    old_parent.get(),
+                    index,
+                    link(old_previous),
+                    link(old_next),
+                ]);
+            }
+        }
+        self.unlink(node, old_parent);
+        if let Some(child) = child {
+            self.log_range_insert(parent, child, 1);
+        }
+        let previous = child.map_or_else(
+            || self.last_child(parent),
+            |child| self.previous_sibling(child),
+        );
+        self.link(node, parent, previous, child);
+        if let Some(log) = &mut self.store.log {
+            log.extend([LOG_MOVED, node.get()]);
+        }
+        self.log_record(old_parent, &[], &[node], old_previous, old_next);
+        self.log_record(parent, &[node], &[], previous, child);
+        Ok(())
+    }
+
+    fn unlink(&mut self, node: NodeId, parent: NodeId) {
+        let previous = self.previous_sibling(node);
+        let next = self.next_sibling(node);
+        match previous {
+            Some(previous) => self.store.set_link(previous, Field::NextSibling, next),
+            None => self.store.set_link(parent, Field::FirstChild, next),
+        }
+        match next {
+            Some(next) => self.store.set_link(next, Field::PreviousSibling, previous),
+            None => self.store.set_link(parent, Field::LastChild, previous),
+        }
+        self.store.set_link(node, Field::Parent, None);
+        self.store.set_link(node, Field::PreviousSibling, None);
+        self.store.set_link(node, Field::NextSibling, None);
+        self.store.bump_tree_version(parent);
+    }
+
+    fn link(
+        &mut self,
+        node: NodeId,
+        parent: NodeId,
+        previous: Option<NodeId>,
+        child: Option<NodeId>,
+    ) {
+        self.store.set_link(node, Field::Parent, Some(parent));
+        self.store.set_link(node, Field::PreviousSibling, previous);
+        self.store.set_link(node, Field::NextSibling, child);
+        match previous {
+            Some(previous) => self
+                .store
+                .set_link(previous, Field::NextSibling, Some(node)),
+            None => self.store.set_link(parent, Field::FirstChild, Some(node)),
+        }
+        match child {
+            Some(child) => self
+                .store
+                .set_link(child, Field::PreviousSibling, Some(node)),
+            None => self.store.set_link(parent, Field::LastChild, Some(node)),
+        }
+        self.store.bump_tree_version(parent);
     }
 
     pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), DomError> {
@@ -391,23 +532,83 @@ impl Tree {
     }
 
     pub fn replace_all(&mut self, parent: NodeId, node: Option<NodeId>) {
+        let logging = self.store.log.is_some();
+        let removed: Vec<NodeId> = if logging {
+            self.children(parent).collect()
+        } else {
+            Vec::new()
+        };
+        let added = node
+            .map(|node| self.inserted_nodes(node))
+            .unwrap_or_default();
         while let Some(child) = self.first_child(parent) {
-            self.remove(child);
-            self.release_unreachable(child);
+            self.remove_node(child, true);
+            if !logging {
+                self.release_unreachable(child);
+            }
         }
         if let Some(node) = node {
-            self.insert(node, parent, None);
+            self.insert_node(node, parent, None, true);
+        }
+        if !added.is_empty() || !removed.is_empty() {
+            self.log_record(parent, &added, &removed, None, None);
+        }
+    }
+
+    fn inserted_nodes(&self, node: NodeId) -> Vec<NodeId> {
+        if self.store.log.is_none() {
+            return Vec::new();
+        }
+        if self.node_type(node) == NodeType::DocumentFragment {
+            self.children(node).collect()
+        } else {
+            vec![node]
         }
     }
 
     pub(crate) fn insert(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>) {
-        if self.node_type(node) == NodeType::DocumentFragment {
-            while let Some(first) = self.first_child(node) {
-                self.remove(first);
-                self.insert_one(first, parent, child);
+        self.insert_node(node, parent, child, false);
+    }
+
+    pub(crate) fn remove(&mut self, node: NodeId) {
+        self.remove_node(node, false);
+    }
+
+    fn insert_node(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>, suppress: bool) {
+        if self.node_type(node) != NodeType::DocumentFragment {
+            if let Some(child) = child {
+                self.log_range_insert(parent, child, 1);
             }
-        } else {
+            let previous = child.map_or_else(
+                || self.last_child(parent),
+                |child| self.previous_sibling(child),
+            );
             self.insert_one(node, parent, child);
+            if !suppress {
+                self.log_record(parent, &[node], &[], previous, child);
+            }
+            return;
+        }
+        let nodes: Vec<NodeId> = self.children(node).collect();
+        if nodes.is_empty() {
+            return;
+        }
+        for &child_node in &nodes {
+            self.remove_node(child_node, true);
+        }
+        self.log_record(node, &[], &nodes, None, None);
+        if let Some(child) = child {
+            self.log_range_insert(parent, child, nodes.len());
+        }
+        let previous = child.map_or_else(
+            || self.last_child(parent),
+            |child| self.previous_sibling(child),
+        );
+        for &child_node in &nodes {
+            self.insert_one(child_node, parent, child);
+        }
+        if !suppress {
+            self.log_record(parent, &nodes, &[], previous, child);
         }
     }
 
@@ -437,14 +638,31 @@ impl Tree {
         if self.is_connected(parent) {
             self.set_connected(node, true);
         }
+        if let Some(log) = &mut self.store.log {
+            log.extend([LOG_INSERTED, node.get()]);
+        }
     }
 
-    pub(crate) fn remove(&mut self, node: NodeId) {
+    fn remove_node(&mut self, node: NodeId, suppress: bool) {
         let Some(parent) = self.parent(node) else {
             return;
         };
         let previous = self.previous_sibling(node);
         let next = self.next_sibling(node);
+        if self.store.log.is_some() {
+            let index = to_u32(self.index(node));
+            let link = |node: Option<NodeId>| node.map_or(0, NodeId::get);
+            if let Some(log) = &mut self.store.log {
+                log.extend([
+                    LOG_REMOVE,
+                    node.get(),
+                    parent.get(),
+                    index,
+                    link(previous),
+                    link(next),
+                ]);
+            }
+        }
         match previous {
             Some(previous) => self.store.set_link(previous, Field::NextSibling, next),
             None => self.store.set_link(parent, Field::FirstChild, next),
@@ -460,22 +678,83 @@ impl Tree {
         if self.is_connected(node) {
             self.set_connected(node, false);
         }
+        if !suppress {
+            self.log_record(parent, &[], &[node], previous, next);
+        }
+    }
+
+    fn log_range_insert(&mut self, parent: NodeId, child: NodeId, count: usize) {
+        if self.store.log.is_some() {
+            let index = to_u32(self.index(child));
+            if let Some(log) = &mut self.store.log {
+                log.extend([LOG_RANGE_INSERT, parent.get(), index, to_u32(count)]);
+            }
+        }
+    }
+
+    fn log_record(
+        &mut self,
+        target: NodeId,
+        added: &[NodeId],
+        removed: &[NodeId],
+        previous: Option<NodeId>,
+        next: Option<NodeId>,
+    ) {
+        if let Some(log) = &mut self.store.log {
+            log.extend([
+                LOG_RECORD,
+                target.get(),
+                previous.map_or(0, NodeId::get),
+                next.map_or(0, NodeId::get),
+                to_u32(added.len()),
+                to_u32(removed.len()),
+            ]);
+            log.extend(added.iter().map(|node| node.get()));
+            log.extend(removed.iter().map(|node| node.get()));
+        }
+    }
+
+    pub fn set_mutation_log(&mut self, enabled: bool) {
+        self.store.log = enabled.then(|| self.store.log.take().unwrap_or_default());
+    }
+
+    pub fn take_mutation_log(&mut self) -> Vec<u32> {
+        self.store
+            .log
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn suspend_mutation_log(&mut self) -> Option<Vec<u32>> {
+        self.store.log.take()
+    }
+
+    pub(crate) fn resume_mutation_log(&mut self, log: Option<Vec<u32>>) {
+        self.store.log = log;
     }
 
     fn set_connected(&self, node: NodeId, connected: bool) {
-        for descendant in self.inclusive_descendants(node) {
+        if self.store.shadow_roots.is_empty() {
+            for descendant in self.inclusive_descendants(node) {
+                self.store.set_flag(descendant, Flags::CONNECTED, connected);
+            }
+            return;
+        }
+        for descendant in self.shadow_including_inclusive_descendants(node) {
             self.store.set_flag(descendant, Flags::CONNECTED, connected);
         }
     }
 
     pub fn adopt(&mut self, node: NodeId, document: NodeId) {
         if self.parent(node).is_some() {
-            self.remove(node);
+            self.remove_node(node, false);
         }
-        if self.owner_document(node) == document {
+        let old_document = self.owner_document(node);
+        if old_document == document {
             return;
         }
-        let descendants: Vec<NodeId> = self.inclusive_descendants(node).collect();
+        let descendants = self.shadow_including_inclusive_descendants(node);
         for descendant in descendants {
             self.store
                 .set_link(descendant, Field::OwnerDocument, Some(document));
@@ -487,17 +766,22 @@ impl Tree {
                 self.adopt(contents, owner);
             }
         }
+        if let Some(log) = &mut self.store.log {
+            log.extend([LOG_ADOPTED, node.get(), old_document.get()]);
+        }
     }
 
     pub(crate) fn release_unreachable(&mut self, root: NodeId) {
-        if self.parent(root).is_some()
-            || self
-                .inclusive_descendants(root)
-                .any(|node| self.flags(node) & Flags::WRAPPED != 0)
+        if self.parent(root).is_some() {
+            return;
+        }
+        let nodes = self.shadow_including_inclusive_descendants(root);
+        if nodes
+            .iter()
+            .any(|&node| self.flags(node) & Flags::WRAPPED != 0)
         {
             return;
         }
-        let nodes: Vec<NodeId> = self.inclusive_descendants(root).collect();
         for node in nodes {
             if let Some(contents) = self
                 .element(node)
@@ -709,6 +993,19 @@ impl Tree {
                     for child in children {
                         let cloned = self.clone_node(child, owner, true);
                         self.insert(cloned, copied, None);
+                    }
+                }
+                if let Some(shadow) = self.shadow_root(node) {
+                    let record = *self.shadow_record(shadow);
+                    if record.init.clonable
+                        && let Ok(copied) =
+                            self.attach_shadow(copy, record.init, record.declarative)
+                    {
+                        let children: Vec<NodeId> = self.children(shadow).collect();
+                        for child in children {
+                            let cloned = self.clone_node(child, document, true);
+                            self.insert(cloned, copied, None);
+                        }
                     }
                 }
                 copy

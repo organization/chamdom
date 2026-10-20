@@ -1,0 +1,182 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+
+import { parse } from 'webidl2'
+import type * as W from 'webidl2'
+
+export const SPECS = [
+  'webidl',
+  'dom',
+  'html',
+  'uievents',
+  'pointerevents',
+  'touch-events',
+  'input-events',
+  'selection-api',
+  'hr-time',
+  'geometry',
+  'cssom',
+  'cssom-view',
+  'FileAPI',
+  'xhr',
+  'url',
+  'encoding',
+]
+
+export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
+
+export interface Interface {
+  name: string
+  inheritance: string | null
+  extAttrs: W.ExtendedAttribute[]
+  members: Member[]
+  index: number
+  end: number
+  children: Interface[]
+}
+
+export interface Model {
+  interfaces: Map<string, Interface>
+  order: Interface[]
+  dictionaries: Map<string, { inheritance: string | null; members: W.FieldType[] }>
+  enums: Map<string, string[]>
+  typedefs: Map<string, W.IDLTypeDescription>
+  callbacks: Map<string, W.CallbackType>
+  callbackInterfaces: Map<string, W.CallbackInterfaceType>
+}
+
+export const extAttr = (node: { extAttrs: W.ExtendedAttribute[] }, name: string): W.ExtendedAttribute | undefined =>
+  node.extAttrs.find((attribute) => attribute.name === name)
+
+const exposedOnWindow = (node: { extAttrs: W.ExtendedAttribute[] }, fallback: boolean): boolean => {
+  const exposed = extAttr(node, 'Exposed')
+  if (exposed === undefined) {
+    return fallback
+  }
+  const rhs = exposed.rhs
+  if (rhs === null) {
+    return fallback
+  }
+  if (rhs.type === '*') {
+    return true
+  }
+  if (rhs.type === 'identifier') {
+    return rhs.value === 'Window'
+  }
+  if (rhs.type === 'identifier-list') {
+    return rhs.value.some((item) => item.value === 'Window')
+  }
+  return fallback
+}
+
+export function load(): Model {
+  const require = createRequire(import.meta.url)
+  const folder = dirname(require.resolve('@webref/idl/package.json'))
+  const roots = SPECS.flatMap((spec) => parse(readFileSync(join(folder, `${spec}.idl`), 'utf8')))
+  const interfaces = new Map<string, Interface>()
+  const mixins = new Map<string, Member[]>()
+  const includes: W.IncludesType[] = []
+  const dictionaries = new Map<string, { inheritance: string | null; members: W.FieldType[] }>()
+  const enums = new Map<string, string[]>()
+  const typedefs = new Map<string, W.IDLTypeDescription>()
+  const callbacks = new Map<string, W.CallbackType>()
+  const callbackInterfaces = new Map<string, W.CallbackInterfaceType>()
+  const pending: W.InterfaceType[] = []
+
+  for (const root of roots) {
+    switch (root.type) {
+      case 'interface':
+        if (root.partial) {
+          pending.push(root)
+        } else if (exposedOnWindow(root, false)) {
+          interfaces.set(root.name, {
+            name: root.name,
+            inheritance: root.inheritance,
+            extAttrs: root.extAttrs,
+            members: root.members.filter((member) => exposedOnWindow(member, true)),
+            index: -1,
+            end: -1,
+            children: [],
+          })
+        }
+        break
+      case 'interface mixin':
+        if (exposedOnWindow(root, true)) {
+          const members = root.members.filter((member) => exposedOnWindow(member, true))
+          mixins.set(root.name, [...(mixins.get(root.name) ?? []), ...members])
+        }
+        break
+      case 'includes':
+        includes.push(root)
+        break
+      case 'dictionary': {
+        const existing = dictionaries.get(root.name)
+        if (existing === undefined) {
+          dictionaries.set(root.name, { inheritance: root.inheritance, members: [...root.members] })
+        } else {
+          existing.members.push(...root.members)
+          existing.inheritance ??= root.inheritance
+        }
+        break
+      }
+      case 'enum':
+        enums.set(
+          root.name,
+          root.values.map((value) => value.value),
+        )
+        break
+      case 'typedef':
+        typedefs.set(root.name, root.idlType)
+        break
+      case 'callback':
+        callbacks.set(root.name, root)
+        break
+      case 'callback interface':
+        callbackInterfaces.set(root.name, root)
+        break
+      default:
+        break
+    }
+  }
+  for (const partial of pending) {
+    const target = interfaces.get(partial.name)
+    if (target !== undefined && exposedOnWindow(partial, true)) {
+      target.members.push(...partial.members.filter((member) => exposedOnWindow(member, true)))
+    }
+  }
+  for (const include of includes) {
+    const target = interfaces.get(include.target)
+    const members = mixins.get(include.includes)
+    if (target !== undefined && members !== undefined) {
+      target.members.push(...members)
+    }
+  }
+
+  const order: Interface[] = []
+  const visit = (node: Interface): void => {
+    node.index = order.length
+    order.push(node)
+    for (const child of node.children.sort((a, b) => a.name.localeCompare(b.name))) {
+      visit(child)
+    }
+    node.end = order.length
+  }
+  const roots_: Interface[] = []
+  for (const node of interfaces.values()) {
+    if (node.inheritance === null) {
+      roots_.push(node)
+    } else {
+      interfaces.get(node.inheritance)?.children.push(node)
+    }
+  }
+  for (const root of roots_.sort((a, b) => a.name.localeCompare(b.name))) {
+    visit(root)
+  }
+  for (const [name, node] of interfaces) {
+    if (node.index === -1) {
+      interfaces.delete(name)
+    }
+  }
+  return { interfaces, order, dictionaries, enums, typedefs, callbacks, callbackInterfaces }
+}

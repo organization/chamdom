@@ -1,0 +1,96 @@
+import * as binding from '../binding.js'
+
+export { binding }
+
+export const PARENT = 0
+export const FIRST_CHILD = 1
+export const LAST_CHILD = 2
+export const PREVIOUS_SIBLING = 3
+export const NEXT_SIBLING = 4
+export const KIND = 5
+export const NAME = 6
+export const OWNER_DOCUMENT = 8
+export const CHILD_VERSION = 9
+
+export const TYPE_MASK = 0xf
+export const NAMESPACE_SHIFT = 4
+export const NAMESPACE_MASK = 0b11 << NAMESPACE_SHIFT
+export const CONNECTED = 1 << 6
+export const SHADOW_ROOT = 1 << 7
+export const WRAPPED = 1 << 8
+export const PREFIXED = 1 << 9
+export const XML_DOCUMENT = 1 << 10
+export const NOT_DEFINED = 1 << 11
+
+export const NS_OTHER = 0
+export const NS_HTML = 1
+export const NS_SVG = 2
+export const NS_MATHML = 3
+
+export const ELEMENT_NODE = 1
+export const ATTRIBUTE_NODE = 2
+export const TEXT_NODE = 3
+export const CDATA_SECTION_NODE = 4
+export const PROCESSING_INSTRUCTION_NODE = 7
+export const COMMENT_NODE = 8
+export const DOCUMENT_NODE = 9
+export const DOCUMENT_TYPE_NODE = 10
+export const DOCUMENT_FRAGMENT_NODE = 11
+
+const FIELDS = 10
+const PAGE_COUNT = 0
+const TREE_VERSION = 1
+
+const header = new Uint32Array(binding.header())
+const pages: Uint32Array[] = []
+
+const loadPage = (index: number): Uint32Array => {
+  while (pages.length <= index && pages.length < header[PAGE_COUNT]) {
+    pages.push(new Uint32Array(binding.page(pages.length)))
+  }
+  return pages[index]
+}
+
+export function read(id: number, field: number): number {
+  const page = 31 - Math.clz32((id >>> 8) + 1)
+  return (pages[page] ?? loadPage(page))[(id - (((1 << page) - 1) << 8)) * FIELDS + field]
+}
+
+export function write(id: number, field: number, value: number): void {
+  const page = 31 - Math.clz32((id >>> 8) + 1)
+  ;(pages[page] ?? loadPage(page))[(id - (((1 << page) - 1) << 8)) * FIELDS + field] = value
+}
+
+export const treeVersion = (): number => header[TREE_VERSION]
+
+export const nodeType = (id: number): number => read(id, KIND) & TYPE_MASK
+
+export const namespaceOf = (id: number): number => (read(id, KIND) & NAMESPACE_MASK) >>> NAMESPACE_SHIFT
+
+export const isConnected = (id: number): boolean => (read(id, KIND) & CONNECTED) !== 0
+
+const localNames: string[] = []
+
+export const localNameOf = (nameId: number): string => (localNames[nameId] ??= binding.localName(nameId))
+
+export const elementLocalName = (id: number): string => localNameOf(read(id, NAME))
+
+export const isHTMLElement = (id: number): boolean => {
+  const kind = read(id, KIND)
+  return (kind & TYPE_MASK) === ELEMENT_NODE && (kind & NAMESPACE_MASK) >>> NAMESPACE_SHIFT === NS_HTML
+}
+
+export const isElement = (id: number): boolean => nodeType(id) === ELEMENT_NODE
+
+export const isXMLDocument = (document: number): boolean => (read(document, KIND) & XML_DOCUMENT) !== 0
+
+export const ERROR_NAMES = [
+  'HierarchyRequestError',
+  'NotFoundError',
+  'InvalidCharacterError',
+  'NamespaceError',
+  'SyntaxError',
+  'InUseAttributeError',
+  'NotSupportedError',
+  'InvalidStateError',
+]

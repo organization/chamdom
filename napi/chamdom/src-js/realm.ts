@@ -1,0 +1,84 @@
+import vm from 'node:vm'
+
+import source from './generated/interfaces.ts'
+import { END, IFACE, PARENT } from './generated/ids.ts'
+import { H } from './host.ts'
+import { implementations, installPropertyAccessors } from './impl/index.ts'
+import type { WindowImpl } from './objects.ts'
+
+export interface Realm {
+  classes: Function[]
+  exposed: Record<string, Function>
+  unforgeable: Record<number, object>
+  legacy: Record<number, ProxyHandler<object>>
+  globalDescriptors: Record<string, PropertyDescriptor> | undefined
+  global: Record<PropertyKey, unknown>
+  window: WindowImpl | undefined
+  document: number
+  context: object | undefined
+  timeOrigin: number
+  notImplemented: ((message: string) => void) | undefined
+  evaluate: (code: string) => unknown
+  intrinsics: {
+    Array: ArrayConstructor
+    Promise: PromiseConstructor
+    Object: ObjectConstructor
+    Error: ErrorConstructor
+    TypeError: TypeErrorConstructor
+    RangeError: RangeErrorConstructor
+    Reflect: typeof Reflect
+  }
+}
+
+let script: vm.Script | undefined
+
+const compiled = (): vm.Script => (script ??= new vm.Script(source, { filename: 'chamdom:interfaces.js' }))
+
+type Factory = (I: unknown, host: unknown, realm: Realm) => Realm
+
+export function createRealm(isolated: boolean): Realm {
+  const context = isolated ? vm.createContext(vm.constants.DONT_CONTEXTIFY) : undefined
+  const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
+  const intrinsics =
+    context === undefined
+      ? { Array, Promise, Object, Error, TypeError, RangeError, Reflect }
+      : (vm.runInContext(
+          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect })',
+          context,
+        ) as Realm['intrinsics'])
+  const R: Realm = {
+    classes: [],
+    exposed: {},
+    unforgeable: {},
+    legacy: {},
+    globalDescriptors: undefined,
+    global: (context ?? {}) as Record<PropertyKey, unknown>,
+    window: undefined,
+    document: 0,
+    context,
+    timeOrigin: performance.timeOrigin + performance.now(),
+    notImplemented: undefined,
+    evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
+    intrinsics,
+  }
+  factory(implementations, H, R)
+  installPropertyAccessors(R)
+  for (let iface = 0; iface < END.length; iface++) {
+    const own = R.unforgeable[iface]
+    const inherited = PARENT[iface] === -1 ? undefined : R.unforgeable[PARENT[iface]]
+    if (inherited !== undefined && iface > PARENT[iface]) {
+      R.unforgeable[iface] =
+        own === undefined
+          ? inherited
+          : Object.defineProperties(Object.create(null), {
+              ...Object.getOwnPropertyDescriptors(inherited),
+              ...Object.getOwnPropertyDescriptors(own),
+            })
+    }
+  }
+  return R
+}
+
+export const isInstance = (iface: number, candidate: number): boolean => candidate >= iface && candidate < END[iface]
+
+export { IFACE }

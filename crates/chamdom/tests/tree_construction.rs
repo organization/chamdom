@@ -109,7 +109,7 @@ fn dump(tree: &Tree, parent: NodeId, depth: usize, out: &mut String) {
                 }
             }
             NodeType::Text | NodeType::CDataSection => {
-                writeln!(out, "| {indent}\"{}\"", tree.data(child)).unwrap()
+                writeln!(out, "| {indent}\"{}\"", tree.data(child)).unwrap();
             }
             NodeType::Comment => writeln!(out, "| {indent}<!-- {} -->", tree.data(child)).unwrap(),
             NodeType::ProcessingInstruction => {

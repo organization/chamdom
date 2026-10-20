@@ -1,0 +1,18 @@
+{
+  "name": "jest-environment-chamdom",
+  "version": "0.0.0",
+  "description": "Jest environment backed by chamdom",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "chamdom": "workspace:*"
+  },
+  "peerDependencies": {
+    "@jest/fake-timers": ">=29",
+    "jest-mock": ">=29",
+    "jest-util": ">=29"
+  }
+}

@@ -18,7 +18,7 @@ use style::stylesheets::UrlExtraData;
 use style::values::{AtomIdent, AtomString, GenericAtomIdent};
 
 use crate::element::ElementRecord;
-use crate::tree::{DomError, NodeId, NodeType, QuirksMode, Store, Tree};
+use crate::tree::{DomError, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
 
 static URL_DATA: LazyLock<UrlExtraData> =
     LazyLock::new(|| UrlExtraData::from(url::Url::parse("about:blank").expect("a valid URL")));
@@ -209,7 +209,7 @@ impl Element for ElementRef<'_> {
         match pseudo_class {
             NonTSPseudoClass::AnyLink | NonTSPseudoClass::Link => self.is_link(),
             NonTSPseudoClass::Checked => self.is_checked(),
-            NonTSPseudoClass::Defined => true,
+            NonTSPseudoClass::Defined => self.store().flags(self.node()) & Flags::NOT_DEFINED == 0,
             NonTSPseudoClass::Disabled => {
                 self.is_form_control() && self.has_attribute(&local_name!("disabled"))
             }

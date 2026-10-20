@@ -1,0 +1,191 @@
+import { fork } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import type { TestResult } from './worker.ts'
+
+const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
+const EXPECTATIONS = fileURLToPath(new URL('./expectations.json', import.meta.url))
+const DEFAULT_DIRECTORIES = ['dom', 'domparsing', 'html/dom', 'html/syntax', 'shadow-dom', 'custom-elements']
+const SKIPPED_DIRECTORIES = new Set([
+  'resources',
+  'support',
+  'tools',
+  'common',
+  'crashtests',
+  'reference',
+  'references',
+])
+
+interface Expectation {
+  status?: string
+  pass: number
+  total: number
+}
+
+type Expectations = Record<string, Expectation>
+
+const args = process.argv.slice(2)
+const update = args.includes('--update')
+const verbose = args.includes('--verbose')
+const filters = args.filter((arg) => !arg.startsWith('--'))
+
+if (!existsSync(ROOT)) {
+  console.error('run scripts/fetch-wpt.sh to download the web-platform-tests checkout')
+  process.exit(1)
+}
+
+function isTestFile(path: string, source: () => string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  if (/-(ref|notref|manual)\.|\.(xhtml|xht|svg|xml)$|-crash\.html$/.test(name) || name.startsWith('.')) {
+    return false
+  }
+  if (name.endsWith('.any.js')) {
+    const globals = /^\/\/ META: global=(.+)$/m.exec(source())
+    return globals === null || globals[1].split(',').some((global) => ['window', 'all'].includes(global.trim()))
+  }
+  if (name.endsWith('.window.js')) {
+    return true
+  }
+  if (name.endsWith('.html') || name.endsWith('.htm')) {
+    return /<script[^>]+src=["']?\/resources\/testharness\.js/.test(source())
+  }
+  return false
+}
+
+function discover(directory: string, found: string[]): void {
+  const absolute = join(ROOT, directory)
+  if (!existsSync(absolute)) {
+    return
+  }
+  if (statSync(absolute).isFile()) {
+    found.push(directory)
+    return
+  }
+  for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRECTORIES.has(entry.name)) {
+        discover(path, found)
+      }
+    } else if (isTestFile(path, () => readFileSync(join(ROOT, path), 'utf8'))) {
+      found.push(path)
+    }
+  }
+}
+
+const tests: string[] = []
+for (const directory of filters.length > 0 ? filters : DEFAULT_DIRECTORIES) {
+  discover(directory, tests)
+}
+tests.sort()
+
+const workers = Math.min(availableParallelism(), Math.max(1, Math.ceil(tests.length / 20)))
+const BATCH = 25
+const queue = [...tests]
+const results = new Map<string, TestResult>()
+
+function runBatch(paths: string[]): Promise<void> {
+  return new Promise((resolve) => {
+    const pending = [...paths]
+    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], {
+      stdio: ['ignore', 'ignore', verbose ? 'inherit' : 'ignore', 'ipc'],
+      execArgv: ['--max-old-space-size=4096'],
+    })
+    let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+    child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string }) => {
+      clearTimeout(watchdog)
+      watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+      if (message.result !== undefined) {
+        results.set(message.result.path, message.result)
+        pending.splice(pending.indexOf(message.result.path), 1)
+      } else if (message.done) {
+        child.kill()
+      } else if (message.uncaught !== undefined && verbose) {
+        console.error(message.uncaught)
+      }
+    })
+    child.on('exit', (code, signal) => {
+      clearTimeout(watchdog)
+      if (pending.length > 0) {
+        const [crashed, ...rest] = pending
+        results.set(crashed, { path: crashed, status: 'CRASH', message: `exit ${code ?? signal}`, subtests: [] })
+        queue.unshift(...rest)
+      }
+      resolve()
+    })
+    child.send({ paths })
+  })
+}
+
+await Promise.all(
+  Array.from({ length: workers }, async () => {
+    for (let paths = queue.splice(0, BATCH); paths.length > 0; paths = queue.splice(0, BATCH)) {
+      await runBatch(paths)
+    }
+  }),
+)
+
+const expectations: Expectations = existsSync(EXPECTATIONS) ? JSON.parse(readFileSync(EXPECTATIONS, 'utf8')) : {}
+const next: Expectations = {}
+let passed = 0
+let total = 0
+const regressions: string[] = []
+const improvements: string[] = []
+
+for (const path of tests) {
+  const result = results.get(path) ?? { path, status: 'CRASH', message: 'no result', subtests: [] }
+  const pass = result.subtests.filter((subtest) => subtest.status === 0).length
+  passed += pass
+  total += result.subtests.length
+  const expectation: Expectation = { pass, total: result.subtests.length }
+  if (result.status !== 'OK') {
+    expectation.status = result.status
+  }
+  if (pass < result.subtests.length || result.status !== 'OK') {
+    next[path] = expectation
+  }
+  const previous = expectations[path] ?? { pass: result.subtests.length, total: result.subtests.length }
+  if (pass < previous.pass || ((previous.status ?? 'OK') === 'OK' && result.status !== 'OK')) {
+    regressions.push(
+      `${path}: ${pass}/${result.subtests.length} (expected ${previous.pass}/${previous.total})${result.status === 'OK' ? '' : ` [${result.status}]`}`,
+    )
+    if (verbose) {
+      for (const subtest of result.subtests.filter((item) => item.status !== 0)) {
+        console.log(`  FAIL ${subtest.name}: ${subtest.message}`)
+      }
+    }
+  } else if (pass > previous.pass) {
+    improvements.push(path)
+  }
+  if (verbose) {
+    const status = result.status === 'OK' ? '' : ` [${result.status}]`
+    console.log(`${relative('.', path)}: ${pass}/${result.subtests.length}${status}`)
+  }
+}
+
+console.log(`${passed} of ${total} subtests pass in ${tests.length} files`)
+
+if (update) {
+  const merged: Expectations = filters.length > 0 ? { ...expectations } : {}
+  for (const path of tests) {
+    delete merged[path]
+  }
+  Object.assign(merged, next)
+  const sorted = Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
+  writeFileSync(EXPECTATIONS, `${JSON.stringify(sorted, null, 2)}\n`)
+  console.log(`wrote ${Object.keys(sorted).length} entries to expectations.json`)
+} else {
+  if (improvements.length > 0) {
+    console.log(`${improvements.length} files improved; run with --update to record them`)
+  }
+  if (regressions.length > 0) {
+    console.log(`${regressions.length} files regressed:`)
+    for (const line of regressions.slice(0, 200)) {
+      console.log(`  ${line}`)
+    }
+    process.exitCode = 1
+  }
+}

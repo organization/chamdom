@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::mem;
 
-use chamdom::{DomError, NodeId, Page, Selectors, Tree};
+use chamdom::{DomError, NameContext, NodeId, Page, QuirksMode, Selectors, Tree};
+use napi::Either;
 use napi::bindgen_prelude::{ArrayBuffer, Env, Error, Result, Uint32Array};
 use napi_derive::napi;
 
@@ -349,4 +350,164 @@ pub fn closest(element: u32, selectors: String) -> i32 {
         found(tree.closest(node(element), selectors))
     })
     .map_or_else(code, u32::cast_signed)
+}
+
+#[napi]
+pub fn attributes(element: u32) -> Vec<String> {
+    with(|tree| {
+        tree.attributes(node(element))
+            .iter()
+            .flat_map(|attribute| {
+                [
+                    attribute.name.ns.to_string(),
+                    attribute
+                        .name
+                        .prefix
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                    attribute.name.local.to_string(),
+                    attribute.value.clone(),
+                ]
+            })
+            .collect()
+    })
+}
+
+#[napi]
+pub fn quirks_mode(document: u32) -> u32 {
+    with(|tree| match tree.document(node(document)).quirks_mode {
+        QuirksMode::NoQuirks => 0,
+        QuirksMode::LimitedQuirks => 1,
+        QuirksMode::Quirks => 2,
+    })
+}
+
+#[napi]
+pub fn ensure_pre_insert_validity(child: u32, parent: u32, reference: u32) -> i32 {
+    with(|tree| {
+        status(tree.ensure_pre_insert_validity(node(child), node(parent), optional(reference)))
+    })
+}
+
+#[napi]
+pub fn replace_all(parent: u32, child: u32) {
+    with(|tree| tree.replace_all(node(parent), optional(child)));
+}
+
+#[napi]
+pub fn clone_node_into(target: u32, document: u32, deep: bool) -> u32 {
+    with(|tree| tree.clone_node(node(target), node(document), deep).get())
+}
+
+#[napi]
+pub fn is_valid_attribute_local_name(name: String) -> bool {
+    chamdom::is_valid_attribute_local_name(&name)
+}
+
+#[napi]
+pub fn validate_and_extract(
+    namespace: Option<String>,
+    qualified_name: String,
+    element: bool,
+) -> Either<Vec<String>, i32> {
+    let context = if element {
+        NameContext::Element
+    } else {
+        NameContext::Attribute
+    };
+    match chamdom::validate_and_extract(namespace.as_deref(), &qualified_name, context) {
+        Ok((namespace, prefix, local)) => Either::A(vec![
+            namespace.to_string(),
+            prefix.map(|prefix| prefix.to_string()).unwrap_or_default(),
+            local.to_string(),
+        ]),
+        Err(error) => Either::B(code(error)),
+    }
+}
+
+#[napi]
+pub fn template_contents(element: u32) -> u32 {
+    with(|tree| {
+        found(
+            tree.element(node(element))
+                .and_then(chamdom::ElementRecord::template_contents),
+        )
+    })
+}
+
+#[napi]
+pub fn set_mutation_log(enabled: bool) {
+    with(|tree| tree.set_mutation_log(enabled));
+}
+
+#[napi]
+pub fn take_mutation_log() -> Uint32Array {
+    Uint32Array::new(with(Tree::take_mutation_log))
+}
+
+#[napi]
+pub fn move_before(parent: u32, child: u32, reference: u32) -> i32 {
+    with(|tree| status(tree.move_before(node(parent), node(child), optional(reference))))
+}
+
+#[napi]
+pub fn set_html_unsafe(element: u32, html: String) {
+    with(|tree| tree.set_html_unsafe(node(element), &html));
+}
+
+#[napi]
+pub fn attach_shadow(host: u32, flags: u32) -> i32 {
+    let init = chamdom::ShadowRootInit {
+        mode: if flags & 1 == 0 {
+            chamdom::ShadowRootMode::Open
+        } else {
+            chamdom::ShadowRootMode::Closed
+        },
+        delegates_focus: flags & 2 != 0,
+        slot_assignment: if flags & 4 == 0 {
+            chamdom::SlotAssignment::Named
+        } else {
+            chamdom::SlotAssignment::Manual
+        },
+        clonable: flags & 8 != 0,
+        serializable: flags & 16 != 0,
+    };
+    with(|tree| id_or_error(tree.attach_shadow(node(host), init, false)))
+}
+
+#[napi]
+pub fn shadow_root(host: u32) -> u32 {
+    with(|tree| found(tree.shadow_root(node(host))))
+}
+
+#[napi]
+pub fn shadow_info(root: u32) -> Vec<u32> {
+    with(|tree| {
+        let record = tree.shadow_record(node(root));
+        vec![
+            u32::from(record.init.mode == chamdom::ShadowRootMode::Closed),
+            u32::from(record.init.delegates_focus),
+            u32::from(record.init.slot_assignment == chamdom::SlotAssignment::Manual),
+            u32::from(record.init.clonable),
+            u32::from(record.init.serializable),
+            u32::from(record.declarative),
+        ]
+    })
+}
+
+#[napi]
+pub fn is_valid_shadow_host(element: u32) -> bool {
+    with(|tree| tree.is_valid_shadow_host(node(element)))
+}
+
+#[napi]
+pub fn release_documents(documents: Vec<u32>) -> Uint32Array {
+    let documents: Vec<NodeId> = documents.into_iter().filter_map(NodeId::new).collect();
+    Uint32Array::new(with(|tree| {
+        tree.release_documents(&documents)
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
+    }))
 }

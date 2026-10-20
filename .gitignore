@@ -33,3 +33,4 @@ napi/chamdom/binding.d.ts
 
 # Upstream test suites
 third_party/
+napi/chamdom/src-js/generated/

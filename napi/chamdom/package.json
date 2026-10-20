@@ -3,13 +3,65 @@
   "version": "0.0.0",
   "description": "A DOM implementation for Node.js and Bun, written in Rust",
   "license": "MIT",
+  "files": [
+    "dist",
+    "binding.js",
+    "binding.d.ts"
+  ],
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vitest": {
+      "types": "./dist/environments/vitest.d.ts",
+      "default": "./dist/environments/vitest.js"
+    },
+    "./jest": {
+      "types": "./dist/environments/jest.d.ts",
+      "default": "./dist/environments/jest.js"
+    },
+    "./binding.js": "./binding.js"
+  },
   "scripts": {
-    "build": "napi build --platform --release --esm --js binding.js --dts binding.d.ts",
-    "build:debug": "napi build --platform --esm --js binding.js --dts binding.d.ts"
+    "build": "napi build --platform --release --esm --js binding.js --dts binding.d.ts && pnpm build:js",
+    "build:debug": "napi build --platform --esm --js binding.js --dts binding.d.ts && pnpm build:js",
+    "build:js": "node codegen/generate.ts && tsc -p .",
+    "codegen": "node codegen/generate.ts"
   },
   "devDependencies": {
-    "@napi-rs/cli": "catalog:"
+    "@jest/fake-timers": "catalog:",
+    "@napi-rs/cli": "catalog:",
+    "@types/node": "catalog:",
+    "@types/webidl2": "catalog:",
+    "@webref/css": "catalog:",
+    "@webref/idl": "catalog:",
+    "jest-mock": "catalog:",
+    "jest-util": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "webidl2": "catalog:"
+  },
+  "peerDependencies": {
+    "@jest/fake-timers": ">=29",
+    "jest-mock": ">=29",
+    "jest-util": ">=29",
+    "vitest": ">=3"
+  },
+  "peerDependenciesMeta": {
+    "@jest/fake-timers": {
+      "optional": true
+    },
+    "jest-mock": {
+      "optional": true
+    },
+    "jest-util": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
   },
   "napi": {
     "binaryName": "chamdom"

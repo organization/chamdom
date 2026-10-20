@@ -1,0 +1,15 @@
+{
+  "name": "@chamdom/wpt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.ts",
+    "update": "node run.ts --update"
+  },
+  "dependencies": {
+    "chamdom": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

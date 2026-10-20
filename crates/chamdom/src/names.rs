@@ -93,6 +93,25 @@ pub fn is_xml_name(name: &str) -> bool {
         })
 }
 
+const RESERVED_CUSTOM_ELEMENT_NAMES: [&str; 8] = [
+    "annotation-xml",
+    "color-profile",
+    "font-face",
+    "font-face-src",
+    "font-face-uri",
+    "font-face-format",
+    "font-face-name",
+    "missing-glyph",
+];
+
+pub fn is_valid_custom_element_name(name: &str) -> bool {
+    is_valid_element_local_name(name)
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.chars().any(|c| c.is_ascii_uppercase())
+        && name.contains('-')
+        && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NameContext {
     Element,

@@ -42,6 +42,7 @@ pub struct ElementRecord {
     pub(crate) id: Option<Atom>,
     pub(crate) classes: Vec<Atom>,
     pub(crate) template_contents: Option<NodeId>,
+    pub(crate) shadow_root: Option<NodeId>,
 }
 
 // SAFETY: the back-pointer is only dereferenced through `&ElementRecord`, which borrows the
@@ -66,6 +67,7 @@ impl ElementRecord {
             id: None,
             classes: Vec::new(),
             template_contents: None,
+            shadow_root: None,
         };
         record.refresh_selectors();
         record
@@ -76,6 +78,7 @@ impl ElementRecord {
         self.id = None;
         self.classes = Vec::new();
         self.template_contents = None;
+        self.shadow_root = None;
     }
 
     pub fn node(&self) -> NodeId {

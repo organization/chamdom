@@ -1,0 +1,540 @@
+import { IFACE } from '../generated/ids.ts'
+import { check, domException } from '../errors.ts'
+import {
+  DOCUMENT_NODE,
+  DOCUMENT_TYPE_NODE,
+  ELEMENT_NODE,
+  NS_HTML,
+  binding,
+  elementLocalName,
+  isXMLDocument,
+  namespaceOf,
+} from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { documentInterfaces, documentRealms, nodeId, realmOfNode, wrap, wrappers } from '../wrap.ts'
+import { attrState, createAttr } from './attr.ts'
+import { createCollection } from './collections.ts'
+import { GetElements, getAttributeValue, setAttributeValue } from './element.ts'
+import { eventImplementations } from './events.ts'
+import { hooks } from './hooks.ts'
+import { mutations } from './mutations.ts'
+import { createElement as createCustomElement } from './custom-elements.ts'
+import { processMutationLog } from './observers.ts'
+import { createRange } from './range.ts'
+import { createNodeIterator, createTreeWalker } from './traversal.ts'
+import { HTML_NAMESPACE, ParentNode, asciiLowercase, documentElementOf, idOfSelf } from './node.ts'
+import { childrenOf, firstChildOf, forEachDescendant, isShadowRootId, kindOf, nextSiblingOf } from './tree.ts'
+
+export interface DocumentState {
+  url: string
+  contentType: string
+  readyState: 'loading' | 'interactive' | 'complete'
+  referrer: string
+  lastModified: Date
+  cookie: string[]
+  implementation?: object
+  browsingContext: boolean
+  activeElement: number
+  currentScript: number
+}
+
+export const documentStates: (DocumentState | undefined)[] = []
+
+export function documentState(document: number): DocumentState {
+  let state = documentStates[document]
+  if (state === undefined) {
+    state = {
+      url: 'about:blank',
+      contentType: isXMLDocument(document) ? 'application/xml' : 'text/html',
+      readyState: 'complete',
+      referrer: '',
+      lastModified: new Date(),
+      cookie: [],
+      browsingContext: false,
+      activeElement: 0,
+      currentScript: 0,
+    }
+    documentStates[document] = state
+  }
+  return state
+}
+
+export function registerDocument(R: Realm, document: number, state: Partial<DocumentState> = {}, iface?: number): void {
+  documentRealms[document] = R
+  Object.assign(documentState(document), state)
+  if (state.contentType !== undefined) {
+    binding.setContentType(document, state.contentType)
+  }
+  if (iface !== undefined) {
+    documentInterfaces[document] = iface
+  }
+}
+
+export function newDocument(R: Realm, xml: boolean, state: Partial<DocumentState> = {}, iface?: number): number {
+  const document = binding.createDocument(xml)
+  registerDocument(R, document, state, iface)
+  return document
+}
+
+const docOf = (self: Platform): number => idOfSelf(self)
+
+export function baseURL(document: number): string {
+  const state = documentState(document)
+  let base: string | null = null
+  forEachDescendant(document, (id) => {
+    if (kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'base') {
+      const href = getAttributeValue(id, 'href')
+      if (href !== null) {
+        base = href
+        return true
+      }
+    }
+    return false
+  })
+  const fallback = state.url === 'about:blank' ? hooks.creatorBaseURL(document) : state.url
+  if (base === null) {
+    return fallback
+  }
+  try {
+    return new URL(base, fallback).href
+  } catch {
+    return fallback
+  }
+}
+
+export function parseURL(document: number, value: string): URL | null {
+  try {
+    return new URL(value, baseURL(document))
+  } catch {
+    return null
+  }
+}
+
+const firstChildElement = (parent: number, localName: string): number => {
+  for (let child = firstChildOf(parent); child !== 0; child = nextSiblingOf(child)) {
+    if (kindOf(child) === ELEMENT_NODE && namespaceOf(child) === NS_HTML && elementLocalName(child) === localName) {
+      return child
+    }
+  }
+  return 0
+}
+
+export const bodyOf = (document: number): number => {
+  const html = documentElementOf(document)
+  if (html === 0 || namespaceOf(html) !== NS_HTML || elementLocalName(html) !== 'html') {
+    return 0
+  }
+  for (let child = firstChildOf(html); child !== 0; child = nextSiblingOf(child)) {
+    if (kindOf(child) === ELEMENT_NODE && namespaceOf(child) === NS_HTML) {
+      const name = elementLocalName(child)
+      if (name === 'body' || name === 'frameset') {
+        return child
+      }
+    }
+  }
+  return 0
+}
+
+export const headOf = (document: number): number => {
+  const html = documentElementOf(document)
+  return html === 0 ? 0 : firstChildElement(html, 'head')
+}
+
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
+
+function titleElement(document: number): number {
+  const root = documentElementOf(document)
+  if (root !== 0 && binding.namespaceUri(root) === SVG_NAMESPACE && elementLocalName(root) === 'svg') {
+    for (let child = firstChildOf(root); child !== 0; child = nextSiblingOf(child)) {
+      if (
+        kindOf(child) === ELEMENT_NODE &&
+        binding.namespaceUri(child) === SVG_NAMESPACE &&
+        elementLocalName(child) === 'title'
+      ) {
+        return child
+      }
+    }
+    return 0
+  }
+  let found = 0
+  forEachDescendant(document, (id) => {
+    if (kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'title') {
+      found = id
+      return true
+    }
+    return false
+  })
+  return found
+}
+
+const stripAndCollapse = (value: string): string => value.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '')
+
+const childText = (id: number): string => {
+  let text = ''
+  for (const child of childrenOf(id)) {
+    if (kindOf(child) === 3) {
+      text += binding.data(child)
+    }
+  }
+  return text
+}
+
+const EVENT_INTERFACE_NAMES: Record<string, string> = {
+  beforeunloadevent: 'BeforeUnloadEvent',
+  compositionevent: 'CompositionEvent',
+  customevent: 'CustomEvent',
+  devicemotionevent: 'DeviceMotionEvent',
+  deviceorientationevent: 'DeviceOrientationEvent',
+  dragevent: 'DragEvent',
+  event: 'Event',
+  events: 'Event',
+  focusevent: 'FocusEvent',
+  hashchangeevent: 'HashChangeEvent',
+  htmlevents: 'Event',
+  keyboardevent: 'KeyboardEvent',
+  messageevent: 'MessageEvent',
+  mouseevent: 'MouseEvent',
+  mouseevents: 'MouseEvent',
+  storageevent: 'StorageEvent',
+  svgevents: 'Event',
+  textevent: 'TextEvent',
+  touchevent: 'TouchEvent',
+  uievent: 'UIEvent',
+  uievents: 'UIEvent',
+}
+
+const ids = IFACE as Record<string, number>
+
+function createElementFor(R: Realm, document: number, localName: string, options: unknown): object {
+  const is = typeof options === 'string' ? null : ((options as { is?: string } | undefined)?.is ?? null)
+  const contentType = documentState(document).contentType
+  if (contentType !== 'text/html' && contentType !== 'application/xhtml+xml') {
+    return wrap(check(R, binding.createElement(document, localName)))!
+  }
+  return createCustomElement(R, document, isXMLDocument(document) ? localName : asciiLowercase(localName), is, true)
+}
+
+function namedElements(R: Realm, self: Platform, key: string, filter: (id: number) => boolean): object {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  const collections = (extra.collections ??= new Map())
+  let collection = collections.get(key)
+  if (collection === undefined) {
+    collection = createCollection(R, idOfSelf(self), filter, { attributeSensitive: true })
+    collections.set(key, collection)
+  }
+  return collection
+}
+
+const isHTML = (id: number, name: string): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === name
+
+class DOMImplementationImpl extends StateImpl<{ document: number }> {}
+
+export function createHTMLDocument(R: Realm, title: string | undefined, origin: number): number {
+  const document = newDocument(R, false, { contentType: 'text/html', url: documentState(origin).url })
+  mutations.append(R, binding.createDoctype(document, 'html', '', ''), document)
+  const html = check(R, binding.createElement(document, 'html'))
+  mutations.append(R, html, document)
+  const head = check(R, binding.createElement(document, 'head'))
+  mutations.append(R, head, html)
+  if (title !== undefined) {
+    const element = check(R, binding.createElement(document, 'title'))
+    mutations.append(R, element, head)
+    mutations.append(R, binding.createText(document, title), element)
+  }
+  mutations.append(R, check(R, binding.createElement(document, 'body')), html)
+  return document
+}
+
+export const DOMImplementation = {
+  createDocumentType(R: Realm, self: Platform, name: string, publicId: string, systemId: string): object {
+    const document = StateImpl.state(self as DOMImplementationImpl).document
+    return wrap(check(R, binding.createDoctype(document, name, publicId, systemId)))!
+  },
+  createDocument(
+    R: Realm,
+    self: Platform,
+    namespace: string | null,
+    qualifiedName: string,
+    doctype: object | null,
+  ): object {
+    const origin = StateImpl.state(self as DOMImplementationImpl).document
+    const ns = namespace === '' ? null : namespace
+    const contentType =
+      ns === HTML_NAMESPACE ? 'application/xhtml+xml' : ns === SVG_NAMESPACE ? 'image/svg+xml' : 'application/xml'
+    const document = newDocument(R, true, { contentType, url: documentState(origin).url }, IFACE.XMLDocument)
+    let element = 0
+    if (qualifiedName !== '') {
+      element = check(R, binding.createElementNs(document, ns, qualifiedName))
+    }
+    if (doctype !== null) {
+      mutations.append(R, nodeId(doctype), document)
+    }
+    if (element !== 0) {
+      mutations.append(R, element, document)
+    }
+    return wrap(document)!
+  },
+  createHTMLDocument(R: Realm, self: Platform, title: string | undefined): object {
+    return wrap(createHTMLDocument(R, title, StateImpl.state(self as DOMImplementationImpl).document))!
+  },
+  hasFeature: () => true,
+}
+
+const eventImpls = eventImplementations()
+
+export const Document = {
+  construct(R: Realm, newTarget: Function): object {
+    const document = newDocument(R, true, { contentType: 'application/xml', url: documentState(R.document).url })
+    const object = create(R, IFACE.Document, NodeImpl, [document], newTarget)
+    wrappers[document] = object
+    return object
+  },
+  get_implementation(R: Realm, self: Platform): object {
+    const state = documentState(docOf(self))
+    return (state.implementation ??= create(R, IFACE.DOMImplementation, DOMImplementationImpl, [
+      { document: docOf(self) },
+    ]))
+  },
+  get_URL: (_: Realm, self: Platform) => documentState(docOf(self)).url,
+  get_documentURI: (_: Realm, self: Platform) => documentState(docOf(self)).url,
+  get_compatMode: (_: Realm, self: Platform) => (binding.quirksMode(docOf(self)) === 2 ? 'BackCompat' : 'CSS1Compat'),
+  get_characterSet: () => 'UTF-8',
+  get_charset: () => 'UTF-8',
+  get_inputEncoding: () => 'UTF-8',
+  get_contentType: (_: Realm, self: Platform) => documentState(docOf(self)).contentType,
+  get_doctype(_: Realm, self: Platform): object | null {
+    for (const child of childrenOf(docOf(self))) {
+      if (kindOf(child) === DOCUMENT_TYPE_NODE) {
+        return wrap(child)
+      }
+    }
+    return null
+  },
+  get_documentElement: (_: Realm, self: Platform) => wrap(documentElementOf(docOf(self))),
+  ...GetElements,
+  createElement: (R: Realm, self: Platform, localName: string, options: unknown) =>
+    createElementFor(R, docOf(self), localName, options),
+  createElementNS(R: Realm, self: Platform, namespace: string | null, qualifiedName: string, options: unknown): object {
+    const id = check(R, binding.createElementNs(docOf(self), namespace === '' ? null : namespace, qualifiedName))
+    return hooks.afterCreateElement(
+      R,
+      id,
+      typeof options === 'string' ? null : ((options as { is?: string } | undefined)?.is ?? null),
+    )
+  },
+  createDocumentFragment: (_: Realm, self: Platform) => wrap(binding.createDocumentFragment(docOf(self))),
+  createTextNode: (_: Realm, self: Platform, data: string) => wrap(binding.createText(docOf(self), data)),
+  createCDATASection: (R: Realm, self: Platform, data: string) =>
+    wrap(check(R, binding.createCdataSection(docOf(self), data))),
+  createComment: (_: Realm, self: Platform, data: string) => wrap(binding.createComment(docOf(self), data)),
+  createProcessingInstruction: (R: Realm, self: Platform, target: string, data: string) =>
+    wrap(check(R, binding.createProcessingInstruction(docOf(self), target, data))),
+  importNode(R: Realm, self: Platform, node: object, options: unknown): object {
+    const impl = Platform.unwrap(node)!
+    const id = NodeImpl.id(impl as NodeImpl)
+    const deep = typeof options === 'boolean' ? options : false
+    if (id === 0) {
+      const state = attrState(impl)
+      return createAttr(
+        R,
+        docOf(self),
+        state.namespace,
+        state.prefix,
+        state.localName,
+        binding.getAttributeNs(state.element, state.namespace, state.localName) ?? state.value,
+      )
+    }
+    if (kindOf(id) === DOCUMENT_NODE || isShadowRootId(id)) {
+      throw domException(R, 'NotSupportedError', 'The node cannot be imported.')
+    }
+    const copy = binding.cloneNodeInto(id, docOf(self), deep)
+    processMutationLog()
+    hooks.afterClone(R, id, copy, deep)
+    return wrap(copy)!
+  },
+  adoptNode(R: Realm, self: Platform, node: object): object {
+    const impl = Platform.unwrap(node)!
+    const id = NodeImpl.id(impl as NodeImpl)
+    if (id === 0) {
+      const state = attrState(impl)
+      if (state.element !== 0) {
+        binding.removeAttributeNs(state.element, state.namespace, state.localName)
+        state.element = 0
+      }
+      state.document = docOf(self)
+      return node
+    }
+    if (kindOf(id) === DOCUMENT_NODE) {
+      throw domException(R, 'NotSupportedError', 'Documents cannot be adopted.')
+    }
+    if (isShadowRootId(id)) {
+      throw domException(R, 'HierarchyRequestError', 'Shadow roots cannot be adopted.')
+    }
+    if (hooks.isTemplateContents(id)) {
+      return node
+    }
+    mutations.adopt(R, id, docOf(self))
+    hooks.afterAdopt(R, id)
+    return node
+  },
+  createAttribute(R: Realm, self: Platform, localName: string): object {
+    if (!binding.isValidAttributeLocalName(localName)) {
+      throw domException(R, 'InvalidCharacterError', `'${localName}' is not a valid attribute name.`)
+    }
+    const document = docOf(self)
+    return createAttr(R, document, null, null, isXMLDocument(document) ? localName : asciiLowercase(localName), '')
+  },
+  createAttributeNS(R: Realm, self: Platform, namespace: string | null, qualifiedName: string): object {
+    const parts = binding.validateAndExtract(namespace === '' ? null : namespace, qualifiedName, false)
+    if (typeof parts === 'number') {
+      check(R, parts)
+    }
+    const [ns, prefix, local] = parts as string[]
+    return createAttr(R, docOf(self), ns === '' ? null : ns, prefix === '' ? null : prefix, local, '')
+  },
+  createEvent(R: Realm, self: Platform, interfaceName: string): object {
+    const name = EVENT_INTERFACE_NAMES[asciiLowercase(interfaceName)]
+    if (name === undefined || ids[name] === undefined || (eventImpls as Record<string, unknown>)[name] === undefined) {
+      throw domException(R, 'NotSupportedError', `The event interface '${interfaceName}' is not supported.`)
+    }
+    return hooks.createUninitializedEvent(R, ids[name])
+  },
+  createRange: (R: Realm, self: Platform) => createRange(R, docOf(self)),
+  createNodeIterator: (R: Realm, _: Platform, root: object, whatToShow: number, filter: object | null) =>
+    createNodeIterator(R, root, whatToShow, filter),
+  createTreeWalker: (R: Realm, _: Platform, root: object, whatToShow: number, filter: object | null) =>
+    createTreeWalker(R, root, whatToShow, filter),
+  ...ParentNode,
+  get_location: (_: Realm, self: Platform) => hooks.documentLocation(docOf(self)),
+  get_domain: (_: Realm, self: Platform) => {
+    try {
+      return new URL(documentState(docOf(self)).url).hostname
+    } catch {
+      return ''
+    }
+  },
+  get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
+  get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
+  set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
+  get_lastModified(_: Realm, self: Platform): string {
+    const date = documentState(docOf(self)).lastModified
+    const pad = (value: number): string => `${value}`.padStart(2, '0')
+    return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  },
+  get_readyState: (_: Realm, self: Platform) => documentState(docOf(self)).readyState,
+  get_title(_: Realm, self: Platform): string {
+    const element = titleElement(docOf(self))
+    return element === 0 ? '' : stripAndCollapse(childText(element))
+  },
+  set_title(R: Realm, self: Platform, value: string): void {
+    const document = docOf(self)
+    const root = documentElementOf(document)
+    let element = titleElement(document)
+    if (root !== 0 && binding.namespaceUri(root) === SVG_NAMESPACE && elementLocalName(root) === 'svg') {
+      if (element === 0) {
+        element = check(R, binding.createElementNs(document, SVG_NAMESPACE, 'title'))
+        mutations.preInsert(R, element, root, firstChildOf(root))
+      }
+    } else if (root !== 0 && namespaceOf(root) === NS_HTML) {
+      if (element === 0) {
+        const head = headOf(document)
+        if (head === 0) {
+          return
+        }
+        element = check(R, binding.createElement(document, 'title'))
+        mutations.append(R, element, head)
+      }
+    } else {
+      return
+    }
+    mutations.replaceAllWithText(R, element, value)
+  },
+  get_dir(_: Realm, self: Platform): string {
+    const root = documentElementOf(docOf(self))
+    if (root === 0 || !isHTML(root, 'html')) {
+      return ''
+    }
+    const value = asciiLowercase(getAttributeValue(root, 'dir') ?? '')
+    return value === 'ltr' || value === 'rtl' || value === 'auto' ? value : ''
+  },
+  set_dir(R: Realm, self: Platform, value: string): void {
+    const root = documentElementOf(docOf(self))
+    if (root !== 0 && isHTML(root, 'html')) {
+      setAttributeValue(R, root, 'dir', value)
+    }
+  },
+  get_body: (_: Realm, self: Platform) => wrap(bodyOf(docOf(self))),
+  set_body(R: Realm, self: Platform, body: object | null): void {
+    const document = docOf(self)
+    const id = body === null ? 0 : nodeId(body)
+    if (id === 0 || !(isHTML(id, 'body') || isHTML(id, 'frameset'))) {
+      throw domException(R, 'HierarchyRequestError', 'The new body must be a body or frameset element.')
+    }
+    const current = bodyOf(document)
+    if (current === id) {
+      return
+    }
+    if (current !== 0) {
+      mutations.replace(R, current, id, documentElementOf(document))
+      return
+    }
+    const root = documentElementOf(document)
+    if (root === 0) {
+      throw domException(R, 'HierarchyRequestError', 'The document has no document element.')
+    }
+    mutations.append(R, id, root)
+  },
+  get_head: (_: Realm, self: Platform) => wrap(headOf(docOf(self))),
+  get_images: (R: Realm, self: Platform) => namedElements(R, self, 'images', (id) => isHTML(id, 'img')),
+  get_embeds: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
+  get_plugins: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
+  get_links: (R: Realm, self: Platform) =>
+    namedElements(
+      R,
+      self,
+      'links',
+      (id) => (isHTML(id, 'a') || isHTML(id, 'area')) && getAttributeValue(id, 'href') !== null,
+    ),
+  get_forms: (R: Realm, self: Platform) => namedElements(R, self, 'forms', (id) => isHTML(id, 'form')),
+  get_scripts: (R: Realm, self: Platform) => namedElements(R, self, 'scripts', (id) => isHTML(id, 'script')),
+  getElementsByName(R: Realm, self: Platform, name: string): object {
+    return hooks.nodeListOf(
+      R,
+      self,
+      `name:${name}`,
+      (id) => namespaceOf(id) === NS_HTML && getAttributeValue(id, 'name') === name,
+    )
+  },
+  get_currentScript: (_: Realm, self: Platform) => wrap(documentState(docOf(self)).currentScript),
+  get_defaultView: (_: Realm, self: Platform) => hooks.defaultView(docOf(self)),
+  hasFocus: (_: Realm, self: Platform) => hooks.hasFocus(docOf(self)),
+  get_activeElement: (_: Realm, self: Platform) => hooks.activeElement(docOf(self)),
+  get_designMode: () => 'off',
+  set_designMode: () => {},
+  execCommand: () => false,
+  queryCommandEnabled: () => false,
+  queryCommandIndeterm: () => false,
+  queryCommandState: () => false,
+  queryCommandSupported: () => false,
+  queryCommandValue: () => '',
+  get_hidden: () => false,
+  get_visibilityState: () => 'visible',
+  get_fgColor: () => '',
+  get_linkColor: () => '',
+  get_vlinkColor: () => '',
+  get_alinkColor: () => '',
+  get_bgColor: () => '',
+  clear: () => {},
+  captureEvents: () => {},
+  releaseEvents: () => {},
+  get_all: (R: Realm, self: Platform) => hooks.allCollection(R, self),
+  close: () => {},
+}
+
+export const XMLDocument = {}
+
+export const isDocumentRealm = (R: Realm, document: number): boolean => realmOfNode(document) === R
+
+export { IFACE, ids }

@@ -1,0 +1,1823 @@
+import { IFACE } from '../generated/ids.ts'
+import { domException, typeError } from '../errors.ts'
+import {
+  CONNECTED,
+  ELEMENT_NODE,
+  KIND,
+  NS_HTML,
+  TEXT_NODE,
+  binding,
+  elementLocalName,
+  namespaceOf,
+  read,
+} from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { HTMLCollectionImpl, collectionIds, createCollection, staticNodeList } from './collections.ts'
+import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
+import { createEvent, dispatch, fire, windowObject } from './events.ts'
+import { documentState, parseURL } from './document.ts'
+import { mutations } from './mutations.ts'
+import { asciiLowercase, idOfSelf } from './node.ts'
+import { parseFloatingPoint } from './reflect.ts'
+import { childrenOf, following, isInclusiveAncestor, kindOf, parentOf } from './tree.ts'
+
+const isHTML = (id: number, ...names: string[]): boolean =>
+  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
+
+interface ControlState {
+  value: string
+  dirtyValue: boolean
+  checked: boolean
+  dirtyChecked: boolean
+  indeterminate: boolean
+  selectionStart: number
+  selectionEnd: number
+  selectionDirection: 'forward' | 'backward' | 'none'
+  customValidity: string
+  selected: boolean
+  selectedSet: boolean
+  dirtySelected: boolean
+  checkedSet: boolean
+  selectionSet: boolean
+  files: object | null
+  userEdited: boolean
+}
+
+function controlState(id: number): ControlState {
+  const element = Platform.unwrap(wrap(id)!) as NodeImpl
+  const extra = NodeImpl.extra(element)
+  return ((extra.control as ControlState | undefined) ??= {
+    value: '',
+    dirtyValue: false,
+    checked: false,
+    dirtyChecked: false,
+    indeterminate: false,
+    selectionStart: 0,
+    selectionEnd: 0,
+    selectionDirection: 'none',
+    customValidity: '',
+    selected: false,
+    selectedSet: false,
+    dirtySelected: false,
+    checkedSet: false,
+    selectionSet: false,
+    files: null,
+    userEdited: false,
+  })
+}
+
+const peekState = (id: number): ControlState | undefined => {
+  const object = wrapIfExists(id)
+  return object === undefined
+    ? undefined
+    : (NodeImpl.extra(Platform.unwrap(object) as NodeImpl).control as ControlState | undefined)
+}
+
+let wrapIfExists: (id: number) => object | undefined = () => undefined
+
+export const setWrapperLookup = (lookup: (id: number) => object | undefined): void => {
+  wrapIfExists = lookup
+}
+
+const INPUT_TYPES = new Set([
+  'hidden',
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'number',
+  'range',
+  'color',
+  'checkbox',
+  'radio',
+  'file',
+  'submit',
+  'image',
+  'reset',
+  'button',
+])
+
+export function inputType(id: number): string {
+  const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
+  return INPUT_TYPES.has(value) ? value : 'text'
+}
+
+type ValueMode = 'value' | 'default' | 'default/on' | 'filename'
+
+const valueMode = (type: string): ValueMode => {
+  switch (type) {
+    case 'hidden':
+    case 'submit':
+    case 'image':
+    case 'reset':
+    case 'button':
+      return 'default'
+    case 'checkbox':
+    case 'radio':
+      return 'default/on'
+    case 'file':
+      return 'filename'
+    default:
+      return 'value'
+  }
+}
+
+const SELECTION_TYPES = new Set(['text', 'search', 'url', 'tel', 'password'])
+
+const stripNewlines = (value: string): string => value.replace(/[\r\n]/g, '')
+const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
+
+const isValidDate = (value: string): boolean => {
+  const match = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) {
+    return false
+  }
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (year === 0 || month < 1 || month > 12 || day < 1) {
+    return false
+  }
+  const days = [
+    31,
+    year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ]
+  return day <= days[month - 1]
+}
+
+const isValidTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?$/.test(value)
+
+function sanitize(type: string, value: string, id: number): string {
+  switch (type) {
+    case 'text':
+    case 'search':
+    case 'tel':
+    case 'password':
+      return stripNewlines(value)
+    case 'url':
+      return stripWhitespace(stripNewlines(value))
+    case 'email':
+      if (getAttributeValue(id, 'multiple') !== null) {
+        return value
+          .split(',')
+          .map((part) => stripWhitespace(part))
+          .join(',')
+      }
+      return stripWhitespace(stripNewlines(value))
+    case 'number':
+      return /^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(value) && Number.isFinite(Number(value)) ? value : ''
+    case 'range': {
+      const parsed = /^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(value) ? Number(value) : Number.NaN
+      const min = parseFloatingPoint(getAttributeValue(id, 'min') ?? '') ?? 0
+      let max = parseFloatingPoint(getAttributeValue(id, 'max') ?? '') ?? 100
+      if (max < min) {
+        max = min
+      }
+      if (!Number.isFinite(parsed)) {
+        return `${min + (max - min) / 2}`
+      }
+      return `${Math.min(Math.max(parsed, min), max)}`
+    }
+    case 'color':
+      return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : '#000000'
+    case 'date':
+      return isValidDate(value) ? value : ''
+    case 'month':
+      return /^\d{4,}-(0[1-9]|1[0-2])$/.test(value) ? value : ''
+    case 'week':
+      return /^\d{4,}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(value) ? value : ''
+    case 'time':
+      return isValidTime(value) ? value : ''
+    case 'datetime-local': {
+      const match = /^(\d{4,}-\d{2}-\d{2})[T ](.+)$/.exec(value)
+      return match !== null && isValidDate(match[1]) && isValidTime(match[2]) ? `${match[1]}T${match[2]}` : ''
+    }
+    default:
+      return value
+  }
+}
+
+export function inputValue(id: number): string {
+  const type = inputType(id)
+  switch (valueMode(type)) {
+    case 'default':
+      return getAttributeValue(id, 'value') ?? ''
+    case 'default/on':
+      return getAttributeValue(id, 'value') ?? 'on'
+    case 'filename': {
+      const files = peekState(id)?.files as { length: number; 0?: { name: string } } | null | undefined
+      return files !== null && files !== undefined && files.length > 0 ? `C:\\fakepath\\${files[0]!.name}` : ''
+    }
+    default: {
+      const state = peekState(id)
+      if (state !== undefined && state.dirtyValue) {
+        return state.value
+      }
+      return sanitize(type, getAttributeValue(id, 'value') ?? '', id)
+    }
+  }
+}
+
+export function setInputValue(R: Realm, id: number, value: string, user = false): void {
+  const type = inputType(id)
+  switch (valueMode(type)) {
+    case 'default':
+    case 'default/on':
+      setAttributeValue(R, id, 'value', value)
+      return
+    case 'filename':
+      if (value !== '') {
+        throw domException(R, 'InvalidStateError', 'The value of a file input can only be set to the empty string.')
+      }
+      controlState(id).files = null
+      return
+    default: {
+      const state = controlState(id)
+      const old = inputValue(id)
+      state.value = sanitize(type, value, id)
+      state.dirtyValue = true
+      state.userEdited = user
+      if (old !== state.value) {
+        state.selectionStart = state.value.length
+        state.selectionEnd = state.value.length
+        state.selectionDirection = 'none'
+      }
+    }
+  }
+}
+
+export function isChecked(id: number): boolean {
+  const state = peekState(id)
+  return state !== undefined && state.checkedSet ? state.checked : getAttributeValue(id, 'checked') !== null
+}
+
+function radioGroup(id: number): number[] {
+  const name = getAttributeValue(id, 'name')
+  if (name === null || name === '') {
+    return []
+  }
+  const owner = formOwner(id)
+  let root = id
+  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+    root = parent
+  }
+  const group: number[] = []
+  for (let node = root; node !== 0; node = following(node, root)) {
+    if (
+      node !== id &&
+      isHTML(node, 'input') &&
+      inputType(node) === 'radio' &&
+      getAttributeValue(node, 'name') === name &&
+      formOwner(node) === owner
+    ) {
+      group.push(node)
+    }
+  }
+  return group
+}
+
+export function setChecked(id: number, checked: boolean, dirty: boolean): void {
+  const state = controlState(id)
+  state.checked = checked
+  state.checkedSet = true
+  if (dirty) {
+    state.dirtyChecked = true
+  }
+  if (checked && inputType(id) === 'radio') {
+    for (const other of radioGroup(id)) {
+      const otherState = controlState(other)
+      otherState.checked = false
+      otherState.checkedSet = true
+    }
+  }
+}
+
+function initializeChecked(id: number): void {
+  const state = controlState(id)
+  if (!state.checkedSet) {
+    state.checked = getAttributeValue(id, 'checked') !== null
+    state.checkedSet = true
+  }
+}
+
+const LISTED = ['button', 'fieldset', 'input', 'object', 'output', 'select', 'textarea']
+const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea']
+const RESETTABLE = ['input', 'output', 'select', 'textarea']
+
+const isListed = (id: number): boolean => isHTML(id, ...LISTED)
+
+export function formOwner(id: number): number {
+  const formId = getAttributeValue(id, 'form')
+  if (formId !== null && isListed(id)) {
+    let root = id
+    for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+      root = parent
+    }
+    const candidate = binding.elementById(root, formId)
+    return candidate !== 0 && isHTML(candidate, 'form') ? candidate : 0
+  }
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'form')) {
+      return ancestor
+    }
+  }
+  return 0
+}
+
+export function isDisabled(id: number): boolean {
+  if (!isHTML(id, 'button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option')) {
+    return false
+  }
+  if (getAttributeValue(id, 'disabled') !== null) {
+    return true
+  }
+  if (isHTML(id, 'option')) {
+    const parent = parentOf(id)
+    return parent !== 0 && isHTML(parent, 'optgroup') && getAttributeValue(parent, 'disabled') !== null
+  }
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'fieldset') && getAttributeValue(ancestor, 'disabled') !== null) {
+      let legend = 0
+      for (const child of childrenOf(ancestor)) {
+        if (isHTML(child, 'legend')) {
+          legend = child
+          break
+        }
+      }
+      if (legend === 0 || !isInclusiveAncestor(legend, id)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function labeledControl(label: number): number {
+  const target = getAttributeValue(label, 'for')
+  if (target !== null) {
+    let root = label
+    for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+      root = parent
+    }
+    const candidate = binding.elementById(root, target)
+    return candidate !== 0 && isLabelable(candidate) ? candidate : 0
+  }
+  for (let node = following(label, label); node !== 0; node = following(node, label)) {
+    if (isLabelable(node)) {
+      return node
+    }
+  }
+  return 0
+}
+
+const isLabelable = (id: number): boolean =>
+  isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')
+
+function labelsOf(R: Realm, id: number): object {
+  let root = id
+  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+    root = parent
+  }
+  const labels: number[] = []
+  for (let node = root; node !== 0; node = following(node, root)) {
+    if (isHTML(node, 'label') && labeledControl(node) === id) {
+      labels.push(node)
+    }
+  }
+  return staticNodeList(R, labels)
+}
+
+function textareaDefault(id: number): string {
+  let text = ''
+  for (const child of childrenOf(id)) {
+    if (kindOf(child) === TEXT_NODE) {
+      text += binding.data(child)
+    }
+  }
+  return text
+}
+
+const normalizeNewlines = (value: string): string => value.replace(/\r\n?/g, '\n')
+
+export function textareaValue(id: number): string {
+  const state = peekState(id)
+  if (state !== undefined && state.dirtyValue) {
+    return state.value
+  }
+  return normalizeNewlines(textareaDefault(id))
+}
+
+function optionsOf(select: number): number[] {
+  const options: number[] = []
+  for (const child of childrenOf(select)) {
+    if (isHTML(child, 'option')) {
+      options.push(child)
+    } else if (isHTML(child, 'optgroup')) {
+      for (const grandchild of childrenOf(child)) {
+        if (isHTML(grandchild, 'option')) {
+          options.push(grandchild)
+        }
+      }
+    }
+  }
+  return options
+}
+
+const selectOf = (option: number): number => {
+  const parent = parentOf(option)
+  if (parent === 0) {
+    return 0
+  }
+  if (isHTML(parent, 'select')) {
+    return parent
+  }
+  if (isHTML(parent, 'optgroup')) {
+    const grandparent = parentOf(parent)
+    return grandparent !== 0 && isHTML(grandparent, 'select') ? grandparent : 0
+  }
+  return 0
+}
+
+const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
+
+const displaySize = (select: number): number => {
+  const size = getAttributeValue(select, 'size')
+  const parsed = size === null ? Number.NaN : Number.parseInt(size, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
+}
+
+function setSelected(option: number, selected: boolean): void {
+  const state = controlState(option)
+  state.selected = selected
+  state.selectedSet = true
+}
+
+const optionSelected = (option: number): boolean => {
+  const state = peekState(option)
+  return state !== undefined && state.selectedSet ? state.selected : getAttributeValue(option, 'selected') !== null
+}
+
+export function runSelectedness(select: number): void {
+  if (isMultiple(select)) {
+    return
+  }
+  const options = optionsOf(select)
+  const selected = options.filter(optionSelected)
+  if (selected.length === 0 && displaySize(select) === 1) {
+    const first = options.find((option) => !isDisabled(option))
+    if (first !== undefined) {
+      for (const option of options) {
+        setSelected(option, option === first)
+      }
+    }
+  } else if (selected.length > 1) {
+    const last = selected[selected.length - 1]
+    for (const option of options) {
+      setSelected(option, option === last)
+    }
+  }
+}
+
+const isOptionSelected = (option: number): boolean => {
+  const select = selectOf(option)
+  if (select !== 0) {
+    runSelectedness(select)
+  }
+  return optionSelected(option)
+}
+
+function selectOption(select: number, target: number): void {
+  for (const option of optionsOf(select)) {
+    if (option === target) {
+      setSelected(option, true)
+      controlState(option).dirtySelected = true
+    } else if (!isMultiple(select)) {
+      setSelected(option, false)
+    }
+  }
+}
+
+function optionText(id: number): string {
+  let text = ''
+  for (let node = following(id, id); node !== 0; node = following(node, id)) {
+    if (kindOf(node) === TEXT_NODE) {
+      let ancestor = parentOf(node)
+      let skip = false
+      while (ancestor !== id && ancestor !== 0) {
+        if (isHTML(ancestor, 'script') || (namespaceOf(ancestor) === 2 && elementLocalName(ancestor) === 'script')) {
+          skip = true
+          break
+        }
+        ancestor = parentOf(ancestor)
+      }
+      if (!skip) {
+        text += binding.data(node)
+      }
+    }
+  }
+  return text.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '')
+}
+
+const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? optionText(id)
+
+function selectValue(select: number): string {
+  const option = optionsOf(select).find(isOptionSelected)
+  return option === undefined ? '' : optionValue(option)
+}
+
+function selectedIndex(select: number): number {
+  return optionsOf(select).findIndex(isOptionSelected)
+}
+
+export function resetControl(R: Realm, id: number): void {
+  if (isHTML(id, 'input')) {
+    const state = controlState(id)
+    state.dirtyValue = false
+    state.dirtyChecked = false
+    state.value = sanitize(inputType(id), getAttributeValue(id, 'value') ?? '', id)
+    state.checked = getAttributeValue(id, 'checked') !== null
+    state.files = null
+  } else if (isHTML(id, 'textarea')) {
+    const state = controlState(id)
+    state.dirtyValue = false
+    state.value = normalizeNewlines(textareaDefault(id))
+  } else if (isHTML(id, 'select')) {
+    for (const option of optionsOf(id)) {
+      setSelected(option, getAttributeValue(option, 'selected') !== null)
+      controlState(option).dirtySelected = false
+    }
+    runSelectedness(id)
+  } else if (isHTML(id, 'output')) {
+    const state = controlState(id)
+    state.dirtyValue = false
+  }
+  void R
+}
+
+function submittableElements(form: number): number[] {
+  let root = form
+  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+    root = parent
+  }
+  const elements: number[] = []
+  for (let node = root; node !== 0; node = following(node, root)) {
+    if (isListed(node) && formOwner(node) === form) {
+      elements.push(node)
+    }
+  }
+  return elements
+}
+
+function isCandidateForValidation(id: number): boolean {
+  if (isDisabled(id) || !isHTML(id, 'input', 'select', 'textarea', 'button')) {
+    return false
+  }
+  if (isHTML(id, 'input')) {
+    const type = inputType(id)
+    if (type === 'hidden' || type === 'reset' || type === 'button') {
+      return false
+    }
+    if (getAttributeValue(id, 'readonly') !== null && !['checkbox', 'radio', 'file', 'range', 'color'].includes(type)) {
+      return false
+    }
+  }
+  if (isHTML(id, 'button')) {
+    const type = asciiLowercase(getAttributeValue(id, 'type') ?? 'submit')
+    if (type === 'reset' || type === 'button') {
+      return false
+    }
+  }
+  if (isHTML(id, 'textarea') && getAttributeValue(id, 'readonly') !== null) {
+    return false
+  }
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'datalist')) {
+      return false
+    }
+  }
+  return true
+}
+
+interface Validity {
+  valueMissing: boolean
+  typeMismatch: boolean
+  patternMismatch: boolean
+  tooLong: boolean
+  tooShort: boolean
+  rangeUnderflow: boolean
+  rangeOverflow: boolean
+  stepMismatch: boolean
+  badInput: boolean
+  customError: boolean
+}
+
+const EMAIL =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
+
+const numericValue = (type: string, value: string): number | null => {
+  if (value === '') {
+    return null
+  }
+  switch (type) {
+    case 'number':
+    case 'range':
+      return Number(value)
+    case 'date':
+      return isValidDate(value) ? Date.parse(`${value}T00:00:00Z`) : null
+    case 'time': {
+      if (!isValidTime(value)) {
+        return null
+      }
+      const [hours, minutes, seconds = '0'] = value.split(':')
+      return (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000
+    }
+    case 'datetime-local': {
+      const parsed = Date.parse(`${value}Z`)
+      return Number.isNaN(parsed) ? null : parsed
+    }
+    case 'month': {
+      const match = /^(\d{4,})-(\d{2})$/.exec(value)
+      return match === null ? null : (Number(match[1]) - 1970) * 12 + Number(match[2]) - 1
+    }
+    default:
+      return null
+  }
+}
+
+function validityOf(id: number): Validity {
+  const result: Validity = {
+    valueMissing: false,
+    typeMismatch: false,
+    patternMismatch: false,
+    tooLong: false,
+    tooShort: false,
+    rangeUnderflow: false,
+    rangeOverflow: false,
+    stepMismatch: false,
+    badInput: false,
+    customError: (peekState(id)?.customValidity ?? '') !== '',
+  }
+  if (!isCandidateForValidation(id)) {
+    return result
+  }
+  const required = getAttributeValue(id, 'required') !== null
+  if (isHTML(id, 'input')) {
+    const type = inputType(id)
+    const value = inputValue(id)
+    if (required) {
+      if (type === 'checkbox') {
+        result.valueMissing = !isChecked(id)
+      } else if (type === 'radio') {
+        result.valueMissing = !isChecked(id) && !radioGroup(id).some(isChecked)
+      } else if (type === 'file') {
+        const files = peekState(id)?.files as { length: number } | null | undefined
+        result.valueMissing = files === null || files === undefined || files.length === 0
+      } else if (valueMode(type) === 'value') {
+        result.valueMissing = value === ''
+      }
+    }
+    if (value !== '') {
+      if (type === 'email') {
+        const addresses = getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
+        result.typeMismatch = addresses.some((address) => !EMAIL.test(address))
+      } else if (type === 'url') {
+        try {
+          new URL(value)
+        } catch {
+          result.typeMismatch = true
+        }
+      }
+      const pattern = getAttributeValue(id, 'pattern')
+      if (pattern !== null && ['text', 'search', 'url', 'tel', 'email', 'password'].includes(type)) {
+        try {
+          const regex = new RegExp(`^(?:${pattern})$`, 'v')
+          const values = type === 'email' && getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
+          result.patternMismatch = values.some((item) => !regex.test(item))
+        } catch {
+          result.patternMismatch = false
+        }
+      }
+      const state = peekState(id)
+      if (state !== undefined && state.dirtyValue && state.userEdited) {
+        const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
+        const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
+        result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
+        result.tooShort = Number.isFinite(minLength) && value.length < minLength
+      }
+      const number = numericValue(type, value)
+      if (number !== null) {
+        const min = numericValue(type, getAttributeValue(id, 'min') ?? '')
+        const max = numericValue(type, getAttributeValue(id, 'max') ?? '')
+        result.rangeUnderflow = min !== null && number < min
+        result.rangeOverflow = max !== null && number > max
+        const step = getAttributeValue(id, 'step')
+        if (step !== null && asciiLowercase(step) !== 'any' && (type === 'number' || type === 'range')) {
+          const stepValue = Number(step)
+          if (Number.isFinite(stepValue) && stepValue > 0) {
+            const base = min ?? numericValue(type, getAttributeValue(id, 'value') ?? '') ?? 0
+            const steps = (number - base) / stepValue
+            result.stepMismatch = Math.abs(steps - Math.round(steps)) > 1e-9
+          }
+        }
+      }
+    }
+  } else if (isHTML(id, 'textarea')) {
+    const value = textareaValue(id)
+    result.valueMissing = required && value === ''
+    const state = peekState(id)
+    if (state !== undefined && state.dirtyValue && state.userEdited) {
+      const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
+      const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
+      result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
+      result.tooShort = value !== '' && Number.isFinite(minLength) && value.length < minLength
+    }
+  } else if (isHTML(id, 'select')) {
+    if (required && !isMultiple(id) && displaySize(id) === 1) {
+      const options = optionsOf(id)
+      const index = selectedIndex(id)
+      const placeholder =
+        options[0] !== undefined && optionValue(options[0]) === '' && parentOf(options[0]) === id ? options[0] : 0
+      result.valueMissing = index === -1 || (placeholder !== 0 && options[index] === placeholder)
+    } else if (required) {
+      result.valueMissing = selectedIndex(id) === -1
+    }
+  }
+  return result
+}
+
+const isValid = (validity: Validity): boolean => !Object.values(validity).some(Boolean)
+
+function validationMessage(id: number): string {
+  if (!isCandidateForValidation(id)) {
+    return ''
+  }
+  const validity = validityOf(id)
+  if (validity.customError) {
+    return peekState(id)!.customValidity
+  }
+  if (validity.valueMissing) {
+    return 'Please fill out this field.'
+  }
+  if (validity.typeMismatch) {
+    return inputType(id) === 'email' ? 'Please enter an email address.' : 'Please enter a URL.'
+  }
+  if (validity.patternMismatch) {
+    return 'Please match the requested format.'
+  }
+  if (validity.tooLong) {
+    return 'Please shorten this text.'
+  }
+  if (validity.tooShort) {
+    return 'Please lengthen this text.'
+  }
+  if (validity.rangeUnderflow) {
+    return `Value must be greater than or equal to ${getAttributeValue(id, 'min')}.`
+  }
+  if (validity.rangeOverflow) {
+    return `Value must be less than or equal to ${getAttributeValue(id, 'max')}.`
+  }
+  if (validity.stepMismatch) {
+    return 'Please enter a valid value.'
+  }
+  return ''
+}
+
+function checkValidity(R: Realm, id: number): boolean {
+  if (!isCandidateForValidation(id) || isValid(validityOf(id))) {
+    return true
+  }
+  fire(R, wrap(id)!, 'invalid', { cancelable: true })
+  return false
+}
+
+class ValidityStateImpl extends StateImpl<{ element: number }> {}
+
+const validityElement = (self: Platform): number => StateImpl.state(self as ValidityStateImpl).element
+
+const validityGetter = (key: keyof Validity) => (_: Realm, self: Platform) => validityOf(validityElement(self))[key]
+
+const ValidityState = {
+  get_valueMissing: validityGetter('valueMissing'),
+  get_typeMismatch: validityGetter('typeMismatch'),
+  get_patternMismatch: validityGetter('patternMismatch'),
+  get_tooLong: validityGetter('tooLong'),
+  get_tooShort: validityGetter('tooShort'),
+  get_rangeUnderflow: validityGetter('rangeUnderflow'),
+  get_rangeOverflow: validityGetter('rangeOverflow'),
+  get_stepMismatch: validityGetter('stepMismatch'),
+  get_badInput: validityGetter('badInput'),
+  get_customError: validityGetter('customError'),
+  get_valid: (_: Realm, self: Platform) => isValid(validityOf(validityElement(self))),
+}
+
+const validation = {
+  get_willValidate: (_: Realm, self: Platform) => isCandidateForValidation(idOfSelf(self)),
+  get_validity(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.validity ??= create(R, IFACE.ValidityState, ValidityStateImpl, [
+      { element: idOfSelf(self) },
+    ])) as object
+  },
+  get_validationMessage: (_: Realm, self: Platform) => validationMessage(idOfSelf(self)),
+  checkValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
+  reportValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
+  setCustomValidity(_: Realm, self: Platform, error: string): void {
+    controlState(idOfSelf(self)).customValidity = error
+  },
+  get_form: (_: Realm, self: Platform) => wrap(formOwner(idOfSelf(self))),
+  get_labels: (R: Realm, self: Platform) => labelsOf(R, idOfSelf(self)),
+}
+
+function selectionTarget(R: Realm, id: number): ControlState {
+  if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
+    throw domException(R, 'InvalidStateError', 'The input element does not support selection.')
+  }
+  return controlState(id)
+}
+
+const controlValue = (id: number): string => (isHTML(id, 'textarea') ? textareaValue(id) : inputValue(id))
+
+function setSelectionRange(R: Realm, id: number, start: number, end: number, direction: string | undefined): void {
+  const state = selectionTarget(R, id)
+  const length = controlValue(id).length
+  const clampedEnd = Math.min(end, length)
+  const clampedStart = Math.min(start, clampedEnd)
+  const nextDirection = direction === 'forward' || direction === 'backward' ? direction : 'none'
+  const changed =
+    state.selectionStart !== clampedStart ||
+    state.selectionEnd !== clampedEnd ||
+    state.selectionDirection !== nextDirection
+  state.selectionStart = clampedStart
+  state.selectionEnd = clampedEnd
+  state.selectionDirection = nextDirection
+  if (changed) {
+    queueSelectEvent(R, id)
+  }
+}
+
+function queueSelectEvent(R: Realm, id: number): void {
+  const element = wrap(id)!
+  setTimeout(() => fire(R, element, 'select', { bubbles: true }), 0)
+}
+
+const selectionInfo = (R: Realm, id: number): ControlState | null => {
+  if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
+    return null
+  }
+  const state = controlState(id)
+  if (!state.selectionSet) {
+    const length = controlValue(id).length
+    state.selectionStart = length
+    state.selectionEnd = length
+    state.selectionSet = true
+  }
+  void R
+  return state
+}
+
+function setRangeText(
+  R: Realm,
+  id: number,
+  replacement: string,
+  start?: number,
+  end?: number,
+  mode = 'preserve',
+): void {
+  const state = selectionTarget(R, id)
+  const value = controlValue(id)
+  let rangeStart = start ?? state.selectionStart
+  let rangeEnd = end ?? state.selectionEnd
+  if (start !== undefined && end !== undefined && start > end) {
+    throw domException(R, 'IndexSizeError', 'The start offset is greater than the end offset.')
+  }
+  rangeStart = Math.min(rangeStart, value.length)
+  rangeEnd = Math.min(rangeEnd, value.length)
+  let selectionStart = state.selectionStart
+  let selectionEnd = state.selectionEnd
+  const newValue = value.slice(0, rangeStart) + replacement + value.slice(rangeEnd)
+  if (isHTML(id, 'textarea')) {
+    state.value = newValue
+    state.dirtyValue = true
+  } else {
+    state.value = sanitize(inputType(id), newValue, id)
+    state.dirtyValue = true
+  }
+  const newEnd = rangeStart + replacement.length
+  switch (mode) {
+    case 'select':
+      selectionStart = rangeStart
+      selectionEnd = newEnd
+      break
+    case 'start':
+      selectionStart = rangeStart
+      selectionEnd = rangeStart
+      break
+    case 'end':
+      selectionStart = newEnd
+      selectionEnd = newEnd
+      break
+    default: {
+      const delta = replacement.length - (rangeEnd - rangeStart)
+      if (selectionStart > rangeEnd) {
+        selectionStart += delta
+      } else if (selectionStart > rangeStart) {
+        selectionStart = rangeStart
+      }
+      if (selectionEnd > rangeEnd) {
+        selectionEnd += delta
+      } else if (selectionEnd > rangeStart) {
+        selectionEnd = newEnd
+      }
+    }
+  }
+  state.selectionStart = selectionStart
+  state.selectionEnd = selectionEnd
+  queueSelectEvent(R, id)
+}
+
+const selectionMembers = {
+  select(R: Realm, self: Platform): void {
+    const id = idOfSelf(self)
+    if (
+      isHTML(id, 'input') &&
+      !SELECTION_TYPES.has(inputType(id)) &&
+      inputType(id) !== 'email' &&
+      inputType(id) !== 'number'
+    ) {
+      return
+    }
+    const state = controlState(id)
+    state.selectionStart = 0
+    state.selectionEnd = controlValue(id).length
+    state.selectionDirection = 'none'
+    controlState(id).selectionSet = true
+    queueSelectEvent(R, id)
+  },
+  get_selectionStart(R: Realm, self: Platform): number | null {
+    return selectionInfo(R, idOfSelf(self))?.selectionStart ?? null
+  },
+  set_selectionStart(R: Realm, self: Platform, value: number | null): void {
+    const id = idOfSelf(self)
+    const state = selectionTarget(R, id)
+    const start = value ?? 0
+    setSelectionRange(R, id, start, Math.max(start, state.selectionEnd), state.selectionDirection)
+  },
+  get_selectionEnd(R: Realm, self: Platform): number | null {
+    return selectionInfo(R, idOfSelf(self))?.selectionEnd ?? null
+  },
+  set_selectionEnd(R: Realm, self: Platform, value: number | null): void {
+    const id = idOfSelf(self)
+    const state = selectionTarget(R, id)
+    setSelectionRange(R, id, state.selectionStart, value ?? 0, state.selectionDirection)
+  },
+  get_selectionDirection(R: Realm, self: Platform): string | null {
+    return selectionInfo(R, idOfSelf(self))?.selectionDirection ?? null
+  },
+  set_selectionDirection(R: Realm, self: Platform, value: string | null): void {
+    const id = idOfSelf(self)
+    const state = selectionTarget(R, id)
+    setSelectionRange(R, id, state.selectionStart, state.selectionEnd, value ?? undefined)
+  },
+  setSelectionRange(R: Realm, self: Platform, start: number, end: number, direction: string | undefined): void {
+    controlState(idOfSelf(self)).selectionSet = true
+    setSelectionRange(R, idOfSelf(self), start, end, direction)
+  },
+  setRangeText(R: Realm, self: Platform, replacement: string, start?: number, end?: number, mode?: string): void {
+    controlState(idOfSelf(self)).selectionSet = true
+    setRangeText(R, idOfSelf(self), replacement, start, end, mode)
+  },
+}
+
+const parseNumber = (type: string, value: string): number => numericValue(type, value) ?? Number.NaN
+
+function serializeNumber(type: string, value: number): string {
+  switch (type) {
+    case 'date':
+      return new Date(value).toISOString().slice(0, 10)
+    case 'time': {
+      const date = new Date(value)
+      const base = date.toISOString().slice(11, 23)
+      return base.endsWith(':00.000') ? base.slice(0, 5) : base.replace(/\.000$/, '')
+    }
+    case 'datetime-local':
+      return new Date(value)
+        .toISOString()
+        .slice(0, 23)
+        .replace(/:00\.000$/, '')
+        .replace(/\.000$/, '')
+    case 'month': {
+      const year = Math.floor(value / 12) + 1970
+      const month = (value % 12) + 1
+      return `${year}-${`${month}`.padStart(2, '0')}`
+    }
+    default:
+      return `${value}`
+  }
+}
+
+const HTMLInputElement = {
+  ...validation,
+  ...selectionMembers,
+  get_type: (_: Realm, self: Platform) => inputType(idOfSelf(self)),
+  set_type: (R: Realm, self: Platform, value: string) => {
+    const id = idOfSelf(self)
+    const before = valueMode(inputType(id))
+    const oldValue = inputValue(id)
+    setAttributeValue(R, id, 'type', value)
+    const after = valueMode(inputType(id))
+    if (before === 'value' && (after === 'default' || after === 'default/on') && oldValue !== '') {
+      setAttributeValue(R, id, 'value', oldValue)
+    } else if (before !== 'value' && after === 'value') {
+      const state = controlState(id)
+      state.value = sanitize(inputType(id), getAttributeValue(id, 'value') ?? '', id)
+      state.dirtyValue = false
+    }
+  },
+  get_value: (_: Realm, self: Platform) => inputValue(idOfSelf(self)),
+  set_value: (R: Realm, self: Platform, value: string) => setInputValue(R, idOfSelf(self), value),
+  get_checked: (_: Realm, self: Platform) => isChecked(idOfSelf(self)),
+  set_checked(_: Realm, self: Platform, value: boolean): void {
+    const id = idOfSelf(self)
+    initializeChecked(id)
+    setChecked(id, value, true)
+  },
+  get_indeterminate: (_: Realm, self: Platform) => peekState(idOfSelf(self))?.indeterminate ?? false,
+  set_indeterminate(_: Realm, self: Platform, value: boolean): void {
+    controlState(idOfSelf(self)).indeterminate = value
+  },
+  get_files(_: Realm, self: Platform): object | null {
+    const id = idOfSelf(self)
+    return inputType(id) === 'file' ? (controlState(id).files ?? null) : null
+  },
+  set_files(_: Realm, self: Platform, files: object | null): void {
+    const id = idOfSelf(self)
+    if (inputType(id) === 'file' && files !== null) {
+      controlState(id).files = files
+    }
+  },
+  get_valueAsNumber(_: Realm, self: Platform): number {
+    const id = idOfSelf(self)
+    return parseNumber(inputType(id), inputValue(id))
+  },
+  set_valueAsNumber(R: Realm, self: Platform, value: number): void {
+    const id = idOfSelf(self)
+    const type = inputType(id)
+    if (!['number', 'range', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type)) {
+      throw domException(R, 'InvalidStateError', 'This input element does not support valueAsNumber.')
+    }
+    if (!Number.isFinite(value)) {
+      if (Number.isNaN(value)) {
+        setInputValue(R, id, '')
+        return
+      }
+      throw typeError(R, 'The value is not finite.')
+    }
+    setInputValue(R, id, serializeNumber(type, value))
+  },
+  get_valueAsDate(R: Realm, self: Platform): object | null {
+    const id = idOfSelf(self)
+    const type = inputType(id)
+    if (!['date', 'time', 'month', 'week'].includes(type)) {
+      return null
+    }
+    const number = numericValue(type, inputValue(id))
+    const RealmDate = (R.global.Date as DateConstructor | undefined) ?? Date
+    return number === null
+      ? null
+      : new RealmDate(type === 'month' ? Date.UTC(Math.floor(number / 12) + 1970, number % 12) : number)
+  },
+  set_valueAsDate(R: Realm, self: Platform, value: object | null): void {
+    const id = idOfSelf(self)
+    const type = inputType(id)
+    if (!['date', 'time', 'month', 'week'].includes(type)) {
+      throw domException(R, 'InvalidStateError', 'This input element does not support valueAsDate.')
+    }
+    if (value === null) {
+      setInputValue(R, id, '')
+      return
+    }
+    const time = (value as Date).getTime()
+    if (!Number.isFinite(time)) {
+      setInputValue(R, id, '')
+      return
+    }
+    setInputValue(
+      R,
+      id,
+      serializeNumber(
+        type,
+        type === 'month' ? (new Date(time).getUTCFullYear() - 1970) * 12 + new Date(time).getUTCMonth() : time,
+      ),
+    )
+  },
+  stepUp: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), n),
+  stepDown: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), -n),
+  get_list(_: Realm, self: Platform): object | null {
+    const id = idOfSelf(self)
+    const list = getAttributeValue(id, 'list')
+    if (list === null) {
+      return null
+    }
+    let root = id
+    for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
+      root = parent
+    }
+    const candidate = binding.elementById(root, list)
+    return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(candidate) : null
+  },
+  showPicker: () => {},
+  get_width: () => 0,
+  get_height: () => 0,
+}
+
+function stepBy(R: Realm, id: number, n: number): void {
+  const type = inputType(id)
+  if (!['number', 'range', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type)) {
+    throw domException(R, 'InvalidStateError', 'This input element does not support stepping.')
+  }
+  const stepAttribute = getAttributeValue(id, 'step')
+  if (stepAttribute !== null && asciiLowercase(stepAttribute) === 'any') {
+    throw domException(R, 'InvalidStateError', 'The step attribute is "any".')
+  }
+  const step = Number(stepAttribute ?? '1') > 0 ? Number(stepAttribute ?? '1') : 1
+  const current = parseNumber(type, inputValue(id))
+  let value = (Number.isNaN(current) ? 0 : current) + step * n
+  const min = numericValue(type, getAttributeValue(id, 'min') ?? '')
+  const max = numericValue(type, getAttributeValue(id, 'max') ?? '')
+  if (min !== null && value < min) {
+    value = min
+  }
+  if (max !== null && value > max) {
+    value = max
+  }
+  setInputValue(R, id, serializeNumber(type, value))
+}
+
+const HTMLTextAreaElement = {
+  ...validation,
+  ...selectionMembers,
+  get_type: () => 'textarea',
+  get_defaultValue: (_: Realm, self: Platform) => textareaDefault(idOfSelf(self)),
+  set_defaultValue: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+  get_value: (_: Realm, self: Platform) => textareaValue(idOfSelf(self)),
+  set_value(_: Realm, self: Platform, value: string): void {
+    const id = idOfSelf(self)
+    const state = controlState(id)
+    const old = textareaValue(id)
+    state.value = normalizeNewlines(value)
+    state.dirtyValue = true
+    state.userEdited = false
+    if (old !== state.value) {
+      state.selectionStart = state.value.length
+      state.selectionEnd = state.value.length
+      state.selectionDirection = 'none'
+      controlState(id).selectionSet = true
+    }
+  },
+  get_textLength: (_: Realm, self: Platform) => textareaValue(idOfSelf(self)).length,
+}
+
+class OptionsCollectionImpl extends HTMLCollectionImpl {}
+
+function optionsCollection(R: Realm, select: number): object {
+  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select, {
+    iface: IFACE.HTMLOptionsCollection,
+  })
+}
+
+function selectedOptionsCollection(R: Realm, select: number): object {
+  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select && isOptionSelected(id), {
+    attributeSensitive: true,
+  })
+}
+
+function addOption(R: Realm, select: number, element: object, before: object | number | null): void {
+  const id = nodeId(element)
+  if (before !== null && typeof before === 'object' && isInclusiveAncestor(id, nodeId(before))) {
+    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the reference element.')
+  }
+  let reference = 0
+  if (typeof before === 'number') {
+    reference = optionsOf(select)[before] ?? 0
+  } else if (before !== null) {
+    reference = nodeId(before)
+  }
+  if (reference !== 0 && !isInclusiveAncestor(select, reference)) {
+    throw domException(R, 'NotFoundError', 'The reference element is not a descendant of the select element.')
+  }
+  const parent = reference === 0 ? select : parentOf(reference)
+  mutations.preInsert(R, id, parent, reference)
+  runSelectedness(select)
+}
+
+function setLength(R: Realm, select: number, length: number): void {
+  const options = optionsOf(select)
+  if (length > 100000) {
+    return
+  }
+  if (length > options.length) {
+    const document = ownerDocumentOf(select)
+    for (let i = options.length; i < length; i++) {
+      mutations.append(R, binding.createElement(document, 'option'), select)
+    }
+  } else {
+    for (const option of options.slice(length)) {
+      mutations.remove(R, option)
+    }
+  }
+  runSelectedness(select)
+}
+
+function setOptionAt(R: Realm, select: number, index: number, option: object | null): void {
+  const options = optionsOf(select)
+  if (option === null) {
+    if (options[index] !== undefined) {
+      mutations.remove(R, options[index])
+    }
+    return
+  }
+  const id = nodeId(option)
+  if (index >= options.length) {
+    setLength(R, select, index)
+    mutations.append(R, id, select)
+  } else {
+    mutations.replace(R, options[index], id, parentOf(options[index]))
+  }
+  runSelectedness(select)
+}
+
+const HTMLSelectElement = {
+  ...validation,
+  get_type: (_: Realm, self: Platform) => (isMultiple(idOfSelf(self)) ? 'select-multiple' : 'select-one'),
+  get_options(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.options ??= optionsCollection(R, idOfSelf(self))) as object
+  },
+  get_length: (_: Realm, self: Platform) => optionsOf(idOfSelf(self)).length,
+  set_length: (R: Realm, self: Platform, length: number) => setLength(R, idOfSelf(self), length),
+  item: (_: Realm, self: Platform, index: number) => wrap(optionsOf(idOfSelf(self))[index] ?? 0),
+  indexedGetter: (_: Realm, self: Platform, index: number) => wrap(optionsOf(idOfSelf(self))[index] ?? 0),
+  indexedSetter: (R: Realm, self: Platform, index: number, option: object | null) =>
+    setOptionAt(R, idOfSelf(self), index, option),
+  namedItem(_: Realm, self: Platform, name: string): object | null {
+    const option = optionsOf(idOfSelf(self)).find(
+      (id) => getAttributeValue(id, 'id') === name || getAttributeValue(id, 'name') === name,
+    )
+    return option === undefined ? null : wrap(option)
+  },
+  add: (R: Realm, self: Platform, element: object, before: object | number | null) =>
+    addOption(R, idOfSelf(self), element, before),
+  remove(R: Realm, self: Platform, index?: number): void {
+    const id = idOfSelf(self)
+    if (index === undefined) {
+      mutations.remove(R, id)
+      return
+    }
+    const option = optionsOf(id)[index]
+    if (option !== undefined) {
+      mutations.remove(R, option)
+      runSelectedness(id)
+    }
+  },
+  get_selectedOptions(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.selectedOptions ??= selectedOptionsCollection(R, idOfSelf(self))) as object
+  },
+  get_selectedIndex: (_: Realm, self: Platform) => selectedIndex(idOfSelf(self)),
+  set_selectedIndex(_: Realm, self: Platform, index: number): void {
+    const select = idOfSelf(self)
+    const options = optionsOf(select)
+    for (let i = 0; i < options.length; i++) {
+      setSelected(options[i], i === index)
+      if (i === index) {
+        controlState(options[i]).dirtySelected = true
+      }
+    }
+  },
+  get_value: (_: Realm, self: Platform) => selectValue(idOfSelf(self)),
+  set_value(_: Realm, self: Platform, value: string): void {
+    const select = idOfSelf(self)
+    let found = false
+    for (const option of optionsOf(select)) {
+      const match = !found && optionValue(option) === value
+      setSelected(option, match)
+      if (match) {
+        controlState(option).dirtySelected = true
+        found = true
+      }
+    }
+  },
+  showPicker: () => {},
+}
+
+const HTMLOptionsCollection = {
+  get_length: (_: Realm, self: Platform) => collectionIds(StateImpl.state(self as OptionsCollectionImpl)).length,
+  set_length: (R: Realm, self: Platform, length: number) =>
+    setLength(R, StateImpl.state(self as OptionsCollectionImpl).root, length),
+  indexedSetter: (R: Realm, self: Platform, index: number, option: object | null) =>
+    setOptionAt(R, StateImpl.state(self as OptionsCollectionImpl).root, index, option),
+  add: (R: Realm, self: Platform, element: object, before: object | number | null) =>
+    addOption(R, StateImpl.state(self as OptionsCollectionImpl).root, element, before),
+  remove(R: Realm, self: Platform, index: number): void {
+    const select = StateImpl.state(self as OptionsCollectionImpl).root
+    const option = optionsOf(select)[index]
+    if (option !== undefined) {
+      mutations.remove(R, option)
+      runSelectedness(select)
+    }
+  },
+  get_selectedIndex: (_: Realm, self: Platform) => selectedIndex(StateImpl.state(self as OptionsCollectionImpl).root),
+  set_selectedIndex: (R: Realm, self: Platform, index: number) =>
+    HTMLSelectElement.set_selectedIndex(
+      R,
+      Platform.unwrap(wrap(StateImpl.state(self as OptionsCollectionImpl).root)!)!,
+      index,
+    ),
+}
+
+const HTMLOptionElement = {
+  get_form(_: Realm, self: Platform): object | null {
+    const select = selectOf(idOfSelf(self))
+    return select === 0 ? null : wrap(formOwner(select))
+  },
+  get_label(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    return getAttributeValue(id, 'label') ?? optionText(id)
+  },
+  get_selected: (_: Realm, self: Platform) => isOptionSelected(idOfSelf(self)),
+  set_selected(_: Realm, self: Platform, value: boolean): void {
+    const id = idOfSelf(self)
+    const select = selectOf(id)
+    if (value && select !== 0 && !isMultiple(select)) {
+      selectOption(select, id)
+      return
+    }
+    setSelected(id, value)
+    controlState(id).dirtySelected = true
+    if (select !== 0) {
+      runSelectedness(select)
+    }
+  },
+  get_value: (_: Realm, self: Platform) => optionValue(idOfSelf(self)),
+  get_text: (_: Realm, self: Platform) => optionText(idOfSelf(self)),
+  set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+  get_index(_: Realm, self: Platform): number {
+    const id = idOfSelf(self)
+    const select = selectOf(id)
+    return select === 0 ? 0 : optionsOf(select).indexOf(id)
+  },
+  factory_Option(
+    R: Realm,
+    _newTarget: Function,
+    text: string,
+    value: string | undefined,
+    defaultSelected: boolean,
+    selected: boolean,
+  ): object {
+    const id = binding.createElement(R.document, 'option')
+    if (text !== '') {
+      mutations.append(R, binding.createText(R.document, text), id)
+    }
+    if (value !== undefined) {
+      setAttributeValue(R, id, 'value', value)
+    }
+    if (defaultSelected) {
+      setAttributeValue(R, id, 'selected', '')
+    }
+    setSelected(id, selected)
+    return wrap(id)!
+  },
+}
+
+const buttonType = (id: number): string => {
+  const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
+  return value === 'reset' || value === 'button' ? value : 'submit'
+}
+
+const HTMLButtonElement = {
+  ...validation,
+  get_type: (_: Realm, self: Platform) => buttonType(idOfSelf(self)),
+}
+
+const formMethod = (value: string | null): string => {
+  const lowered = asciiLowercase(value ?? '')
+  return lowered === 'post' || lowered === 'dialog' ? lowered : 'get'
+}
+
+const formEnctype = (value: string | null): string => {
+  const lowered = asciiLowercase(value ?? '')
+  return lowered === 'multipart/form-data' || lowered === 'text/plain' ? lowered : 'application/x-www-form-urlencoded'
+}
+
+function formElements(R: Realm, form: number): object {
+  return createCollection(
+    R,
+    form,
+    (id) => isListed(id) && !(isHTML(id, 'input') && inputType(id) === 'image') && formOwner(id) === form,
+    { iface: IFACE.HTMLFormControlsCollection, attributeSensitive: true, treeRoot: true },
+  )
+}
+
+export function submitForm(R: Realm, form: number, submitter: number, fromMethod: boolean): void {
+  if (!fromMethod) {
+    const novalidate =
+      getAttributeValue(form, 'novalidate') !== null ||
+      (submitter !== form && getAttributeValue(submitter, 'formnovalidate') !== null)
+    if (!novalidate) {
+      const invalid = submittableElements(form).filter((id) => !checkValidity(R, id))
+      if (invalid.length > 0) {
+        return
+      }
+    }
+    const event = createEvent(
+      R,
+      IFACE.SubmitEvent,
+      'submit',
+      { bubbles: true, cancelable: true, composed: false, submitter: submitter === form ? null : wrap(submitter) },
+      undefined,
+      true,
+    )
+    if (!dispatch(R, Platform.unwrap(event)!, wrap(form)!)) {
+      return
+    }
+  }
+  R.notImplemented?.('HTMLFormElement form submission navigation')
+}
+
+export function resetForm(R: Realm, form: number): void {
+  if (!fire(R, wrap(form)!, 'reset', { bubbles: true, cancelable: true })) {
+    return
+  }
+  for (const id of submittableElements(form)) {
+    if (isHTML(id, ...RESETTABLE)) {
+      resetControl(R, id)
+    }
+  }
+}
+
+const HTMLFormElement = {
+  get_elements(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.elements ??= formElements(R, idOfSelf(self))) as object
+  },
+  get_length: (R: Realm, self: Platform) =>
+    collectionIds(StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl))
+      .length,
+  indexedGetter(R: Realm, self: Platform, index: number): object | null {
+    const ids = collectionIds(
+      StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
+    )
+    return index < ids.length ? wrap(ids[index]) : null
+  },
+  namedGetter(R: Realm, self: Platform, name: string): object | null {
+    const ids = collectionIds(
+      StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
+    )
+    const matches = ids.filter((id) => getAttributeValue(id, 'id') === name || getAttributeValue(id, 'name') === name)
+    if (matches.length === 0) {
+      return null
+    }
+    return wrap(matches[0])
+  },
+  supportedPropertyNames(R: Realm, self: Platform): string[] {
+    const names: string[] = []
+    const ids = collectionIds(
+      StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
+    )
+    for (const id of ids) {
+      for (const name of [getAttributeValue(id, 'id'), getAttributeValue(id, 'name')]) {
+        if (name !== null && name !== '' && !names.includes(name)) {
+          names.push(name)
+        }
+      }
+    }
+    return names
+  },
+  submit: (R: Realm, self: Platform) => submitForm(R, idOfSelf(self), idOfSelf(self), true),
+  requestSubmit(R: Realm, self: Platform, submitter: object | null): void {
+    const form = idOfSelf(self)
+    let submitterId = form
+    if (submitter !== null) {
+      submitterId = nodeId(submitter)
+      const isSubmitButton =
+        (isHTML(submitterId, 'button') && buttonType(submitterId) === 'submit') ||
+        (isHTML(submitterId, 'input') && ['submit', 'image'].includes(inputType(submitterId)))
+      if (!isSubmitButton) {
+        throw typeError(R, 'The submitter is not a submit button.')
+      }
+      if (formOwner(submitterId) !== form) {
+        throw domException(R, 'NotFoundError', 'The submitter is not owned by this form.')
+      }
+    }
+    submitForm(R, form, submitterId, false)
+  },
+  reset: (R: Realm, self: Platform) => resetForm(R, idOfSelf(self)),
+  checkValidity(R: Realm, self: Platform): boolean {
+    return submittableElements(idOfSelf(self))
+      .map((id) => checkValidity(R, id))
+      .every(Boolean)
+  },
+  reportValidity(R: Realm, self: Platform): boolean {
+    return HTMLFormElement.checkValidity(R, self)
+  },
+  get_method: (_: Realm, self: Platform) => formMethod(getAttributeValue(idOfSelf(self), 'method')),
+  set_method: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'method', value),
+  get_enctype: (_: Realm, self: Platform) => formEnctype(getAttributeValue(idOfSelf(self), 'enctype')),
+  set_enctype: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'enctype', value),
+  get_encoding: (_: Realm, self: Platform) => formEnctype(getAttributeValue(idOfSelf(self), 'enctype')),
+  set_encoding: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'enctype', value),
+  get_autocomplete(_: Realm, self: Platform): string {
+    return asciiLowercase(getAttributeValue(idOfSelf(self), 'autocomplete') ?? '') === 'off' ? 'off' : 'on'
+  },
+  set_autocomplete: (R: Realm, self: Platform, value: string) =>
+    setAttributeValue(R, idOfSelf(self), 'autocomplete', value),
+  get_action(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    const action = getAttributeValue(id, 'action')
+    const document = ownerDocumentOf(id)
+    if (action === null || action === '') {
+      return documentState(document).url
+    }
+    return parseURL(document, action)?.href ?? action
+  },
+}
+
+const HTMLLabelElement = {
+  get_control: (_: Realm, self: Platform) => wrap(labeledControl(idOfSelf(self))),
+  get_form(_: Realm, self: Platform): object | null {
+    const control = labeledControl(idOfSelf(self))
+    return control === 0 ? null : wrap(formOwner(control))
+  },
+}
+
+const HTMLFieldSetElement = {
+  ...validation,
+  get_type: () => 'fieldset',
+  get_elements(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    const fieldset = idOfSelf(self)
+    return (extra.elements ??= createCollection(R, fieldset, (id) => isListed(id))) as object
+  },
+}
+
+const HTMLOutputElement = {
+  ...validation,
+  get_type: () => 'output',
+  get_defaultValue(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    const state = peekState(id)
+    return state !== undefined && state.dirtyValue ? state.value : (binding.textContent(id) ?? '')
+  },
+  set_defaultValue(R: Realm, self: Platform, value: string): void {
+    const id = idOfSelf(self)
+    const state = peekState(id)
+    if (state !== undefined && state.dirtyValue) {
+      state.value = value
+      return
+    }
+    mutations.replaceAllWithText(R, id, value)
+  },
+  get_value: (_: Realm, self: Platform) => binding.textContent(idOfSelf(self)) ?? '',
+  set_value(R: Realm, self: Platform, value: string): void {
+    const id = idOfSelf(self)
+    const state = controlState(id)
+    if (!state.dirtyValue) {
+      state.value = binding.textContent(id) ?? ''
+      state.dirtyValue = true
+    }
+    mutations.replaceAllWithText(R, id, value)
+  },
+}
+
+const HTMLLegendElement = {
+  get_form(_: Realm, self: Platform): object | null {
+    const parent = parentOf(idOfSelf(self))
+    return parent !== 0 && isHTML(parent, 'fieldset') ? wrap(formOwner(parent)) : null
+  },
+}
+
+export const formImplementations = {
+  HTMLInputElement,
+  HTMLTextAreaElement,
+  HTMLSelectElement,
+  HTMLOptionsCollection,
+  HTMLOptionElement,
+  HTMLButtonElement,
+  HTMLFormElement,
+  HTMLFormControlsCollection: {},
+  HTMLLabelElement,
+  HTMLFieldSetElement,
+  HTMLOutputElement,
+  HTMLLegendElement,
+  ValidityState,
+}
+
+export function hasActivationBehavior(id: number): boolean {
+  if (isHTML(id, 'input')) {
+    return true
+  }
+  if (isHTML(id, 'button')) {
+    return !isDisabled(id)
+  }
+  if (isHTML(id, 'label', 'summary')) {
+    return true
+  }
+  return isHTML(id, 'a', 'area') && getAttributeValue(id, 'href') !== null
+}
+
+export function legacyPreActivation(_R: Realm, id: number): unknown {
+  if (!isHTML(id, 'input') || isDisabled(id)) {
+    return undefined
+  }
+  const type = inputType(id)
+  if (type === 'checkbox') {
+    initializeChecked(id)
+    const state = controlState(id)
+    const old = { checked: state.checked, indeterminate: state.indeterminate }
+    state.indeterminate = false
+    setChecked(id, !state.checked, true)
+    return old
+  }
+  if (type === 'radio') {
+    initializeChecked(id)
+    const previouslyChecked = [id, ...radioGroup(id)].find(isChecked) ?? 0
+    const old = { checked: isChecked(id), previous: previouslyChecked }
+    setChecked(id, true, true)
+    return old
+  }
+  return undefined
+}
+
+export function legacyCanceledActivation(_R: Realm, id: number, saved: unknown): void {
+  if (saved === undefined || !isHTML(id, 'input')) {
+    return
+  }
+  const type = inputType(id)
+  const state = controlState(id)
+  if (type === 'checkbox') {
+    const old = saved as { checked: boolean; indeterminate: boolean }
+    state.checked = old.checked
+    state.indeterminate = old.indeterminate
+  } else if (type === 'radio') {
+    const old = saved as { checked: boolean; previous: number }
+    if (old.previous !== 0 && radioGroup(id).includes(old.previous)) {
+      setChecked(old.previous, true, true)
+    } else {
+      state.checked = old.checked
+    }
+  }
+}
+
+export function activationBehavior(R: Realm, id: number, event: Platform): void {
+  if (isHTML(id, 'input')) {
+    if (isDisabled(id)) {
+      return
+    }
+    const type = inputType(id)
+    if (type === 'checkbox' || type === 'radio') {
+      if ((read(id, KIND) & CONNECTED) === 0) {
+        return
+      }
+      fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
+      fire(R, wrap(id)!, 'change', { bubbles: true })
+      return
+    }
+    if (type === 'submit' || type === 'image') {
+      const form = formOwner(id)
+      if (form !== 0 && (read(id, KIND) & CONNECTED) !== 0) {
+        submitForm(R, form, id, false)
+      }
+      return
+    }
+    if (type === 'reset') {
+      const form = formOwner(id)
+      if (form !== 0 && (read(id, KIND) & CONNECTED) !== 0) {
+        resetForm(R, form)
+      }
+    }
+    return
+  }
+  if (isHTML(id, 'button')) {
+    if (isDisabled(id)) {
+      return
+    }
+    const form = formOwner(id)
+    if (form === 0 || (read(id, KIND) & CONNECTED) === 0) {
+      return
+    }
+    const type = buttonType(id)
+    if (type === 'submit') {
+      submitForm(R, form, id, false)
+    } else if (type === 'reset') {
+      resetForm(R, form)
+    }
+    return
+  }
+  if (isHTML(id, 'label')) {
+    const control = labeledControl(id)
+    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
+    void target
+    if (control !== 0 && !isDisabled(control)) {
+      clickControl(R, control, event)
+    }
+    return
+  }
+  if (isHTML(id, 'summary')) {
+    const details = parentOf(id)
+    if (details !== 0 && isHTML(details, 'details')) {
+      if (getAttributeValue(details, 'open') === null) {
+        setAttributeValue(R, details, 'open', '')
+      } else {
+        removeAttributeValue(R, details, 'open')
+      }
+    }
+    return
+  }
+  if (isHTML(id, 'a', 'area')) {
+    followHyperlink(R, id)
+  }
+}
+
+let clickControl: (R: Realm, control: number, event: Platform) => void = () => {}
+
+export const setLabelClick = (handler: (R: Realm, control: number, event: Platform) => void): void => {
+  clickControl = handler
+}
+
+function followHyperlink(R: Realm, id: number): void {
+  const href = getAttributeValue(id, 'href')
+  if (href === null || R.window === undefined) {
+    return
+  }
+  const location = Reflect.get(windowObject(R.window), 'location') as { href: string }
+  try {
+    const url = new URL(href, location.href)
+    const current = new URL(location.href)
+    if (url.href.split('#')[0] === current.href.split('#')[0] && url.hash !== '') {
+      location.href = url.href
+      return
+    }
+  } catch {
+    return
+  }
+  R.notImplemented?.('navigation (except hash changes)')
+}
+
+export function cloneControlState(source: number, copy: number): void {
+  const state = peekState(source)
+  if (state === undefined) {
+    return
+  }
+  const target = controlState(copy)
+  target.value = state.value
+  target.dirtyValue = state.dirtyValue
+  target.checked = state.checked
+  target.dirtyChecked = state.dirtyChecked
+  target.indeterminate = state.indeterminate
+}
+
+export const isFormControlDisabled = isDisabled
+
+export function controlAttributeChanged(id: number, localName: string, value: string | null): void {
+  if (localName === 'checked' && isHTML(id, 'input')) {
+    const state = peekState(id)
+    if (state === undefined || !state.dirtyChecked) {
+      setChecked(id, value !== null, false)
+    }
+  } else if (localName === 'selected' && isHTML(id, 'option')) {
+    const state = peekState(id)
+    if (state === undefined || !state.dirtySelected) {
+      const select = selectOf(id)
+      if (value !== null && select !== 0 && !isMultiple(select)) {
+        for (const option of optionsOf(select)) {
+          setSelected(option, option === id)
+        }
+      } else {
+        setSelected(id, value !== null)
+      }
+      if (select !== 0) {
+        runSelectedness(select)
+      }
+    }
+  }
+}
+
+export { selectOf, optionsOf, isHTML, setSelected }

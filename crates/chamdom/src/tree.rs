@@ -9,6 +9,7 @@ use html5ever::{LocalName, Namespace, QualName, ns};
 
 use crate::element::{Attribute, ElementRecord};
 use crate::names::Names;
+use crate::shadow::ShadowRootRecord;
 
 pub type Page = Arc<[AtomicU32]>;
 
@@ -93,6 +94,7 @@ impl Flags {
     pub const WRAPPED: u32 = 1 << 8;
     pub const PREFIXED: u32 = 1 << 9;
     pub const XML_DOCUMENT: u32 = 1 << 10;
+    pub const NOT_DEFINED: u32 = 1 << 11;
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +153,9 @@ pub struct Store {
     pub(crate) documents: Vec<DocumentRecord>,
     free_documents: Vec<u32>,
     pub(crate) names: Names,
+    pub(crate) log: Option<Vec<u32>>,
+    pub(crate) shadow_roots: Vec<ShadowRootRecord>,
+    free_shadow_roots: Vec<u32>,
 }
 
 pub struct Tree {
@@ -172,6 +177,9 @@ impl Default for Tree {
             documents: Vec::new(),
             free_documents: Vec::new(),
             names: Names::default(),
+            log: None,
+            shadow_roots: Vec::new(),
+            free_shadow_roots: Vec::new(),
         });
         Self { store }
     }
@@ -391,6 +399,15 @@ impl Store {
         node
     }
 
+    pub(crate) fn store_shadow_root(&mut self, record: ShadowRootRecord) -> u32 {
+        recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record)
+    }
+
+    pub(crate) fn shadow_record_mut(&mut self, root: NodeId) -> &mut ShadowRootRecord {
+        let index = self.get(root, Field::Data) as usize;
+        &mut self.shadow_roots[index]
+    }
+
     pub(crate) fn store_text(&mut self, text: String) -> u32 {
         recycle(&mut self.texts, &mut self.free_texts, text)
     }
@@ -413,6 +430,28 @@ impl Store {
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
 
+    pub(crate) fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
+        let mut released = Vec::new();
+        for slot in 1..self.next_slot {
+            let Some(node) = NodeId::new(slot) else {
+                continue;
+            };
+            if self.get(node, Field::Kind) == 0 {
+                continue;
+            }
+            let owner = if self.node_type(node) == NodeType::Document {
+                node
+            } else {
+                self.owner_document(node)
+            };
+            if documents.contains(&owner) {
+                self.release(node);
+                released.push(node);
+            }
+        }
+        released
+    }
+
     pub(crate) fn release(&mut self, node: NodeId) {
         let data = self.get(node, Field::Data);
         match self.node_type(node) {
@@ -428,6 +467,9 @@ impl Store {
                 self.texts[data as usize] = String::new();
                 self.free_texts.push(data);
             }
+            NodeType::DocumentFragment if self.is_shadow_root(node) => {
+                self.free_shadow_roots.push(data);
+            }
             _ => {}
         }
         self.set(node, Field::Kind, 0);
@@ -436,6 +478,10 @@ impl Store {
 }
 
 impl Tree {
+    pub fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
+        self.store.release_documents(documents)
+    }
+
     pub fn header(&self) -> &Page {
         &self.store.header
     }

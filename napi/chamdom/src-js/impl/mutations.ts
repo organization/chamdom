@@ -1,0 +1,140 @@
+import { check, domException } from '../errors.ts'
+import { binding } from '../native.ts'
+import type { Platform } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { ownerDocumentOf } from '../wrap.ts'
+import { attrState } from './attr.ts'
+import { hooks } from './hooks.ts'
+import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
+import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
+
+const after = (R: Realm): void => {
+  processMutationLog()
+  hooks.afterMutation(R)
+}
+
+export const mutations = {
+  preInsert(R: Realm, node: number, parent: number, child: number): void {
+    check(R, binding.insertBefore(parent, node, child))
+    after(R)
+  },
+  append(R: Realm, node: number, parent: number): void {
+    check(R, binding.insertBefore(parent, node, 0))
+    after(R)
+  },
+  ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
+    check(R, binding.ensurePreInsertValidity(node, parent, child))
+  },
+  replaceAll(R: Realm, node: number, parent: number): void {
+    binding.replaceAll(parent, node)
+    after(R)
+  },
+  replaceChecked(R: Realm, node: number, parent: number, child: number): void {
+    check(R, binding.replaceChild(parent, node, child))
+    after(R)
+  },
+  replace(R: Realm, child: number, node: number, parent: number): void {
+    check(R, binding.replaceChild(parent, node, child))
+    after(R)
+  },
+  move(R: Realm, node: number, parent: number, child: number): void {
+    if (node === 0) {
+      throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be moved.')
+    }
+    check(R, binding.moveBefore(parent, node, child))
+    after(R)
+  },
+  remove(R: Realm, id: number): void {
+    const parent = parentOf(id)
+    if (parent !== 0) {
+      check(R, binding.removeChild(parent, id))
+      after(R)
+    }
+  },
+  replaceAllWithText(R: Realm, id: number, text: string): void {
+    binding.setTextContent(id, text)
+    after(R)
+  },
+  setInnerHTML(R: Realm, id: number, html: string): void {
+    binding.setInnerHtml(id, html)
+    after(R)
+  },
+  setHTMLUnsafe(R: Realm, id: number, html: string): void {
+    binding.setHtmlUnsafe(id, html)
+    after(R)
+  },
+  adopt(R: Realm, id: number, document: number): void {
+    binding.adopt(id, document)
+    after(R)
+  },
+  replaceData(R: Realm, id: number, offset: number, count: number, data: string): void {
+    const current = binding.data(id)
+    if (offset > current.length) {
+      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.')
+    }
+    const removed = Math.min(count, current.length - offset)
+    queueCharacterDataRecord(id, current)
+    binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed))
+    for (const range of liveRanges()) {
+      if (range.start === id && range.startOffset > offset && range.startOffset <= offset + removed) {
+        range.startOffset = offset
+      }
+      if (range.end === id && range.endOffset > offset && range.endOffset <= offset + removed) {
+        range.endOffset = offset
+      }
+      if (range.start === id && range.startOffset > offset + removed) {
+        range.startOffset += data.length - removed
+      }
+      if (range.end === id && range.endOffset > offset + removed) {
+        range.endOffset += data.length - removed
+      }
+    }
+    hooks.childrenChanged(R, parentOf(id))
+  },
+  setAttrValue(R: Realm, attr: Platform, value: string): void {
+    const state = attrState(attr)
+    if (state.element === 0) {
+      state.value = value
+      return
+    }
+    hooks.setAttributeValue(R, state.element, state.localName, value, state.prefix, state.namespace)
+  },
+  clone(R: Realm, id: number, deep: boolean): number {
+    const copy = binding.cloneNode(id, deep)
+    processMutationLog()
+    hooks.afterClone(R, id, copy, deep)
+    return copy
+  },
+  splitText(R: Realm, id: number, offset: number): number {
+    const data = binding.data(id)
+    if (offset > data.length) {
+      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.')
+    }
+    const newData = data.slice(offset)
+    const created = binding.createText(ownerDocumentOf(id), newData)
+    const parent = parentOf(id)
+    if (parent !== 0) {
+      check(R, binding.insertBefore(parent, created, nextSiblingOf(id)))
+      after(R)
+      const index = indexOf(id)
+      for (const range of liveRanges()) {
+        if (range.start === id && range.startOffset > offset) {
+          range.start = created
+          range.startOffset -= offset
+        }
+        if (range.end === id && range.endOffset > offset) {
+          range.end = created
+          range.endOffset -= offset
+        }
+        if (range.start === parent && range.startOffset === index + 1) {
+          range.startOffset++
+        }
+        if (range.end === parent && range.endOffset === index + 1) {
+          range.endOffset++
+        }
+      }
+    }
+    mutations.replaceData(R, id, offset, newData.length, '')
+    return created
+  },
+}

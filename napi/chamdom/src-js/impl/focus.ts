@@ -1,0 +1,157 @@
+import { IFACE } from '../generated/ids.ts'
+import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, elementLocalName, namespaceOf, read } from '../native.ts'
+import type { Realm } from '../realm.ts'
+import { ownerDocumentOf, wrap } from '../wrap.ts'
+import { bodyOf, documentState } from './document.ts'
+import { getAttributeValue } from './element.ts'
+import { fire } from './events.ts'
+import { isBeingRendered, isEditingHost } from './html.ts'
+import { documentElementOf } from './node.ts'
+import { firstElementChildOf, isInclusiveAncestor, kindOf, nextElementSiblingOf, parentOf } from './tree.ts'
+
+const isDisabled = (id: number): boolean => {
+  if (namespaceOf(id) !== NS_HTML) {
+    return false
+  }
+  const name = elementLocalName(id)
+  if (!['button', 'input', 'select', 'textarea', 'optgroup', 'option', 'fieldset'].includes(name)) {
+    return false
+  }
+  if (getAttributeValue(id, 'disabled') !== null) {
+    return true
+  }
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (
+      kindOf(ancestor) === ELEMENT_NODE &&
+      namespaceOf(ancestor) === NS_HTML &&
+      elementLocalName(ancestor) === 'fieldset' &&
+      getAttributeValue(ancestor, 'disabled') !== null
+    ) {
+      let legend = 0
+      for (let child = firstElementChildOf(ancestor); child !== 0; child = nextElementSiblingOf(child)) {
+        if (namespaceOf(child) === NS_HTML && elementLocalName(child) === 'legend') {
+          legend = child
+          break
+        }
+      }
+      if (legend === 0 || !isInclusiveAncestor(legend, id)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+export function isFocusable(id: number): boolean {
+  if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0) {
+    return false
+  }
+  if (!isBeingRendered(id) || isDisabled(id)) {
+    return false
+  }
+  if (getAttributeValue(id, 'tabindex') !== null && /^[\t\n\f\r ]*[-+]?\d/.test(getAttributeValue(id, 'tabindex')!)) {
+    return true
+  }
+  if (namespaceOf(id) === NS_HTML) {
+    switch (elementLocalName(id)) {
+      case 'a':
+      case 'area':
+        return getAttributeValue(id, 'href') !== null
+      case 'button':
+      case 'select':
+      case 'textarea':
+      case 'iframe':
+      case 'frame':
+      case 'embed':
+      case 'object':
+        return true
+      case 'input':
+        return (getAttributeValue(id, 'type') ?? '').toLowerCase() !== 'hidden'
+      case 'summary': {
+        const parent = parentOf(id)
+        return parent !== 0 && namespaceOf(parent) === NS_HTML && elementLocalName(parent) === 'details'
+      }
+      case 'audio':
+      case 'video':
+        return getAttributeValue(id, 'controls') !== null
+      default:
+        break
+    }
+  }
+  return isEditingHost(id) && (parentOf(id) === 0 || !isEditingHost(parentOf(id)))
+}
+
+export const focusedElement = (document: number): number => documentState(document).activeElement
+
+const withFocus = new Set<number>()
+
+export const focusedDocuments = (): Set<number> => withFocus
+
+function setFocus(R: Realm, document: number, target: number): void {
+  const state = documentState(document)
+  const old = state.activeElement
+  if (target === 0) {
+    withFocus.delete(document)
+  } else {
+    withFocus.add(document)
+  }
+  if (old === target) {
+    return
+  }
+  if (old !== 0) {
+    state.activeElement = 0
+    fire(R, wrap(old)!, 'blur', { composed: true, relatedTarget: target === 0 ? null : wrap(target) }, IFACE.FocusEvent)
+    fire(
+      R,
+      wrap(old)!,
+      'focusout',
+      { bubbles: true, composed: true, relatedTarget: target === 0 ? null : wrap(target) },
+      IFACE.FocusEvent,
+    )
+  }
+  if (target !== 0) {
+    state.activeElement = target
+    fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
+    fire(
+      R,
+      wrap(target)!,
+      'focusin',
+      { bubbles: true, composed: true, relatedTarget: old === 0 ? null : wrap(old) },
+      IFACE.FocusEvent,
+    )
+  }
+}
+
+export function focus(R: Realm, id: number, _options: unknown): void {
+  if (!isFocusable(id)) {
+    return
+  }
+  setFocus(R, ownerDocumentOf(id), id)
+}
+
+export function blur(R: Realm, id: number): void {
+  const document = ownerDocumentOf(id)
+  if (focusedElement(document) === id) {
+    setFocus(R, document, 0)
+  }
+}
+
+export function activeElement(document: number): object | null {
+  const focused = focusedElement(document)
+  if (focused !== 0 && (read(focused, KIND) & CONNECTED) !== 0 && ownerDocumentOf(focused) === document) {
+    return wrap(focused)
+  }
+  const body = bodyOf(document)
+  if (body !== 0) {
+    return wrap(body)
+  }
+  return wrap(documentElementOf(document))
+}
+
+export function focusFixup(document: number, removed: number): void {
+  const state = documentState(document)
+  if (state.activeElement !== 0 && isInclusiveAncestor(removed, state.activeElement)) {
+    state.activeElement = 0
+    withFocus.delete(document)
+  }
+}
