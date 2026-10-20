@@ -846,22 +846,19 @@ impl Tree {
             qualified_name
         };
         let record = self.store.element_mut(element);
-        let plain = match record
+        let plain = if let Some(attribute) = record
             .attributes
             .iter_mut()
             .find(|attribute| attribute.has_qualified_name(qualified_name))
         {
-            Some(attribute) => {
-                value.clone_into(&mut attribute.value);
-                attribute.name.ns == ns!() && attribute.name.prefix.is_none()
-            }
-            None => {
-                record.attributes.push(Attribute {
-                    name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
-                    value: value.to_owned(),
-                });
-                true
-            }
+            value.clone_into(&mut attribute.value);
+            attribute.name.ns == ns!() && attribute.name.prefix.is_none()
+        } else {
+            record.attributes.push(Attribute {
+                name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
+                value: value.to_owned(),
+            });
+            true
         };
         record.refresh_selectors();
         self.store.bump_attribute_version();
