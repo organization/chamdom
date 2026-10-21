@@ -14,7 +14,7 @@ use crate::layout::DocumentLayout;
 use crate::names::Names;
 use crate::parse::DocumentParser;
 use crate::shadow::ShadowRootRecord;
-use crate::sheets::SheetRecord;
+use crate::sheets::{ImportRecord, SheetRecord};
 use crate::styling::{DocumentStyle, ShadowStyle};
 
 pub type Page = Arc<[AtomicU32]>;
@@ -189,6 +189,8 @@ pub struct Tree {
     pub(crate) link_sources: HashMap<NodeId, String>,
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
     pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
+    pub(crate) imports: Vec<ImportRecord>,
+    pub(crate) pending_imports: Vec<u32>,
 }
 
 impl Default for Tree {
@@ -228,6 +230,8 @@ impl Default for Tree {
             link_sources: HashMap::new(),
             adopted_sheets: HashMap::new(),
             sheet_lists: HashMap::new(),
+            imports: Vec::new(),
+            pending_imports: Vec::new(),
         }
     }
 }

@@ -1,8 +1,9 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
 
-use cssparser::Parser;
 use cssparser::ToCss as _;
+use cssparser::{Parser, SourceLocation};
 use html5ever::{local_name, ns};
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use style::custom_properties::AttrTaint;
@@ -11,16 +12,112 @@ use style::parser::ParserContext;
 use style::properties::parse_style_attribute;
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
-use style::shared_lock::{Locked, SharedRwLockReadGuard, ToCssWithGuard};
+use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
+use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
-    DocumentStyleSheet, Origin, RulesMutateError, Stylesheet,
+    DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
 };
+use style::values::CssUrl;
 use style_traits::{ParsingMode, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
 use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
+
+pub(crate) struct ImportRecord {
+    sheet: u32,
+    parent: u32,
+    child: u32,
+    url: String,
+    rule: Option<Arc<Locked<ImportRule>>>,
+}
+
+pub struct ImportInfo {
+    pub href: String,
+    pub media: String,
+    pub layer: Option<String>,
+    pub supports: Option<String>,
+    pub sheet: u32,
+}
+
+pub struct PendingImport {
+    pub id: u32,
+    pub url: String,
+    pub sheet: u32,
+    pub parent: u32,
+}
+
+type ImportRequests = Vec<(String, Arc<Locked<ImportRule>>)>;
+
+fn specified_url(url: &CssUrl) -> String {
+    let css = url.to_css_string();
+    let inner = css
+        .strip_prefix("url(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_default();
+    Parser::new(inner)
+        .expect_string()
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
+struct ImportCollector {
+    quirks: SelectorQuirksMode,
+    requests: RefCell<ImportRequests>,
+}
+
+impl ImportCollector {
+    const fn new(quirks: SelectorQuirksMode) -> Self {
+        Self {
+            quirks,
+            requests: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl StylesheetLoader for ImportCollector {
+    fn request_stylesheet(
+        &self,
+        url: CssUrl,
+        location: SourceLocation,
+        lock: &SharedRwLock,
+        media: Arc<Locked<MediaList>>,
+        supports: Option<ImportSupportsCondition>,
+        layer: ImportLayer,
+    ) -> Arc<Locked<ImportRule>> {
+        let refused = supports
+            .as_ref()
+            .is_some_and(|condition| !condition.enabled);
+        let href = specified_url(&url);
+        let stylesheet = if refused {
+            ImportSheet::Refused
+        } else {
+            ImportSheet::Sheet(Arc::new(Stylesheet::from_str(
+                "",
+                URL_DATA.clone(),
+                Origin::Author,
+                media,
+                lock.clone(),
+                None,
+                None,
+                self.quirks,
+                AllowImportRules::Yes,
+            )))
+        };
+        let rule = Arc::new(lock.wrap(ImportRule {
+            url,
+            stylesheet,
+            supports,
+            layer,
+            source_location: location,
+        }));
+        if !refused {
+            self.requests.borrow_mut().push((href, rule.clone()));
+        }
+        rule
+    }
+}
 
 pub(crate) struct SheetRecord {
     pub(crate) document: NodeId,
@@ -151,21 +248,120 @@ impl Tree {
         document: NodeId,
         source: &str,
         media: Option<&str>,
-    ) -> DocumentStyleSheet {
+        imports: bool,
+    ) -> (DocumentStyleSheet, ImportRequests) {
         let mode = self.document(document).quirks_mode;
         let lock = &self.store.style_lock;
         let media = media.map_or_else(MediaList::empty, |media| parse_media(media, mode));
-        DocumentStyleSheet(Arc::new(Stylesheet::from_str(
+        let collector = ImportCollector::new(quirks(mode));
+        let sheet = DocumentStyleSheet(Arc::new(Stylesheet::from_str(
             source,
             URL_DATA.clone(),
             Origin::Author,
             Arc::new(lock.wrap(media)),
             lock.clone(),
-            None,
+            imports.then_some(&collector as &dyn StylesheetLoader),
             None,
             quirks(mode),
             AllowImportRules::Yes,
-        )))
+        )));
+        (sheet, collector.requests.into_inner())
+    }
+
+    fn register_imports(&mut self, sheet: u32, parent: u32, requests: ImportRequests) {
+        let Some(document) = self.sheet(sheet).map(|record| record.document) else {
+            return;
+        };
+        for (url, rule) in requests {
+            let child = match &rule.read_with(&self.store.style_lock.read()).stylesheet {
+                ImportSheet::Sheet(child) => Some(child.clone()),
+                _ => None,
+            };
+            let child = child.map_or(0, |child| {
+                self.add_sheet(SheetRecord {
+                    document,
+                    owner: None,
+                    source: String::new(),
+                    sheet: DocumentStyleSheet(child),
+                })
+            });
+            self.imports.push(ImportRecord {
+                sheet,
+                parent,
+                child,
+                url,
+                rule: Some(rule),
+            });
+            self.pending_imports
+                .push(u32::try_from(self.imports.len()).expect("fewer than 2^32 imports"));
+        }
+    }
+
+    pub fn take_imports(&mut self, document: NodeId) -> Vec<PendingImport> {
+        self.prepare_styles(document);
+        let (mine, rest): (Vec<u32>, Vec<u32>) = self.pending_imports.drain(..).partition(|&id| {
+            let record = &self.imports[id as usize - 1];
+            record.rule.is_some()
+                && self
+                    .sheets
+                    .get(record.sheet as usize - 1)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|sheet| sheet.document == document)
+        });
+        self.pending_imports = rest;
+        mine.into_iter()
+            .map(|id| {
+                let record = &self.imports[id as usize - 1];
+                PendingImport {
+                    id,
+                    url: record.url.clone(),
+                    sheet: record.sheet,
+                    parent: record.parent,
+                }
+            })
+            .collect()
+    }
+
+    pub fn resolve_import(&mut self, id: u32, text: Option<&str>) {
+        let Some(record) = id
+            .checked_sub(1)
+            .and_then(|index| self.imports.get(index as usize))
+        else {
+            return;
+        };
+        let (Some(rule), Some(text)) = (record.rule.clone(), text) else {
+            return;
+        };
+        let sheet = record.sheet;
+        let child_handle = record.child;
+        let Some(document) = self.sheet(sheet).map(|record| record.document) else {
+            return;
+        };
+        let mode = self.document(document).quirks_mode;
+        let lock = self.store.style_lock.clone();
+        let target = match &rule.read_with(&lock.read()).stylesheet {
+            ImportSheet::Sheet(child) => child.clone(),
+            _ => return,
+        };
+        let collector = ImportCollector::new(quirks(mode));
+        let parsed = Stylesheet::from_str(
+            text,
+            URL_DATA.clone(),
+            Origin::Author,
+            target.media.clone(),
+            lock.clone(),
+            Some(&collector),
+            None,
+            quirks(mode),
+            AllowImportRules::Yes,
+        );
+        let contents = parsed.contents.read_with(&lock.read()).clone();
+        *target.contents.write_with(&mut lock.write()) = contents;
+        if let Some(record) = self.sheets[child_handle as usize - 1].as_mut() {
+            text.clone_into(&mut record.source);
+        }
+        self.register_imports(child_handle, id, collector.requests.into_inner());
+        self.touch_sheets();
     }
 
     fn touch_sheets(&mut self) {
@@ -262,13 +458,14 @@ impl Tree {
                 if let Some(old) = current {
                     self.detach_sheet(old);
                 }
-                let sheet = self.parse_sheet(document, source, media.as_deref());
+                let (sheet, requests) = self.parse_sheet(document, source, media.as_deref(), true);
                 let handle = self.add_sheet(SheetRecord {
                     document,
                     owner: Some(*owner),
                     source: source.clone(),
                     sheet,
                 });
+                self.register_imports(handle, 0, requests);
                 self.owner_sheets.insert(*owner, handle);
                 handle
             };
@@ -310,6 +507,16 @@ impl Tree {
     }
 
     pub(crate) fn release_sheets(&mut self, documents: &[NodeId]) {
+        for import in &mut self.imports {
+            if self
+                .sheets
+                .get(import.sheet as usize - 1)
+                .and_then(Option::as_ref)
+                .is_none_or(|sheet| documents.contains(&sheet.document))
+            {
+                import.rule = None;
+            }
+        }
         for (index, slot) in self.sheets.iter_mut().enumerate() {
             if slot
                 .as_ref()
@@ -355,7 +562,7 @@ impl Tree {
     }
 
     pub fn create_sheet(&mut self, document: NodeId, media: Option<&str>) -> u32 {
-        let sheet = self.parse_sheet(document, "", media);
+        let (sheet, _) = self.parse_sheet(document, "", media, false);
         self.add_sheet(SheetRecord {
             document,
             owner: None,
@@ -368,7 +575,7 @@ impl Tree {
         let Some(record) = self.sheet(handle) else {
             return false;
         };
-        let replacement = self.parse_sheet(record.document, source, None);
+        let (replacement, _) = self.parse_sheet(record.document, source, None, false);
         let target = record.sheet.clone();
         let lock = self.store.style_lock.clone();
         let contents = replacement.0.contents.read_with(&lock.read()).clone();
@@ -456,6 +663,7 @@ impl Tree {
         let rules = self.rule_list(handle, parent).ok_or(DomError::IndexSize)?;
         let record = self.sheet(handle).ok_or(DomError::InvalidState)?;
         let lock = self.store.style_lock.clone();
+        let collector = ImportCollector::new(quirks(self.document(record.document).quirks_mode));
         let parsed = {
             let guard = lock.read();
             let contents = record.sheet.0.contents.read_with(&guard).clone();
@@ -476,11 +684,15 @@ impl Tree {
                     index,
                     containing,
                     None,
-                    None,
+                    record
+                        .owner
+                        .is_some()
+                        .then_some(&collector as &dyn StylesheetLoader),
                     AllowImportRules::Yes,
                 )
                 .map_err(|error| mutate_error(&error))?
         };
+        self.register_imports(handle, 0, collector.requests.into_inner());
         let key = rule_key(&parsed);
         let mut guard = lock.write();
         rules.write_with(&mut guard).0.insert(index, parsed);
@@ -564,6 +776,43 @@ impl Tree {
         *block.write_with(&mut guard) = parsed;
         self.touch_sheets();
         true
+    }
+
+    pub fn import_info(&self, handle: u32, key: usize) -> Option<ImportInfo> {
+        let Some(CssRule::Import(rule)) = self.rule(handle, key) else {
+            return None;
+        };
+        let guard = self.store.style_lock.read();
+        let import = rule.read_with(&guard);
+        let media = match &import.stylesheet {
+            ImportSheet::Sheet(child) => child.media.read_with(&guard).to_css_string(),
+            _ => String::new(),
+        };
+        let layer = match &import.layer {
+            ImportLayer::None => None,
+            ImportLayer::Anonymous => Some(String::new()),
+            ImportLayer::Named(name) => Some(name.to_css_string()),
+        };
+        let sheet = self
+            .imports
+            .iter()
+            .find(|record| {
+                record
+                    .rule
+                    .as_ref()
+                    .is_some_and(|candidate| Arc::ptr_eq(candidate, &rule))
+            })
+            .map_or(0, |record| record.child);
+        Some(ImportInfo {
+            href: specified_url(&import.url),
+            media,
+            layer,
+            supports: import
+                .supports
+                .as_ref()
+                .map(|supports| supports.condition.to_css_string()),
+            sheet,
+        })
     }
 
     pub fn rule_condition(&self, handle: u32, key: usize) -> String {

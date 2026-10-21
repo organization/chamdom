@@ -660,6 +660,57 @@ pub fn element_from_point(document: u32, x: f64, y: f64) -> u32 {
     })
 }
 
+#[napi(object)]
+pub struct PendingImport {
+    pub id: u32,
+    pub url: String,
+    pub sheet: u32,
+    pub parent: u32,
+}
+
+#[napi(catch_unwind)]
+pub fn take_imports(document: u32) -> Vec<PendingImport> {
+    with(|tree| {
+        tree.take_imports(node(document))
+            .into_iter()
+            .map(|import| PendingImport {
+                id: import.id,
+                url: import.url,
+                sheet: import.sheet,
+                parent: import.parent,
+            })
+            .collect()
+    })
+}
+
+#[napi(object)]
+pub struct ImportInfo {
+    pub href: String,
+    pub media: String,
+    pub layer: Option<String>,
+    pub supports: Option<String>,
+    pub sheet: u32,
+}
+
+#[napi(catch_unwind)]
+pub fn import_info(sheet: u32, key: f64) -> Option<ImportInfo> {
+    with(|tree| {
+        tree.import_info(sheet, rule_key(key))
+            .map(|info| ImportInfo {
+                href: info.href,
+                media: info.media,
+                layer: info.layer,
+                supports: info.supports,
+                sheet: info.sheet,
+            })
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn resolve_import(id: u32, text: Option<String>) {
+    with(|tree| tree.resolve_import(id, text.as_deref()));
+}
+
 #[napi(catch_unwind)]
 pub fn css_property_names() -> Vec<&'static str> {
     chamdom::css_property_names()

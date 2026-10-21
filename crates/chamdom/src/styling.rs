@@ -680,7 +680,7 @@ impl Tree {
         ]
     }
 
-    fn prepare_styles(&mut self, document: NodeId) {
+    pub(crate) fn prepare_styles(&mut self, document: NodeId) {
         if self
             .styles
             .get(&document)

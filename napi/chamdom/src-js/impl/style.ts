@@ -1,15 +1,16 @@
 import { CSS_PROPERTIES } from '../generated/css.ts'
 import { END, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { attributeVersion, binding, treeVersion } from '../native.ts'
+import { attributeVersion, binding, elementLocalName, treeVersion } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, tie } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
+import { parseURL } from './document.ts'
 
 interface StyleState {
   element: number
@@ -255,6 +256,42 @@ function pseudoElement(value: string | null | undefined): string | null | undefi
   return PSEUDOS.has(name) && (!legacy || LEGACY_PSEUDOS.has(name)) ? `::${name}` : null
 }
 
+const importURLs = new Map<number, string>()
+let importsChecked = ''
+
+function importBase(document: number, sheet: number, parent: number): string | undefined {
+  if (parent !== 0) {
+    return importURLs.get(parent)
+  }
+  const owner = binding.sheetOwner(sheet) ?? 0
+  const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
+  return (href === null ? null : parseURL(document, href))?.href ?? parseURL(document, '')?.href
+}
+
+export function loadImports(context: number): void {
+  const stamp = `${treeVersion()}:${attributeVersion()}`
+  if (importsChecked === stamp) {
+    return
+  }
+  const document = ownerDocumentOf(context)
+  const R = documentRealms[document]
+  for (let pending = binding.takeImports(document); pending.length > 0; pending = binding.takeImports(document)) {
+    for (const item of pending) {
+      const base = importBase(document, item.sheet, item.parent)
+      let url: URL | null = null
+      try {
+        url = new URL(item.url, base)
+      } catch {}
+      if (url !== null) {
+        importURLs.set(item.id, url.href)
+      }
+      const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href)
+      binding.resolveImport(item.id, text ?? undefined)
+    }
+  }
+  importsChecked = `${treeVersion()}:${attributeVersion()}`
+}
+
 const computedCache = new Map<string, Map<string, string>>()
 let cachedTree = -1
 let cachedAttributes = -1
@@ -272,6 +309,7 @@ class ComputedValues {
 
   get(name: string): string | undefined {
     syncStates(this.#id)
+    loadImports(this.#id)
     if (cachedTree !== treeVersion() || cachedAttributes !== attributeVersion() || computedCache.size > 4096) {
       computedCache.clear()
       cachedTree = treeVersion()

@@ -15,6 +15,8 @@ interface SheetState {
   constructed: boolean
   rules: object | null
   media: object | null
+  parent?: object
+  ownerRule?: object
 }
 
 interface RuleState {
@@ -155,7 +157,7 @@ const StyleSheet = {
   get_type: () => 'text/css',
   get_href: () => null,
   get_ownerNode: (_: Realm, self: Platform) => wrap(binding.sheetOwner(sheetState(self).sheet)),
-  get_parentStyleSheet: () => null,
+  get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
   get_title(_: Realm, self: Platform): string | null {
     const owner = binding.sheetOwner(sheetState(self).sheet)
     const title = owner === 0 ? null : getAttributeValue(owner, 'title')
@@ -188,7 +190,7 @@ const CSSStyleSheet = {
     }
     return object
   },
-  get_ownerRule: () => null,
+  get_ownerRule: (_: Realm, self: Platform) => sheetState(self).ownerRule ?? null,
   get_cssRules(R: Realm, self: Platform): object {
     const state = sheetState(self)
     return (state.rules ??= ruleList(R, state.sheet, 0, null, self))
@@ -295,6 +297,29 @@ const CSSMediaRule = {
   get_matches: () => false,
 }
 
+const importInfo = (self: Platform) => binding.importInfo(ruleState(self).sheet, ruleState(self).key)
+
+const CSSImportRule = {
+  get_href: (_: Realm, self: Platform) => importInfo(self)?.href ?? '',
+  get_media(R: Realm, self: Platform): object {
+    const state = ruleState(self)
+    return (state.media ??= mediaList(R, () => importInfo(self)?.media ?? '', self))
+  },
+  get_styleSheet(R: Realm, self: Platform): object | null {
+    const info = importInfo(self)
+    if (info === null || info === undefined || info.sheet === 0) {
+      return null
+    }
+    const sheet = sheetObject(R, info.sheet, contextOf(self))
+    const state = sheetState(Platform.unwrap(sheet)!)
+    state.parent = ruleState(self).parentSheet
+    state.ownerRule = wrapRule(self)
+    return sheet
+  },
+  get_layerName: (_: Realm, self: Platform) => importInfo(self)?.layer ?? null,
+  get_supportsText: (_: Realm, self: Platform) => importInfo(self)?.supports ?? null,
+}
+
 const MediaList = {
   get_mediaText: (_: Realm, self: Platform) => StateImpl.state(self as MediaListImpl).read(),
   set_mediaText: () => {},
@@ -363,7 +388,7 @@ export const cssomImplementations = {
   CSSLayerBlockRule: {},
   CSSLayerStatementRule: {},
   CSSScopeRule: {},
-  CSSImportRule: {},
+  CSSImportRule,
   CSSNamespaceRule: {},
   CSSPageRule: {},
   CSSKeyframesRule: {},

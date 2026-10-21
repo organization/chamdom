@@ -1,75 +1,109 @@
-# Style and layout spike
+# Style and layout
 
 ## Context
 
-- M0 step 5 of the plan: check that chamdom's node store can drive Stylo (Firefox's style engine, crate `stylo` 0.22.0, library name `style`) and taffy 0.15.0 before M2 builds CSS and layout for real.
-- The spike lived in `spikes/style` at commit 5769f7b and used the core `Tree` from that commit unchanged, except for one new accessor `Tree::attributes`. It was removed when the M1 core replaced that `Tree`; M2 builds the Stylo integration inside `crates/chamdom`.
+chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The Rust side lives in `crates/chamdom` (`styling.rs`, `sheets.rs`, `cssom.rs`, `layout/`), and the JavaScript side in `napi/chamdom/src-js/impl` (`style.ts`, `cssom.ts`, `states.ts`, `geometry.ts`, `rendering.ts`).
 
-## What was built
+## Style
 
-- `document.rs`: wraps a `Tree` and adds a per-element record (local name, namespace, id and class atoms, attributes, Stylo element data, selector flags, dirty-descendants, and snapshot bits).
-- `stylo.rs`: implements Stylo's `TNode`, `TDocument`, `TShadowRoot`, `NodeInfo`, `TElement`, and the `selectors::Element` trait, plus a sequential `DomTraversal`. About 70 methods. Shadow DOM, pseudo-elements, animations, and presentational hints are stubbed.
-- `layout.rs`: implements taffy's low-level traits (`TraversePartialTree`, `LayoutPartialTree`, `CacheTree`, `LayoutContainingBlock`, `LayoutFlexboxContainer`, `LayoutBlockContainer`, `RoundTree`) directly over the tree. Styles come from `stylo_taffy::TaffyStyloStyle`, which wraps Stylo's `Arc<ComputedValues>` without copying.
-- `main.rs`: builds `html > body > div#app > (div.a, div.b)`, applies a small user-agent sheet and an author sheet, then prints computed values and layout boxes. Author CSS:
+Stylo 0.22.0 (crate `stylo`, library `style`) runs in servo mode. Each document gets one `Stylist`, created on its first style query.
 
-```css
-body {
-  margin: 0;
-  color: rgb(255, 0, 0);
-}
-#app {
-  display: flex;
-  width: 300px;
-  height: 50px;
-  padding: 5px;
-}
-.a {
-  flex: 1;
-}
-.b {
-  width: 100px;
-}
-div:has(> .b) {
-  border-left: 2px solid;
-}
-```
+### Stylesheets and CSSOM
+
+- The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
+- Preferences that Servo leaves off, such as grid, `:has()` and `:nth-child(of)`, are turned on at start.
+- Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
+- `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
+- The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.
+- `CSSStyleDeclaration` gets its camel-cased, webkit-cased and dashed attributes from Stylo's enabled longhands, shorthands and aliases, so the attributes match what `CSS.supports` accepts.
+
+### Resolving styles
+
+- Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. The cache is cleared when the tree version, the attribute version or the set of sheets changes, and style preparation is skipped when none of them changed since the last call.
+- Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
+- JavaScript computes the state again only after a tree change, a change to an attribute that can affect state (`disabled`, `checked`, `value`, `open` and others), a form state change, a focus change, a modal dialog opening or closing, a `designMode` change or a document URL change.
+
+### Shadow DOM
+
+- Each shadow root has its own Stylo `AuthorStyles`, built from its `<style>` elements and `adoptedStyleSheets` and returned from `TShadowRoot::style_data`. This makes `:host`, `::slotted()` and rules inside the shadow tree apply.
+- `::part()` matches through the containing shadow host.
+- Rust computes slot assignment by name for `::slotted()` and for layout. Manual assignment (`slotAssignment: 'manual'`) is tracked only in JavaScript.
+
+### Computed values
+
+- `getComputedStyle` reads values with Stylo's `computed_value_to_string`. Shorthands are rebuilt from their computed longhands.
+- Pseudo-elements that Stylo knows (`::before`, `::after`, `::marker` and others) are computed with `Stylist::lazily_compute_pseudo_element_style`.
+- Stylo does not implement `overlay`, so JavaScript answers it from the dialog's modal state.
+- `matchMedia` evaluates the query with Stylo against the document's viewport, 1024 by 768 unless the window options say otherwise.
+
+## Layout
+
+Layout runs on the first geometry query and is cached until the tree, attributes, text, stylesheets or viewport change. Any of those changes causes a full relayout; a 20,000-row table lays out in about 0.36 s.
+
+### Box tree
+
+- The box tree is built from the flat tree: shadow roots replace their host's children, slots take their assigned nodes, `display: contents` elements are flattened and `display: none` elements are dropped.
+- taffy 0.15.0 lays the boxes out through its low-level traits, reading Stylo styles through stylo_taffy 0.3.0-beta.4 without copying them.
+- A block container whose in-flow children are all inline-level becomes an inline root laid out by Parley 0.12.0. Mixed content is split into anonymous block boxes, and an inline element that contains block-level descendants is treated as block-level.
+- Atomic inlines (`inline-block` and replaced elements) are Parley inline boxes sized by taffy. An absolutely positioned box inside inline content becomes an out-of-flow box placed at its static position from Parley.
+- The conversion from Stylo styles to Parley styles in `layout/text_style.rs` is adapted from Blitz (MIT OR Apache-2.0), and the file keeps Blitz's notice.
+
+### Fonts
+
+Only the bundled Ahem font (public domain, CC0) is registered, and every generic family maps to it. System fonts are off, so text has the same size on every machine and every glyph is 1em wide.
+
+### Approximations
+
+- Table rows are laid out as flex rows and table cells as flow roots. There is no table layout algorithm.
+- Floats inside inline content are placed as inline boxes.
+- Replaced elements use these intrinsic sizes: `<img>` takes its `width` and `height` attributes or 0 by 0; `<canvas>`, `<video>`, `<iframe>`, `<embed>` and `<object>` are 300 by 150; inputs and textareas are sized from `size`, `cols`, `rows` and the font size.
+
+### Geometry APIs
+
+- `getBoundingClientRect`, `getClientRects` (one rectangle per line for inline elements), `offsetTop`, `offsetLeft`, `offsetWidth`, `offsetHeight`, `offsetParent`, `clientTop`, `clientLeft`, `clientWidth`, `clientHeight`, `scrollWidth`, `scrollHeight`, `elementFromPoint`, `elementsFromPoint`, `checkVisibility` and `document.scrollingElement` read the layout.
+- `scroll`, `scrollTo`, `scrollBy` and `scrollIntoView` return a resolved `Promise<ScrollResult>`. Element scroll offsets are kept in JavaScript and shift the client rectangles of descendants; they do not move boxes in Rust. Window scrolling is clamped to the document's extent, which includes absolutely positioned boxes.
+- iframe windows get a viewport from the iframe's `width` and `height` attributes, 300 by 150 by default.
+- `innerText` follows computed `display`, `visibility` and `white-space-collapse`.
+
+## Rendering step
+
+`rendering.ts` runs one rendering update per window. It is scheduled 16 ms after `requestAnimationFrame`, an `observe()` call, a focus change, scrolling, or a DOM mutation while an element is focused or observed. The update runs, in order:
+
+1. animation frame callbacks
+2. focus fixup, which blurs a focused element that is no longer rendered
+3. `ResizeObserver` delivery by tree depth, reporting the loop error when observations are skipped
+4. `IntersectionObserver`, with root bounds from the viewport or the root element's padding box, `rootMargin` in px or %, and thresholds; entries are delivered in a task
+
+Intersection rectangles are not clipped by ancestors' overflow.
 
 ## Results
 
-Computed values read with `ComputedValues::computed_value_to_string`, boxes after taffy rounding, viewport 800x600:
+### WPT
 
-| element   | display | width   | color            | border-left-width | x   | y   | w   | h   |
-| --------- | ------- | ------- | ---------------- | ----------------- | --- | --- | --- | --- |
-| `html`    | `block` | `auto`  | `rgb(0, 0, 0)`   | `0px`             | 0   | 0   | 800 | 60  |
-| `body`    | `block` | `auto`  | `rgb(255, 0, 0)` | `0px`             | 0   | 0   | 800 | 60  |
-| `div#app` | `flex`  | `300px` | `rgb(255, 0, 0)` | `2px`             | 0   | 0   | 312 | 60  |
-| `div.a`   | `block` | `auto`  | `rgb(255, 0, 0)` | `0px`             | 7   | 5   | 200 | 50  |
-| `div.b`   | `block` | `100px` | `rgb(255, 0, 0)` | `0px`             | 207 | 5   | 100 | 50  |
+The default WPT run has 5,554 files: the DOM, HTML, shadow DOM and custom elements directories from M1, plus `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer` and `intersection-observer`.
 
-Inheritance, cascade order between the user-agent and author sheets, `:has()`, flex sizing, padding, and border match browser behavior: `#app` is 300 + 2 * 5 padding + 2 border = 312 wide and 50 + 10 = 60 tall; `.a` takes the remaining 200px.
+| Files                            | chamdom           | jsdom 30.1.3      |
+| -------------------------------- | ----------------- | ----------------- |
+| All 5,554 files                  | 141,543 / 167,785 | 132,203 / 170,094 |
+| The 1,415 CSS and observer files | 11,449 / 14,243   | 9,804 / 16,219    |
 
-## Cost
+The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
-| item                                                                                 | value                                                       |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| clean release build of `stylo` (`cargo --timings`, Apple M5 Pro)                     | 40.5 s for the crate, 46.5 s wall clock for the whole spike |
-| stripped release binary of the spike (Stylo, taffy, chamdom, std)                    | 4.03 MiB                                                    |
-| current napi addon without Stylo                                                     | 0.37 MiB                                                    |
-| style pass, release, 5 elements, including `Stylist` creation and stylesheet parsing | 0.13-0.75 ms over runs (first run slowest)                  |
-| layout pass, release                                                                 | 0.02-0.08 ms                                                |
+### Benchmarks
 
-## Findings
+Apple M5 Pro, Node 26.11.1, one library per process, `bench/baseline.ts`.
 
-- Stylo requires a pointer-sized element handle. Its style sharing cache asserts that `size_of::<SharingCache<E>>()` equals the size of an internal pointer-sized layout. The first spike used a (document reference, node id) pair (16 bytes), causing a runtime assertion failure. The fix: each styled element gets a record storing its node id and a pointer back to the document, and the `TElement` handle is a reference to that record (8 bytes). `TNode` remains a (document, id) pair. Blitz uses `&Node` for the same reason.
-- Because records point back to the document, the document must not move; the spike returns `Pin<Box<Document>>`.
-- `update_animations` and `needs_transitions_update` are Gecko-only and must not be implemented in the Servo build.
-- `stylo_taffy` 0.3.0-beta.4 fails to compile against taffy 0.15.0 unless its `floats` feature is enabled, because taffy enables float layout by default.
-- `:has()` requires `style_config::set_pref!("layout.css.has-selector.enabled", true)` before the `Stylist` is created. Without it the spike's `div:has(> .b)` rule did not apply.
-- taffy reads Stylo styles through `TaffyStyloStyle` without a conversion step.
+| Workload                                    | chamdom | happy-dom | jsdom   |
+| ------------------------------------------- | ------- | --------- | ------- |
+| toggle class + `getComputedStyle` x100      | 0.75 ms | 24.3 ms   | 13.4 ms |
+| `getComputedStyle(li).color` for every `li` | 99 µs   | 99 µs     | 171 µs  |
+| `getBoundingClientRect` for every button    | ~100 µs | ~2 µs     | ~2 µs   |
 
-## Next steps
+happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zeros.
 
-- Move the per-element style record into the core crate and allocate it only when styles are first requested.
-- Record attribute and state snapshots so that restyles touch only affected elements.
-- Build a CSS box tree (`display: none`, `display: contents`, anonymous boxes, `::before`, and `::after`) instead of laying out DOM elements directly, and lay out inline content with Parley.
-- Keep parallel traversal off by default and measure it with large documents.
+## Not done yet
+
+- `:dir()`, `:hover` and `:active` are not tracked.
+- `::before` and `::after` do not generate boxes in layout.
+- Restyle and relayout are not incremental.
+- Vertical writing modes, `position: sticky`, a table layout algorithm and hit testing that follows `z-index` are missing.

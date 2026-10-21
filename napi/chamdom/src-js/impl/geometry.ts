@@ -8,6 +8,7 @@ import { bodyOf } from './document.ts'
 import { hooks } from './hooks.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
+import { loadImports } from './style.ts'
 import { scrolled } from './window.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -98,6 +99,7 @@ interface Metrics {
 
 export function metrics(id: number): Metrics | null {
   syncStates(id)
+  loadImports(id)
   const values = binding.layoutMetrics(id)
   if (values === null || values === undefined) {
     return null

@@ -71,14 +71,6 @@
     "total": 7,
     "status": "TIMEOUT"
   },
-  "css/css-cascade/parsing/layer-import-parsing.html": {
-    "pass": 0,
-    "total": 13
-  },
-  "css/css-cascade/parsing/supports-import-parsing.html": {
-    "pass": 4,
-    "total": 24
-  },
   "css/css-cascade/presentational-hints-rollback.html": {
     "pass": 8,
     "total": 16
@@ -2200,10 +2192,6 @@
     "pass": 1,
     "total": 8
   },
-  "css/cssom/CSSImportRule-insertRule-styleSheet-parentStyleSheet.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/CSSImportRule-layer-false-positive.html": {
     "pass": 0,
     "total": 11,
@@ -2222,12 +2210,8 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/cssimportrule-sheet-identity.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/cssimportrule.html": {
-    "pass": 0,
+    "pass": 8,
     "total": 11
   },
   "css/cssom/CSSKeyframeRule-keyText-edge-cases.html": {
@@ -2285,11 +2269,11 @@
     "total": 22
   },
   "css/cssom/cssom-ruleTypeAndOrder.html": {
-    "pass": 5,
+    "pass": 6,
     "total": 7
   },
   "css/cssom/CSSRule-type.html": {
-    "pass": 8,
+    "pass": 9,
     "total": 14
   },
   "css/cssom/cssstyledeclaration-cssfontrule.tentative.html": {
@@ -2500,25 +2484,13 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/import-namespace-invalid-prelude.html": {
-    "pass": 7,
-    "total": 8
-  },
   "css/cssom/insertRule-font-face.html": {
     "pass": 0,
     "total": 1
   },
-  "css/cssom/insertRule-import-no-index.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/cssom/insertRule-namespace-after-import.html": {
     "pass": 0,
     "total": 2
-  },
-  "css/cssom/insertRule-namespace-no-index.html": {
-    "pass": 2,
-    "total": 3
   },
   "css/cssom/link-element-stylesheet-title.html": {
     "pass": 0,
@@ -2618,11 +2590,11 @@
     "total": 21
   },
   "css/cssom/style-sheet-interfaces-001.html": {
-    "pass": 4,
+    "pass": 5,
     "total": 7
   },
   "css/cssom/StyleSheet-properties.html": {
-    "pass": 23,
+    "pass": 30,
     "total": 35
   },
   "css/cssom/stylesheet-same-origin.sub.html": {
@@ -6091,7 +6063,7 @@
     "status": "TIMEOUT"
   },
   "html/dom/render-blocking/parser-inserted-style-element.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "html/dom/render-blocking/parser-inserted-stylesheet-link.html": {
@@ -9659,7 +9631,7 @@
   "html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html": {
     "pass": 0,
     "total": 36,
-    "status": "TIMEOUT"
+    "status": "ERROR"
   },
   "html/semantics/forms/form-submission-0/form-double-submit-to-different-origin-frame.html": {
     "pass": 0,
@@ -12365,14 +12337,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/scripting-1/the-script-element/execution-timing/106-defer-import.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/106-external-import.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-import.html": {
     "pass": 0,
     "total": 0,
@@ -12382,10 +12346,6 @@
     "pass": 0,
     "total": 0,
     "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/106-import.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/execution-timing/106-module-import.html": {
     "pass": 0,
@@ -12524,10 +12484,6 @@
   "html/semantics/scripting-1/the-script-element/execution-timing/149.html": {
     "pass": 6,
     "total": 12
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/150-import.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/execution-timing/non-external-no-import.html": {
     "pass": 0,
