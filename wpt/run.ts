@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process'
+import { type ChildProcess, fork } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, relative } from 'node:path'
@@ -110,6 +110,17 @@ const BATCH = 25
 const queue = [...tests]
 const results = new Map<string, TestResult>()
 
+const children = new Set<ChildProcess>()
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM'] as const) {
+  process.on(signal, () => {
+    for (const child of children) {
+      child.kill('SIGKILL')
+    }
+    process.exit(1)
+  })
+}
+
 function runBatch(paths: string[]): Promise<void> {
   return new Promise((resolve) => {
     const pending = [...paths]
@@ -117,6 +128,7 @@ function runBatch(paths: string[]): Promise<void> {
       stdio: ['ignore', 'ignore', verbose ? 'inherit' : 'ignore', 'ipc'],
       execArgv: ['--max-old-space-size=4096'],
     })
+    children.add(child)
     let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
     child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string }) => {
       clearTimeout(watchdog)
@@ -131,6 +143,7 @@ function runBatch(paths: string[]): Promise<void> {
       }
     })
     child.on('exit', (code, signal) => {
+      children.delete(child)
       clearTimeout(watchdog)
       if (pending.length > 0) {
         const [crashed, ...rest] = pending
