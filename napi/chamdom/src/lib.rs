@@ -661,6 +661,11 @@ pub fn element_from_point(document: u32, x: f64, y: f64) -> u32 {
 }
 
 #[napi(catch_unwind)]
+pub fn css_property_names() -> Vec<&'static str> {
+    chamdom::css_property_names()
+}
+
+#[napi(catch_unwind)]
 pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
 }

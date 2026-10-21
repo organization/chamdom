@@ -17,6 +17,16 @@ const DEFAULT_DIRECTORIES = [
   'custom-elements',
   'xhr/formdata',
   'FileAPI',
+  'css/cssom',
+  'css/cssom-view',
+  'css/css-cascade',
+  'css/css-nesting',
+  'css/css-variables',
+  'css/selectors',
+  'css/css-conditional',
+  'css/mediaqueries',
+  'resize-observer',
+  'intersection-observer',
 ]
 const SKIPPED_DIRECTORIES = new Set([
   'resources',

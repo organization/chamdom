@@ -1,4 +1,3207 @@
 {
+  "css/css-cascade/all-prop-revert-layer-noop.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-cascade/all-prop-revert-noop.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-cascade/at-scope-relative-syntax.html": {
+    "pass": 4,
+    "total": 8
+  },
+  "css/css-cascade/declaration-context.html": {
+    "pass": 0,
+    "total": 28
+  },
+  "css/css-cascade/duplicate-stylesheets.html": {
+    "pass": 16,
+    "total": 17
+  },
+  "css/css-cascade/idlharness.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/import-conditions.html": {
+    "pass": 0,
+    "total": 29,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/import-mime-type-quirks.html": {
+    "pass": 0,
+    "total": 7,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/layer-cssom-insert-after-style.html": {
+    "pass": 11,
+    "total": 12
+  },
+  "css/css-cascade/layer-cssom-order-reverse.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/css-cascade/layer-font-face-override.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-cascade/layer-import.html": {
+    "pass": 0,
+    "total": 24,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/layer-keyframes-override.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-cascade/layer-media-query.html": {
+    "pass": 0,
+    "total": 8,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/layer-rules-cssom.html": {
+    "pass": 0,
+    "total": 9,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/layer-statement-before-import.html": {
+    "pass": 0,
+    "total": 7,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/parsing/layer-import-parsing.html": {
+    "pass": 0,
+    "total": 13
+  },
+  "css/css-cascade/parsing/supports-import-parsing.html": {
+    "pass": 4,
+    "total": 24
+  },
+  "css/css-cascade/presentational-hints-rollback.html": {
+    "pass": 8,
+    "total": 16
+  },
+  "css/css-cascade/revert-layer-008.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-rule-cycle.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/css-cascade/revert-val-003.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-val-006.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-val-007.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-val-008.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-val-009.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/revert-val-010.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-container.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-cssom.html": {
+    "pass": 5,
+    "total": 13
+  },
+  "css/css-cascade/scope-declarations.html": {
+    "pass": 4,
+    "total": 5
+  },
+  "css/css-cascade/scope-deep.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-hover.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-cascade/scope-implicit-constructed-document.html": {
+    "pass": 9,
+    "total": 14
+  },
+  "css/css-cascade/scope-implicit-external.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-cascade/scope-implicit-sibling-mutations.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-implicit.html": {
+    "pass": 1,
+    "total": 11
+  },
+  "css/css-cascade/scope-import-implicit.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-cascade/scope-import-inner-scope.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-cascade/scope-import-multiple.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-cascade/scope-import-parent-pseudo.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/css-cascade/scope-import-scope-end.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-cascade/scope-import-scope-pseudo.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-import-scope-start.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-cascade/scope-invalidation.html": {
+    "pass": 29,
+    "total": 31
+  },
+  "css/css-cascade/scope-name-defining-rules.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/css-cascade/scope-shadow.html": {
+    "pass": 7,
+    "total": 9
+  },
+  "css/css-cascade/scope-starting-style.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-cascade/scope-style-sharing-001.html": {
+    "pass": 11,
+    "total": 13
+  },
+  "css/css-cascade/scope-style-sharing-002.html": {
+    "pass": 13,
+    "total": 17
+  },
+  "css/css-cascade/scope-visited-cssom.html": {
+    "pass": 9,
+    "total": 16
+  },
+  "css/css-conditional/at-media-matches-001.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/at-media-matches-002.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/at-supports-matches.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/css-conditional/at-supports-named-feature-001.html": {
+    "pass": 8,
+    "total": 9
+  },
+  "css/css-conditional/container-queries-basic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/animation-container-size.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/animation-container-type-dynamic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/animation-nested-animation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/animation-nested-transition.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/aspect-ratio-feature-evaluation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/at-container-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/at-container-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/at-container-style-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/at-container-style-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/auto-scrollbars.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/backdrop-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/calc-evaluation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/canvas-as-container-005.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/canvas-as-container-006.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/column-spanner-in-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/comma-separated-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/comma-separated-skip-invalid.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/conditional-container-status.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-computed.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-for-shadow-dom.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-ident-function.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-conditional/container-queries/container-inheritance.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-inner-at-rules.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-inside-multicol-with-table.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-longhand-animation-type.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-name-computed.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-name-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-name-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-name-tree-scoped.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-nested.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-rule-cssom.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "css/css-conditional/container-queries/container-selection-unknown-features.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-selection.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-size-invalidation-after-load.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-size-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-size-nested-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-size-rem-change.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/container-queries/container-size-shadow-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-type-computed.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-type-containment.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-type-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-type-layout-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-type-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-animation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-auto.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/container-units-basic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-computational-independence.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-content-box.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-in-at-container-dynamic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-in-at-container-fallback.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-in-at-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-ineligible-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-media-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-selection.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-shadow.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-small-viewport-fallback.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-svglength.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/container-units-typed-om.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/counters-flex-circular.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/custom-property-style-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/custom-property-style-query-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/custom-property-style-query-multiline-var.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/deep-nested-inline-size-containers.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/display-contents-dynamic-style-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/display-contents-style-query-descendant-restyle.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/display-contents.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/display-none.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/font-relative-calc-dynamic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/font-relative-units-dynamic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/font-relative-units.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/fragmented-container-001.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/get-animations.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/grid-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/grid-item-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/idlharness.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/iframe-in-container-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/iframe-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/ineligible-containment.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/inheritance-from-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/inline-size-and-min-width.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/inline-size-containment-vertical-rl.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/inline-size-containment.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/layout-dependent-focus.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/multicol-container-001.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/multiple-size-containers-comma-separated-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/multiple-style-containers-comma-separated-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/nested-query-containers.html": {
+    "pass": 0,
+    "total": 32,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/nested-size-style-container-invalidation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/nested-style-size-container.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/never-match-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/no-layout-containment-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/css-conditional/container-queries/orthogonal-wm-container-query.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/percentage-padding-orthogonal.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-001.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-003.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-004.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-005.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-006.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-007.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-008.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/pseudo-elements-013.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/query-container-name-dynamic.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/css-conditional/container-queries/query-container-name.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "css/css-conditional/container-queries/query-content-box.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/query-evaluation-style.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/query-evaluation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/query-style-color-powerless.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/reattach-container-with-dirty-child.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/registered-color-style-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-scrollable-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-scrollable-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-scrolled-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-scrolled-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-snapped-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-snapped-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-stuck-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/at-container-stuck-serialization.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-computed.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-containment.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-parsing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/multiple-scroll-state-containers-comma-separated-queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-initially-scrollable.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-initially-snapped.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-initially-stuck.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-query-with-var.html": {
+    "pass": 0,
+    "total": 6,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-axis.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-001.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-002.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-container-type-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change-002.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-pseudo.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-root.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-wm.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-arrow-key-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-home-end-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-hv.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-body.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-root.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-mouse-drag-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multiple-scrollers.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-absolute-scrolls.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-relative-scrolls.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-pu-pd-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-scrollbar-button-clicks.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-scrollbar-track-clicks.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-spacebar-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wheel-scroll.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wm.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-both.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-container-type-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-layout-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-none.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-pseudo.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-changing.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-wm.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-container-type-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-layout-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-pseudo.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-direction.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/sibling-layout-dependency.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/size-container-auto-height.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/size-container-no-principal-box.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/size-container-writing-mode-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/size-feature-evaluation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/size-feature-fractional.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/size-query-with-var.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-change-in-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-container-for-shadow-dom.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-container-invalidation-inheritance.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-not-sharing-float.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-attr-change-svg.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/css-conditional/container-queries/style-query-change-with-ancestor-zoom.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-container-name-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-custom-attr-change-named-container.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/container-queries/style-query-custom-attr-change.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/container-queries/style-query-document-element.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/container-queries/style-query-guaranteed-invalid.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-no-cycle.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-registered-custom-em-change.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/container-queries/style-query-registered-custom-invalid.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-registered-custom-rem-change.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-conditional/container-queries/style-query-registered-custom-removed-initial.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-registered-custom-root-relative-units-change.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-conditional/container-queries/style-query-unset-on-root.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-query-with-container-name-custom-change.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/css-conditional/container-queries/style-query-with-unknown-width.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/style-range-dynamic.html": {
+    "pass": 1,
+    "total": 7
+  },
+  "css/css-conditional/container-queries/style-range-var-in-function-change.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/svg-foreignobject-child-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/svg-root-size-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/top-layer-dialog-container.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/top-layer-dialog.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/top-layer-nested-dialog.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/transition-scrollbars.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/transition-style-change-event-002.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/transition-style-change-event.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/unsupported-axis.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/var-evaluation.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/viewport-units-dynamic.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/container-queries/viewport-units.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/css-conditional/idlharness.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-conditional/js/CSS-supports-details-content-pseudo-parsing.html": {
+    "pass": 5,
+    "total": 8
+  },
+  "css/css-conditional/js/CSS-supports-L5.html": {
+    "pass": 7,
+    "total": 9
+  },
+  "css/css-conditional/js/CSS-supports-selector-picker.html": {
+    "pass": 2,
+    "total": 6
+  },
+  "css/css-conditional/js/supports-at-rule.html": {
+    "pass": 23,
+    "total": 25
+  },
+  "css/css-conditional/match-container-change-event.tentative.html": {
+    "pass": 0,
+    "total": 17
+  },
+  "css/css-conditional/match-container.tentative.html": {
+    "pass": 0,
+    "total": 30
+  },
+  "css/css-nesting/cssom.html": {
+    "pass": 11,
+    "total": 14
+  },
+  "css/css-nesting/invalid-inner-rules.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/css-nesting/nested-declarations-cssom-whitespace.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/css-nesting/nested-declarations-cssom.html": {
+    "pass": 7,
+    "total": 12
+  },
+  "css/css-nesting/nested-declarations-matching.html": {
+    "pass": 10,
+    "total": 11
+  },
+  "css/css-nesting/nested-rule-cssom-invalidation.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-nesting/set-selector-text.html": {
+    "pass": 6,
+    "total": 7
+  },
+  "css/css-variables/revert-layer-in-fallback.html": {
+    "pass": 3,
+    "total": 4
+  },
+  "css/css-variables/revert-rule-in-fallback.html": {
+    "pass": 3,
+    "total": 4
+  },
+  "css/css-variables/test_variable_legal_values.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/transition-with-attribute-taint.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/css-variables/var-ident-function.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "css/css-variables/var-parsing.html": {
+    "pass": 10,
+    "total": 18
+  },
+  "css/css-variables/variable-animation-from-to.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-guaranteed-invalid.html": {
+    "pass": 2,
+    "total": 6
+  },
+  "css/css-variables/variable-animation-over-transition.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-into-keyframe-shorthand.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-into-keyframe-transform.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-into-keyframe.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-within-keyframe-fallback.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-within-keyframe-multiple.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-substitute-within-keyframe.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-animation-to-only.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-css-wide-keywords-after-substitution.html": {
+    "pass": 4,
+    "total": 6
+  },
+  "css/css-variables/variable-css-wide-keywords.html": {
+    "pass": 27,
+    "total": 30
+  },
+  "css/css-variables/variable-definition.html": {
+    "pass": 59,
+    "total": 73
+  },
+  "css/css-variables/variable-first-line.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/css-variables/variable-presentation-attribute.html": {
+    "pass": 24,
+    "total": 48
+  },
+  "css/css-variables/variable-reference-name-substitution-attr-taint.html": {
+    "pass": 6,
+    "total": 9
+  },
+  "css/css-variables/variable-reference-name-substitution.html": {
+    "pass": 3,
+    "total": 24
+  },
+  "css/css-variables/variable-reference-perspective-origin.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/css-variables/variable-reference.html": {
+    "pass": 10,
+    "total": 18
+  },
+  "css/css-variables/variable-substitution-shorthands.html": {
+    "pass": 48,
+    "total": 51
+  },
+  "css/css-variables/variable-substitution-variable-declaration.html": {
+    "pass": 30,
+    "total": 31
+  },
+  "css/css-variables/variable-transitions-transition-property-all-before-value.html": {
+    "pass": 2,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variable-transitions-value-before-transition-property-all.html": {
+    "pass": 2,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/css-variables/variables-animation-math-functions.html": {
+    "pass": 2,
+    "total": 36
+  },
+  "css/cssom-view/checkVisibility.html": {
+    "pass": 10,
+    "total": 17
+  },
+  "css/cssom-view/client-props-input.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/client-scroll-props-input.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/cssom-geometryutils-connected-callback.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/cssom-geometryutils-convertPointFromNode.html": {
+    "pass": 0,
+    "total": 20
+  },
+  "css/cssom-view/cssom-geometryutils-convertQuadFromNode.html": {
+    "pass": 0,
+    "total": 18
+  },
+  "css/cssom-view/cssom-geometryutils-convertRectFromNode.html": {
+    "pass": 0,
+    "total": 18
+  },
+  "css/cssom-view/cssom-geometryutils-cross-origin-path.https.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/cssom-geometryutils-element-types.html": {
+    "pass": 1,
+    "total": 41
+  },
+  "css/cssom-view/cssom-geometryutils-fragmentation.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/cssom-geometryutils-getBoxQuads-options.html": {
+    "pass": 0,
+    "total": 17
+  },
+  "css/cssom-view/cssom-geometryutils-lifecycle.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/cssom-geometryutils-same-origin-iframe.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/cssom-geometryutils-shadow-dom.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/cssom-geometryutils-text.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/cssom-geometryutils-transforms.html": {
+    "pass": 0,
+    "total": 10
+  },
+  "css/cssom-view/cssom-getBoundingClientRect-003.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/cssom-getBoxQuads-001.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom-view/cssom-getBoxQuads-002.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/cssom-view-img-attributes-001.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/dom-element-scroll.html": {
+    "pass": 3,
+    "total": 4
+  },
+  "css/cssom-view/DOMRectList.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/Element-currentCSSZoom.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/element-scroll-arguments.html": {
+    "pass": 6,
+    "total": 12
+  },
+  "css/cssom-view/element-scroll-promise-after-removal.html": {
+    "pass": 0,
+    "total": 5,
+    "status": "ERROR"
+  },
+  "css/cssom-view/element-scroll-promise-interruption.html": {
+    "pass": 0,
+    "total": 14,
+    "status": "ERROR"
+  },
+  "css/cssom-view/element-scroll-promises.html": {
+    "pass": 0,
+    "total": 24,
+    "status": "ERROR"
+  },
+  "css/cssom-view/elementFromPoint-list-001.html": {
+    "pass": 5,
+    "total": 10
+  },
+  "css/cssom-view/elementFromPoint-negative-z-index-inline.html": {
+    "pass": 4,
+    "total": 8
+  },
+  "css/cssom-view/elementFromPoint.html": {
+    "pass": 7,
+    "total": 11
+  },
+  "css/cssom-view/elementFromPosition.html": {
+    "pass": 11,
+    "total": 16
+  },
+  "css/cssom-view/elementScroll.html": {
+    "pass": 7,
+    "total": 8
+  },
+  "css/cssom-view/elementsFromPoint-iframes.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/elementsFromPoint-inline-htb-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/elementsFromPoint-inline-vlr-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/elementsFromPoint-inline-vrl-ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/elementsFromPoint-inline-vrl-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/elementsFromPoint-shadowroot.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom-view/elementsFromPoint-simple.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom-view/elementsFromPoint-svg-text.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/elementsFromPoint-svg.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom-view/elementsFromPoint-table.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/elementsFromPoint.html": {
+    "pass": 7,
+    "total": 9
+  },
+  "css/cssom-view/getBoundingClientRect-content-visibility-hidden.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/getBoundingClientRect-empty-inline-002.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/cssom-view/getBoundingClientRect-empty-inline.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom-view/getBoundingClientRect-newline.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getBoundingClientRect-scroll.html": {
+    "pass": 4,
+    "total": 6
+  },
+  "css/cssom-view/getBoundingClientRect-shy.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom-view/getBoundingClientRect-svg.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom-view/getBoundingClientRect-zoom.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "css/cssom-view/GetBoundingRect.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-htb-ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-htb-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-vlr-ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-vlr-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-vrl-ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-br-vrl-rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-inline-atomic-child.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/getClientRects-inline-with-block-child.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/getClientRects-zoom.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "css/cssom-view/HTMLBody-ScrollArea_quirksmode.html": {
+    "pass": 8,
+    "total": 10
+  },
+  "css/cssom-view/idlharness.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/image-x-y-zoom.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/inheritance.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/interrupt-hidden-smooth-scroll.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/matchMedia-display-none-iframe.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/MediaQueryList-addListener-handleEvent.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom-view/MediaQueryList-addListener-removeListener.html": {
+    "pass": 2,
+    "total": 8
+  },
+  "css/cssom-view/MediaQueryList-change-event-matches-value.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/MediaQueryList-extends-EventTarget-interop.html": {
+    "pass": 3,
+    "total": 8
+  },
+  "css/cssom-view/MediaQueryList-extends-EventTarget.html": {
+    "pass": 3,
+    "total": 7
+  },
+  "css/cssom-view/MediaQueryListEvent.html": {
+    "pass": 3,
+    "total": 6
+  },
+  "css/cssom-view/mouseEvent-offsetXY-svg.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/mouseEvent.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/cssom-view/negativeMargins.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/offsetParent_element_test.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/offsetParent-body-and-html.html": {
+    "pass": 3,
+    "total": 6
+  },
+  "css/cssom-view/offsetParent-fixed.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/offsetTop-offsetLeft-nested-offsetParents.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/offsetTop-offsetLeft-with-zoom.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/offsetTopLeft-empty-inline-offset.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom-view/offsetTopLeft-empty-inline.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/offsetTopLeft-leading-space-inline.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/offsetTopLeft-trailing-space-inline.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/outer-svg.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/parsing/scroll-behavior-computed.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/parsing/scroll-behavior-valid.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/position-sticky-root-scroller-with-scroll-behavior.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/range-bounding-client-rect-rtl-ligature-split.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/range-bounding-client-rect-with-display-contents.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/range-bounding-client-rect-with-nested-text.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/range-bounding-client-rect-with-shadow-dom.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/cssom-view/range-client-rects-surrogate-indexing.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/resizeTo-negative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/screen-detached-frame.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scroll-behavior-default-css.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/cssom-view/scroll-behavior-element.html": {
+    "pass": 20,
+    "total": 39
+  },
+  "css/cssom-view/scroll-behavior-main-frame-root.html": {
+    "pass": 21,
+    "total": 40
+  },
+  "css/cssom-view/scroll-behavior-main-frame-window.html": {
+    "pass": 15,
+    "total": 28
+  },
+  "css/cssom-view/scroll-behavior-scrollintoview-nested.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom-view/scroll-behavior-smooth-after-hiding-iframe.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scroll-behavior-smooth-navigation.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/scroll-behavior-smooth-positions.html": {
+    "pass": 22,
+    "total": 23
+  },
+  "css/cssom-view/scroll-behavior-smooth.html": {
+    "pass": 0,
+    "total": 3,
+    "status": "ERROR"
+  },
+  "css/cssom-view/scroll-behavior-subframe-root.html": {
+    "pass": 21,
+    "total": 40
+  },
+  "css/cssom-view/scroll-behavior-subframe-window.html": {
+    "pass": 15,
+    "total": 28
+  },
+  "css/cssom-view/scroll-clamp-after-transform-shrinks-overflow.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scroll-zoom.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom-view/scrolling-quirks-vs-nonquirks.html": {
+    "pass": 13,
+    "total": 30
+  },
+  "css/cssom-view/scrollingElement.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "css/cssom-view/scrollIntoView-container.html": {
+    "pass": 3,
+    "total": 5,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/scrollintoview-containingblock-chain.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-fixed-outside-of-viewport.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-fixed.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/cssom-view/scrollIntoView-horizontal-tb-writing-mode-and-rtl-direction.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-horizontal-tb-writing-mode.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-iframes.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/scrollIntoView-inline-image.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-multiple-nested.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/scrollIntoView-multiple.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/scrollIntoView-nearest-oversized-element.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-scrolling-container.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-scrollMargin.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/scrollIntoView-scrollPadding.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/scrollIntoView-shadow.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-sideways-lr-writing-mode-and-rtl-direction.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-sideways-lr-writing-mode.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-sideways-rl-writing-mode-and-rtl-direction.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-sideways-rl-writing-mode.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-smooth.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/scrollIntoView-stuck.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-svg-shape.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom-view/scrollIntoView-then-scrollBy.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollIntoView-vertical-lr-writing-mode-and-rtl-direction.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-vertical-lr-writing-mode.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollIntoView-vertical-rl-writing-mode.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom-view/scrollintoview-zero-height-item.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollintoview.html": {
+    "pass": 32,
+    "total": 40
+  },
+  "css/cssom-view/scrollLeftTop.html": {
+    "pass": 2,
+    "total": 6
+  },
+  "css/cssom-view/scrollParent-quirks-mode.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/scrollParent-shadow-tree.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/scrollParent.html": {
+    "pass": 0,
+    "total": 12
+  },
+  "css/cssom-view/scrollWidthHeight-child-border-within-padding.tentative.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/cssom-view/scrollWidthHeight-flex-column-padding-001.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom-view/scrollWidthHeight-negative-margin-001.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom-view/scrollWidthHeight-negative-margin-002.html": {
+    "pass": 54,
+    "total": 200
+  },
+  "css/cssom-view/scrollWidthHeight-overflow-visible-negative-margins.html": {
+    "pass": 20,
+    "total": 50
+  },
+  "css/cssom-view/smooth-scroll-in-load-event.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/smooth-scroll-nonstop.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/smooth-scrollIntoView-with-smooth-fragment-scroll.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/smooth-scrollIntoView-with-unrelated-gesture-scroll.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom-view/subpixel-sizes-and-offsets.tentative.html": {
+    "pass": 12,
+    "total": 15
+  },
+  "css/cssom-view/table-client-props.html": {
+    "pass": 9,
+    "total": 15
+  },
+  "css/cssom-view/table-offset-props.html": {
+    "pass": 10,
+    "total": 13
+  },
+  "css/cssom-view/table-scroll-props.html": {
+    "pass": 9,
+    "total": 13
+  },
+  "css/cssom-view/table-with-border-client-width-height.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/visual-scrollIntoView-001.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/visual-scrollIntoView-002.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/visual-scrollIntoView-003.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom-view/window-scroll-arguments.html": {
+    "pass": 6,
+    "total": 12
+  },
+  "css/cssom-view/window-scroll-promise-interruption.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "ERROR"
+  },
+  "css/cssom-view/window-scroll-promises.html": {
+    "pass": 0,
+    "total": 18,
+    "status": "ERROR"
+  },
+  "css/cssom/adoptedstylesheets-observablearray-removal.html": {
+    "pass": 5,
+    "total": 12
+  },
+  "css/cssom/adoptedstylesheets-observablearray.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom/base-uri.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom/caretPositionFromPoint-audioVideo.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/caretPositionFromPoint-in-flex-container.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom/caretPositionFromPoint-textarea.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom/caretPositionFromPoint-with-transformation.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/caretPositionFromPoint.html": {
+    "pass": 1,
+    "total": 7
+  },
+  "css/cssom/caretRangeFromPoint-replace-document.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/caretRangeFromPoint-textarea-transform.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/caretRangeFromPoint.tentative.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "css/cssom/computed-style-001.html": {
+    "pass": 3,
+    "total": 4
+  },
+  "css/cssom/computed-style-002.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/computed-style-003.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/computed-style-004.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/computed-style-005.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/cssom/css-style-attr-decl-block.html": {
+    "pass": 6,
+    "total": 7
+  },
+  "css/cssom/css-style-reparse.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSContainerRule.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSCounterStyleRule.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/CSSFontFeatureValuesRule.html": {
+    "pass": 1,
+    "total": 8
+  },
+  "css/cssom/CSSImportRule-insertRule-styleSheet-parentStyleSheet.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/CSSImportRule-layer-false-positive.html": {
+    "pass": 0,
+    "total": 11,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/CSSImportRule-layer-media.html": {
+    "pass": 0,
+    "total": 6,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/CSSImportRule-media-identity.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssimportrule-parent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssimportrule-sheet-identity.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssimportrule.html": {
+    "pass": 0,
+    "total": 11
+  },
+  "css/cssom/CSSKeyframeRule-keyText-edge-cases.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom/CSSKeyframeRule-keyText.html": {
+    "pass": 0,
+    "total": 11
+  },
+  "css/cssom/CSSKeyframeRule.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom/CSSKeyframesRule-appendRule-invalid.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom/CSSKeyframesRule-appendRule-multiple.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSKeyframesRule-deleteRule-detach.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSKeyframesRule-indexed-getter.html": {
+    "pass": 3,
+    "total": 6
+  },
+  "css/cssom/CSSKeyframesRule.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSNamespaceRule.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssom-fontfacerule-constructors.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/cssom-fontfacerule.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssom-getPropertyValue-common-checks.html": {
+    "pass": 10,
+    "total": 11
+  },
+  "css/cssom/cssom-pagerule.html": {
+    "pass": 0,
+    "total": 22
+  },
+  "css/cssom/cssom-ruleTypeAndOrder.html": {
+    "pass": 5,
+    "total": 7
+  },
+  "css/cssom/CSSRule-type.html": {
+    "pass": 8,
+    "total": 14
+  },
+  "css/cssom/cssstyledeclaration-cssfontrule.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssstyledeclaration-custom-properties.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssstyledeclaration-nested.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/cssstyledeclaration-registered-custom-properties.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/cssstyledeclaration-setter-declarations.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom/CSSStyleRule-set-selectorText-namespace.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/cssom/CSSStyleRule-set-selectorText.html": {
+    "pass": 80,
+    "total": 82
+  },
+  "css/cssom/CSSStyleSheet-constructable-baseURL.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom/CSSStyleSheet-constructable-disallow-import.tentative.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/cssom/CSSStyleSheet-constructable-replace-cssRules.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/CSSStyleSheet-replace-detach-old-rules.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "css/cssom/escape.html": {
+    "pass": 9,
+    "total": 10
+  },
+  "css/cssom/flex-serialization.html": {
+    "pass": 4,
+    "total": 5
+  },
+  "css/cssom/font-family-serialization-001.html": {
+    "pass": 0,
+    "total": 3,
+    "status": "ERROR"
+  },
+  "css/cssom/font-variant-shorthand-serialization.html": {
+    "pass": 6,
+    "total": 7
+  },
+  "css/cssom/getComputedStyle-animations-replaced-into-ib-split.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/getComputedStyle-calc.html": {
+    "pass": 4,
+    "total": 5
+  },
+  "css/cssom/getComputedStyle-detached-subtree.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/cssom/getComputedStyle-dynamic-subdoc.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/getComputedStyle-inset-inline-containing-block-vertical.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/getComputedStyle-insets-absolute.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-fixed.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-grid.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/cssom/getComputedStyle-insets-nobox.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-relative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-relpos-inline.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/cssom/getComputedStyle-insets-static.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-sticky-container-for-abspos.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-insets-sticky.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/getComputedStyle-layout-dependent-removed-ib-sibling.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/getComputedStyle-layout-dependent-replaced-into-ib-split.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/getComputedStyle-pseudo-checkmark.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom/getComputedStyle-pseudo-picker-icon.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom/getComputedStyle-pseudo-picker.html": {
+    "pass": 6,
+    "total": 9
+  },
+  "css/cssom/getComputedStyle-pseudo-with-argument.html": {
+    "pass": 17,
+    "total": 22
+  },
+  "css/cssom/getComputedStyle-pseudo.html": {
+    "pass": 16,
+    "total": 28
+  },
+  "css/cssom/getComputedStyle-resolved-min-size-auto.html": {
+    "pass": 9,
+    "total": 16
+  },
+  "css/cssom/getComputedStyle-sticky-pos-percent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/HTMLLinkElement-disabled-001.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-002.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-003.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-004.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-005.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-006.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-disabled-007.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/HTMLLinkElement-load-event.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/HTMLStyleElement-load-event.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/idlharness.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/import-namespace-invalid-prelude.html": {
+    "pass": 7,
+    "total": 8
+  },
+  "css/cssom/insertRule-font-face.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/insertRule-import-no-index.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/insertRule-namespace-after-import.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/insertRule-namespace-no-index.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/cssom/link-element-stylesheet-title.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/medialist-appendmedium-parse-single-and-dedup.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/cssom/medialist-deletemedium-parse-and-remove-all.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/medialist-interfaces-001.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/cssom/medialist-interfaces-002.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/cssom/medialist-interfaces-004.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/medialist-mutation-after-owner-gc.html": {
+    "pass": 0,
+    "total": 9,
+    "status": "TIMEOUT"
+  },
+  "css/cssom/MediaList-parsing.html": {
+    "pass": 3,
+    "total": 13
+  },
+  "css/cssom/MediaList.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/MutationObserver-style.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom/page-descriptors.html": {
+    "pass": 0,
+    "total": 21
+  },
+  "css/cssom/preferred-stylesheet-order.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/property-accessors.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "css/cssom/rule-restrictions.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/cssom/selectorText-modification-restyle-002.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom/serialize-all-longhands.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom/serialize-media-rule.html": {
+    "pass": 11,
+    "total": 12
+  },
+  "css/cssom/serialize-values.html": {
+    "pass": 672,
+    "total": 697
+  },
+  "css/cssom/setproperty-null-undefined.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/cssom/shadow-dom-style-sheet.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom/style-attr-stray-braces.tentative.html": {
+    "pass": 10,
+    "total": 16
+  },
+  "css/cssom/style-cssText-mutations.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/cssom/style-set-custom-property.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/cssom/style-set-property.html": {
+    "pass": 11,
+    "total": 21
+  },
+  "css/cssom/style-sheet-interfaces-001.html": {
+    "pass": 4,
+    "total": 7
+  },
+  "css/cssom/StyleSheet-properties.html": {
+    "pass": 23,
+    "total": 35
+  },
+  "css/cssom/stylesheet-same-origin.sub.html": {
+    "pass": 1,
+    "total": 7
+  },
+  "css/cssom/stylesheet-title.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/cssom/ttwf-cssom-doc-ext-load-count.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/cssom/ttwf-cssom-doc-ext-load-tree-order.html": {
+    "pass": 1,
+    "total": 6
+  },
+  "css/mediaqueries/at-custom-media-cssom.html": {
+    "pass": 0,
+    "total": 10
+  },
+  "css/mediaqueries/display-mode.html": {
+    "pass": 10,
+    "total": 17
+  },
+  "css/mediaqueries/display-mode.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/mediaqueries/display-state.tentative.html": {
+    "pass": 10,
+    "total": 16
+  },
+  "css/mediaqueries/dynamic-range.html": {
+    "pass": 13,
+    "total": 23
+  },
+  "css/mediaqueries/forced-colors.html": {
+    "pass": 12,
+    "total": 16
+  },
+  "css/mediaqueries/inverted-colors.html": {
+    "pass": 11,
+    "total": 15
+  },
+  "css/mediaqueries/match-media-parsing.html": {
+    "pass": 30,
+    "total": 34
+  },
+  "css/mediaqueries/media-query-matches-in-iframe.html": {
+    "pass": 0,
+    "total": 22
+  },
+  "css/mediaqueries/mq-dynamic-empty-children.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/mediaqueries/navigation-controls.tentative.html": {
+    "pass": 4,
+    "total": 8
+  },
+  "css/mediaqueries/overflow-media-features.html": {
+    "pass": 19,
+    "total": 28
+  },
+  "css/mediaqueries/preferences-colorScheme.tentative.https.html": {
+    "pass": 0,
+    "total": 13,
+    "status": "ERROR"
+  },
+  "css/mediaqueries/preferences-contrast.tentative.https.html": {
+    "pass": 0,
+    "total": 14,
+    "status": "ERROR"
+  },
+  "css/mediaqueries/preferences-reducedData.tentative.https.html": {
+    "pass": 0,
+    "total": 13,
+    "status": "ERROR"
+  },
+  "css/mediaqueries/preferences-reducedMotion.tentative.https.html": {
+    "pass": 0,
+    "total": 13,
+    "status": "ERROR"
+  },
+  "css/mediaqueries/preferences-reducedTransparency.tentative.https.html": {
+    "pass": 0,
+    "total": 13,
+    "status": "ERROR"
+  },
+  "css/mediaqueries/prefers-contrast.html": {
+    "pass": 20,
+    "total": 26
+  },
+  "css/mediaqueries/prefers-reduced-data.html": {
+    "pass": 13,
+    "total": 17
+  },
+  "css/mediaqueries/prefers-reduced-motion.html": {
+    "pass": 12,
+    "total": 16
+  },
+  "css/mediaqueries/prefers-reduced-transparency.html": {
+    "pass": 13,
+    "total": 17
+  },
+  "css/mediaqueries/resizable.tentative.html": {
+    "pass": 12,
+    "total": 16
+  },
+  "css/mediaqueries/scripting.html": {
+    "pass": 6,
+    "total": 12
+  },
+  "css/mediaqueries/style-media-attribute-change-in-iframe.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/mediaqueries/test_media_queries.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/mediaqueries/update-media-feature.html": {
+    "pass": 8,
+    "total": 14
+  },
+  "css/selectors/active-after-relayouts.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/active-display-none-001.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/active-inside-link.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "css/selectors/active-observable.html": {
+    "pass": 0,
+    "total": 17,
+    "status": "ERROR"
+  },
+  "css/selectors/active-toplayer-001.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/class-prefix-selector-has-invalidation.tentative.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "css/selectors/class-prefix-selector-has-matching.tentative.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "css/selectors/class-prefix-selector-invalidation.tentative.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/class-prefix-selector-matching-quirks.tentative.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "css/selectors/class-prefix-selector-matching.tentative.html": {
+    "pass": 0,
+    "total": 18
+  },
+  "css/selectors/class-prefix-selector-queryselector.tentative.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/selectors/dir-pseudo-on-bdi-element.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/selectors/dir-pseudo-on-input-element.html": {
+    "pass": 0,
+    "total": 20
+  },
+  "css/selectors/dir-selector-auto.html": {
+    "pass": 0,
+    "total": 22
+  },
+  "css/selectors/dir-selector-querySelector.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/selectors/featureless-006.html": {
+    "pass": 43,
+    "total": 46
+  },
+  "css/selectors/focus-visible-001.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-003.html": {
+    "pass": 5,
+    "total": 12,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/focus-visible-004.html": {
+    "pass": 5,
+    "total": 10,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/focus-visible-006.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-007.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-008.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-009.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-010.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-011.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-012.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-013.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/focus-visible-014.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-017-2.html": {
+    "pass": 1,
+    "total": 38
+  },
+  "css/selectors/focus-visible-017.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-019.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-020.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-021.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-022.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-023.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-024.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/selectors/focus-visible-025.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/selectors/focus-visible-028.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-visible-script-focus-001.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-002.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-003.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-004.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-005.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-006.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-007.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-012.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/focus-visible-script-focus-013.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/focus-visible-script-focus-014.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-015.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-016.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-visible-script-focus-017.tentative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/focus-within-009.html": {
+    "pass": 11,
+    "total": 12
+  },
+  "css/selectors/focus-within-focus-move.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-within-removal.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/focus-within-toplayer-001.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/has-focus-display-change.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/heading-prefixed.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "css/selectors/heading.html": {
+    "pass": 0,
+    "total": 182
+  },
+  "css/selectors/hover-002.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/hover-boundary-events.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/hover-toplayer-001.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/invalidation/defined-in-has.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/invalidation/defined.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/invalidation/fullscreen-pseudo-class-in-has.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/invalidation/has-complexity.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "CRASH"
+  },
+  "css/selectors/invalidation/has-with-nesting-parent-containing-hover.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/invalidation/heading-pseudo-class-in-has-with-headingoffset.html": {
+    "pass": 33,
+    "total": 56
+  },
+  "css/selectors/invalidation/heading-pseudo-class-in-has-with-slot-reassignment.html": {
+    "pass": 26,
+    "total": 39
+  },
+  "css/selectors/invalidation/heading-pseudo-class-in-has.html": {
+    "pass": 55,
+    "total": 72
+  },
+  "css/selectors/invalidation/host-context-pseudo-class-in-has.html": {
+    "pass": 4,
+    "total": 6
+  },
+  "css/selectors/invalidation/host-has-shadow-tree-element-at-nonsubject-position.html": {
+    "pass": 10,
+    "total": 26
+  },
+  "css/selectors/invalidation/host-has-shadow-tree-element-at-subject-position.html": {
+    "pass": 10,
+    "total": 26
+  },
+  "css/selectors/invalidation/input-in-range-in-has-with-readonly.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "css/selectors/invalidation/input-pseudo-classes-in-has.html": {
+    "pass": 9,
+    "total": 10
+  },
+  "css/selectors/invalidation/link-pseudo-class-in-has.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "css/selectors/invalidation/media-loading-pseudo-classes-in-has.sub.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/selectors/invalidation/media-pseudo-classes-in-has.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/invalidation/modal-pseudo-class-in-has.html": {
+    "pass": 3,
+    "total": 5,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/invalidation/open-pseudo-class-in-has.html": {
+    "pass": 8,
+    "total": 9
+  },
+  "css/selectors/invalidation/option-disabled-when-ancestor-changes.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "css/selectors/invalidation/part-dir.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/selectors/invalidation/part-lang.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "css/selectors/invalidation/state-in-has.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "css/selectors/invalidation/target-pseudo-in-has.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/invalidation/user-action-pseudo-classes-in-has.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/invalidation/user-valid-user-invalid.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/is-where-shadow.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "css/selectors/media/media-loading-state-timing.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/media/media-loading-state.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/media/media-playback-state-timing.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/media/media-playback-state.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/selectors/media/media-playing-paused-style-invalidation.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/media/sound-state.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "css/selectors/modal-pseudo-class.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/selectors/open-pseudo.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "css/selectors/parsing/parse-class-prefix.tentative.html": {
+    "pass": 5,
+    "total": 16
+  },
+  "css/selectors/parsing/parse-has-class-prefix.tentative.html": {
+    "pass": 2,
+    "total": 15
+  },
+  "css/selectors/parsing/parse-has-slotted.tentative.html": {
+    "pass": 4,
+    "total": 23
+  },
+  "css/selectors/parsing/parse-heading.html": {
+    "pass": 18,
+    "total": 28
+  },
+  "css/selectors/parsing/parse-part.html": {
+    "pass": 28,
+    "total": 32
+  },
+  "css/selectors/selectors-4/lang-singleton-subtag-matching.html": {
+    "pass": 9,
+    "total": 10
+  },
+  "css/selectors/toplayer-transition-001.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "css/selectors/user-action-pseudo-top-layer.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "ERROR"
+  },
+  "css/selectors/user-invalid.html": {
+    "pass": 1,
+    "total": 8
+  },
+  "css/selectors/user-valid-user-invalid-multifield-inputs.tentative.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "css/selectors/user-valid.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "css/selectors/valid-invalid-form-fieldset.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "css/selectors/webkit-pseudo-element.html": {
+    "pass": 1,
+    "total": 6
+  },
   "custom-elements/adopted-callback.html": {
     "pass": 41,
     "total": 71
@@ -1299,10 +4502,6 @@
     "pass": 1410,
     "total": 1420
   },
-  "dom/nodes/Element-closest.html": {
-    "pass": 28,
-    "total": 29
-  },
   "dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html": {
     "pass": 0,
     "total": 1
@@ -1328,10 +4527,6 @@
     "total": 1
   },
   "dom/nodes/insertion-removing-steps/frame-post-connection-steps.html": {
-    "pass": 3,
-    "total": 4
-  },
-  "dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js": {
     "pass": 3,
     "total": 4
   },
@@ -1609,19 +4804,11 @@
     "pass": 1959,
     "total": 1975
   },
-  "dom/nodes/ParentNode-querySelector-basic-has.html": {
-    "pass": 0,
-    "total": 1
-  },
   "dom/nodes/ParentNode-querySelector-escapes.html": {
     "pass": 66,
     "total": 68
   },
   "dom/nodes/ParentNode-querySelector-host-pseudo-class.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/nodes/ParentNode-querySelectorAll-nested-not-has.html": {
     "pass": 0,
     "total": 1
   },
@@ -11952,6 +15139,497 @@
   "html/syntax/xmldecl/xmldecl-3.html": {
     "pass": 0,
     "total": 1
+  },
+  "intersection-observer/animating.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/bounding-box.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "intersection-observer/callback-cross-realm-report-exception.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/clip-path-animation.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/clip-path.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/containing-block.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "intersection-observer/cross-document-root.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/cross-origin-iframe.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/cross-origin-tall-iframe.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/display-none.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/document-scrolling-element-root.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/edge-inclusive-intersection.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "intersection-observer/fixed-position-child-scroll.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "intersection-observer/fixed-position-scroll.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "intersection-observer/idlharness.window.js": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/iframe-no-root-with-wrapping-scroller.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "intersection-observer/iframe-no-root.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "intersection-observer/iframe-root-with-overflow-propagation.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/img-lazy-loading-not-blocked-by-img-outside-viewport.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/initial-observation-with-threshold.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/inline-client-rect.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/intersection-ratio-with-fractional-bounds-in-iframe.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/isIntersecting-change-events.html": {
+    "pass": 4,
+    "total": 5
+  },
+  "intersection-observer/isIntersecting-threshold.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/nested-cross-origin-iframe.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/remove-element.html": {
+    "pass": 2,
+    "total": 6
+  },
+  "intersection-observer/root-is-table-with-overflow-scroll.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/root-margin-root-element.html": {
+    "pass": 3,
+    "total": 7
+  },
+  "intersection-observer/root-margin-rounding.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/root-margin-scroll-margin-units.html": {
+    "pass": 1,
+    "total": 14
+  },
+  "intersection-observer/root-margin.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "intersection-observer/root-vertical-rl.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/same-document-root.html": {
+    "pass": 3,
+    "total": 7
+  },
+  "intersection-observer/same-origin-grand-child-iframe.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/scroll-and-root-margin.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-4-val.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-clip-path.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-dynamic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-horizontal.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-iframe.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/scroll-margin-nested-2.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-nested-3.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-nested.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-no-intersect.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-not-contained.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-percent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-propagation.html": {
+    "pass": 0,
+    "total": 3,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/scroll-margin-with-border-outline.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin-zero.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/scroll-margin.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/svg-clipped-rect-target.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/svg-container-element.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/svg-group-target.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/svg-image.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/svg-intersection-with-fractional-bounds-2.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/svg-intersection-with-fractional-bounds.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/svg-rect-target.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/svg-stroke-change.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/svg-target-changes-position.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/svg-transformed-rect-target.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/svg-viewbox.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/target-in-detached-document.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/target-in-different-window.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "intersection-observer/text-target.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/timestamp.html": {
+    "pass": 2,
+    "total": 3
+  },
+  "intersection-observer/transform-animation.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/transformed-iframe-001-cross-origin.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "intersection-observer/transformed-iframe-001-same-origin.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/transformed-iframe-002-cross-origin.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/transformed-iframe-002-same-origin.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/transformed-iframe-003-cross-origin.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/transformed-iframe-003-same-origin.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/transformed-iframe-004-cross-origin.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/transformed-iframe-004-same-origin.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/unclipped-root.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/v2/3d-transform-occlusion.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "intersection-observer/v2/animated-opacity.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/v2/blur-filter.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/v2/box-reflect.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/v2/box-shadow.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "intersection-observer/v2/cross-origin-effects.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/v2/cross-origin-occlusion.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/v2/delay-test.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/drop-shadow-filter-vertical-rl.html": {
+    "pass": 1,
+    "total": 3
+  },
+  "intersection-observer/v2/iframe-target.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/v2/inline-occlusion.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/v2/nested-cross-origin.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "intersection-observer/v2/position-relative.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/v2/scaled-target.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/simple-effects.html": {
+    "pass": 1,
+    "total": 5
+  },
+  "intersection-observer/v2/simple-occlusion-svg-foreign-object.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "intersection-observer/v2/simple-occlusion.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/v2/svg-foreign-object-filter-occlusion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/svg-group-filter-occlusion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/svg-image-filter-occlusion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/svg-reference-filter-occlusion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/svg-root-filter-occlusion.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/v2/svg-shape-filter-occlusion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/v2/svg-text-filter-occlusion.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "intersection-observer/v2/text-editor-occlusion.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "intersection-observer/v2/text-shadow.html": {
+    "pass": 2,
+    "total": 4
+  },
+  "intersection-observer/v2/z-index-changes.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "intersection-observer/zoom-scaled-target.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "resize-observer/callback-cross-realm-report-exception.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/eventloop.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/fragments.html": {
+    "pass": 2,
+    "total": 5
+  },
+  "resize-observer/idlharness.window.js": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/notify.html": {
+    "pass": 7,
+    "total": 9,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/observe-006.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/observe-012.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/observe-013.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/observe-014.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/observe-017.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/observe-020.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/observer-in-cross-origin-frame.sub.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/scrollbars.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "resize-observer/svg-with-css-box-001.html": {
+    "pass": 1,
+    "total": 3,
+    "status": "TIMEOUT"
+  },
+  "resize-observer/svg.html": {
+    "pass": 1,
+    "total": 2,
+    "status": "TIMEOUT"
   },
   "shadow-dom/accesskey.tentative.html": {
     "pass": 0,

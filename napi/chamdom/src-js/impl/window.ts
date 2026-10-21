@@ -13,6 +13,8 @@ import { hooks } from './hooks.ts'
 import { cancelFrame, renderingWanted, requestFrame, scheduleRendering } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
 import { addEventListener, callUserObject, fire, removeEventListener, reportException, windowObject } from './events.ts'
+import { metrics } from './geometry.ts'
+import { documentElementOf } from './node.ts'
 
 const windowState = (self: Platform): WindowState => EventTargetStateImpl.state(self as WindowImpl)
 
@@ -633,30 +635,41 @@ const Window = {
   moveBy: () => {},
   resizeTo: () => {},
   resizeBy: () => {},
-  scroll: (R: Realm, self: Platform, ...args: unknown[]) => scrollWindow(R, self, args, false),
-  scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrollWindow(R, self, args, false),
-  scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrollWindow(R, self, args, true),
+  scroll: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, false)),
+  scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, false)),
+  scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, true)),
   matchMedia: (R: Realm, self: Platform, query: string) =>
     create(R, IFACE.MediaQueryList, MediaQueryListImpl, [
       { window: self as WindowImpl, media: binding.mediaText(windowState(self).document, query) },
     ]),
 }
 
-function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
+export function scrolled(R: Realm, _: void): Promise<unknown> {
+  const result = new R.intrinsics.Object() as { interrupted: boolean }
+  result.interrupted = false
+  return R.intrinsics.Promise.resolve(result)
+}
+
+export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
   const data = runtime(windowState(self))
   let x: number | undefined
   let y: number | undefined
   if (args.length >= 2) {
-    x = args[0] as number
-    y = args[1] as number
+    x = Number(args[0])
+    y = Number(args[1])
   } else if (typeof args[0] === 'object' && args[0] !== null) {
-    x = (args[0] as { left?: number }).left
-    y = (args[0] as { top?: number }).top
+    const options = args[0] as { left?: unknown; top?: unknown }
+    x = options.left === undefined ? undefined : Number(options.left)
+    y = options.top === undefined ? undefined : Number(options.top)
   }
   const nextX = x === undefined ? data.scrollX : (relative ? data.scrollX : 0) + (Number.isFinite(x) ? x : 0)
   const nextY = y === undefined ? data.scrollY : (relative ? data.scrollY : 0) + (Number.isFinite(y) ? y : 0)
-  data.scrollX = Math.max(0, nextX)
-  data.scrollY = Math.max(0, nextY)
+  const root = documentElementOf(windowState(self).document)
+  const extent = root === 0 ? null : metrics(root)
+  const maxX = extent === null ? 0 : Math.max(0, extent.scrollWidth - data.innerWidth)
+  const maxY = extent === null ? 0 : Math.max(0, extent.scrollHeight - data.innerHeight)
+  data.scrollX = Math.min(Math.max(0, nextX), maxX)
+  data.scrollY = Math.min(Math.max(0, nextY), maxY)
   if (renderingWanted(R)) {
     scheduleRendering(R)
   }

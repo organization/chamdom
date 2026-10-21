@@ -166,9 +166,16 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   hooks.setTimeout(parent, () => navigateFrame(R, url.href, R.loadResource?.(url.href) ?? ''), 0)
 }
 
+const frameSize = (element: number, name: string, fallback: number): number => {
+  const value = Number.parseInt(getAttributeValue(element, name) ?? '', 10)
+  return Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 function openFrame(parent: Realm, element: number): Realm {
   const window = openWindow(
     {
+      width: frameSize(element, 'width', 300),
+      height: frameSize(element, 'height', 150),
       runScripts: parent.runScripts,
       loadResource: parent.loadResource,
       onNotImplemented: parent.notImplemented,

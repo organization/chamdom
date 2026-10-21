@@ -167,6 +167,11 @@ impl Tree {
         )))
     }
 
+    fn touch_sheets(&mut self) {
+        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.store.bump_attribute_version();
+    }
+
     fn add_sheet(&mut self, record: SheetRecord) -> u32 {
         let handle = if let Some(handle) = self.free_sheets.pop() {
             self.sheets[handle as usize - 1] = Some(record);
@@ -175,7 +180,7 @@ impl Tree {
             self.sheets.push(Some(record));
             u32::try_from(self.sheets.len()).expect("fewer than 2^32 stylesheets")
         };
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         handle
     }
 
@@ -301,7 +306,7 @@ impl Tree {
         if let Some(record) = self.sheets[handle as usize - 1].as_mut() {
             record.owner = None;
         }
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
     }
 
     pub(crate) fn release_sheets(&mut self, documents: &[NodeId]) {
@@ -327,7 +332,7 @@ impl Tree {
             Some(source) => self.link_sources.insert(element, source),
             None => self.link_sources.remove(&element),
         };
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
     }
 
     pub fn sheet_for_owner(&mut self, element: NodeId) -> u32 {
@@ -368,13 +373,13 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let contents = replacement.0.contents.read_with(&lock.read()).clone();
         *target.0.contents.write_with(&mut lock.write()) = contents;
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         true
     }
 
     pub fn set_adopted_sheets(&mut self, document: NodeId, handles: Vec<u32>) {
         self.adopted_sheets.insert(document, handles);
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
     }
 
     pub fn sheet_owner(&self, handle: u32) -> Option<NodeId> {
@@ -385,7 +390,7 @@ impl Tree {
         if let Some(record) = self.sheet(handle)
             && record.sheet.0.set_disabled(disabled)
         {
-            self.sheets_version = self.sheets_version.wrapping_add(1);
+            self.touch_sheets();
         }
     }
 
@@ -479,7 +484,7 @@ impl Tree {
         let key = rule_key(&parsed);
         let mut guard = lock.write();
         rules.write_with(&mut guard).0.insert(index, parsed);
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         Ok(key)
     }
 
@@ -496,7 +501,7 @@ impl Tree {
             .write_with(&mut guard)
             .remove_rule(index)
             .map_err(|error| mutate_error(&error))?;
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         Ok(())
     }
 
@@ -519,7 +524,7 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         true
     }
 
@@ -557,7 +562,7 @@ impl Tree {
         let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), CssRuleType::Style);
         let mut guard = lock.write();
         *block.write_with(&mut guard) = parsed;
-        self.sheets_version = self.sheets_version.wrapping_add(1);
+        self.touch_sheets();
         true
     }
 

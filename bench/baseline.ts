@@ -40,10 +40,10 @@ const libraries = allLibraries.filter(([name]) => only === undefined || only.inc
 const ARTICLE = article(50_000)
 const TABLE = table(2000)
 
-const workload = (name: string, body: (parse: Parse) => Generator<unknown>): void => {
+const workload = (name: string, body: (parse: Parse) => Generator<unknown>, skip: string[] = []): void => {
   summary(() => {
     group(name, () => {
-      for (const [library, parse] of libraries) {
+      for (const [library, parse] of libraries.filter(([library]) => !skip.includes(library))) {
         bench(library, function* () {
           yield* body(parse)
         }).gc('inner')
@@ -224,6 +224,72 @@ workload("getAttribute('class') x1M", function* (parse) {
     let length = 0
     for (let i = 0; i < 1_000_000; i++) {
       length += element.getAttribute('class')?.length ?? 0
+    }
+    return do_not_optimize(length)
+  }
+})
+
+const STYLED = ARTICLE.replace(
+  '</head>',
+  '<style>.card { padding: 8px; border: 1px solid } .button { display: inline-block; padding: 4px 8px } .tag:nth-child(odd) { color: rgb(0, 0, 255) } .card--3 .lead { display: none }</style></head>',
+)
+
+workload(
+  'getComputedStyle(li).color for every li',
+  function* (parse) {
+    const document = parse(STYLED)
+    const view = document.defaultView!
+    const items = Array.from(document.querySelectorAll('li'))
+    yield () => {
+      let length = 0
+      for (const item of items) {
+        length += view.getComputedStyle(item).color.length
+      }
+      return do_not_optimize(length)
+    }
+  },
+  ['linkedom'],
+)
+
+workload(
+  'toggle class + getComputedStyle x100',
+  function* (parse) {
+    const document = parse(STYLED)
+    const view = document.defaultView!
+    const section = document.getElementById('section-7')!
+    const lead = section.querySelector('.lead')!
+    yield () => {
+      let hidden = 0
+      for (let i = 0; i < 100; i++) {
+        section.classList.toggle('card--3')
+        hidden += view.getComputedStyle(lead).display === 'none' ? 1 : 0
+      }
+      return do_not_optimize(hidden)
+    }
+  },
+  ['linkedom'],
+)
+
+workload('getBoundingClientRect for every button', function* (parse) {
+  const document = parse(STYLED)
+  const buttons = Array.from(document.querySelectorAll('button'))
+  yield () => {
+    let width = 0
+    for (const button of buttons) {
+      width += button.getBoundingClientRect().width
+    }
+    return do_not_optimize(width)
+  }
+})
+
+workload('style.cssText write + read x1000', function* (parse) {
+  const document = parse(ARTICLE)
+  const element = document.createElement('div')
+  yield () => {
+    let length = 0
+    for (let i = 0; i < 1000; i++) {
+      element.style.cssText = `color: red; margin: ${i}px 2px; display: flex`
+      length += element.style.cssText.length
     }
     return do_not_optimize(length)
   }

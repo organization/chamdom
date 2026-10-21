@@ -1,12 +1,14 @@
 use std::borrow::Cow;
+use std::mem;
 
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::properties::{
-    Importance, PropertyDeclarationBlock, PropertyId, SourcePropertyDeclaration,
-    parse_one_declaration_into, parse_style_attribute,
+    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
+    ShorthandId, SourcePropertyDeclaration, parse_one_declaration_into, parse_style_attribute,
+    property_counts,
 };
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, Origin};
@@ -169,4 +171,32 @@ impl Tree {
     pub fn style_remove(&self, context: NodeId, css: &str, name: &str) -> Option<(String, String)> {
         declaration_remove(css, name, self.quirks_for(context))
     }
+}
+
+pub fn css_property_names() -> Vec<&'static str> {
+    crate::styling::enable_preferences();
+    let longhands = (0..property_counts::LONGHANDS).map(|index| {
+        let index = u16::try_from(index).expect("property counts fit in u16");
+        // SAFETY: LonghandId is a fieldless #[repr(u16)] enum whose variants are numbered
+        // consecutively from 0 to property_counts::LONGHANDS - 1.
+        NonCustomPropertyId::from(unsafe { mem::transmute::<u16, LonghandId>(index) })
+    });
+    let shorthands = (0..property_counts::SHORTHANDS).map(|index| {
+        let index = u16::try_from(index).expect("property counts fit in u16");
+        // SAFETY: ShorthandId is a fieldless #[repr(u16)] enum whose variants are numbered
+        // consecutively from 0 to property_counts::SHORTHANDS - 1.
+        NonCustomPropertyId::from(unsafe { mem::transmute::<u16, ShorthandId>(index) })
+    });
+    let aliases = (0..property_counts::ALIASES).map(|index| {
+        let index = u16::try_from(index).expect("property counts fit in u16");
+        // SAFETY: AliasId is a fieldless #[repr(u16)] enum whose variants are numbered
+        // consecutively from 0 to property_counts::ALIASES - 1.
+        NonCustomPropertyId::from(unsafe { mem::transmute::<u16, AliasId>(index) })
+    });
+    longhands
+        .chain(shorthands)
+        .chain(aliases)
+        .map(NonCustomPropertyId::name)
+        .filter(|name| PropertyId::parse_enabled_for_all_content(name).is_ok())
+        .collect()
 }

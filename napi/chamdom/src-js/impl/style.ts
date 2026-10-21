@@ -162,14 +162,42 @@ export const ruleStyle = (R: Realm, sheet: number, key: number, context: number,
     owner,
   )
 
+let supported: Set<string> | undefined
+
+const supportedProperties = (): Set<string> => (supported ??= new Set([...binding.cssPropertyNames(), 'overlay']))
+
+function idlAttribute(name: string, lowercaseFirst: boolean): string {
+  let output = ''
+  let upper = false
+  for (const character of lowercaseFirst ? name.slice(1) : name) {
+    if (character === '-') {
+      upper = true
+      continue
+    }
+    output += upper ? character.toUpperCase() : character
+    upper = false
+  }
+  return output
+}
+
+function attributesOf(name: string): string[] {
+  const attributes = [idlAttribute(name, false)]
+  if (name.startsWith('-webkit-')) {
+    attributes.push(idlAttribute(name, true))
+  }
+  if (name.includes('-')) {
+    attributes.push(name)
+  }
+  return attributes
+}
+
 export function installPropertyAccessors(R: Realm): void {
   const prototype = R.classes[IFACE.CSSStyleProperties]?.prototype as object | undefined
   if (prototype === undefined) {
     return
   }
-  for (const property of CSS_PROPERTIES) {
-    const name = property[0]
-    for (const attribute of property[4]) {
+  for (const name of supportedProperties()) {
+    for (const attribute of attributesOf(name)) {
       if (Object.hasOwn(prototype, attribute)) {
         continue
       }
@@ -195,9 +223,16 @@ export function installPropertyAccessors(R: Realm): void {
   }
 }
 
-const LONGHANDS = CSS_PROPERTIES.filter(
-  (property) => property[3].length === 0 && property[5] === '' && !property[0].startsWith('-'),
-).map((property) => property[0])
+let longhandList: string[] | undefined
+
+const longhands = (): string[] =>
+  (longhandList ??= CSS_PROPERTIES.filter(
+    (property) =>
+      property[3].length === 0 &&
+      property[5] === '' &&
+      !property[0].startsWith('-') &&
+      supportedProperties().has(property[0]),
+  ).map((property) => property[0]))
 
 const PSEUDOS = new Set([
   'before',
@@ -250,7 +285,7 @@ class ComputedValues {
   }
 
   #compute(name: string): string | undefined {
-    if (!name.startsWith('--') && !byName.has(name)) {
+    if (!name.startsWith('--') && !supportedProperties().has(name)) {
       return undefined
     }
     if (this.#pseudo === null) {
@@ -263,7 +298,7 @@ class ComputedValues {
   }
 
   keys(): string[] {
-    return this.#pseudo === null ? [] : LONGHANDS
+    return this.#pseudo === null ? [] : longhands()
   }
 
   get size(): number {

@@ -76,6 +76,7 @@ pub(crate) struct DocumentLayout {
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
     key: LayoutKey,
+    extent: Size<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -300,6 +301,7 @@ impl Tree {
                 principal: builder.principal,
                 inline_roots: builder.inline_roots,
                 key,
+                extent: Size::ZERO,
             };
             if let Some(root_box) = root_box {
                 let (width, height) = key.viewport;
@@ -315,6 +317,16 @@ impl Tree {
                     },
                 );
                 place(&mut layout.boxes, root_box, Point::ZERO);
+                for item in &layout.boxes {
+                    layout.extent.width = layout
+                        .extent
+                        .width
+                        .max(item.origin.x + item.layout.size.width);
+                    layout.extent.height = layout
+                        .extent
+                        .height
+                        .max(item.origin.y + item.layout.size.height);
+                }
             }
             self.layouts.insert(document, Box::new(layout));
         }
@@ -338,13 +350,24 @@ impl Tree {
                 width: (size.width - border.left - border.right).max(0.0),
                 height: (size.height - border.top - border.bottom).max(0.0),
             };
+            let extent = if self.document_element(document) == Some(element) {
+                layout.extent
+            } else {
+                Size::ZERO
+            };
             return Some(Metrics {
                 rect: [item.origin.x, item.origin.y, size.width, size.height],
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
                 scroll: [
-                    client.width.max(overflow.right - border.left),
-                    client.height.max(overflow.bottom - border.top),
+                    client
+                        .width
+                        .max(overflow.right - border.left)
+                        .max(extent.width),
+                    client
+                        .height
+                        .max(overflow.bottom - border.top)
+                        .max(extent.height),
                 ],
                 inline: false,
             });
