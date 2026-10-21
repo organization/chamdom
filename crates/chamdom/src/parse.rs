@@ -9,11 +9,13 @@ use html5ever::tokenizer::{BufferQueue, Tokenizer};
 use html5ever::tree_builder::{
     ElemName, ElementFlags, NodeOrText, QuirksMode as ParserQuirksMode, TreeBuilder, TreeSink,
 };
-use html5ever::{Attribute as ParserAttribute, LocalName, Namespace, ParseOpts, QualName, ns};
+use html5ever::{
+    Attribute as ParserAttribute, LocalName, Namespace, ParseOpts, QualName, local_name, ns,
+};
 
 use crate::element::Attribute;
 use crate::shadow::{ShadowRootInit, ShadowRootMode, SlotAssignment};
-use crate::tree::{NodeId, NodeType, QuirksMode, Tree};
+use crate::tree::{Flags, NodeId, NodeType, QuirksMode, Tree};
 
 struct Sink {
     tree: RefCell<Option<NonNull<Tree>>>,
@@ -115,7 +117,14 @@ impl TreeSink for Sink {
                 value: attribute.value.into(),
             })
             .collect();
+        let script =
+            name.local == local_name!("script") && (name.ns == ns!(html) || name.ns == ns!(svg));
         let element = self.tree().create_element(self.document, name, attributes);
+        if script {
+            self.tree()
+                .store
+                .set_flag(element, Flags::SCRIPT_STARTED, true);
+        }
         if flags.mathml_annotation_xml_integration_point {
             self.annotation_xml_integration_points
                 .borrow_mut()

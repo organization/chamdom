@@ -1,6 +1,5 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ptr::NonNull;
 use std::sync::LazyLock;
 
 use html5ever::{LocalName, Namespace, local_name, ns};
@@ -18,13 +17,41 @@ use style::stylesheets::UrlExtraData;
 use style::values::{AtomIdent, AtomString, GenericAtomIdent};
 
 use crate::element::ElementRecord;
-use crate::tree::{DomError, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
+use crate::shadow::SlotAssignment;
+use crate::styling::opaque_element;
+use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
 
-static URL_DATA: LazyLock<UrlExtraData> =
+pub(crate) const STATE_KNOWN: u64 = 1 << 63;
+
+pub(crate) static URL_DATA: LazyLock<UrlExtraData> =
     LazyLock::new(|| UrlExtraData::from(url::Url::parse("about:blank").expect("a valid URL")));
 
 #[derive(Clone, Copy)]
-pub struct ElementRef<'a>(&'a ElementRecord);
+pub struct ElementRef<'a>(pub(crate) &'a ElementRecord);
+
+impl ElementRef<'_> {
+    pub(crate) fn parts(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .attribute(&ns!(), &local_name!("part"))
+            .into_iter()
+            .flat_map(str::split_ascii_whitespace)
+    }
+
+    pub(crate) fn exported_parts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .attribute(&ns!(), &local_name!("exportparts"))
+            .into_iter()
+            .flat_map(|value| value.split(','))
+            .filter_map(|entry| {
+                let (inner, outer) = entry.split_once(':').unwrap_or((entry, entry));
+                let (inner, outer) = (inner.trim(), outer.trim());
+                let valid = |name: &str| {
+                    !name.is_empty() && !name.contains(|c: char| c.is_ascii_whitespace())
+                };
+                (valid(inner) && valid(outer)).then_some((inner, outer))
+            })
+    }
+}
 
 impl<'a> ElementRef<'a> {
     pub fn new(store: &'a Store, node: NodeId) -> Option<Self> {
@@ -127,7 +154,7 @@ impl Element for ElementRef<'_> {
     type Impl = SelectorImpl;
 
     fn opaque(&self) -> OpaqueElement {
-        OpaqueElement::from_non_null_ptr(NonNull::from(self.0).cast())
+        opaque_element(self.node())
     }
 
     fn parent_element(&self) -> Option<Self> {
@@ -143,8 +170,37 @@ impl Element for ElementRef<'_> {
             .is_some_and(|parent| self.store().is_shadow_root(parent))
     }
 
+    fn assigned_slot(&self) -> Option<Self> {
+        let store = self.store();
+        let host = store.parent(self.node())?;
+        let root = store.element(host)?.shadow_root?;
+        let record = store.shadow_roots[store.get(root, Field::Data) as usize];
+        if record.init.slot_assignment == SlotAssignment::Manual {
+            return None;
+        }
+        let name = self.0.attribute(&ns!(), &local_name!("slot")).unwrap_or("");
+        store
+            .descendants(root)
+            .find(|&node| {
+                store.element(node).is_some_and(|element| {
+                    element.name.ns == ns!(html)
+                        && element.name.local == local_name!("slot")
+                        && element
+                            .attribute(&ns!(), &local_name!("name"))
+                            .unwrap_or("")
+                            == name
+                })
+            })
+            .and_then(|slot| Self::new(store, slot))
+    }
+
     fn containing_shadow_host(&self) -> Option<Self> {
-        None
+        let store = self.store();
+        let root = store.root(self.node());
+        if !store.is_shadow_root(root) {
+            return None;
+        }
+        Self::new(store, NodeId::new(store.get(root, Field::Name))?)
     }
 
     fn is_pseudo_element(&self) -> bool {
@@ -206,8 +262,25 @@ impl Element for ElementRef<'_> {
         pseudo_class: &NonTSPseudoClass,
         _: &mut MatchingContext<SelectorImpl>,
     ) -> bool {
+        let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
+        if state & STATE_KNOWN != 0 {
+            let flag = pseudo_class.state_flag();
+            if !flag.is_empty()
+                && !matches!(
+                    pseudo_class,
+                    NonTSPseudoClass::AnyLink
+                        | NonTSPseudoClass::Link
+                        | NonTSPseudoClass::Visited
+                        | NonTSPseudoClass::Defined
+                        | NonTSPseudoClass::Open
+                )
+            {
+                return state & flag.bits() != 0;
+            }
+        }
         match pseudo_class {
             NonTSPseudoClass::AnyLink | NonTSPseudoClass::Link => self.is_link(),
+            NonTSPseudoClass::ReadOnly => true,
             NonTSPseudoClass::Checked => self.is_checked(),
             NonTSPseudoClass::Defined => self.store().flags(self.node()) & Flags::NOT_DEFINED == 0,
             NonTSPseudoClass::Disabled => {
@@ -266,12 +339,14 @@ impl Element for ElementRef<'_> {
         false
     }
 
-    fn imported_part(&self, _: &AtomIdent) -> Option<AtomIdent> {
-        None
+    fn imported_part(&self, name: &AtomIdent) -> Option<AtomIdent> {
+        self.exported_parts()
+            .find(|&(_, outer)| *name.0 == *outer)
+            .map(|(inner, _)| AtomIdent::from(inner))
     }
 
-    fn is_part(&self, _: &AtomIdent) -> bool {
-        false
+    fn is_part(&self, name: &AtomIdent) -> bool {
+        self.parts().any(|part| *name.0 == *part)
     }
 
     fn is_empty(&self) -> bool {

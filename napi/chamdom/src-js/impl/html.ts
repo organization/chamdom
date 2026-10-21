@@ -11,111 +11,58 @@ import { hooks } from './hooks.ts'
 import { parseURL } from './document.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
+import { syncStates } from './states.ts'
 import { childrenOf, firstChildOf, kindOf, parentOf } from './tree.ts'
 
 const isHTMLName = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
 
-const BLOCK = new Set([
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'body',
-  'center',
-  'dd',
-  'details',
-  'dialog',
-  'dir',
-  'div',
-  'dl',
-  'dt',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hgroup',
-  'hr',
-  'html',
-  'legend',
-  'li',
-  'listing',
-  'main',
-  'menu',
-  'nav',
-  'ol',
-  'optgroup',
-  'option',
-  'pre',
-  'search',
-  'section',
-  'summary',
-  'table',
-  'ul',
-  'xmp',
-  'caption',
-  'tr',
-])
-
-const HIDDEN = new Set([
-  'area',
-  'base',
-  'basefont',
-  'datalist',
-  'head',
-  'link',
-  'meta',
-  'noembed',
-  'noframes',
-  'param',
-  'rp',
-  'script',
-  'style',
-  'template',
-  'title',
-])
-
-const isRendered = (id: number): boolean => {
-  if (namespaceOf(id) === NS_HTML && HIDDEN.has(elementLocalName(id))) {
-    return false
-  }
-  if (getAttributeValue(id, 'hidden') !== null) {
-    return false
-  }
-  return !/(^|;)\s*display\s*:\s*none\s*(!important\s*)?(;|$)/i.test(getAttributeValue(id, 'style') ?? '')
-}
-
 export function isBeingRendered(id: number): boolean {
-  for (let current = id; current !== 0; current = parentOf(current)) {
-    if (kindOf(current) === ELEMENT_NODE && !isRendered(current)) {
-      return false
-    }
-  }
-  return true
+  syncStates(id)
+  return binding.isBeingRendered(id)
 }
+
+const REPLACED = new Set([
+  'select',
+  'textarea',
+  'input',
+  'img',
+  'video',
+  'audio',
+  'canvas',
+  'iframe',
+  'embed',
+  'object',
+])
+
+const isBlockLevel = (display: string): boolean =>
+  display !== 'contents' &&
+  !display.startsWith('inline') &&
+  (!display.startsWith('table-') || display === 'table-caption')
 
 function innerText(id: number): string {
   if (!isBeingRendered(id)) {
     return binding.textContent(id) ?? ''
   }
   const items: (string | number)[] = []
-  const collect = (node: number, preformatted: boolean): void => {
+  const computed = (element: number, property: string): string => binding.computedValue(element, property) ?? ''
+  const collect = (node: number): void => {
+    const visible = computed(node, 'visibility') === 'visible'
+    const preserve = computed(node, 'white-space-collapse') !== 'collapse'
     for (const child of childrenOf(node)) {
       const kind = kindOf(child)
       if (kind === TEXT_NODE) {
-        const data = binding.data(child)
-        items.push(preformatted ? data : data.replace(/[\t\n\f\r ]+/g, ' '))
+        if (visible) {
+          const data = binding.data(child)
+          items.push(preserve ? data : data.replace(/[\t\n\f\r ]+/g, ' '))
+        }
         continue
       }
-      if (kind !== ELEMENT_NODE || !isRendered(child)) {
+      if (kind !== ELEMENT_NODE) {
+        continue
+      }
+      const display = computed(child, 'display')
+      if (display === 'none') {
         continue
       }
       const name = namespaceOf(child) === NS_HTML ? elementLocalName(child) : ''
@@ -123,39 +70,26 @@ function innerText(id: number): string {
         items.push('\n')
         continue
       }
-      const pre = preformatted || name === 'pre' || name === 'textarea' || name === 'listing' || name === 'xmp'
-      if (name === 'td' || name === 'th') {
+      if (display === 'table-cell') {
         if (items.length > 0 && parentOf(child) !== 0 && child !== firstElement(parentOf(child))) {
           items.push('\t')
         }
-        collect(child, pre)
+        collect(child)
         continue
       }
-      const breaks = name === 'p' ? 2 : BLOCK.has(name) ? 1 : 0
+      const breaks = name === 'p' ? 2 : isBlockLevel(display) || display === 'table-row' ? 1 : 0
       if (breaks > 0) {
         items.push(breaks)
       }
-      if (
-        name === 'select' ||
-        name === 'textarea' ||
-        name === 'input' ||
-        name === 'img' ||
-        name === 'video' ||
-        name === 'audio' ||
-        name === 'canvas'
-      ) {
-        if (breaks > 0) {
-          items.push(breaks)
-        }
-        continue
+      if (!REPLACED.has(name)) {
+        collect(child)
       }
-      collect(child, pre)
       if (breaks > 0) {
         items.push(breaks)
       }
     }
   }
-  collect(id, isHTMLName(id, 'pre', 'textarea'))
+  collect(id)
   let text = ''
   let pending = 0
   for (const item of items) {
@@ -415,7 +349,7 @@ export function isEditingHost(id: number): boolean {
       return false
     }
   }
-  return false
+  return hooks.designMode(ownerDocumentOf(id))
 }
 
 export { isHTMLName }

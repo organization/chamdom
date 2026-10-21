@@ -9,6 +9,7 @@ import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { firstElementChildOf, isInclusiveAncestor, kindOf, nextElementSiblingOf, parentOf } from './tree.ts'
+import { scheduleRendering } from './rendering.ts'
 
 const isDisabled = (id: number): boolean => {
   if (namespaceOf(id) !== NS_HTML) {
@@ -124,7 +125,12 @@ function focusContainers(document: number): void {
   }
 }
 
+let focusChanges = 0
+
+export const focusVersion = (): number => focusChanges
+
 function setFocus(R: Realm, document: number, target: number): void {
+  focusChanges++
   const state = documentState(document)
   const old = state.activeElement
   if (target === 0) {
@@ -174,6 +180,7 @@ export function focus(R: Realm, id: number, _options: unknown): void {
     return
   }
   setFocus(R, ownerDocumentOf(id), id)
+  scheduleRendering(R)
 }
 
 export function blur(R: Realm, id: number): void {

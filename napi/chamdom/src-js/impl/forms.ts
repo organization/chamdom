@@ -33,6 +33,7 @@ import { File as HostFile } from 'node:buffer'
 
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
 import { isFormAssociatedCustomElement } from './custom-elements.ts'
+import { closeDialog } from './dialog.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -61,7 +62,12 @@ interface ControlState {
   userEdited: boolean
 }
 
+let statesVersion = 0
+
+export const formStatesVersion = (): number => statesVersion
+
 function controlState(id: number): ControlState {
+  statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
   return ((extra.control as ControlState | undefined) ??= {
@@ -1462,6 +1468,9 @@ function formElements(R: Realm, form: number): object {
 }
 
 export function submitForm(R: Realm, form: number, submitter: number, fromMethod: boolean): void {
+  if ((read(form, KIND) & CONNECTED) === 0) {
+    return
+  }
   if (!fromMethod) {
     const novalidate =
       getAttributeValue(form, 'novalidate') !== null ||
@@ -1483,6 +1492,18 @@ export function submitForm(R: Realm, form: number, submitter: number, fromMethod
     if (!dispatch(R, Platform.unwrap(event)!, wrap(form)!)) {
       return
     }
+  }
+  const override = submitter !== form ? getAttributeValue(submitter, 'formmethod') : null
+  if (formMethod(override ?? getAttributeValue(form, 'method')) === 'dialog') {
+    let dialog = parentOf(form)
+    while (dialog !== 0 && !isHTML(dialog, 'dialog')) {
+      dialog = parentOf(dialog)
+    }
+    if (dialog !== 0) {
+      const result = submitter !== form ? (getAttributeValue(submitter, 'value') ?? undefined) : undefined
+      closeDialog(R, Platform.unwrap(wrap(dialog)!)!, result)
+    }
+    return
   }
   R.notImplemented?.('HTMLFormElement form submission navigation')
 }
@@ -1813,6 +1834,128 @@ const FormData = {
     }
   },
   pairs: (_: Realm, self: Platform) => entriesOf(self),
+}
+
+const STATE = {
+  enabled: 8,
+  disabled: 16,
+  checked: 32,
+  indeterminate: 64,
+  placeholderShown: 128,
+  valid: 1024,
+  invalid: 2048,
+  required: 32768,
+  optional: 65536,
+  inRange: 2097152,
+  outOfRange: 4194304,
+  readOnly: 8388608,
+  readWrite: 16777216,
+  default: 33554432,
+}
+
+const TEXT_ENTRY = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+])
+const RANGED = new Set(['number', 'range', 'date', 'month', 'week', 'time', 'datetime-local'])
+const REQUIRABLE = new Set([...TEXT_ENTRY, 'checkbox', 'radio', 'file'])
+
+function candidatesValidity(id: number, scope: (candidate: number) => boolean): number {
+  for (const candidate of descendantsOf(id)) {
+    if (scope(candidate) && isCandidateForValidation(candidate) && !isValid(validityOf(candidate))) {
+      return STATE.invalid
+    }
+  }
+  return STATE.valid
+}
+
+function descendantsOf(root: number): number[] {
+  const result: number[] = []
+  for (let node = following(root, root); node !== 0; node = following(node, root)) {
+    result.push(node)
+  }
+  return result
+}
+
+export function stateBits(id: number): number {
+  let bits = 0
+  if (isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option')) {
+    bits += isDisabled(id) ? STATE.disabled : STATE.enabled
+  }
+  let mutable = false
+  if (isHTML(id, 'input')) {
+    const type = inputType(id)
+    if ((type === 'checkbox' || type === 'radio') && isChecked(id)) {
+      bits += STATE.checked
+    }
+    if (type === 'checkbox' && peekState(id)?.indeterminate === true) {
+      bits += STATE.indeterminate
+    }
+    if (type === 'radio' && !isChecked(id) && !radioGroup(id).some(isChecked)) {
+      bits += STATE.indeterminate
+    }
+    if ((type === 'checkbox' || type === 'radio') && getAttributeValue(id, 'checked') !== null) {
+      bits += STATE.default
+    }
+    if (REQUIRABLE.has(type)) {
+      bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
+    }
+    if (TEXT_ENTRY.has(type) || type === 'textarea') {
+      mutable = getAttributeValue(id, 'readonly') === null && !isDisabled(id)
+      if (getAttributeValue(id, 'placeholder') !== null && inputValue(id) === '') {
+        bits += STATE.placeholderShown
+      }
+    }
+    if (RANGED.has(type) && (getAttributeValue(id, 'min') !== null || getAttributeValue(id, 'max') !== null)) {
+      const validity = validityOf(id)
+      bits += validity.rangeUnderflow || validity.rangeOverflow ? STATE.outOfRange : STATE.inRange
+    }
+    if (type === 'submit' || type === 'image') {
+      const form = formOwner(id)
+      if (form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
+        bits += STATE.default
+      }
+    }
+  } else if (isHTML(id, 'textarea')) {
+    bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
+    mutable = getAttributeValue(id, 'readonly') === null && !isDisabled(id)
+    if (getAttributeValue(id, 'placeholder') !== null && textareaValue(id) === '') {
+      bits += STATE.placeholderShown
+    }
+  } else if (isHTML(id, 'select')) {
+    bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
+  } else if (isHTML(id, 'option')) {
+    if (isOptionSelected(id)) {
+      bits += STATE.checked
+    }
+    if (getAttributeValue(id, 'selected') !== null) {
+      bits += STATE.default
+    }
+  } else if (isHTML(id, 'button')) {
+    const form = formOwner(id)
+    if (buttonType(id) === 'submit' && form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
+      bits += STATE.default
+    }
+  }
+  bits += mutable ? STATE.readWrite : STATE.readOnly
+  if (isCandidateForValidation(id)) {
+    bits += isValid(validityOf(id)) ? STATE.valid : STATE.invalid
+  } else if (isHTML(id, 'form')) {
+    bits += candidatesValidity(id, (candidate) => formOwner(candidate) === id)
+  } else if (isHTML(id, 'fieldset')) {
+    bits += candidatesValidity(id, () => true)
+  }
+  return bits
 }
 
 export const formImplementations = {

@@ -19,6 +19,7 @@ import { createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
+import { syncStates } from './states.ts'
 import { attributeChanged, isCustom } from './custom-elements.ts'
 import {
   ChildNode,
@@ -624,6 +625,7 @@ export const Element = {
     return attr
   },
   closest(R: Realm, self: Platform, selectors: string): object | null {
+    syncStates(idOfSelf(self))
     const result = binding.closest(idOfSelf(self), selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
@@ -631,6 +633,7 @@ export const Element = {
     return wrap(result)
   },
   matches(R: Realm, self: Platform, selectors: string): boolean {
+    syncStates(idOfSelf(self))
     const result = binding.matches(idOfSelf(self), selectors)
     if (result < 0) {
       throw selectorError(R, selectors)

@@ -9,9 +9,21 @@ import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
-import { CONNECTED, KIND, NS_HTML, binding, elementLocalName, isXMLDocument, namespaceOf, read } from './native.ts'
+import {
+  CONNECTED,
+  KIND,
+  NS_HTML,
+  SCRIPT_STARTED,
+  binding,
+  elementLocalName,
+  isXMLDocument,
+  namespaceOf,
+  read,
+  resourceCount,
+  write,
+} from './native.ts'
 import type { Realm } from './realm.ts'
-import { wrap } from './wrap.ts'
+import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
 
@@ -64,6 +76,8 @@ export function runScript(R: Realm, code: string, filename: string): void {
   }
 }
 
+let executing = 0
+
 function executeScript(R: Realm, document: number, script: number, session: ParserSession | undefined): void {
   const state = documentState(document)
   const source = getAttributeValue(script, 'src')
@@ -86,7 +100,12 @@ function executeScript(R: Realm, document: number, script: number, session: Pars
   if (source !== null && session !== undefined) {
     session.ignoreDestructiveWrites++
   }
-  runScript(R, code, filename)
+  executing++
+  try {
+    runScript(R, code, filename)
+  } finally {
+    executing--
+  }
   if (source !== null && session !== undefined) {
     session.ignoreDestructiveWrites--
   }
@@ -257,5 +276,79 @@ export function documentClose(R: Realm, document: number): void {
   binding.closeParser(document)
   if (session.pending === 0 && runParser(R, document, session, false) === -1) {
     finishParsing(R, document, session)
+  }
+}
+
+const isActive = (R: Realm | undefined, document: number): R is Realm =>
+  R !== undefined && R.window !== undefined && R.document === document
+
+export function loadLink(id: number): void {
+  const document = ownerDocumentOf(id)
+  const R = documentRealms[document]
+  if (!isActive(R, document) || namespaceOf(id) !== NS_HTML || (read(id, KIND) & CONNECTED) === 0) {
+    return
+  }
+  const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
+  const href = getAttributeValue(id, 'href')
+  if (!rel.includes('stylesheet') || rel.includes('alternate') || href === null || href === '') {
+    binding.setLinkSource(id, null)
+    return
+  }
+  const url = parseURL(document, href)
+  const text = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
+  const deferred = executing > 0
+  if (!deferred) {
+    binding.setLinkSource(id, text)
+  }
+  hooks.setTimeout(
+    R,
+    () => {
+      if ((read(id, KIND) & CONNECTED) === 0 || getAttributeValue(id, 'href') !== href) {
+        return
+      }
+      if (deferred) {
+        binding.setLinkSource(id, text)
+      }
+      fire(R, wrap(id)!, text === null ? 'error' : 'load')
+    },
+    0,
+  )
+}
+
+function startScript(id: number): void {
+  const document = ownerDocumentOf(id)
+  const R = documentRealms[document]
+  const kind = read(id, KIND)
+  if (!isActive(R, document) || !R.runScripts || (kind & SCRIPT_STARTED) !== 0) {
+    return
+  }
+  const source = getAttributeValue(id, 'src')
+  if (source === null && (binding.textContent(id) ?? '') === '') {
+    return
+  }
+  write(id, KIND, kind | SCRIPT_STARTED)
+  if (!isClassicScript(id)) {
+    return
+  }
+  if (source === null) {
+    executeScript(R, document, id, undefined)
+  } else {
+    hooks.setTimeout(R, () => executeScript(R, document, id, undefined), 0)
+  }
+}
+
+export function syncResources(): void {
+  if (resourceCount() === 0) {
+    return
+  }
+  for (const id of binding.takeResources()) {
+    if ((read(id, KIND) & CONNECTED) === 0) {
+      continue
+    }
+    if (elementLocalName(id) === 'link') {
+      loadLink(id)
+    } else {
+      startScript(id)
+    }
   }
 }

@@ -10,6 +10,8 @@
     "chamdom": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "catalog:"
+    "@types/jsdom": "catalog:",
+    "@types/node": "catalog:",
+    "jsdom": "catalog:"
   }
 }

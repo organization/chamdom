@@ -1,20 +1,26 @@
+mod cssom;
 mod dom;
 mod element;
 mod escape;
+mod layout;
 mod names;
 mod parse;
 mod select;
 mod serialize;
 mod shadow;
+mod sheets;
+mod styling;
 mod tree;
 mod xml;
 
+pub use cssom::{css_supports, css_supports_declaration};
 pub use dom::{
     LOG_ADOPTED, LOG_INSERTED, LOG_MOVE_REMOVE, LOG_MOVED, LOG_RANGE_INSERT, LOG_RECORD, LOG_REMOVE,
 };
 pub use element::{Attribute, ElementRecord, qualified_name};
 pub use escape::{escape_attribute, escape_text};
 pub use html5ever::{LocalName, Namespace, Prefix, QualName};
+pub use layout::Metrics;
 pub use names::{
     NameContext, Names, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
     is_valid_element_local_name, validate_and_extract,

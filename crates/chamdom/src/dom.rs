@@ -5,7 +5,7 @@ use crate::names::{
     NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
     is_valid_doctype_name, is_valid_element_local_name, is_xml_name, validate_and_extract,
 };
-use crate::tree::{Doctype, DomError, Field, Flags, NodeId, NodeType, Tree, to_u32};
+use crate::tree::{Doctype, DomError, Field, Flags, NodeId, NodeType, Store, Tree, to_u32};
 
 pub const LOG_RANGE_INSERT: u32 = 1;
 pub const LOG_REMOVE: u32 = 2;
@@ -734,21 +734,30 @@ impl Tree {
         self.store.log = log;
     }
 
-    fn set_connected(&self, node: NodeId, connected: bool) {
+    fn set_connected(&mut self, node: NodeId, connected: bool) {
         let mut frames = false;
+        let mut resources = Vec::new();
+        let mut visit = |store: &Store, descendant: NodeId| {
+            store.set_flag(descendant, Flags::CONNECTED, connected);
+            frames |= store.is_frame(descendant);
+            if connected && store.is_resource(descendant) {
+                resources.push(descendant);
+            }
+        };
         if self.store.shadow_roots.is_empty() {
             for descendant in self.inclusive_descendants(node) {
-                self.store.set_flag(descendant, Flags::CONNECTED, connected);
-                frames |= self.store.is_frame(descendant);
+                visit(&self.store, descendant);
             }
         } else {
             for descendant in self.shadow_including_inclusive_descendants(node) {
-                self.store.set_flag(descendant, Flags::CONNECTED, connected);
-                frames |= self.store.is_frame(descendant);
+                visit(&self.store, descendant);
             }
         }
         if frames {
             self.store.bump_frames_version();
+        }
+        for resource in resources {
+            self.store.record_resource(resource);
         }
     }
 
@@ -999,6 +1008,9 @@ impl Tree {
                 let (name, attributes) = (record.name.clone(), record.attributes.clone());
                 let template_contents = record.template_contents;
                 let copy = self.create_element(document, name, attributes);
+                if self.flags(node) & Flags::SCRIPT_STARTED != 0 {
+                    self.set_flag(copy, Flags::SCRIPT_STARTED, true);
+                }
                 if let (true, Some(contents), Some(copied)) = (
                     deep,
                     template_contents,

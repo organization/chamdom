@@ -66,6 +66,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     referrer: options.referrer ?? '',
   })
   R.document = document
+  binding.setViewport(document, options.width ?? 1024, options.height ?? 768)
   R.notImplemented = options.onNotImplemented
   R.runScripts = runScripts
   R.loadResource = options.loadResource

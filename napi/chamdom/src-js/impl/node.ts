@@ -24,6 +24,7 @@ import { NodeImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, registerWrapper, wrap } from '../wrap.ts'
+import { syncStates } from './states.ts'
 import { attrState, attrValue, isAttr } from './attr.ts'
 import { childNodesList, createCollection, staticNodeList } from './collections.ts'
 import { mutations } from './mutations.ts'
@@ -541,6 +542,7 @@ export const ParentNode = {
     mutations.move(R, nodeId(node), idOfSelf(self), child === null ? 0 : nodeId(child))
   },
   querySelector(R: Realm, self: Platform, selectors: string): object | null {
+    syncStates(idOfSelf(self))
     const result = binding.querySelector(idOfSelf(self), selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
@@ -548,6 +550,7 @@ export const ParentNode = {
     return wrap(result)
   },
   querySelectorAll(R: Realm, self: Platform, selectors: string): object {
+    syncStates(idOfSelf(self))
     const result = binding.querySelectorAll(idOfSelf(self), selectors)
     if (result === null) {
       throw selectorError(R, selectors)

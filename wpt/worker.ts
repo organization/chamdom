@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { closeWindow, createWindow } from 'chamdom'
+import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
 const ORIGIN = 'http://web-platform.test:8000'
@@ -51,6 +52,8 @@ ${scripts}
 `
 }
 
+const VENDOR = readFileSync(new URL('./testdriver-vendor.js', import.meta.url), 'utf8')
+
 const load = (url: string): string | null => {
   const parsed = new URL(url)
   if (parsed.origin !== ORIGIN) {
@@ -59,11 +62,48 @@ const load = (url: string): string | null => {
   if (parsed.pathname === '/resources/testharnessreport.js') {
     return REPORT
   }
+  if (parsed.pathname === '/resources/testdriver-vendor.js') {
+    return VENDOR
+  }
   try {
     return readFileSync(join(ROOT, decodeURIComponent(parsed.pathname)), 'utf8')
   } catch {
     return null
   }
+}
+
+const CONTENT_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', xml: 'application/xml' }
+
+const fileInterceptor = requestInterceptor((request) => {
+  const text = load(request.url)
+  if (text === null) {
+    return new Response(null, { status: 404 })
+  }
+  const extension = new URL(request.url).pathname.split('.').pop() ?? ''
+  return new Response(text, { headers: { 'Content-Type': CONTENT_TYPES[extension] ?? 'text/html' } })
+})
+
+function openWindow(url: string, html: string, report: (window: object) => void): { close(): void } {
+  if (process.argv[2] === 'jsdom') {
+    const dom = new JSDOM(html, {
+      url,
+      runScripts: 'dangerously',
+      resources: { interceptors: [fileInterceptor] },
+      virtualConsole: new VirtualConsole(),
+      pretendToBeVisual: true,
+      beforeParse: report,
+    })
+    return { close: () => dom.window.close() }
+  }
+  const window = createWindow({
+    url,
+    html,
+    runScripts: true,
+    loadResource: load,
+    console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
+    beforeLoad: report,
+  })
+  return { close: () => closeWindow(window) }
 }
 
 export function runTest(path: string): Promise<TestResult> {
@@ -74,34 +114,33 @@ export function runTest(path: string): Promise<TestResult> {
   const timeout = isLongTimeout(source) ? DEFAULT_TIMEOUT * 6 : DEFAULT_TIMEOUT
   return new Promise((resolve) => {
     let settled = false
-    let window: object | undefined
+    let window: { close(): void } | undefined
     const finish = (result: TestResult): void => {
       if (settled) {
         return
       }
       settled = true
       clearTimeout(timer)
-      if (window !== undefined) {
-        closeWindow(window)
-      }
+      window?.close()
       resolve(result)
     }
-    const timer = setTimeout(() => finish({ path, status: 'TIMEOUT', message: null, subtests: [] }), timeout)
+    let global: { timeout?: () => void } | undefined
+    const expire = (): void => finish({ path, status: 'TIMEOUT', message: null, subtests: [] })
+    const timer = setTimeout(() => {
+      try {
+        global?.timeout?.()
+      } catch {}
+      setTimeout(expire, 1000)
+    }, timeout)
     try {
-      window = createWindow({
-        url,
-        html,
-        runScripts: true,
-        loadResource: load,
-        console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
-        beforeLoad(created) {
-          Object.defineProperty(created, '__chamdomReport', {
-            value(subtests: SubtestResult[], status: number, message: string | null) {
-              finish({ path, status: status === 0 ? 'OK' : status === 2 ? 'TIMEOUT' : 'ERROR', message, subtests })
-            },
-          })
-          Object.defineProperty(created, 'step_timeout_multiplier', { value: 1, writable: true })
-        },
+      window = openWindow(url, html, (created) => {
+        global = created as { timeout?: () => void }
+        Object.defineProperty(created, '__chamdomReport', {
+          value(subtests: SubtestResult[], status: number, message: string | null) {
+            finish({ path, status: status === 0 ? 'OK' : status === 2 ? 'TIMEOUT' : 'ERROR', message, subtests })
+          },
+        })
+        Object.defineProperty(created, 'step_timeout_multiplier', { value: 1, writable: true })
       })
     } catch (error) {
       finish({ path, status: 'CRASH', message: String(error), subtests: [] })

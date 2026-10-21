@@ -564,6 +564,245 @@ pub fn is_valid_shadow_host(element: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn css_supports(text: String) -> bool {
+    chamdom::css_supports(&text)
+}
+
+#[napi(catch_unwind)]
+pub fn css_supports_declaration(name: String, value: String) -> bool {
+    chamdom::css_supports_declaration(&name, &value)
+}
+
+#[napi(catch_unwind)]
+pub fn style_text(context: u32, css: String) -> String {
+    with(|tree| tree.style_text(node(context), &css))
+}
+
+#[napi(catch_unwind)]
+pub fn style_names(context: u32, css: String) -> Vec<String> {
+    with(|tree| tree.style_names(node(context), &css))
+}
+
+#[napi(catch_unwind)]
+pub fn style_value(context: u32, css: String, name: String) -> String {
+    with(|tree| tree.style_value(node(context), &css, &name))
+}
+
+#[napi(catch_unwind)]
+pub fn style_important(context: u32, css: String, name: String) -> bool {
+    with(|tree| tree.style_important(node(context), &css, &name))
+}
+
+#[napi(catch_unwind)]
+pub fn style_set(
+    context: u32,
+    css: String,
+    name: String,
+    value: String,
+    important: bool,
+) -> Option<String> {
+    with(|tree| tree.style_set(node(context), &css, &name, &value, important))
+}
+
+#[napi(catch_unwind)]
+pub fn style_remove(context: u32, css: String, name: String) -> Option<Vec<String>> {
+    with(|tree| {
+        tree.style_remove(node(context), &css, &name)
+            .map(|(text, removed)| vec![text, removed])
+    })
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn set_element_state(element: u32, state: f64) {
+    with(|tree| tree.set_element_state(node(element), state as u64));
+}
+
+#[napi(catch_unwind)]
+pub fn is_being_rendered(element: u32) -> bool {
+    with(|tree| tree.is_being_rendered(node(element)))
+}
+
+#[napi(catch_unwind)]
+pub fn layout_metrics(element: u32) -> Option<Vec<f64>> {
+    with(|tree| {
+        tree.layout_metrics(node(element)).map(|metrics| {
+            metrics
+                .rect
+                .iter()
+                .chain(&metrics.border)
+                .chain(&metrics.padding)
+                .chain(&metrics.scroll)
+                .map(|&value| f64::from(value))
+                .chain([if metrics.inline { 1.0 } else { 0.0 }])
+                .collect()
+        })
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn layout_client_rects(element: u32) -> Vec<f64> {
+    with(|tree| {
+        tree.layout_client_rects(node(element))
+            .iter()
+            .flatten()
+            .map(|&value| f64::from(value))
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn element_from_point(document: u32, x: f64, y: f64) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    with(|tree| {
+        tree.element_from_point(node(document), x as f32, y as f32)
+            .map_or(0, NodeId::get)
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
+    with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
+}
+
+#[napi(catch_unwind)]
+pub fn match_media(document: u32, query: String) -> bool {
+    with(|tree| tree.match_media(node(document), &query))
+}
+
+#[napi(catch_unwind)]
+pub fn media_text(document: u32, query: String) -> String {
+    with(|tree| tree.media_text(node(document), &query))
+}
+
+#[napi(catch_unwind)]
+pub fn set_viewport(document: u32, width: f64, height: f64) {
+    #[allow(clippy::cast_possible_truncation)]
+    with(|tree| tree.set_viewport(node(document), width as f32, height as f32));
+}
+
+#[napi(catch_unwind)]
+pub fn take_resources() -> Uint32Array {
+    Uint32Array::new(with(Tree::take_resources))
+}
+
+#[napi(catch_unwind)]
+pub fn set_link_source(element: u32, source: Option<String>) {
+    with(|tree| tree.set_link_source(node(element), source));
+}
+
+#[napi(catch_unwind)]
+pub fn sheet_for_owner(element: u32) -> u32 {
+    with(|tree| tree.sheet_for_owner(node(element)))
+}
+
+#[napi(catch_unwind)]
+pub fn document_sheets(document: u32) -> Uint32Array {
+    Uint32Array::new(with(|tree| tree.document_sheets(node(document))))
+}
+
+#[napi(catch_unwind)]
+pub fn create_sheet(document: u32, media: Option<String>) -> u32 {
+    with(|tree| tree.create_sheet(node(document), media.as_deref()))
+}
+
+#[napi(catch_unwind)]
+pub fn replace_sheet(sheet: u32, source: String) -> bool {
+    with(|tree| tree.replace_sheet(sheet, &source))
+}
+
+#[napi(catch_unwind)]
+pub fn set_adopted_sheets(document: u32, sheets: Vec<u32>) {
+    with(|tree| tree.set_adopted_sheets(node(document), sheets));
+}
+
+#[napi(catch_unwind)]
+pub fn sheet_owner(sheet: u32) -> u32 {
+    with(|tree| found(tree.sheet_owner(sheet)))
+}
+
+#[napi(catch_unwind)]
+pub fn sheet_disabled(sheet: u32) -> bool {
+    with(|tree| tree.sheet_disabled(sheet))
+}
+
+#[napi(catch_unwind)]
+pub fn set_sheet_disabled(sheet: u32, disabled: bool) {
+    with(|tree| tree.set_sheet_disabled(sheet, disabled));
+}
+
+#[napi(catch_unwind)]
+pub fn sheet_media(sheet: u32) -> String {
+    with(|tree| tree.sheet_media(sheet))
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn rule_key(key: f64) -> usize {
+    key as usize
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_precision_loss)]
+pub fn sheet_rules(sheet: u32, parent: f64) -> Vec<f64> {
+    with(|tree| {
+        tree.sheet_rules(sheet, rule_key(parent))
+            .into_iter()
+            .flat_map(|(key, kind)| [key as f64, f64::from(kind)])
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn rule_text(sheet: u32, key: f64) -> String {
+    with(|tree| tree.rule_text(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_precision_loss)]
+pub fn insert_rule(sheet: u32, parent: f64, text: String, index: u32) -> f64 {
+    with(
+        |tree| match tree.insert_rule(sheet, rule_key(parent), &text, index as usize) {
+            Ok(key) => key as f64,
+            Err(error) => f64::from(code(error)),
+        },
+    )
+}
+
+#[napi(catch_unwind)]
+pub fn delete_rule(sheet: u32, parent: f64, index: u32) -> i32 {
+    with(|tree| status(tree.delete_rule(sheet, rule_key(parent), index as usize)))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_selector(sheet: u32, key: f64) -> String {
+    with(|tree| tree.rule_selector(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn set_rule_selector(sheet: u32, key: f64, text: String) -> bool {
+    with(|tree| tree.set_rule_selector(sheet, rule_key(key), &text))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_declarations(sheet: u32, key: f64) -> Option<String> {
+    with(|tree| tree.rule_declarations(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
+    with(|tree| tree.set_rule_declarations(sheet, rule_key(key), &css))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_condition(sheet: u32, key: f64) -> String {
+    with(|tree| tree.rule_condition(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
 pub fn take_adopted() -> Uint32Array {
     Uint32Array::new(with(Tree::take_adopted))
 }

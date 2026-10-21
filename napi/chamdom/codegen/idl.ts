@@ -28,6 +28,13 @@ export const SPECS = [
   'css-animations',
   'css-transitions',
   'clipboard-apis',
+  'css-cascade',
+  'css-cascade-6',
+  'css-conditional-5',
+  'css-nesting',
+  'css-properties-values-api',
+  'resize-observer',
+  'intersection-observer',
 ]
 
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType

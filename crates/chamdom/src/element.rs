@@ -1,8 +1,13 @@
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use style::Atom;
+use style::properties::PropertyDeclarationBlock;
+use style::servo_arc::Arc;
+use style::shared_lock::Locked;
 
+use crate::styling::StyleSlot;
 use crate::tree::{NodeId, Store};
 
 #[derive(Clone)]
@@ -43,6 +48,12 @@ pub struct ElementRecord {
     pub(crate) classes: Vec<Atom>,
     pub(crate) template_contents: Option<NodeId>,
     pub(crate) shadow_root: Option<NodeId>,
+    pub(crate) style: StyleSlot,
+    pub(crate) selector_flags: AtomicUsize,
+    pub(crate) dirty_descendants: AtomicBool,
+    pub(crate) handled_snapshot: AtomicBool,
+    pub(crate) state: AtomicU64,
+    pub(crate) inline_style: Option<(String, Arc<Locked<PropertyDeclarationBlock>>)>,
 }
 
 // SAFETY: the back-pointer is only dereferenced through `&ElementRecord`, which borrows the
@@ -68,6 +79,12 @@ impl ElementRecord {
             classes: Vec::new(),
             template_contents: None,
             shadow_root: None,
+            style: StyleSlot::default(),
+            selector_flags: AtomicUsize::new(0),
+            dirty_descendants: AtomicBool::new(false),
+            handled_snapshot: AtomicBool::new(false),
+            state: AtomicU64::new(0),
+            inline_style: None,
         };
         record.refresh_selectors();
         record
@@ -79,6 +96,9 @@ impl ElementRecord {
         self.classes = Vec::new();
         self.template_contents = None;
         self.shadow_root = None;
+        self.style = StyleSlot::default();
+        self.state = AtomicU64::new(0);
+        self.inline_style = None;
     }
 
     pub fn node(&self) -> NodeId {

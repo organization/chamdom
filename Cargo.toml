@@ -9,14 +9,32 @@ rust-version = "1.99"
 license = "MIT"
 
 [workspace.dependencies]
+app_units = "0.7.8"
 chamdom = { path = "crates/chamdom" }
+cssparser = "0.38.0"
 divan = "0.1.21"
+euclid = "0.22.14"
 fearless_simd = "1.1.0"
 html5ever = "0.40.1"
 memchr = "2.8.3"
 memchr-n = "=0.1.9"
+parley = { version = "=0.12.0", default-features = false, features = ["std"] }
 selectors = "=0.41.0"
 style = { version = "=0.22.0", package = "stylo" }
+style_config = { version = "=0.22.0", package = "stylo_static_prefs" }
+style_dom = { version = "=0.22.0", package = "stylo_dom" }
+style_traits = { version = "=0.22.0", package = "stylo_traits" }
+stylo_taffy = { version = "=0.3.0-beta.4", features = ["floats"] }
+taffy = { version = "=0.15.0", default-features = false, features = [
+  "std",
+  "block_layout",
+  "flexbox",
+  "grid",
+  "float_layout",
+  "content_size",
+  "calc",
+  "detailed_layout_info",
+] }
 url = "2.5"
 napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
 napi-build = "2.6.0"

@@ -47,6 +47,7 @@ export interface DocumentState {
   browsingContext: boolean
   activeElement: number
   currentScript: number
+  designMode: boolean
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -64,6 +65,7 @@ export function documentState(document: number): DocumentState {
       browsingContext: false,
       activeElement: 0,
       currentScript: 0,
+      designMode: false,
     }
     documentStates[document] = state
   }
@@ -524,8 +526,13 @@ export const Document = {
   get_defaultView: (_: Realm, self: Platform) => hooks.defaultView(docOf(self)),
   hasFocus: (_: Realm, self: Platform) => hooks.hasFocus(docOf(self)),
   get_activeElement: (_: Realm, self: Platform) => hooks.activeElement(docOf(self)),
-  get_designMode: () => 'off',
-  set_designMode: () => {},
+  get_designMode: (_: Realm, self: Platform) => (documentState(docOf(self)).designMode ? 'on' : 'off'),
+  set_designMode: (_: Realm, self: Platform, value: string) => {
+    const lowered = asciiLowercase(value)
+    if (lowered === 'on' || lowered === 'off') {
+      documentState(docOf(self)).designMode = lowered === 'on'
+    }
+  },
   execCommand: () => false,
   queryCommandEnabled: () => false,
   queryCommandIndeterm: () => false,

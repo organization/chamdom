@@ -1,0 +1,376 @@
+import { IFACE } from '../generated/ids.ts'
+import { check, domException } from '../errors.ts'
+import { binding } from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
+import { getAttributeValue } from './element.ts'
+import { idOfSelf } from './node.ts'
+import { ruleStyle } from './style.ts'
+
+interface SheetState {
+  sheet: number
+  document: number
+  constructed: boolean
+  rules: object | null
+  media: object | null
+}
+
+interface RuleState {
+  sheet: number
+  key: number
+  type: number
+  parentRule: object | null
+  parentSheet: object
+  rules: object | null
+  style: object | null
+  media: object | null
+}
+
+interface ListState {
+  sheet: number
+  parent: number
+  parentRule: object | null
+  parentSheet: object
+}
+
+interface MediaState {
+  read: () => string
+}
+
+class StyleSheetImpl extends StateImpl<SheetState> {}
+class RuleImpl extends StateImpl<RuleState> {}
+class RuleListImpl extends StateImpl<ListState> {}
+class MediaListImpl extends StateImpl<MediaState> {}
+class StyleSheetListImpl extends StateImpl<{ document: number }> {}
+
+const sheetState = (self: Platform): SheetState => StateImpl.state(self as StyleSheetImpl)
+const ruleState = (self: Platform): RuleState => StateImpl.state(self as RuleImpl)
+const listState = (self: Platform): ListState => StateImpl.state(self as RuleListImpl)
+
+const sheets = new Map<number, object>()
+const rules = new Map<string, object>()
+
+const RULE_INTERFACES: Record<number, string> = {
+  1: 'CSSStyleRule',
+  3: 'CSSImportRule',
+  4: 'CSSMediaRule',
+  6: 'CSSPageRule',
+  7: 'CSSKeyframesRule',
+  8: 'CSSKeyframeRule',
+  9: 'CSSMarginRule',
+  10: 'CSSNamespaceRule',
+  12: 'CSSSupportsRule',
+  16: 'CSSLayerBlockRule',
+  17: 'CSSLayerStatementRule',
+  18: 'CSSContainerRule',
+  20: 'CSSPropertyRule',
+  21: 'CSSScopeRule',
+  24: 'CSSNestedDeclarations',
+}
+
+const LEGACY_TYPES = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14])
+
+export function sheetObject(R: Realm, sheet: number, document: number, constructed = false): object {
+  let object = sheets.get(sheet)
+  if (object === undefined) {
+    object = create(R, IFACE.CSSStyleSheet, StyleSheetImpl, [
+      { sheet, document, constructed, rules: null, media: null },
+    ])
+    sheets.set(sheet, object)
+  }
+  return object
+}
+
+export function forgetSheets(documents: number[]): void {
+  for (const [sheet, object] of sheets) {
+    if (documents.includes(sheetState(Platform.unwrap(object)!).document)) {
+      sheets.delete(sheet)
+      for (const key of rules.keys()) {
+        if (key.startsWith(`${sheet}:`)) {
+          rules.delete(key)
+        }
+      }
+    }
+  }
+}
+
+function ruleObject(
+  R: Realm,
+  sheet: number,
+  key: number,
+  type: number,
+  parentRule: object | null,
+  parentSheet: object,
+): object {
+  const id = `${sheet}:${key}`
+  let object = rules.get(id)
+  if (object === undefined) {
+    const name = RULE_INTERFACES[type]
+    const iface = (name === undefined ? undefined : (IFACE as Record<string, number>)[name]) ?? IFACE.CSSRule
+    object = create(R, iface, RuleImpl, [
+      { sheet, key, type, parentRule, parentSheet, rules: null, style: null, media: null },
+    ])
+    rules.set(id, object)
+  }
+  return object
+}
+
+function ruleList(R: Realm, sheet: number, parent: number, parentRule: object | null, parentSheet: object): object {
+  return tie(create(R, IFACE.CSSRuleList, RuleListImpl, [{ sheet, parent, parentRule, parentSheet }]), parentSheet)
+}
+
+const entries = (sheet: number, parent: number): number[] => binding.sheetRules(sheet, parent)
+
+function mediaList(R: Realm, read: () => string, owner: object): object {
+  return tie(create(R, IFACE.MediaList, MediaListImpl, [{ read }]), owner)
+}
+
+const mediaItems = (self: Platform): string[] =>
+  StateImpl.state(self as MediaListImpl)
+    .read()
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '')
+
+function insert(R: Realm, sheet: number, parent: number, text: string, index: number): number {
+  const result = binding.insertRule(sheet, parent, text, index)
+  if (result < 0) {
+    check(R, result)
+  }
+  return index
+}
+
+function remove(R: Realm, sheet: number, parent: number, index: number): void {
+  const list = entries(sheet, parent)
+  const key = list[index * 2]
+  check(R, binding.deleteRule(sheet, parent, index))
+  if (key !== undefined) {
+    rules.delete(`${sheet}:${key}`)
+  }
+}
+
+const StyleSheet = {
+  get_type: () => 'text/css',
+  get_href: () => null,
+  get_ownerNode: (_: Realm, self: Platform) => wrap(binding.sheetOwner(sheetState(self).sheet)),
+  get_parentStyleSheet: () => null,
+  get_title(_: Realm, self: Platform): string | null {
+    const owner = binding.sheetOwner(sheetState(self).sheet)
+    const title = owner === 0 ? null : getAttributeValue(owner, 'title')
+    return title === null || title === '' ? null : title
+  },
+  get_media(R: Realm, self: Platform): object {
+    const state = sheetState(self)
+    return (state.media ??= mediaList(R, () => binding.sheetMedia(state.sheet), self))
+  },
+  get_disabled: (_: Realm, self: Platform) => binding.sheetDisabled(sheetState(self).sheet),
+  set_disabled(_: Realm, self: Platform, value: boolean): void {
+    binding.setSheetDisabled(sheetState(self).sheet, value)
+  },
+}
+
+const CSSStyleSheet = {
+  construct(R: Realm, newTarget: Function, options: { media?: unknown; disabled?: boolean }): object {
+    const media = typeof options.media === 'string' ? options.media : undefined
+    const sheet = binding.createSheet(R.document, media)
+    const object = create(
+      R,
+      IFACE.CSSStyleSheet,
+      StyleSheetImpl,
+      [{ sheet, document: R.document, constructed: true, rules: null, media: null }],
+      newTarget,
+    )
+    sheets.set(sheet, object)
+    if (options.disabled === true) {
+      binding.setSheetDisabled(sheet, true)
+    }
+    return object
+  },
+  get_ownerRule: () => null,
+  get_cssRules(R: Realm, self: Platform): object {
+    const state = sheetState(self)
+    return (state.rules ??= ruleList(R, state.sheet, 0, null, self))
+  },
+  get_rules: (R: Realm, self: Platform) => CSSStyleSheet.get_cssRules(R, self),
+  insertRule: (R: Realm, self: Platform, rule: string, index: number) =>
+    insert(R, sheetState(self).sheet, 0, rule, index),
+  deleteRule(R: Realm, self: Platform, index: number): void {
+    remove(R, sheetState(self).sheet, 0, index)
+  },
+  addRule(R: Realm, self: Platform, selector: string, style: string, index?: number): number {
+    const sheet = sheetState(self).sheet
+    insert(R, sheet, 0, `${selector} { ${style} }`, index ?? entries(sheet, 0).length / 2)
+    return -1
+  },
+  removeRule(R: Realm, self: Platform, index: number): void {
+    remove(R, sheetState(self).sheet, 0, index)
+  },
+  replaceSync(R: Realm, self: Platform, text: string): void {
+    const state = sheetState(self)
+    if (!state.constructed) {
+      throw domException(R, 'NotAllowedError', 'Only constructed stylesheets can be replaced.')
+    }
+    binding.replaceSheet(state.sheet, text.replace(/@import[^;]*;/gi, ''))
+  },
+  replace(R: Realm, self: Platform, text: string): Promise<object> {
+    try {
+      CSSStyleSheet.replaceSync(R, self, text)
+      return R.intrinsics.Promise.resolve(self)
+    } catch (error) {
+      return R.intrinsics.Promise.reject(error)
+    }
+  },
+}
+
+const CSSRuleList = {
+  get_length: (_: Realm, self: Platform) => entries(listState(self).sheet, listState(self).parent).length / 2,
+  item(R: Realm, self: Platform, index: number): object | null {
+    const state = listState(self)
+    const list = entries(state.sheet, state.parent)
+    if (index * 2 >= list.length) {
+      return null
+    }
+    return ruleObject(R, state.sheet, list[index * 2], list[index * 2 + 1], state.parentRule, state.parentSheet)
+  },
+  indexedGetter: (R: Realm, self: Platform, index: number) => CSSRuleList.item(R, self, index),
+}
+
+const CSSRule = {
+  get_cssText: (_: Realm, self: Platform) => binding.ruleText(ruleState(self).sheet, ruleState(self).key),
+  set_cssText: () => {},
+  get_parentRule: (_: Realm, self: Platform) => ruleState(self).parentRule,
+  get_parentStyleSheet: (_: Realm, self: Platform) => ruleState(self).parentSheet,
+  get_type(_: Realm, self: Platform): number {
+    const type = ruleState(self).type
+    return LEGACY_TYPES.has(type) ? type : 0
+  },
+}
+
+function childRules(R: Realm, self: Platform): object {
+  const state = ruleState(self)
+  return (state.rules ??= ruleList(R, state.sheet, state.key, wrapRule(self), state.parentSheet))
+}
+
+const wrapRule = (self: Platform): object => rules.get(`${ruleState(self).sheet}:${ruleState(self).key}`) ?? self
+
+const CSSGroupingRule = {
+  get_cssRules: childRules,
+  insertRule: (R: Realm, self: Platform, rule: string, index: number) =>
+    insert(R, ruleState(self).sheet, ruleState(self).key, rule, index),
+  deleteRule(R: Realm, self: Platform, index: number): void {
+    remove(R, ruleState(self).sheet, ruleState(self).key, index)
+  },
+}
+
+const contextOf = (self: Platform): number => {
+  const sheet = ruleState(self).parentSheet
+  return sheetState(Platform.unwrap(sheet)!).document
+}
+
+const CSSStyleRule = {
+  get_selectorText: (_: Realm, self: Platform) => binding.ruleSelector(ruleState(self).sheet, ruleState(self).key),
+  set_selectorText(_: Realm, self: Platform, value: string): void {
+    binding.setRuleSelector(ruleState(self).sheet, ruleState(self).key, value)
+  },
+  get_style(R: Realm, self: Platform): object {
+    const state = ruleState(self)
+    return (state.style ??= ruleStyle(R, state.sheet, state.key, contextOf(self), self))
+  },
+  get_cssRules: childRules,
+  insertRule: CSSGroupingRule.insertRule,
+  deleteRule: CSSGroupingRule.deleteRule,
+}
+
+const CSSConditionRule = {
+  get_conditionText: (_: Realm, self: Platform) => binding.ruleCondition(ruleState(self).sheet, ruleState(self).key),
+}
+
+const CSSMediaRule = {
+  get_media(R: Realm, self: Platform): object {
+    const state = ruleState(self)
+    return (state.media ??= mediaList(R, () => binding.ruleCondition(state.sheet, state.key), self))
+  },
+  get_matches: () => false,
+}
+
+const MediaList = {
+  get_mediaText: (_: Realm, self: Platform) => StateImpl.state(self as MediaListImpl).read(),
+  set_mediaText: () => {},
+  get_length: (_: Realm, self: Platform) => mediaItems(self).length,
+  item: (_: Realm, self: Platform, index: number) => mediaItems(self)[index] ?? null,
+  indexedGetter: (_: Realm, self: Platform, index: number) => mediaItems(self)[index] ?? null,
+  appendMedium: () => {},
+  deleteMedium: () => {},
+}
+
+const StyleSheetList = {
+  get_length: (_: Realm, self: Platform) =>
+    binding.documentSheets(StateImpl.state(self as StyleSheetListImpl).document).length,
+  item(R: Realm, self: Platform, index: number): object | null {
+    const document = StateImpl.state(self as StyleSheetListImpl).document
+    const sheet = binding.documentSheets(document)[index]
+    return sheet === undefined ? null : sheetObject(R, sheet, document)
+  },
+  indexedGetter: (R: Realm, self: Platform, index: number) => StyleSheetList.item(R, self, index),
+}
+
+export function styleSheets(R: Realm, self: Platform): object {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  return (extra.styleSheets ??= tie(
+    create(R, IFACE.StyleSheetList, StyleSheetListImpl, [{ document: idOfSelf(self) }]),
+    self,
+  )) as object
+}
+
+export function ownerSheet(R: Realm, self: Platform): object | null {
+  const id = idOfSelf(self)
+  const sheet = binding.sheetForOwner(id)
+  return sheet === 0 ? null : sheetObject(R, sheet, ownerDocumentOf(id))
+}
+
+export function adoptedSheets(self: Platform): object[] {
+  return (NodeImpl.extra(self as NodeImpl).adopted as object[] | undefined) ?? []
+}
+
+export function setAdoptedSheets(R: Realm, self: Platform, values: object[]): void {
+  const document = idOfSelf(self)
+  const handles: number[] = []
+  for (const value of values) {
+    const target = Platform.unwrap(value)!
+    const state = sheetState(target)
+    if (!state.constructed || state.document !== ownerDocumentOf(document)) {
+      throw domException(R, 'NotAllowedError', 'Only stylesheets constructed for this document can be adopted.')
+    }
+    handles.push(state.sheet)
+  }
+  NodeImpl.extra(self as NodeImpl).adopted = [...values]
+  binding.setAdoptedSheets(document, handles)
+}
+
+export const cssomImplementations = {
+  StyleSheet,
+  CSSStyleSheet,
+  CSSRuleList,
+  CSSRule,
+  CSSGroupingRule,
+  CSSStyleRule,
+  CSSConditionRule,
+  CSSMediaRule,
+  CSSSupportsRule: {},
+  CSSContainerRule: {},
+  CSSLayerBlockRule: {},
+  CSSLayerStatementRule: {},
+  CSSScopeRule: {},
+  CSSImportRule: {},
+  CSSNamespaceRule: {},
+  CSSPageRule: {},
+  CSSKeyframesRule: {},
+  CSSKeyframeRule: {},
+  CSSMarginRule: {},
+  CSSPropertyRule: {},
+  CSSNestedDeclarations: {},
+  MediaList,
+  StyleSheetList,
+}

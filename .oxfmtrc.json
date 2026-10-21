@@ -5,5 +5,11 @@
   "singleQuote": true,
   "trailingComma": "all",
   "arrowParens": "always",
-  "ignorePatterns": ["target", "pnpm-lock.yaml", "napi/chamdom/binding.js", "napi/chamdom/binding.d.ts"]
+  "ignorePatterns": [
+    "target",
+    "pnpm-lock.yaml",
+    "napi/chamdom/binding.js",
+    "napi/chamdom/binding.d.ts",
+    "crates/chamdom/css"
+  ]
 }

@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import type { TestResult } from './worker.ts'
 
 const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
-const EXPECTATIONS = fileURLToPath(new URL('./expectations.json', import.meta.url))
 const DEFAULT_DIRECTORIES = [
   'dom',
   'domparsing',
@@ -40,6 +39,10 @@ type Expectations = Record<string, Expectation>
 const args = process.argv.slice(2)
 const update = args.includes('--update')
 const verbose = args.includes('--verbose')
+const engine = args.find((arg) => arg.startsWith('--engine='))?.slice('--engine='.length) ?? 'chamdom'
+const EXPECTATIONS = fileURLToPath(
+  new URL(engine === 'chamdom' ? './expectations.json' : `./expectations-${engine}.json`, import.meta.url),
+)
 const filters = args.filter((arg) => !arg.startsWith('--'))
 
 if (!existsSync(ROOT)) {
@@ -100,7 +103,7 @@ const results = new Map<string, TestResult>()
 function runBatch(paths: string[]): Promise<void> {
   return new Promise((resolve) => {
     const pending = [...paths]
-    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], {
+    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [engine], {
       stdio: ['ignore', 'ignore', verbose ? 'inherit' : 'ignore', 'ipc'],
       execArgv: ['--max-old-space-size=4096'],
     })
@@ -196,7 +199,7 @@ if (update) {
   Object.assign(merged, next)
   const sorted = Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
   writeFileSync(EXPECTATIONS, `${JSON.stringify(sorted, null, 2)}\n`)
-  console.log(`wrote ${Object.keys(sorted).length} entries to expectations.json`)
+  console.log(`wrote ${Object.keys(sorted).length} entries to ${relative('.', EXPECTATIONS)}`)
 } else if (regressions.length > 0) {
   process.exitCode = 1
 }

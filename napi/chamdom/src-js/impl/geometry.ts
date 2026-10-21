@@ -1,0 +1,378 @@
+import { IFACE } from '../generated/ids.ts'
+import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { type Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { ownerDocumentOf, wrap } from '../wrap.ts'
+import { bodyOf } from './document.ts'
+import { hooks } from './hooks.ts'
+import { documentElementOf, idOfSelf } from './node.ts'
+import { syncStates } from './states.ts'
+import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+
+interface RectState {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+class RectImpl extends StateImpl<RectState> {}
+class RectListImpl extends StateImpl<{ rects: object[] }> {}
+
+const rectState = (self: Platform): RectState => StateImpl.state(self as RectImpl)
+
+export function rect(
+  R: Realm,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  iface: number = IFACE.DOMRect,
+): object {
+  return create(R, iface, RectImpl, [{ x, y, width, height }])
+}
+
+const unrestricted = (value: unknown): number => (value === undefined ? 0 : Number(value))
+
+const rectReadOnly = (iface: number) => ({
+  construct: (R: Realm, newTarget: Function, x?: number, y?: number, width?: number, height?: number) =>
+    create(
+      R,
+      iface,
+      RectImpl,
+      [{ x: unrestricted(x), y: unrestricted(y), width: unrestricted(width), height: unrestricted(height) }],
+      newTarget,
+    ),
+  static_fromRect: (R: Realm, other: Partial<RectState> = {}) =>
+    rect(R, unrestricted(other.x), unrestricted(other.y), unrestricted(other.width), unrestricted(other.height), iface),
+  get_x: (_: Realm, self: Platform) => rectState(self).x,
+  get_y: (_: Realm, self: Platform) => rectState(self).y,
+  get_width: (_: Realm, self: Platform) => rectState(self).width,
+  get_height: (_: Realm, self: Platform) => rectState(self).height,
+  get_top: (_: Realm, self: Platform) => Math.min(rectState(self).y, rectState(self).y + rectState(self).height),
+  get_right: (_: Realm, self: Platform) => Math.max(rectState(self).x, rectState(self).x + rectState(self).width),
+  get_bottom: (_: Realm, self: Platform) => Math.max(rectState(self).y, rectState(self).y + rectState(self).height),
+  get_left: (_: Realm, self: Platform) => Math.min(rectState(self).x, rectState(self).x + rectState(self).width),
+})
+
+const DOMRect = {
+  ...rectReadOnly(IFACE.DOMRect),
+  set_x: (_: Realm, self: Platform, value: number) => void (rectState(self).x = value),
+  set_y: (_: Realm, self: Platform, value: number) => void (rectState(self).y = value),
+  set_width: (_: Realm, self: Platform, value: number) => void (rectState(self).width = value),
+  set_height: (_: Realm, self: Platform, value: number) => void (rectState(self).height = value),
+}
+
+const listState = (self: Platform) => StateImpl.state(self as RectListImpl)
+
+const DOMRectList = {
+  get_length: (_: Realm, self: Platform) => listState(self).rects.length,
+  item: (_: Realm, self: Platform, index: number) => listState(self).rects[index] ?? null,
+  indexedGetter: (_: Realm, self: Platform, index: number) => listState(self).rects[index] ?? null,
+}
+
+interface Viewport {
+  innerWidth: number
+  innerHeight: number
+  scrollX: number
+  scrollY: number
+}
+
+const NO_VIEWPORT: Viewport = { innerWidth: 0, innerHeight: 0, scrollX: 0, scrollY: 0 }
+
+const viewport = (document: number): Viewport => (hooks.defaultView(document) as Viewport | null) ?? NO_VIEWPORT
+
+interface Metrics {
+  x: number
+  y: number
+  width: number
+  height: number
+  border: [number, number, number, number]
+  padding: [number, number, number, number]
+  scrollWidth: number
+  scrollHeight: number
+  inline: boolean
+}
+
+export function metrics(id: number): Metrics | null {
+  syncStates(id)
+  const values = binding.layoutMetrics(id)
+  if (values === null || values === undefined) {
+    return null
+  }
+  return {
+    x: values[0],
+    y: values[1],
+    width: values[2],
+    height: values[3],
+    border: [values[4], values[5], values[6], values[7]],
+    padding: [values[8], values[9], values[10], values[11]],
+    scrollWidth: values[12],
+    scrollHeight: values[13],
+    inline: values[14] === 1,
+  }
+}
+
+const isHTML = (id: number, name: string): boolean =>
+  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === name
+
+const quirks = (document: number): boolean => binding.quirksMode(document) === 2
+
+const isViewportElement = (id: number): boolean => {
+  const document = ownerDocumentOf(id)
+  return quirks(document) ? id === bodyOf(document) : id === documentElementOf(document)
+}
+
+function clientRects(id: number): number[] {
+  syncStates(id)
+  return binding.layoutClientRects(id)
+}
+
+function getBoundingClientRect(R: Realm, self: Platform): object {
+  const id = idOfSelf(self)
+  const view = viewport(ownerDocumentOf(id))
+  const found = metrics(id)
+  if (found === null) {
+    return rect(R, 0, 0, 0, 0)
+  }
+  return rect(R, found.x - view.scrollX, found.y - view.scrollY, found.width, found.height)
+}
+
+function getClientRects(R: Realm, self: Platform): object {
+  const id = idOfSelf(self)
+  const view = viewport(ownerDocumentOf(id))
+  const values = clientRects(id)
+  const rects: object[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(
+      rect(R, values[index] - view.scrollX, values[index + 1] - view.scrollY, values[index + 2], values[index + 3]),
+    )
+  }
+  return create(R, IFACE.DOMRectList, RectListImpl, [{ rects }])
+}
+
+const flatParent = (id: number): number => {
+  const parent = parentOf(id)
+  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+}
+
+const position = (id: number): string => {
+  syncStates(id)
+  return binding.computedValue(id, 'position') ?? 'static'
+}
+
+function offsetParent(id: number): number {
+  const document = ownerDocumentOf(id)
+  if (metrics(id) === null || id === documentElementOf(document) || id === bodyOf(document)) {
+    return 0
+  }
+  const own = position(id)
+  if (own === 'fixed') {
+    return 0
+  }
+  for (
+    let ancestor = flatParent(id);
+    ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
+    ancestor = flatParent(ancestor)
+  ) {
+    if (
+      position(ancestor) !== 'static' ||
+      ancestor === bodyOf(document) ||
+      (own === 'static' && (isHTML(ancestor, 'td') || isHTML(ancestor, 'th') || isHTML(ancestor, 'table')))
+    ) {
+      return ancestor
+    }
+  }
+  return 0
+}
+
+function offsetEdge(id: number, axis: 0 | 1): number {
+  const document = ownerDocumentOf(id)
+  const found = metrics(id)
+  if (found === null || id === bodyOf(document)) {
+    return 0
+  }
+  const own = axis === 0 ? found.x : found.y
+  const parent = offsetParent(id)
+  const parentMetrics = parent === 0 ? null : metrics(parent)
+  if (parentMetrics === null) {
+    return Math.round(own)
+  }
+  const edge = axis === 0 ? parentMetrics.x + parentMetrics.border[3] : parentMetrics.y + parentMetrics.border[0]
+  return Math.round(own - edge)
+}
+
+const scrollOffsets = (self: Platform): { top: number; left: number } => {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  extra.scroll ??= { top: 0, left: 0 }
+  return extra.scroll as { top: number; left: number }
+}
+
+function clientSize(id: number, axis: 0 | 1): number {
+  if (isViewportElement(id)) {
+    const view = viewport(ownerDocumentOf(id))
+    return axis === 0 ? view.innerWidth : view.innerHeight
+  }
+  const found = metrics(id)
+  if (found === null || found.inline) {
+    return 0
+  }
+  const size =
+    axis === 0 ? found.width - found.border[1] - found.border[3] : found.height - found.border[0] - found.border[2]
+  return Math.round(Math.max(0, size))
+}
+
+function scrollSize(id: number, axis: 0 | 1): number {
+  const found = metrics(id)
+  if (found === null || found.inline) {
+    return 0
+  }
+  const size = Math.round(axis === 0 ? found.scrollWidth : found.scrollHeight)
+  return isViewportElement(id) ? Math.max(size, clientSize(id, axis)) : size
+}
+
+function setScroll(self: Platform, axis: 'top' | 'left', value: number): void {
+  const id = idOfSelf(self)
+  if (isViewportElement(id)) {
+    const view = hooks.defaultView(ownerDocumentOf(id)) as {
+      scrollTo(x: number, y: number): void
+      scrollX: number
+      scrollY: number
+    } | null
+    view?.scrollTo(axis === 'left' ? value : view.scrollX, axis === 'top' ? value : view.scrollY)
+    return
+  }
+  const limit = axis === 'top' ? scrollSize(id, 1) - clientSize(id, 1) : scrollSize(id, 0) - clientSize(id, 0)
+  scrollOffsets(self)[axis] = Math.max(0, Math.min(Number.isFinite(value) ? value : 0, Math.max(0, limit)))
+}
+
+function scrollElement(self: Platform, args: unknown[], relative: boolean): void {
+  let left: number | undefined
+  let top: number | undefined
+  if (args.length >= 2) {
+    left = Number(args[0])
+    top = Number(args[1])
+  } else if (typeof args[0] === 'object' && args[0] !== null) {
+    const options = args[0] as { left?: number; top?: number }
+    left = options.left === undefined ? undefined : Number(options.left)
+    top = options.top === undefined ? undefined : Number(options.top)
+  }
+  const current = scrollOffsets(self)
+  if (left !== undefined) {
+    setScroll(self, 'left', (relative ? current.left : 0) + left)
+  }
+  if (top !== undefined) {
+    setScroll(self, 'top', (relative ? current.top : 0) + top)
+  }
+}
+
+function scrollValue(self: Platform, axis: 'top' | 'left'): number {
+  const id = idOfSelf(self)
+  if (isViewportElement(id)) {
+    const view = viewport(ownerDocumentOf(id))
+    return axis === 'top' ? view.scrollY : view.scrollX
+  }
+  return scrollOffsets(self)[axis]
+}
+
+const Element = {
+  getBoundingClientRect,
+  getClientRects,
+  checkVisibility(
+    _: Realm,
+    self: Platform,
+    options: {
+      checkOpacity?: boolean
+      checkVisibilityCSS?: boolean
+      opacityProperty?: boolean
+      visibilityProperty?: boolean
+    } = {},
+  ): boolean {
+    const id = idOfSelf(self)
+    if (metrics(id) === null) {
+      return false
+    }
+    if ((options.checkOpacity || options.opacityProperty) && binding.computedValue(id, 'opacity') === '0') {
+      return false
+    }
+    return !(
+      (options.checkVisibilityCSS || options.visibilityProperty) &&
+      binding.computedValue(id, 'visibility') !== 'visible'
+    )
+  },
+  scrollIntoView: () => {},
+  scroll: (_: Realm, self: Platform, ...args: unknown[]) => scrollElement(self, args, false),
+  scrollTo: (_: Realm, self: Platform, ...args: unknown[]) => scrollElement(self, args, false),
+  scrollBy: (_: Realm, self: Platform, ...args: unknown[]) => scrollElement(self, args, true),
+  get_scrollTop: (_: Realm, self: Platform) => scrollValue(self, 'top'),
+  set_scrollTop: (_: Realm, self: Platform, value: number) => setScroll(self, 'top', value),
+  get_scrollLeft: (_: Realm, self: Platform) => scrollValue(self, 'left'),
+  set_scrollLeft: (_: Realm, self: Platform, value: number) => setScroll(self, 'left', value),
+  get_scrollWidth: (_: Realm, self: Platform) => scrollSize(idOfSelf(self), 0),
+  get_scrollHeight: (_: Realm, self: Platform) => scrollSize(idOfSelf(self), 1),
+  get_clientTop: (_: Realm, self: Platform) => {
+    const found = metrics(idOfSelf(self))
+    return found === null || found.inline ? 0 : Math.round(found.border[0])
+  },
+  get_clientLeft: (_: Realm, self: Platform) => {
+    const found = metrics(idOfSelf(self))
+    return found === null || found.inline ? 0 : Math.round(found.border[3])
+  },
+  get_clientWidth: (_: Realm, self: Platform) => clientSize(idOfSelf(self), 0),
+  get_clientHeight: (_: Realm, self: Platform) => clientSize(idOfSelf(self), 1),
+  get_currentCSSZoom: () => 1,
+}
+
+const HTMLElement = {
+  get_offsetParent: (_: Realm, self: Platform) => wrap(offsetParent(idOfSelf(self))),
+  get_offsetTop: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 1),
+  get_offsetLeft: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 0),
+  get_offsetWidth: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.width ?? 0),
+  get_offsetHeight: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.height ?? 0),
+}
+
+function hitTest(document: number, x: number, y: number): number {
+  const view = viewport(document)
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+    return 0
+  }
+  syncStates(document)
+  let hit = binding.elementFromPoint(document, x + view.scrollX, y + view.scrollY)
+  while (hit !== 0 && rootOf(hit) !== document) {
+    hit = hooks.shadowHost(rootOf(hit))
+  }
+  return hit
+}
+
+const docId = (self: Platform): number => NodeImpl.id(self as NodeImpl)
+
+const Document = {
+  elementFromPoint: (_: Realm, self: Platform, x: number, y: number) => wrap(hitTest(docId(self), x, y)),
+  elementsFromPoint(_: Realm, self: Platform, x: number, y: number): object[] {
+    const result: object[] = []
+    for (let id = hitTest(docId(self), x, y); id !== 0 && kindOf(id) === ELEMENT_NODE; id = parentOf(id)) {
+      result.push(wrap(id)!)
+    }
+    return result
+  },
+  get_scrollingElement(_: Realm, self: Platform): object | null {
+    const document = docId(self)
+    return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
+  },
+}
+
+const Range = {
+  getBoundingClientRect: (R: Realm) => rect(R, 0, 0, 0, 0),
+  getClientRects: (R: Realm) => create(R, IFACE.DOMRectList, RectListImpl, [{ rects: [] }]),
+}
+
+export const geometryImplementations: Record<string, Record<string, unknown>> = {
+  DOMRectReadOnly: rectReadOnly(IFACE.DOMRectReadOnly),
+  DOMRect,
+  DOMRectList,
+  Element,
+  HTMLElement,
+  Document,
+  Range,
+}

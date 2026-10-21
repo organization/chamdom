@@ -7,11 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+app_units.workspace = true
+cssparser.workspace = true
+euclid.workspace = true
 html5ever.workspace = true
 memchr-n.workspace = true
+parley.workspace = true
 quick-xml.workspace = true
 selectors.workspace = true
 style.workspace = true
+style_config.workspace = true
+style_dom.workspace = true
+style_traits.workspace = true
+stylo_taffy.workspace = true
+taffy.workspace = true
 url.workspace = true
 
 [dev-dependencies]

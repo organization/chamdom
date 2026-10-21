@@ -1,0 +1,1050 @@
+use std::cell::UnsafeCell;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ptr::NonNull;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{LazyLock, Once};
+
+use app_units::Au;
+use euclid::{Scale, Size2D};
+use html5ever::{LocalName, Namespace, local_name, ns};
+use selectors::OpaqueElement;
+use selectors::matching::{
+    ElementSelectorFlags, QuirksMode as SelectorQuirksMode, VisitedHandlingMode,
+};
+use selectors::sink::Push;
+use style::Atom;
+use style::animation::DocumentAnimationSet;
+use style::applicable_declarations::ApplicableDeclarationBlock;
+use style::author_styles::AuthorStyles;
+use style::context::{
+    RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
+    ThreadLocalStyleContext,
+};
+use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
+use style::device::Device;
+use style::device::servo::FontMetricsProvider;
+use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::font_metrics::FontMetrics;
+use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::media_queries::{MediaList, MediaType};
+use style::properties::style_structs::Font;
+use style::properties::{
+    ComputedValues, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
+    parse_style_attribute,
+};
+use style::queries::values::PrefersColorScheme;
+use style::selector_parser::{AttrValue, Lang, PseudoElement, SnapshotMap};
+use style::servo::media_features::PointerCapabilities;
+use style::servo_arc::{Arc, ArcBorrow};
+use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
+use style::stylesheets::{
+    AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
+    Stylesheet,
+};
+use style::stylist::{CascadeData, RuleInclusion, Stylist};
+use style::thread_state::{self, ThreadState};
+use style::traversal::{UndisplayedStyleCache, resolve_style};
+use style::traversal_flags::TraversalFlags;
+use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
+use style::values::computed::{CSSPixelLength, Length};
+use style::values::{AtomIdent, GenericAtomIdent};
+use style_dom::ElementState;
+
+use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
+use crate::tree::{Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree};
+
+#[derive(Default)]
+pub struct StyleSlot(UnsafeCell<Option<ElementDataWrapper>>);
+
+impl StyleSlot {
+    unsafe fn ensure(&self) -> ElementDataMut<'_> {
+        // SAFETY: the caller is the style traversal, which owns this element while it runs.
+        unsafe { &mut *self.0.get() }
+            .get_or_insert_with(ElementDataWrapper::default)
+            .borrow_mut()
+    }
+
+    unsafe fn clear(&self) {
+        // SAFETY: the caller is the style traversal, which owns this element while it runs.
+        unsafe { *self.0.get() = None };
+    }
+
+    fn get(&self) -> Option<ElementDataRef<'_>> {
+        // SAFETY: shared reads happen outside the traversal or on elements it already finished.
+        unsafe { &*self.0.get() }
+            .as_ref()
+            .map(ElementDataWrapper::borrow)
+    }
+
+    unsafe fn get_mut(&self) -> Option<ElementDataMut<'_>> {
+        // SAFETY: the caller is the style traversal, which owns this element while it runs.
+        unsafe { &*self.0.get() }
+            .as_ref()
+            .map(ElementDataWrapper::borrow_mut)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct NodeRef<'a> {
+    store: &'a Store,
+    id: NodeId,
+}
+
+impl<'a> NodeRef<'a> {
+    fn new(store: &'a Store, id: NodeId) -> Self {
+        Self { store, id }
+    }
+
+    fn with(self, id: Option<NodeId>) -> Option<Self> {
+        id.map(|id| Self::new(self.store, id))
+    }
+}
+
+impl PartialEq for NodeRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for NodeRef<'_> {}
+
+impl Hash for NodeRef<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+impl fmt::Debug for NodeRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Node({})", self.id.get())
+    }
+}
+
+impl NodeInfo for NodeRef<'_> {
+    fn is_element(&self) -> bool {
+        self.store.node_type(self.id) == NodeType::Element
+    }
+
+    fn is_text_node(&self) -> bool {
+        matches!(
+            self.store.node_type(self.id),
+            NodeType::Text | NodeType::CDataSection
+        )
+    }
+}
+
+impl<'a> TDocument for NodeRef<'a> {
+    type ConcreteNode = NodeRef<'a>;
+
+    fn as_node(&self) -> Self::ConcreteNode {
+        *self
+    }
+
+    fn is_html_document(&self) -> bool {
+        !self.store.is_xml_document(self.id)
+    }
+
+    fn quirks_mode(&self) -> SelectorQuirksMode {
+        selector_quirks_mode(self.store.document(self.id).quirks_mode)
+    }
+
+    fn shared_lock(&self) -> &SharedRwLock {
+        &self.store.style_lock
+    }
+}
+
+impl<'a> TShadowRoot for NodeRef<'a> {
+    type ConcreteNode = NodeRef<'a>;
+
+    fn as_node(&self) -> Self::ConcreteNode {
+        *self
+    }
+
+    fn host(&self) -> ElementRef<'a> {
+        NodeId::new(self.store.get(self.id, Field::Name))
+            .and_then(|host| ElementRef::new(self.store, host))
+            .expect("shadow roots have a host element")
+    }
+
+    fn style_data<'b>(&self) -> Option<&'b CascadeData>
+    where
+        Self: 'b,
+    {
+        self.store
+            .shadow_styles
+            .get(&self.id)
+            .map(|style| &*style.styles.data)
+    }
+}
+
+impl<'a> TNode for NodeRef<'a> {
+    type ConcreteElement = ElementRef<'a>;
+    type ConcreteDocument = NodeRef<'a>;
+    type ConcreteShadowRoot = NodeRef<'a>;
+
+    fn parent_node(&self) -> Option<Self> {
+        self.with(self.store.parent(self.id))
+    }
+
+    fn first_child(&self) -> Option<Self> {
+        self.with(self.store.first_child(self.id))
+    }
+
+    fn last_child(&self) -> Option<Self> {
+        self.with(self.store.last_child(self.id))
+    }
+
+    fn prev_sibling(&self) -> Option<Self> {
+        self.with(self.store.previous_sibling(self.id))
+    }
+
+    fn next_sibling(&self) -> Option<Self> {
+        self.with(self.store.next_sibling(self.id))
+    }
+
+    fn owner_doc(&self) -> Self::ConcreteDocument {
+        Self::new(self.store, self.store.owner_document(self.id))
+    }
+
+    fn is_in_document(&self) -> bool {
+        self.store.is_connected(self.id)
+    }
+
+    fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
+        let parent = self.store.parent(self.id)?;
+        if self.store.is_shadow_root(parent) {
+            return Some(Self::new(self.store, parent).host());
+        }
+        ElementRef::new(self.store, parent)
+    }
+
+    fn opaque(&self) -> OpaqueNode {
+        OpaqueNode(self.id.get() as usize)
+    }
+
+    fn debug_id(self) -> usize {
+        self.id.get() as usize
+    }
+
+    fn as_element(&self) -> Option<Self::ConcreteElement> {
+        ElementRef::new(self.store, self.id)
+    }
+
+    fn as_document(&self) -> Option<Self::ConcreteDocument> {
+        (self.store.node_type(self.id) == NodeType::Document).then_some(*self)
+    }
+
+    fn as_shadow_root(&self) -> Option<Self::ConcreteShadowRoot> {
+        self.store.is_shadow_root(self.id).then_some(*self)
+    }
+}
+
+pub struct Children<'a> {
+    next: Option<NodeRef<'a>>,
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = NodeRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let node = self.next?;
+        self.next = node.next_sibling();
+        Some(node)
+    }
+}
+
+impl<'a> ElementRef<'a> {
+    fn as_node_ref(self) -> NodeRef<'a> {
+        NodeRef::new(self.0.store(), self.0.node())
+    }
+}
+
+pub(crate) fn opaque_element(node: NodeId) -> OpaqueElement {
+    OpaqueElement::from_non_null_ptr(
+        NonNull::new(node.get() as usize as *mut ()).expect("node ids are non-zero"),
+    )
+}
+
+impl<'a> TElement for ElementRef<'a> {
+    type ConcreteNode = NodeRef<'a>;
+    type TraversalChildrenIterator = Children<'a>;
+
+    fn as_node(&self) -> Self::ConcreteNode {
+        self.as_node_ref()
+    }
+
+    fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
+        let parent = self.0.shadow_root.map_or(self.as_node_ref(), |root| {
+            NodeRef::new(self.0.store(), root)
+        });
+        LayoutIterator(Children {
+            next: parent.first_child(),
+        })
+    }
+
+    fn is_html_element(&self) -> bool {
+        self.0.name.ns == ns!(html)
+    }
+
+    fn is_mathml_element(&self) -> bool {
+        self.0.name.ns == ns!(mathml)
+    }
+
+    fn is_svg_element(&self) -> bool {
+        self.0.name.ns == ns!(svg)
+    }
+
+    fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
+        self.0
+            .inline_style
+            .as_ref()
+            .map(|(_, block)| block.borrow_arc())
+    }
+
+    fn animation_rule(
+        &self,
+        _: &SharedStyleContext,
+    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        None
+    }
+
+    fn transition_rule(
+        &self,
+        _: &SharedStyleContext,
+    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        None
+    }
+
+    fn state(&self) -> ElementState {
+        ElementState::from_bits_truncate(self.0.state.load(Relaxed))
+    }
+
+    fn has_part_attr(&self) -> bool {
+        self.0.attribute(&ns!(), &local_name!("part")).is_some()
+    }
+
+    fn exports_any_part(&self) -> bool {
+        self.0
+            .attribute(&ns!(), &local_name!("exportparts"))
+            .is_some()
+    }
+
+    fn each_part<F: FnMut(&AtomIdent)>(&self, mut callback: F) {
+        for part in self.parts() {
+            callback(&AtomIdent::from(part));
+        }
+    }
+
+    fn each_exported_part<F: FnMut(&AtomIdent)>(&self, name: &AtomIdent, mut callback: F) {
+        for (inner, outer) in self.exported_parts() {
+            if *name.0 == *inner {
+                callback(&AtomIdent::from(outer));
+            }
+        }
+    }
+
+    fn id(&self) -> Option<&Atom> {
+        self.0.id()
+    }
+
+    fn each_class<F: FnMut(&AtomIdent)>(&self, mut callback: F) {
+        for class in self.0.classes() {
+            callback(AtomIdent::cast(class));
+        }
+    }
+
+    fn each_custom_state<F: FnMut(&AtomIdent)>(&self, _: F) {}
+
+    fn each_attr_name<F: FnMut(&style::LocalName)>(&self, mut callback: F) {
+        for attribute in &self.0.attributes {
+            callback(&GenericAtomIdent(attribute.name.local.clone()));
+        }
+    }
+
+    fn has_dirty_descendants(&self) -> bool {
+        self.0.dirty_descendants.load(Relaxed)
+    }
+
+    fn has_snapshot(&self) -> bool {
+        false
+    }
+
+    fn handled_snapshot(&self) -> bool {
+        self.0.handled_snapshot.load(Relaxed)
+    }
+
+    unsafe fn set_handled_snapshot(&self) {
+        self.0.handled_snapshot.store(true, Relaxed);
+    }
+
+    unsafe fn set_dirty_descendants(&self) {
+        self.0.dirty_descendants.store(true, Relaxed);
+    }
+
+    unsafe fn unset_dirty_descendants(&self) {
+        self.0.dirty_descendants.store(false, Relaxed);
+    }
+
+    fn store_children_to_process(&self, _: isize) {
+        unreachable!("styles are computed without the parallel traversal")
+    }
+
+    fn did_process_child(&self) -> isize {
+        unreachable!("styles are computed without the parallel traversal")
+    }
+
+    unsafe fn ensure_data(&self) -> ElementDataMut<'_> {
+        // SAFETY: Stylo calls this from the traversal that owns this element.
+        unsafe { self.0.style.ensure() }
+    }
+
+    unsafe fn clear_data(&self) {
+        // SAFETY: Stylo calls this from the traversal that owns this element.
+        unsafe { self.0.style.clear() }
+    }
+
+    fn has_data(&self) -> bool {
+        self.0.style.get().is_some()
+    }
+
+    fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
+        self.0.style.get()
+    }
+
+    fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
+        // SAFETY: Stylo only mutates the data of elements its traversal owns.
+        unsafe { self.0.style.get_mut() }
+    }
+
+    fn skip_item_display_fixup(&self) -> bool {
+        false
+    }
+
+    fn may_have_animations(&self) -> bool {
+        false
+    }
+
+    fn has_animations(&self, _: &SharedStyleContext) -> bool {
+        false
+    }
+
+    fn has_css_animations(&self, _: &SharedStyleContext, _: Option<PseudoElement>) -> bool {
+        false
+    }
+
+    fn has_css_transitions(&self, _: &SharedStyleContext, _: Option<PseudoElement>) -> bool {
+        false
+    }
+
+    fn shadow_root(&self) -> Option<NodeRef<'a>> {
+        self.0
+            .shadow_root
+            .map(|root| NodeRef::new(self.0.store(), root))
+    }
+
+    fn containing_shadow(&self) -> Option<NodeRef<'a>> {
+        let store = self.0.store();
+        let root = store.root(self.0.node());
+        store
+            .is_shadow_root(root)
+            .then(|| NodeRef::new(store, root))
+    }
+
+    fn lang_attr(&self) -> Option<AttrValue> {
+        None
+    }
+
+    fn match_element_lang(&self, _: Option<Option<AttrValue>>, _: &Lang) -> bool {
+        false
+    }
+
+    fn is_html_document_body_element(&self) -> bool {
+        let store = self.0.store();
+        self.0.name.ns == ns!(html)
+            && self.0.name.local == local_name!("body")
+            && store.parent(self.0.node()).is_some_and(|parent| {
+                store
+                    .parent(parent)
+                    .is_some_and(|root| store.node_type(root) == NodeType::Document)
+            })
+    }
+
+    fn synthesize_presentational_hints_for_legacy_attributes<
+        V: Push<ApplicableDeclarationBlock>,
+    >(
+        &self,
+        _: VisitedHandlingMode,
+        _: &mut V,
+    ) {
+    }
+
+    fn local_name(&self) -> &LocalName {
+        &self.0.name.local
+    }
+
+    fn namespace(&self) -> &Namespace {
+        &self.0.name.ns
+    }
+
+    fn query_container_size(
+        &self,
+        _: &style::values::computed::Display,
+    ) -> euclid::default::Size2D<Option<Au>> {
+        euclid::default::Size2D::new(None, None)
+    }
+
+    fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
+        self.0.selector_flags.load(Relaxed) & flags.bits() == flags.bits()
+    }
+
+    fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
+        ElementSelectorFlags::empty()
+    }
+
+    fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
+        self.0.attribute(&namespace.0, &name.0).map(str::to_owned)
+    }
+}
+
+#[derive(Debug)]
+struct DefaultFontMetrics;
+
+impl FontMetricsProvider for DefaultFontMetrics {
+    fn query_font_metrics(
+        &self,
+        _: bool,
+        _: &Font,
+        _: CSSPixelLength,
+        _: QueryFontMetricsFlags,
+    ) -> FontMetrics {
+        FontMetrics::default()
+    }
+
+    fn base_size_for_generic(&self, generic: GenericFontFamily) -> Length {
+        Length::new(if generic == GenericFontFamily::Monospace {
+            13.0
+        } else {
+            16.0
+        })
+    }
+}
+
+struct NoPainters;
+
+impl RegisteredSpeculativePainters for NoPainters {
+    fn get(&self, _: &Atom) -> Option<&dyn RegisteredSpeculativePainter> {
+        None
+    }
+}
+
+struct UserAgentSheets {
+    lock: SharedRwLock,
+    common: Vec<DocumentStyleSheet>,
+    html: DocumentStyleSheet,
+    quirks: DocumentStyleSheet,
+}
+
+fn parse_sheet(
+    css: &str,
+    origin: Origin,
+    lock: &SharedRwLock,
+    quirks: QuirksMode,
+) -> DocumentStyleSheet {
+    DocumentStyleSheet(Arc::new(Stylesheet::from_str(
+        css,
+        URL_DATA.clone(),
+        origin,
+        Arc::new(lock.wrap(MediaList::empty())),
+        lock.clone(),
+        None,
+        None,
+        selector_quirks_mode(quirks),
+        AllowImportRules::Yes,
+    )))
+}
+
+static USER_AGENT: LazyLock<UserAgentSheets> = LazyLock::new(|| {
+    let lock = SharedRwLock::read_only();
+    let sheet = |css| parse_sheet(css, Origin::UserAgent, &lock, QuirksMode::NoQuirks);
+    UserAgentSheets {
+        common: vec![
+            sheet(include_str!("../css/user-agent.css")),
+            sheet(include_str!("../css/servo.css")),
+            sheet(include_str!("../css/presentational-hints.css")),
+        ],
+        html: sheet(include_str!("../css/html-mode.css")),
+        quirks: sheet(include_str!("../css/quirks-mode.css")),
+        lock,
+    }
+});
+
+static PREFERENCES: Once = Once::new();
+
+pub(crate) fn enable_preferences() {
+    PREFERENCES.call_once(|| {
+        style_config::set_pref!("layout.grid.enabled", true);
+        style_config::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
+        style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
+        style_config::set_pref!("layout.css.font-palette.enabled", true);
+        style_config::set_pref!("layout.css.font-tech.enabled", true);
+        style_config::set_pref!("layout.css.light-dark.images.enabled", true);
+        style_config::set_pref!("layout.css.has-selector.enabled", true);
+        style_config::set_pref!("layout.css.nth-child-of.enabled", true);
+        style_config::set_pref!("layout.css.at-scope.enabled", true);
+        style_config::set_pref!("layout.css.starting-style-at-rules.enabled", true);
+        style_config::set_pref!("layout.css.properties-and-values.enabled", true);
+        style_config::set_pref!("layout.css.style-queries.enabled", true);
+        style_config::set_pref!("layout.css.custom-media.enabled", true);
+        style_config::set_pref!("layout.css.revert-rule.enabled", true);
+        style_config::set_pref!("layout.css.stretch-size-keyword.enabled", true);
+        style_config::set_pref!("layout.css.fit-content-function.enabled", true);
+    });
+}
+
+const fn selector_quirks_mode(mode: QuirksMode) -> SelectorQuirksMode {
+    match mode {
+        QuirksMode::NoQuirks => SelectorQuirksMode::NoQuirks,
+        QuirksMode::LimitedQuirks => SelectorQuirksMode::LimitedQuirks,
+        QuirksMode::Quirks => SelectorQuirksMode::Quirks,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StyleKey {
+    tree: u32,
+    attributes: u32,
+}
+
+pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
+    let (legacy, rest) = match name.strip_prefix("::") {
+        Some(rest) => (false, rest),
+        None => (true, name.strip_prefix(':')?),
+    };
+    let pseudo = match rest.to_ascii_lowercase().as_str() {
+        "before" => PseudoElement::Before,
+        "after" => PseudoElement::After,
+        "first-letter" => PseudoElement::FirstLetter,
+        "marker" if !legacy => PseudoElement::Marker,
+        "placeholder" if !legacy => PseudoElement::Placeholder,
+        "backdrop" if !legacy => PseudoElement::Backdrop,
+        "selection" if !legacy => PseudoElement::Selection,
+        "file-selector-button" if !legacy => PseudoElement::FileSelectorButton,
+        _ => return None,
+    };
+    Some(pseudo)
+}
+
+#[derive(Default)]
+pub(crate) struct ShadowStyle {
+    styles: AuthorStyles<DocumentStyleSheet>,
+    sheets: Vec<DocumentStyleSheet>,
+}
+
+pub(crate) struct DocumentStyle {
+    stylist: Stylist,
+    viewport: (f32, f32),
+    author: Vec<u32>,
+    author_sheets: Vec<DocumentStyleSheet>,
+    sheets_version: u32,
+    cache: UndisplayedStyleCache,
+    key: Option<StyleKey>,
+}
+
+pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
+    let size = Size2D::new(viewport.0, viewport.1);
+    Device::new(
+        MediaType::screen(),
+        selector_quirks_mode(quirks),
+        size,
+        Size2D::new(viewport.0, viewport.1),
+        Scale::new(1.0),
+        Box::new(DefaultFontMetrics),
+        ComputedValues::initial_values_with_font_override(Font::initial_values()),
+        PrefersColorScheme::Light,
+        PointerCapabilities::default(),
+        PointerCapabilities::default(),
+    )
+}
+
+pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
+
+impl Tree {
+    fn prepare_styles(&mut self, document: NodeId) {
+        enable_preferences();
+        let quirks = self.document(document).quirks_mode;
+        let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
+        let html = !self.is_xml_document(document);
+        let handles = self.collect_sheets(document);
+        let sheets_version = self.sheets_version;
+        let sheets: Vec<DocumentStyleSheet> = handles
+            .iter()
+            .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
+            .collect();
+        let key = StyleKey {
+            tree: self.store.header_value(Header::TreeVersion),
+            attributes: self.store.header_value(Header::AttributeVersion),
+        };
+        let lock = self.store.style_lock.clone();
+        let user_agent = &*USER_AGENT;
+        let style = self.styles.entry(document).or_insert_with(|| {
+            let mut stylist =
+                Stylist::new(make_device(viewport, quirks), selector_quirks_mode(quirks));
+            let guard = user_agent.lock.read();
+            for sheet in &user_agent.common {
+                stylist.append_stylesheet(sheet.clone(), &guard);
+            }
+            if html {
+                stylist.append_stylesheet(user_agent.html.clone(), &guard);
+            }
+            if quirks == QuirksMode::Quirks {
+                stylist.append_stylesheet(user_agent.quirks.clone(), &guard);
+            }
+            Box::new(DocumentStyle {
+                stylist,
+                viewport,
+                author: Vec::new(),
+                author_sheets: Vec::new(),
+                sheets_version: sheets_version.wrapping_sub(1),
+                cache: UndisplayedStyleCache::default(),
+                key: None,
+            })
+        });
+        let author_guard = lock.read();
+        let sheets_changed = style.author != handles || style.sheets_version != sheets_version;
+        if sheets_changed {
+            for sheet in style.author_sheets.drain(..) {
+                style.stylist.remove_stylesheet(sheet, &author_guard);
+            }
+            for sheet in sheets {
+                style
+                    .stylist
+                    .append_stylesheet(sheet.clone(), &author_guard);
+                style.author_sheets.push(sheet);
+            }
+            style.author = handles;
+            style.sheets_version = sheets_version;
+            style
+                .stylist
+                .force_stylesheet_origins_dirty(OriginSet::ORIGIN_AUTHOR);
+        }
+        let ua_guard = user_agent.lock.read();
+        let guards = StylesheetGuards {
+            author: &author_guard,
+            ua_or_user: &ua_guard,
+        };
+        drop(style.stylist.flush(&guards));
+        drop(ua_guard);
+        drop(author_guard);
+        let shadows_changed = self.prepare_shadow_styles(document);
+        let style = self
+            .styles
+            .get_mut(&document)
+            .expect("the document style was just created");
+        if sheets_changed || shadows_changed || style.key != Some(key) {
+            style.cache.clear();
+            style.key = Some(key);
+        }
+    }
+
+    fn connected_shadow_roots(&self, document: NodeId) -> Vec<NodeId> {
+        let mut roots: Vec<NodeId> = self
+            .store
+            .shadow_roots
+            .iter()
+            .filter_map(|record| {
+                if self.store.get(record.host, Field::Kind) & Flags::TYPE == 0 {
+                    return None;
+                }
+                let root = self.element(record.host)?.shadow_root?;
+                (self.is_connected(record.host)
+                    && self.owner_document(record.host) == document
+                    && self.shadow_record(root).host == record.host)
+                    .then_some(root)
+            })
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        roots
+    }
+
+    fn prepare_shadow_styles(&mut self, document: NodeId) -> bool {
+        let mut changed = false;
+        for root in self.connected_shadow_roots(document) {
+            let handles = self.collect_sheets(root);
+            let sheets: Vec<DocumentStyleSheet> = handles
+                .iter()
+                .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
+                .collect();
+            let lock = self.store.style_lock.clone();
+            let guard = lock.read();
+            let custom_media = CustomMediaMap::default();
+            let Some(style) = self.styles.get_mut(&document) else {
+                continue;
+            };
+            let entry = self.store.shadow_styles.entry(root).or_default();
+            if entry.sheets == sheets {
+                continue;
+            }
+            for sheet in entry.sheets.drain(..) {
+                entry
+                    .styles
+                    .stylesheets
+                    .remove_stylesheet(None, &custom_media, sheet, &guard);
+            }
+            for sheet in &sheets {
+                entry.styles.stylesheets.append_stylesheet(
+                    None,
+                    &custom_media,
+                    sheet.clone(),
+                    &guard,
+                );
+            }
+            entry.sheets = sheets;
+            drop(entry.styles.flush(&mut style.stylist, &guard));
+            changed = true;
+        }
+        changed
+    }
+
+    fn refresh_inline_style(&mut self, element: NodeId, quirks: QuirksMode) {
+        let lock = self.store.style_lock.clone();
+        let record = self.store.element_mut(element);
+        let source = record
+            .attribute(&ns!(), &local_name!("style"))
+            .map(str::to_owned);
+        match source {
+            None => record.inline_style = None,
+            Some(source) => {
+                if record
+                    .inline_style
+                    .as_ref()
+                    .is_some_and(|(old, _)| *old == source)
+                {
+                    return;
+                }
+                let block = parse_style_attribute(
+                    &source,
+                    &URL_DATA,
+                    None,
+                    selector_quirks_mode(quirks),
+                    CssRuleType::Style,
+                );
+                record.inline_style = Some((source, Arc::new(lock.wrap(block))));
+            }
+        }
+    }
+
+    pub fn set_viewport(&mut self, document: NodeId, width: f32, height: f32) {
+        self.store.document_mut(document).viewport = Some((width, height));
+        let quirks = self.document(document).quirks_mode;
+        if let Some(style) = self.styles.get_mut(&document)
+            && style.viewport != (width, height)
+        {
+            style.viewport = (width, height);
+            let author = self.store.style_lock.read();
+            let ua = USER_AGENT.lock.read();
+            let guards = StylesheetGuards {
+                author: &author,
+                ua_or_user: &ua,
+            };
+            style
+                .stylist
+                .set_device(make_device((width, height), quirks), &guards);
+            style.cache.clear();
+        }
+    }
+
+    pub fn computed_style(&mut self, element: NodeId) -> Option<Arc<ComputedValues>> {
+        self.resolve(element, true)
+    }
+
+    pub(crate) fn resolve(
+        &mut self,
+        element: NodeId,
+        refresh_ancestors: bool,
+    ) -> Option<Arc<ComputedValues>> {
+        self.element(element)?;
+        let document = self.owner_document(element);
+        self.prepare_styles(document);
+        let quirks = self.document(document).quirks_mode;
+        self.refresh_inline_style(element, quirks);
+        if refresh_ancestors {
+            let mut path = Vec::new();
+            let mut current = NodeRef::new(&self.store, element).traversal_parent();
+            while let Some(ancestor) = current {
+                path.push(ancestor.0.node());
+                current = ancestor.as_node_ref().traversal_parent();
+            }
+            for node in path {
+                self.refresh_inline_style(node, quirks);
+            }
+        }
+        let style = self.styles.get_mut(&document)?;
+        if let Some(cached) = style.cache.get(&opaque_element(element)) {
+            return Some(cached.clone());
+        }
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let shared = SharedStyleContext {
+            stylist: &style.stylist,
+            visited_styles_enabled: false,
+            options: GLOBAL_STYLE_DATA.options.clone(),
+            guards: StylesheetGuards {
+                author: &author,
+                ua_or_user: &ua,
+            },
+            current_time_for_animations: 0.0,
+            traversal_flags: TraversalFlags::empty(),
+            snapshot_map: &SnapshotMap::new(),
+            animations: DocumentAnimationSet::default(),
+            registered_speculative_painters: &NoPainters,
+        };
+        let mut thread_local = ThreadLocalStyleContext::new();
+        let mut context = StyleContext {
+            shared: &shared,
+            thread_local: &mut thread_local,
+        };
+        let target = ElementRef::new(&self.store, element)?;
+        thread_state::enter(ThreadState::LAYOUT);
+        let styles = resolve_style(
+            &mut context,
+            target,
+            RuleInclusion::All,
+            None,
+            Some(&mut style.cache),
+        );
+        thread_state::exit(ThreadState::LAYOUT);
+        let primary = styles.primary().clone();
+        style.cache.insert(opaque_element(element), primary.clone());
+        Some(primary)
+    }
+
+    pub fn is_being_rendered(&mut self, element: NodeId) -> bool {
+        if !self.is_connected(element) {
+            return false;
+        }
+        let mut current = Some(element);
+        while let Some(node) = current {
+            if self.node_type(node) == NodeType::Element
+                && self
+                    .resolve(node, node == element)
+                    .is_none_or(|style| style.get_box().display.is_none())
+            {
+                return false;
+            }
+            current = self.parent(node).map(|parent| {
+                if self.is_shadow_root(parent) {
+                    self.shadow_host(parent).unwrap_or(parent)
+                } else {
+                    parent
+                }
+            });
+        }
+        true
+    }
+
+    pub(crate) fn anonymous_style(
+        &self,
+        document: NodeId,
+        parent: &ComputedValues,
+    ) -> Arc<ComputedValues> {
+        let style = &self.styles[&document];
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let guards = StylesheetGuards {
+            author: &author,
+            ua_or_user: &ua,
+        };
+        style.stylist.style_for_anonymous::<ElementRef<'_>>(
+            &guards,
+            &PseudoElement::ServoAnonymousBox,
+            parent,
+        )
+    }
+
+    pub fn set_element_state(&mut self, element: NodeId, state: u64) {
+        if let Some(record) = self.store.element(element)
+            && record.state.swap(state | STATE_KNOWN, Relaxed) != state | STATE_KNOWN
+        {
+            self.store.bump_attribute_version();
+        }
+    }
+
+    pub fn computed_pseudo_style(
+        &mut self,
+        element: NodeId,
+        pseudo: &PseudoElement,
+    ) -> Option<Arc<ComputedValues>> {
+        let primary = self.computed_style(element)?;
+        let document = self.owner_document(element);
+        let style = self.styles.get(&document)?;
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let guards = StylesheetGuards {
+            author: &author,
+            ua_or_user: &ua,
+        };
+        let target = ElementRef::new(&self.store, element)?;
+        thread_state::enter(ThreadState::LAYOUT);
+        let result = style.stylist.lazily_compute_pseudo_element_style(
+            &guards,
+            target,
+            pseudo,
+            RuleInclusion::All,
+            &primary,
+            false,
+            None,
+        );
+        thread_state::exit(ThreadState::LAYOUT);
+        result
+    }
+
+    pub fn computed_value(
+        &mut self,
+        element: NodeId,
+        property: &str,
+        pseudo: Option<&str>,
+    ) -> Option<String> {
+        let style = match pseudo {
+            None => self.computed_style(element)?,
+            Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?)?,
+        };
+        let id = PropertyId::parse_enabled_for_all_content(property).ok()?;
+        match &id {
+            PropertyId::NonCustom(property) => {
+                if let Some(longhand) = property.as_longhand() {
+                    return Some(
+                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)),
+                    );
+                }
+                let shorthand = property.as_shorthand()?;
+                let mut css = String::new();
+                for longhand in shorthand.longhands() {
+                    let value =
+                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand));
+                    css.push_str(longhand.name());
+                    css.push(':');
+                    css.push_str(&value);
+                    css.push(';');
+                }
+                let quirks = self.document(self.owner_document(element)).quirks_mode;
+                let block = parse_style_attribute(
+                    &css,
+                    &URL_DATA,
+                    None,
+                    selector_quirks_mode(quirks),
+                    CssRuleType::Style,
+                );
+                let mut value = String::new();
+                block
+                    .property_value_to_css(&id, &mut value)
+                    .expect("writing to a String does not fail");
+                Some(value)
+            }
+            PropertyId::Custom(name) => {
+                Some(style.computed_value_to_string(PropertyDeclarationId::Custom(name)))
+            }
+        }
+    }
+}

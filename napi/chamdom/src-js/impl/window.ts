@@ -10,6 +10,7 @@ import { wrap } from '../wrap.ts'
 import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
+import { cancelFrame, renderingWanted, requestFrame, scheduleRendering } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
 import { addEventListener, callUserObject, fire, removeEventListener, reportException, windowObject } from './events.ts'
 
@@ -23,8 +24,6 @@ interface Timer {
 export interface WindowRuntime {
   timers: Map<number, Timer>
   nextTimer: number
-  frames: Map<number, ReturnType<typeof setTimeout>>
-  nextFrame: number
   location?: object
   history?: object
   navigator?: object
@@ -178,10 +177,6 @@ export function closeWindow(state: WindowState): void {
     }
   }
   data.timers.clear()
-  for (const frame of data.frames.values()) {
-    clearTimeout(frame)
-  }
-  data.frames.clear()
 }
 
 const forgivingBase64Decode = (R: Realm, data: string): string => {
@@ -603,34 +598,8 @@ const Window = {
   },
   structuredClone: (_: Realm, __: Platform, value: unknown, options: StructuredSerializeOptions) =>
     structuredClone(value, options),
-  requestAnimationFrame(R: Realm, self: Platform, callback: Function): number {
-    const state = windowState(self)
-    const data = runtime(state)
-    const id = ++data.nextFrame
-    data.frames.set(
-      id,
-      setTimeout(() => {
-        data.frames.delete(id)
-        if (state.closed) {
-          return
-        }
-        try {
-          Reflect.apply(callback, undefined, [performance.now() + performance.timeOrigin - R.timeOrigin])
-        } catch (error) {
-          reportException(R, error)
-        }
-      }, 16),
-    )
-    return id
-  },
-  cancelAnimationFrame(_: Realm, self: Platform, id: number): void {
-    const frames = runtime(windowState(self)).frames
-    const frame = frames.get(id)
-    if (frame !== undefined) {
-      clearTimeout(frame)
-      frames.delete(id)
-    }
-  },
+  requestAnimationFrame: (R: Realm, _: Platform, callback: Function) => requestFrame(R, callback),
+  cancelAnimationFrame: (R: Realm, _: Platform, id: number) => cancelFrame(R, id),
   get_localStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
     return cached(runtime(state), 'localStorage', () => {
@@ -668,7 +637,9 @@ const Window = {
   scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrollWindow(R, self, args, false),
   scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrollWindow(R, self, args, true),
   matchMedia: (R: Realm, self: Platform, query: string) =>
-    create(R, IFACE.MediaQueryList, MediaQueryListImpl, [{ window: self as WindowImpl, media: query.trim() }]),
+    create(R, IFACE.MediaQueryList, MediaQueryListImpl, [
+      { window: self as WindowImpl, media: binding.mediaText(windowState(self).document, query) },
+    ]),
 }
 
 function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
@@ -684,129 +655,11 @@ function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boole
   }
   const nextX = x === undefined ? data.scrollX : (relative ? data.scrollX : 0) + (Number.isFinite(x) ? x : 0)
   const nextY = y === undefined ? data.scrollY : (relative ? data.scrollY : 0) + (Number.isFinite(y) ? y : 0)
-  void R
   data.scrollX = Math.max(0, nextX)
   data.scrollY = Math.max(0, nextY)
-}
-
-const toPixels = (value: string): number | null => {
-  const match = /^(-?[\d.]+)(px|em|rem)?$/.exec(value.trim())
-  if (match === null) {
-    return null
+  if (renderingWanted(R)) {
+    scheduleRendering(R)
   }
-  const number = Number(match[1])
-  return match[2] === 'em' || match[2] === 'rem' ? number * 16 : number
-}
-
-const FEATURES: Record<string, string> = {
-  orientation: '',
-  'prefers-color-scheme': 'light',
-  'prefers-reduced-motion': 'no-preference',
-  'prefers-contrast': 'no-preference',
-  'prefers-reduced-transparency': 'no-preference',
-  'forced-colors': 'none',
-  hover: 'hover',
-  'any-hover': 'hover',
-  pointer: 'fine',
-  'any-pointer': 'fine',
-  'display-mode': 'browser',
-  scripting: 'enabled',
-  'color-gamut': 'srgb',
-}
-
-function evaluateFeature(feature: string, width: number, height: number): boolean {
-  const range = /^([a-z-]+)\s*(<=|>=|<|>|=)\s*(.+)$/.exec(feature)
-  if (range !== null && (range[1] === 'width' || range[1] === 'height')) {
-    const actual = range[1] === 'width' ? width : height
-    const expected = toPixels(range[3])
-    if (expected === null) {
-      return false
-    }
-    switch (range[2]) {
-      case '<=':
-        return actual <= expected
-      case '>=':
-        return actual >= expected
-      case '<':
-        return actual < expected
-      case '>':
-        return actual > expected
-      default:
-        return actual === expected
-    }
-  }
-  const [rawName, rawValue] = feature.split(':').map((part) => part.trim())
-  const name = rawName.toLowerCase()
-  const value = rawValue?.toLowerCase()
-  const dimension = (actual: number, kind: string): boolean => {
-    const expected = value === undefined ? null : toPixels(value)
-    if (expected === null) {
-      return value === undefined && actual > 0
-    }
-    return kind === 'min' ? actual >= expected : kind === 'max' ? actual <= expected : actual === expected
-  }
-  switch (name) {
-    case 'width':
-    case 'device-width':
-      return dimension(width, '')
-    case 'min-width':
-    case 'min-device-width':
-      return dimension(width, 'min')
-    case 'max-width':
-    case 'max-device-width':
-      return dimension(width, 'max')
-    case 'height':
-    case 'device-height':
-      return dimension(height, '')
-    case 'min-height':
-      return dimension(height, 'min')
-    case 'max-height':
-      return dimension(height, 'max')
-    case 'orientation':
-      return value === undefined || value === (height >= width ? 'portrait' : 'landscape')
-    case 'min-resolution':
-    case 'max-resolution':
-    case 'resolution':
-      return true
-    case 'color':
-      return true
-    default:
-      return (
-        name in FEATURES &&
-        (value === undefined
-          ? FEATURES[name] !== 'none' && FEATURES[name] !== 'no-preference'
-          : FEATURES[name] === value)
-      )
-  }
-}
-
-export function evaluateMediaQuery(query: string, width: number, height: number): boolean {
-  if (query.trim() === '') {
-    return true
-  }
-  return query.split(',').some((part) => {
-    let text = part.trim().toLowerCase()
-    let negate = false
-    if (text.startsWith('not ')) {
-      negate = true
-      text = text.slice(4)
-    } else if (text.startsWith('only ')) {
-      text = text.slice(5)
-    }
-    const tokens = text.split(/\s+and\s+/)
-    const matches = tokens.every((token) => {
-      const trimmed = token.trim()
-      if (trimmed === 'all' || trimmed === 'screen') {
-        return true
-      }
-      if (trimmed === 'print' || trimmed === 'speech' || trimmed === '') {
-        return false
-      }
-      const feature = /^\((.*)\)$/.exec(trimmed)
-      return feature !== null && evaluateFeature(feature[1].trim(), width, height)
-    })
-    return negate ? !matches : matches
-  })
 }
 
 interface MediaQueryListState {
@@ -822,8 +675,7 @@ const MediaQueryList = {
   get_media: (_: Realm, self: Platform) => mediaState(self).media,
   get_matches(_: Realm, self: Platform): boolean {
     const state = mediaState(self)
-    const data = runtime(windowState(state.window))
-    return evaluateMediaQuery(state.media, data.innerWidth, data.innerHeight)
+    return binding.matchMedia(windowState(state.window).document, state.media)
   },
   addListener(R: Realm, self: Platform, callback: object | null): void {
     addEventListener(R, self as MediaQueryListImpl, 'change', callback, false)
@@ -844,8 +696,6 @@ export function newRuntime(url: string, userAgent: string, width: number, height
   return {
     timers: new Map(),
     nextTimer: 0,
-    frames: new Map(),
-    nextFrame: 0,
     innerWidth: width,
     innerHeight: height,
     scrollX: 0,

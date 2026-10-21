@@ -7,11 +7,15 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use style::shared_lock::SharedRwLock;
 
 use crate::element::{Attribute, ElementRecord};
+use crate::layout::DocumentLayout;
 use crate::names::Names;
 use crate::parse::DocumentParser;
 use crate::shadow::ShadowRootRecord;
+use crate::sheets::SheetRecord;
+use crate::styling::{DocumentStyle, ShadowStyle};
 
 pub type Page = Arc<[AtomicU32]>;
 
@@ -97,6 +101,7 @@ impl Flags {
     pub const PREFIXED: u32 = 1 << 9;
     pub const XML_DOCUMENT: u32 = 1 << 10;
     pub const NOT_DEFINED: u32 = 1 << 11;
+    pub const SCRIPT_STARTED: u32 = 1 << 12;
 }
 
 #[derive(Clone, Copy)]
@@ -106,10 +111,11 @@ pub enum Header {
     FramesVersion,
     AdoptedCount,
     AttributeVersion,
+    ResourceCount,
 }
 
 impl Header {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +128,7 @@ pub enum DomError {
     InUseAttribute,
     NotSupported,
     InvalidState,
+    IndexSize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -137,6 +144,7 @@ pub struct DocumentRecord {
     pub quirks_mode: QuirksMode,
     pub content_type: String,
     pub template_owner: Option<NodeId>,
+    pub viewport: Option<(f32, f32)>,
 }
 
 pub struct Doctype {
@@ -162,11 +170,24 @@ pub struct Store {
     pub(crate) shadow_roots: Vec<ShadowRootRecord>,
     free_shadow_roots: Vec<u32>,
     adopted: Vec<u32>,
+    resources: Vec<u32>,
+    pub(crate) style_lock: SharedRwLock,
+    pub(crate) data_version: u32,
+    pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
 }
 
 pub struct Tree {
     pub(crate) store: Box<Store>,
     pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
+    pub(crate) styles: HashMap<NodeId, Box<DocumentStyle>>,
+    pub(crate) layouts: HashMap<NodeId, Box<DocumentLayout>>,
+    pub(crate) sheets: Vec<Option<SheetRecord>>,
+    pub(crate) free_sheets: Vec<u32>,
+    pub(crate) sheets_version: u32,
+    pub(crate) owner_sheets: HashMap<NodeId, u32>,
+    pub(crate) link_sources: HashMap<NodeId, String>,
+    pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
+    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 4], Vec<u32>)>,
 }
 
 impl Default for Tree {
@@ -186,12 +207,25 @@ impl Default for Tree {
             names: Names::default(),
             log: None,
             adopted: Vec::new(),
+            resources: Vec::new(),
+            style_lock: SharedRwLock::new(),
+            data_version: 0,
+            shadow_styles: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
         Self {
             store,
             parsers: HashMap::new(),
+            styles: HashMap::new(),
+            layouts: HashMap::new(),
+            sheets: Vec::new(),
+            free_sheets: Vec::new(),
+            sheets_version: 0,
+            owner_sheets: HashMap::new(),
+            link_sources: HashMap::new(),
+            adopted_sheets: HashMap::new(),
+            sheet_lists: HashMap::new(),
         }
     }
 }
@@ -339,6 +373,7 @@ impl Store {
     }
 
     pub(crate) fn data_mut(&mut self, node: NodeId) -> &mut String {
+        self.data_version = self.data_version.wrapping_add(1);
         let index = self.get(node, Field::Data) as usize;
         &mut self.texts[index]
     }
@@ -451,9 +486,32 @@ impl Store {
         std::mem::take(&mut self.adopted)
     }
 
+    pub(crate) fn header_value(&self, field: Header) -> u32 {
+        self.header[field as usize].load(Relaxed)
+    }
+
     pub(crate) fn bump_attribute_version(&self) {
         let version = &self.header[Header::AttributeVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
+    pub(crate) fn is_resource(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|element| {
+            (element.name.ns == ns!(html)
+                && (element.name.local == local_name!("link")
+                    || element.name.local == local_name!("script")))
+                || (element.name.ns == ns!(svg) && element.name.local == local_name!("script"))
+        })
+    }
+
+    pub(crate) fn record_resource(&mut self, node: NodeId) {
+        self.resources.push(node.get());
+        self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
+    }
+
+    pub(crate) fn take_resources(&mut self) -> Vec<u32> {
+        self.header[Header::ResourceCount as usize].store(0, Relaxed);
+        std::mem::take(&mut self.resources)
     }
 
     pub(crate) fn bump_frames_version(&self) {
@@ -535,6 +593,10 @@ impl Tree {
         self.store.take_adopted()
     }
 
+    pub fn take_resources(&mut self) -> Vec<u32> {
+        self.store.take_resources()
+    }
+
     pub fn is_template_owner(&self, document: NodeId) -> bool {
         self.document(document).template_owner == Some(document)
     }
@@ -543,13 +605,35 @@ impl Tree {
         let mut all = documents.to_vec();
         for &document in documents {
             self.parsers.remove(&document);
+            self.styles.remove(&document);
+            self.release_layouts(document);
+            self.sheet_lists.remove(&document);
             if let Some(owner) = self.document(document).template_owner
                 && !all.contains(&owner)
             {
                 all.push(owner);
             }
         }
-        self.store.release_documents(&all)
+        self.release_sheets(&all);
+        let released = self.store.release_documents(&all);
+        let live = |store: &Store, node: NodeId| {
+            let kind = store.get(node, Field::Kind) & Flags::TYPE;
+            kind == 9 || (kind != 0 && store.is_shadow_root(node))
+        };
+        let store = &*self.store;
+        self.sheet_lists.retain(|&root, _| live(store, root));
+        self.adopted_sheets.retain(|&root, _| live(store, root));
+        let dead: Vec<NodeId> = self
+            .store
+            .shadow_styles
+            .keys()
+            .copied()
+            .filter(|&root| !live(&self.store, root))
+            .collect();
+        for root in dead {
+            self.store.shadow_styles.remove(&root);
+        }
+        released
     }
 
     pub fn header(&self) -> &Page {

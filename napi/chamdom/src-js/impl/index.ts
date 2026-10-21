@@ -46,14 +46,25 @@ import {
   Text,
 } from './node.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
-import { documentClose, documentOpen, documentWrite } from '../loader.ts'
+import { documentClose, documentOpen, documentWrite, loadLink, syncResources } from '../loader.ts'
 import { forEachDescendant, kindOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
 import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
 import { fileImplementations } from './file.ts'
+import { geometryImplementations } from './geometry.ts'
+import { HTMLDialogElement } from './dialog.ts'
+import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
+import {
+  adoptedSheets,
+  cssomImplementations,
+  forgetSheets,
+  ownerSheet,
+  setAdoptedSheets,
+  styleSheets,
+} from './cssom.ts'
 import {
   activationBehavior,
   cloneControlState,
@@ -212,6 +223,7 @@ hooks.documentLocation = (document) => {
 }
 hooks.activeElement = (document) => activeElement(document)
 hooks.hasFocus = () => true
+hooks.designMode = (document) => documentStates[document]?.designMode === true
 hooks.setTimeout = queueTask
 hooks.anyShadowRoots = hasShadowRoots
 hooks.shadowHost = shadowHost
@@ -230,12 +242,16 @@ hooks.attributeChanged = (_R, id, localName, _namespace, _oldValue, value) => {
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)
   }
+  if ((localName === 'href' || localName === 'rel') && elementLocalName(id) === 'link') {
+    loadLink(id)
+  }
 }
 Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
-hooks.afterMutation = () => {
+hooks.afterMutation = (R) => {
   hooks.reconcileFrames()
+  syncResources()
   if (hasShadowRoots()) {
     refreshSlots()
   }
@@ -244,6 +260,9 @@ hooks.afterMutation = () => {
     if (focused !== 0 && (read(focused, KIND) & CONNECTED) === 0) {
       focusFixup(document, focused)
     }
+  }
+  if (R.window !== undefined && renderingWanted(R)) {
+    scheduleRendering(R)
   }
 }
 hooks.windowDocument = (target) => {
@@ -388,9 +407,33 @@ for (const name of NAMES) {
     implementations[name] ??= {}
   }
 }
-implementations.Window.getComputedStyle = (R: Realm, _self: Platform, element: object) => computedStyle(R, element)
+implementations.Window.getComputedStyle = (R: Realm, _self: Platform, element: object, pseudo?: string | null) =>
+  computedStyle(R, element, pseudo)
+
+for (const [name, entry] of Object.entries(cssomImplementations)) {
+  implementations[name] = { ...implementations[name], ...entry }
+}
+implementations.Document.get_styleSheets = styleSheets
+implementations.Document.get_rootElement = (_: Realm, self: Platform) => {
+  const root = documentElementOf(NodeImpl.id(self as NodeImpl))
+  return root !== 0 && namespaceOf(root) === NS_SVG && elementLocalName(root) === 'svg' ? wrap(root) : null
+}
+implementations.Document.get_adoptedStyleSheets = (_: Realm, self: Platform) => adoptedSheets(self)
+implementations.Document.set_adoptedStyleSheets = setAdoptedSheets
+implementations.ShadowRoot = {
+  ...implementations.ShadowRoot,
+  get_styleSheets: styleSheets,
+  get_adoptedStyleSheets: (_: Realm, self: Platform) => adoptedSheets(self),
+  set_adoptedStyleSheets: setAdoptedSheets,
+}
+implementations.HTMLStyleElement = { ...implementations.HTMLStyleElement, get_sheet: ownerSheet }
+implementations.HTMLLinkElement = { ...implementations.HTMLLinkElement, get_sheet: ownerSheet }
 
 for (const [name, entry] of Object.entries(formImplementations)) {
+  implementations[name] = { ...implementations[name], ...entry }
+}
+implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...HTMLDialogElement }
+for (const [name, entry] of Object.entries({ ...renderingImplementations, ...geometryImplementations })) {
   implementations[name] = { ...implementations[name], ...entry }
 }
 
@@ -479,6 +522,7 @@ function releaseDocuments(documents: number[]): void {
     documentStates[id] = undefined
   }
   forgetReleased(released)
+  forgetSheets(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)

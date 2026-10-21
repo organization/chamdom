@@ -7,7 +7,7 @@ use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
 use crate::element::Attribute;
-use crate::tree::{DomError, NodeId, NodeType, Tree};
+use crate::tree::{DomError, Flags, NodeId, NodeType, Tree};
 
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
@@ -147,11 +147,16 @@ impl Tree {
                 value,
             });
         }
+        let script =
+            local == local_name!("script") && (namespace == ns!(html) || namespace == ns!(svg));
         let element = self.create_element(
             document,
             QualName::new(prefix, namespace, local),
             attributes,
         );
+        if script {
+            self.set_flag(element, Flags::SCRIPT_STARTED, true);
+        }
         self.insert(element, parent, None);
         Ok(element)
     }

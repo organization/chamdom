@@ -21,6 +21,7 @@ export const WRAPPED = 1 << 8
 export const PREFIXED = 1 << 9
 export const XML_DOCUMENT = 1 << 10
 export const NOT_DEFINED = 1 << 11
+export const SCRIPT_STARTED = 1 << 12
 
 export const NS_OTHER = 0
 export const NS_HTML = 1
@@ -43,6 +44,7 @@ const TREE_VERSION = 1
 const FRAMES_VERSION = 2
 const ADOPTED_COUNT = 3
 const ATTRIBUTE_VERSION = 4
+const RESOURCE_COUNT = 5
 
 const header = new Uint32Array(binding.header())
 const pages: Uint32Array[] = []
@@ -71,6 +73,8 @@ export const framesVersion = (): number => header[FRAMES_VERSION]
 export const adoptedCount = (): number => header[ADOPTED_COUNT]
 
 export const attributeVersion = (): number => header[ATTRIBUTE_VERSION]
+
+export const resourceCount = (): number => header[RESOURCE_COUNT]
 
 export const nodeType = (id: number): number => read(id, KIND) & TYPE_MASK
 
@@ -102,4 +106,5 @@ export const ERROR_NAMES = [
   'InUseAttributeError',
   'NotSupportedError',
   'InvalidStateError',
+  'IndexSizeError',
 ]

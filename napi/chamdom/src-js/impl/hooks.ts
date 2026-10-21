@@ -44,6 +44,7 @@ export const hooks = {
   nodeListOf: unset('nodeListOf') as (R: Realm, self: Platform, key: string, filter: (id: number) => boolean) => object,
   defaultView: (_document: number): object | null => null,
   hasFocus: (_document: number): boolean => true,
+  designMode: (_document: number): boolean => false,
   activeElement: (_document: number): object | null => null,
   allCollection: unset('allCollection') as (R: Realm, self: Platform) => object,
   afterInsert: (_R: Realm, _node: number, _parent: number): void => {},
