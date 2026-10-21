@@ -17,11 +17,19 @@ interface DialogState {
   previous: number
 }
 
-const modal = new Set<number>()
+const modal = new Map<number, number>()
 let modalChanges = 0
 
 export const isModal = (id: number): boolean => modal.has(id)
 export const modalVersion = (): number => modalChanges
+
+export function forgetModal(documents: number[]): void {
+  for (const [id, document] of modal) {
+    if (documents.includes(document)) {
+      modal.delete(id)
+    }
+  }
+}
 
 function state(self: Platform): DialogState {
   const extra = NodeImpl.extra(self as NodeImpl)
@@ -35,7 +43,7 @@ function setModal(id: number, value: boolean): void {
   if (modal.has(id) !== value) {
     modalChanges++
     if (value) {
-      modal.add(id)
+      modal.set(id, ownerDocumentOf(id))
     } else {
       modal.delete(id)
     }

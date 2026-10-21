@@ -9659,7 +9659,7 @@
   "html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html": {
     "pass": 0,
     "total": 36,
-    "status": "ERROR"
+    "status": "TIMEOUT"
   },
   "html/semantics/forms/form-submission-0/form-double-submit-to-different-origin-frame.html": {
     "pass": 0,

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::Parser;
 use cssparser::ToCss as _;
@@ -225,11 +226,10 @@ impl Tree {
             .collect()
     }
 
-    fn sheet_list_key(&self) -> [u32; 4] {
+    fn sheet_list_key(&self) -> [u32; 3] {
         [
             self.store.header_value(Header::TreeVersion),
-            self.store.header_value(Header::AttributeVersion),
-            self.store.data_version,
+            self.store.owner_version.load(Relaxed),
             self.sheets_version,
         ]
     }

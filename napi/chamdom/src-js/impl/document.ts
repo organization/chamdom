@@ -31,6 +31,7 @@ import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { createElement as createCustomElement } from './custom-elements.ts'
 import { processMutationLog } from './observers.ts'
+import { noteStateChange } from './states.ts'
 import { createRange } from './range.ts'
 import { createNodeIterator, createTreeWalker } from './traversal.ts'
 import { HTML_NAMESPACE, ParentNode, asciiLowercase, documentElementOf, idOfSelf } from './node.ts'
@@ -531,6 +532,7 @@ export const Document = {
     const lowered = asciiLowercase(value)
     if (lowered === 'on' || lowered === 'off') {
       documentState(docOf(self)).designMode = lowered === 'on'
+      noteStateChange()
     }
   },
   execCommand: () => false,

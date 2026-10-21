@@ -40,7 +40,12 @@ const libraries = allLibraries.filter(([name]) => only === undefined || only.inc
 const ARTICLE = article(50_000)
 const TABLE = table(2000)
 
+const filter = process.env.FILTER === undefined ? undefined : new RegExp(process.env.FILTER)
+
 const workload = (name: string, body: (parse: Parse) => Generator<unknown>, skip: string[] = []): void => {
+  if (filter !== undefined && !filter.test(name)) {
+    return
+  }
   summary(() => {
     group(name, () => {
       for (const [library, parse] of libraries.filter(([library]) => !skip.includes(library))) {

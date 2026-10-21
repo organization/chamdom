@@ -255,30 +255,38 @@ function pseudoElement(value: string | null | undefined): string | null | undefi
   return PSEUDOS.has(name) && (!legacy || LEGACY_PSEUDOS.has(name)) ? `::${name}` : null
 }
 
+const computedCache = new Map<string, Map<string, string>>()
+let cachedTree = -1
+let cachedAttributes = -1
+
 class ComputedValues {
   readonly #id: number
   readonly #pseudo: string | null | undefined
-  readonly #values = new Map<string, string>()
-  #tree = -1
-  #attributes = -1
+  readonly #key: string
 
   constructor(id: number, pseudo: string | null | undefined) {
     this.#id = id
     this.#pseudo = pseudo
+    this.#key = pseudo === undefined ? `${id}` : `${id}${pseudo}`
   }
 
   get(name: string): string | undefined {
     syncStates(this.#id)
-    if (this.#tree !== treeVersion() || this.#attributes !== attributeVersion()) {
-      this.#values.clear()
-      this.#tree = treeVersion()
-      this.#attributes = attributeVersion()
+    if (cachedTree !== treeVersion() || cachedAttributes !== attributeVersion() || computedCache.size > 4096) {
+      computedCache.clear()
+      cachedTree = treeVersion()
+      cachedAttributes = attributeVersion()
     }
-    let value = this.#values.get(name)
+    let values = computedCache.get(this.#key)
+    if (values === undefined) {
+      values = new Map()
+      computedCache.set(this.#key, values)
+    }
+    let value = values.get(name)
     if (value === undefined) {
       value = this.#compute(name)
       if (value !== undefined) {
-        this.#values.set(name, value)
+        values.set(name, value)
       }
     }
     return value

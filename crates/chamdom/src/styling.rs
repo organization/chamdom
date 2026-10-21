@@ -649,6 +649,7 @@ pub(crate) struct DocumentStyle {
     sheets_version: u32,
     cache: UndisplayedStyleCache,
     key: Option<StyleKey>,
+    prepared: Option<[u32; 4]>,
 }
 
 pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
@@ -670,7 +671,23 @@ pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
 pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
 
 impl Tree {
+    fn prepared_key(&self) -> [u32; 4] {
+        [
+            self.store.header_value(Header::TreeVersion),
+            self.store.header_value(Header::AttributeVersion),
+            self.store.owner_version.load(Relaxed),
+            self.sheets_version,
+        ]
+    }
+
     fn prepare_styles(&mut self, document: NodeId) {
+        if self
+            .styles
+            .get(&document)
+            .is_some_and(|style| style.prepared == Some(self.prepared_key()))
+        {
+            return;
+        }
         enable_preferences();
         let quirks = self.document(document).quirks_mode;
         let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
@@ -708,6 +725,7 @@ impl Tree {
                 sheets_version: sheets_version.wrapping_sub(1),
                 cache: UndisplayedStyleCache::default(),
                 key: None,
+                prepared: None,
             })
         });
         let author_guard = lock.read();
@@ -744,6 +762,10 @@ impl Tree {
         if sheets_changed || shadows_changed || style.key != Some(key) {
             style.cache.clear();
             style.key = Some(key);
+        }
+        let prepared = self.prepared_key();
+        if let Some(style) = self.styles.get_mut(&document) {
+            style.prepared = Some(prepared);
         }
     }
 
@@ -867,6 +889,13 @@ impl Tree {
         self.element(element)?;
         let document = self.owner_document(element);
         self.prepare_styles(document);
+        if let Some(cached) = self
+            .styles
+            .get(&document)
+            .and_then(|style| style.cache.get(&opaque_element(element)))
+        {
+            return Some(cached.clone());
+        }
         let quirks = self.document(document).quirks_mode;
         self.refresh_inline_style(element, quirks);
         if refresh_ancestors {

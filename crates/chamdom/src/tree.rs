@@ -173,6 +173,7 @@ pub struct Store {
     resources: Vec<u32>,
     pub(crate) style_lock: SharedRwLock,
     pub(crate) data_version: u32,
+    pub(crate) owner_version: AtomicU32,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
 }
 
@@ -187,7 +188,7 @@ pub struct Tree {
     pub(crate) owner_sheets: HashMap<NodeId, u32>,
     pub(crate) link_sources: HashMap<NodeId, String>,
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
-    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 4], Vec<u32>)>,
+    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
 }
 
 impl Default for Tree {
@@ -210,6 +211,7 @@ impl Default for Tree {
             resources: Vec::new(),
             style_lock: SharedRwLock::new(),
             data_version: 0,
+            owner_version: AtomicU32::new(0),
             shadow_styles: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
@@ -374,6 +376,12 @@ impl Store {
 
     pub(crate) fn data_mut(&mut self, node: NodeId) -> &mut String {
         self.data_version = self.data_version.wrapping_add(1);
+        if self
+            .parent(node)
+            .is_some_and(|parent| self.owns_sheet(parent))
+        {
+            self.owner_version.fetch_add(1, Relaxed);
+        }
         let index = self.get(node, Field::Data) as usize;
         &mut self.texts[index]
     }
@@ -493,6 +501,21 @@ impl Store {
     pub(crate) fn bump_attribute_version(&self) {
         let version = &self.header[Header::AttributeVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
+    pub(crate) fn attribute_changed(&self, element: NodeId) {
+        self.bump_attribute_version();
+        if self.owns_sheet(element) {
+            self.owner_version.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn owns_sheet(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|element| {
+            (element.name.local == local_name!("style")
+                && (element.name.ns == ns!(html) || element.name.ns == ns!(svg)))
+                || (element.name.local == local_name!("link") && element.name.ns == ns!(html))
+        })
     }
 
     pub(crate) fn is_resource(&self, node: NodeId) -> bool {

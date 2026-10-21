@@ -54,7 +54,8 @@ import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from
 import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
 import { fileImplementations } from './file.ts'
 import { geometryImplementations } from './geometry.ts'
-import { HTMLDialogElement } from './dialog.ts'
+import { noteAttribute } from './states.ts'
+import { HTMLDialogElement, forgetModal } from './dialog.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
 import {
@@ -233,6 +234,7 @@ hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.afterObservers = fireSlotChanges
 hooks.attributeChanged = (_R, id, localName, _namespace, _oldValue, value) => {
+  noteAttribute(localName)
   if (hasShadowRoots() && (localName === 'slot' || localName === 'name')) {
     refreshSlots()
   }
@@ -523,6 +525,7 @@ function releaseDocuments(documents: number[]): void {
   }
   forgetReleased(released)
   forgetSheets(documents)
+  forgetModal(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)

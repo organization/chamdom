@@ -225,7 +225,7 @@ impl TreeSink for Sink {
             }
         }
         element.refresh_selectors();
-        tree.store.bump_attribute_version();
+        tree.store.attribute_changed(*target);
     }
 
     fn remove_from_parent(&self, target: &NodeId) {

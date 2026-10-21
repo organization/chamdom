@@ -870,7 +870,7 @@ impl Tree {
             true
         };
         record.refresh_selectors();
-        self.store.bump_attribute_version();
+        self.store.attribute_changed(element);
         Ok(plain)
     }
 
@@ -896,7 +896,7 @@ impl Tree {
             }),
         }
         record.refresh_selectors();
-        self.store.bump_attribute_version();
+        self.store.attribute_changed(element);
         Ok(())
     }
 
@@ -916,7 +916,7 @@ impl Tree {
         };
         record.attributes.remove(index);
         record.refresh_selectors();
-        self.store.bump_attribute_version();
+        self.store.attribute_changed(element);
         true
     }
 
@@ -938,7 +938,7 @@ impl Tree {
         };
         record.attributes.remove(index);
         record.refresh_selectors();
-        self.store.bump_attribute_version();
+        self.store.attribute_changed(element);
         true
     }
 

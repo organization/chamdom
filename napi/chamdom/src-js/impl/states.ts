@@ -1,4 +1,4 @@
-import { ELEMENT_NODE, attributeVersion, binding, elementLocalName, treeVersion } from '../native.ts'
+import { ELEMENT_NODE, binding, elementLocalName, treeVersion } from '../native.ts'
 import { ownerDocumentOf } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { isModal, modalVersion } from './dialog.ts'
@@ -18,10 +18,66 @@ const READ_WRITE = 16777216
 const SELECTOR =
   'input,select,textarea,button,form,fieldset,option,optgroup,dialog,[contenteditable],[contenteditable] *'
 
-const synced = new Map<number, { key: string; targets: Set<number> }>()
+const STATE_ATTRIBUTES = new Set([
+  'checked',
+  'contenteditable',
+  'dir',
+  'disabled',
+  'form',
+  'hidden',
+  'id',
+  'inert',
+  'list',
+  'max',
+  'maxlength',
+  'min',
+  'minlength',
+  'multiple',
+  'name',
+  'novalidate',
+  'open',
+  'pattern',
+  'placeholder',
+  'popover',
+  'readonly',
+  'required',
+  'selected',
+  'size',
+  'step',
+  'type',
+  'value',
+])
 
-const versionKey = (designMode: boolean, url: string): string =>
-  `${treeVersion()}:${attributeVersion()}:${formStatesVersion()}:${focusVersion()}:${modalVersion()}:${designMode}:${url}`
+let stateChanges = 0
+
+export function noteAttribute(localName: string): void {
+  if (STATE_ATTRIBUTES.has(localName)) {
+    stateChanges++
+  }
+}
+
+export function noteStateChange(): void {
+  stateChanges++
+}
+
+interface Synced {
+  tree: number
+  changes: number
+  forms: number
+  focus: number
+  modal: number
+  targets: Set<number>
+}
+
+const synced = new Map<number, Synced>()
+
+const current = (previous: Synced | undefined): boolean =>
+  previous !== undefined &&
+  previous.tree === treeVersion() &&
+  previous.changes === stateChanges &&
+  previous.forms === formStatesVersion() &&
+  previous.focus === focusVersion() &&
+  previous.modal === modalVersion()
 
 function targetElement(document: number, url: string): number {
   const hash = url.indexOf('#')
@@ -42,14 +98,13 @@ function flatParent(id: number): number {
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
+  const previous = synced.get(root)
+  if (current(previous)) {
+    return
+  }
   const document = ownerDocumentOf(root)
   const designMode = hooks.designMode(document)
   const url = documentState(document).url
-  const key = versionKey(designMode, url)
-  const previous = synced.get(root)
-  if (previous?.key === key) {
-    return
-  }
   const active = focusedElement(ownerDocumentOf(root))
   const chain = new Set<number>()
   for (let node = active; node !== 0; node = flatParent(node)) {
@@ -97,5 +152,12 @@ export function syncStates(context: number): void {
   if (synced.size > 1024) {
     synced.clear()
   }
-  synced.set(root, { key, targets: updated })
+  synced.set(root, {
+    tree: treeVersion(),
+    changes: stateChanges,
+    forms: formStatesVersion(),
+    focus: focusVersion(),
+    modal: modalVersion(),
+    targets: updated,
+  })
 }

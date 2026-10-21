@@ -14,6 +14,7 @@ import { cancelFrame, renderingWanted, requestFrame, scheduleRendering } from '.
 import { documentState, parseURL } from './document.ts'
 import { addEventListener, callUserObject, fire, removeEventListener, reportException, windowObject } from './events.ts'
 import { metrics } from './geometry.ts'
+import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 
 const windowState = (self: Platform): WindowState => EventTargetStateImpl.state(self as WindowImpl)
@@ -204,6 +205,7 @@ const documentURL = (state: WindowState): URL => new URL(documentState(state.doc
 
 function setDocumentURL(state: WindowState, url: URL): void {
   documentState(state.document).url = url.href
+  noteStateChange()
 }
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {

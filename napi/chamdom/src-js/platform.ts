@@ -1,11 +1,11 @@
 import type { Realm } from './realm.ts'
 
 const proxied = new WeakMap<object, Platform>()
-const proxies = new WeakMap<Platform, object>()
 const kept = new WeakMap<Platform, object>()
 
 export class Platform {
   #iface: number
+  #proxy: object | undefined
 
   constructor(iface: number) {
     this.#iface = iface
@@ -50,16 +50,24 @@ export class Platform {
     return value.#iface
   }
 
+  static proxyOf(target: Platform): object {
+    return target.#proxy ?? target
+  }
+
+  static setProxy(target: Platform, proxy: object): void {
+    target.#proxy = proxy
+  }
+
   static is(value: unknown): value is Platform {
     return typeof value === 'object' && value !== null && (#iface in value || proxied.has(value))
   }
 }
 
-export const proxyOf = (target: Platform): object => proxies.get(target) ?? target
+export const proxyOf = (target: Platform): object => Platform.proxyOf(target)
 
 export const registerProxy = (proxy: object, target: Platform): void => {
   proxied.set(proxy, target)
-  proxies.set(target, proxy)
+  Platform.setProxy(target, proxy)
 }
 
 export function create<T extends Platform>(
