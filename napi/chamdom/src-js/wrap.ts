@@ -266,11 +266,13 @@ function sweep(): void {
     strongLive--
     placeDetached(id, object)
   }
+  let members = 0
   for (const ref of [...detached.values()]) {
     const group = ref.deref()
     if (group === undefined) {
       continue
     }
+    members += group.members.size
     for (const id of [...group.members.keys()]) {
       if ((read(id, KIND) & CONNECTED) !== 0) {
         strengthen(id)
@@ -280,7 +282,7 @@ function sweep(): void {
       }
     }
   }
-  liveAtSweep = strongLive
+  liveAtSweep = strongLive + members
 }
 
 export function regroup(node: number, parent: number): void {

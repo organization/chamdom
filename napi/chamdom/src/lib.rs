@@ -504,8 +504,10 @@ pub fn set_mutation_log(enabled: bool) {
 }
 
 #[napi(catch_unwind)]
-pub fn take_mutation_log() -> Uint32Array {
-    Uint32Array::new(with(Tree::take_mutation_log))
+pub fn drain_mutation_log(mut buffer: Uint32Array) -> u32 {
+    // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
+    let slice = unsafe { buffer.as_mut() };
+    u32::try_from(with(|tree| tree.drain_mutation_log(slice))).unwrap_or(u32::MAX)
 }
 
 #[napi(catch_unwind)]

@@ -1,22 +1,18 @@
 import type { Realm } from './realm.ts'
 
 const proxied = new WeakMap<object, Platform>()
-const kept = new WeakMap<Platform, object>()
 
 export class Platform {
   #iface: number
   #proxy: object | undefined
+  #kept: object | undefined
 
   constructor(iface: number) {
     this.#iface = iface
   }
 
   static keep(target: Platform, value: object | undefined): void {
-    if (value === undefined) {
-      kept.delete(target)
-    } else {
-      kept.set(target, value)
-    }
+    target.#kept = value
   }
 
   static target(value: unknown, start: number, end: number): Platform | null {

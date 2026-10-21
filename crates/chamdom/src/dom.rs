@@ -718,12 +718,16 @@ impl Tree {
         self.store.log = enabled.then(|| self.store.log.take().unwrap_or_default());
     }
 
-    pub fn take_mutation_log(&mut self) -> Vec<u32> {
-        self.store
-            .log
-            .as_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
+    pub fn drain_mutation_log(&mut self, buffer: &mut [u32]) -> usize {
+        let Some(log) = self.store.log.as_mut() else {
+            return 0;
+        };
+        let length = log.len();
+        if length <= buffer.len() {
+            buffer[..length].copy_from_slice(log);
+            log.clear();
+        }
+        length
     }
 
     pub(crate) fn suspend_mutation_log(&mut self) -> Option<Vec<u32>> {

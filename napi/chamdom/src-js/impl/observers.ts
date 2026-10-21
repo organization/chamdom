@@ -104,14 +104,51 @@ function rangeInsertSteps(parent: number, index: number, count: number): void {
   }
 }
 
+let logBuffer = new Uint32Array(1024)
+let draining = false
+
+function drainLog(): [Uint32Array, number] {
+  let log = draining ? new Uint32Array(64) : logBuffer
+  let length = binding.drainMutationLog(log)
+  if (length > log.length) {
+    log = new Uint32Array(Math.max(length, log.length * 2))
+    if (!draining) {
+      logBuffer = log
+    }
+    length = binding.drainMutationLog(log)
+  }
+  return [log, length]
+}
+
 export function processMutationLog(): void {
   syncAdopted()
   if (!logging) {
     return
   }
-  const log = binding.takeMutationLog()
+  const [log, length] = drainLog()
+  if (length === 0) {
+    return
+  }
+  const outer = draining
+  draining = true
+  try {
+    readLog(log, length)
+  } finally {
+    draining = outer
+  }
+}
+
+function logIds(log: Uint32Array, start: number, count: number): number[] {
+  const ids: number[] = []
+  for (let i = start; i < start + count; i++) {
+    ids.push(log[i])
+  }
+  return ids
+}
+
+function readLog(log: Uint32Array, length: number): void {
   let i = 0
-  while (i < log.length) {
+  while (i < length) {
     switch (log[i]) {
       case LOG_RANGE_INSERT:
         rangeInsertSteps(log[i + 1], log[i + 2], log[i + 3])
@@ -158,13 +195,7 @@ export function processMutationLog(): void {
         const removed = log[i + 5]
         const start = i + 6
         if (observedTargets > 0) {
-          queueTreeRecord(
-            target,
-            Array.from(log.subarray(start, start + added)),
-            Array.from(log.subarray(start + added, start + added + removed)),
-            previous,
-            next,
-          )
+          queueTreeRecord(target, logIds(log, start, added), logIds(log, start + added, removed), previous, next)
         }
         i = start + added + removed
         break

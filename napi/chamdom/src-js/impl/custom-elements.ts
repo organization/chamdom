@@ -330,7 +330,7 @@ export function createElement(
   is: string | null,
   synchronous: boolean,
 ): object {
-  const definition = lookUp(realmOfDocumentOrDefault(R, document), true, localName, is)
+  const definition = anyDefinitions ? lookUp(realmOfDocumentOrDefault(R, document), true, localName, is) : null
   if (definition !== null && definition.name === definition.localName && synchronous) {
     try {
       const result = Reflect.construct(definition.constructor, []) as object
@@ -357,8 +357,8 @@ export function createElement(
     }
   }
   const id = check(R, binding.createElement(document, localName))
-  const state = elementState(id)
   if (is !== null) {
+    const state = elementState(id)
     state.is = is
     state.state = 'undefined'
     setDefined(id, false)
