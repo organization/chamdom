@@ -1,4 +1,5 @@
 use std::cell::UnsafeCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
@@ -648,6 +649,7 @@ pub(crate) struct DocumentStyle {
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
     cache: UndisplayedStyleCache,
+    pseudos: HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
     key: Option<StyleKey>,
     prepared: Option<[u32; 4]>,
 }
@@ -724,6 +726,7 @@ impl Tree {
                 author_sheets: Vec::new(),
                 sheets_version: sheets_version.wrapping_sub(1),
                 cache: UndisplayedStyleCache::default(),
+                pseudos: HashMap::new(),
                 key: None,
                 prepared: None,
             })
@@ -761,6 +764,7 @@ impl Tree {
             .expect("the document style was just created");
         if sheets_changed || shadows_changed || style.key != Some(key) {
             style.cache.clear();
+            style.pseudos.clear();
             style.key = Some(key);
         }
         let prepared = self.prepared_key();
@@ -874,6 +878,7 @@ impl Tree {
                 .stylist
                 .set_device(make_device((width, height), quirks), &guards);
             style.cache.clear();
+            style.pseudos.clear();
         }
     }
 
@@ -946,7 +951,33 @@ impl Tree {
         thread_state::exit(ThreadState::LAYOUT);
         let primary = styles.primary().clone();
         style.cache.insert(opaque_element(element), primary.clone());
+        style.pseudos.insert(
+            element,
+            [
+                styles.pseudos.get(&PseudoElement::Before).cloned(),
+                styles.pseudos.get(&PseudoElement::After).cloned(),
+            ],
+        );
         Some(primary)
+    }
+
+    pub(crate) fn generated_styles(&mut self, element: NodeId) -> [Option<Arc<ComputedValues>>; 2] {
+        let document = self.owner_document(element);
+        if let Some(found) = self
+            .styles
+            .get(&document)
+            .and_then(|style| style.pseudos.get(&element))
+        {
+            return found.clone();
+        }
+        let found = [
+            self.computed_pseudo_style(element, &PseudoElement::Before),
+            self.computed_pseudo_style(element, &PseudoElement::After),
+        ];
+        if let Some(style) = self.styles.get_mut(&document) {
+            style.pseudos.insert(element, found.clone());
+        }
+        found
     }
 
     pub fn is_being_rendered(&mut self, element: NodeId) -> bool {

@@ -1,14 +1,16 @@
 use std::borrow::Cow;
 use std::mem;
+use std::sync::LazyLock;
 
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
+use style::properties::declaration_block::{AppendableValue, append_serialization};
 use style::properties::{
-    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
-    ShorthandId, SourcePropertyDeclaration, parse_one_declaration_into, parse_style_attribute,
-    property_counts,
+    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock,
+    PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration,
+    parse_one_declaration_into, parse_style_attribute, property_counts,
 };
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, Origin};
@@ -22,8 +24,38 @@ fn parse(css: &str, quirks: QuirksMode) -> PropertyDeclarationBlock {
     parse_style_attribute(css, &URL_DATA, None, quirks, CssRuleType::Style)
 }
 
+static ALL_LONGHANDS: LazyLock<usize> = LazyLock::new(|| ShorthandId::All.longhands().count());
+
+fn only_in_all(id: PropertyDeclarationId) -> bool {
+    match id {
+        PropertyDeclarationId::Longhand(id) => id
+            .shorthands()
+            .all(|shorthand| shorthand == ShorthandId::All),
+        PropertyDeclarationId::Custom(_) => true,
+    }
+}
+
 fn serialize(block: &PropertyDeclarationBlock) -> String {
     let mut text = String::new();
+    if block.len() < *ALL_LONGHANDS
+        && block
+            .declarations()
+            .iter()
+            .all(|declaration| only_in_all(declaration.id()))
+    {
+        let mut first = true;
+        for (declaration, importance) in block.declaration_importance_iter() {
+            append_serialization(
+                &mut text,
+                &declaration.id(),
+                AppendableValue::Declaration(declaration),
+                importance,
+                &mut first,
+            )
+            .expect("writing to a String does not fail");
+        }
+        return text;
+    }
     block
         .to_css(&mut text)
         .expect("writing to a String does not fail");

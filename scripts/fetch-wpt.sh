@@ -14,4 +14,4 @@ git -C "$target" sparse-checkout set --no-cone \
   /html/syntax/ /resources/ /dom/ /domparsing/ /html/dom/ /shadow-dom/ /custom-elements/ /common/ \
   /html/semantics/ /xhr/formdata/ /FileAPI/ /fonts/ /css/support/ /css/cssom/ /css/cssom-view/ \
   /css/css-cascade/ /css/css-nesting/ /css/css-variables/ /css/selectors/ /css/css-conditional/ \
-  /css/mediaqueries/ /resize-observer/ /intersection-observer/
+  /css/mediaqueries/ /resize-observer/ /intersection-observer/ /html/canvas/ /images/

@@ -816,6 +816,7 @@ impl Tree {
             {
                 self.release_unreachable_into(contents, released);
             }
+            self.forget_owner(node);
             self.store.release(node);
             released.push(node);
         }

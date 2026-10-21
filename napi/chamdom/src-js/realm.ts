@@ -10,6 +10,7 @@ export interface Realm {
   classes: Function[]
   exposed: Record<string, Function>
   unforgeable: Record<number, object>
+  unforgeableDescriptors: Record<number, PropertyDescriptorMap>
   legacy: Record<number, ProxyHandler<object>>
   globalDescriptors: Record<string, PropertyDescriptor> | undefined
   global: Record<PropertyKey, unknown>
@@ -22,6 +23,7 @@ export interface Realm {
   frame: { element: number; parent: Realm } | undefined
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
+  loadBinary: ((url: string) => Uint8Array | null) | undefined
   evaluate: (code: string) => unknown
   intrinsics: {
     Array: ArrayConstructor
@@ -31,6 +33,9 @@ export interface Realm {
     TypeError: TypeErrorConstructor
     RangeError: RangeErrorConstructor
     Reflect: typeof Reflect
+    Uint8ClampedArray: Uint8ClampedArrayConstructor
+    Float32Array: Float32ArrayConstructor
+    Float64Array: Float64ArrayConstructor
   }
 }
 
@@ -45,15 +50,16 @@ export function createRealm(isolated: boolean): Realm {
   const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
   const intrinsics =
     context === undefined
-      ? { Array, Promise, Object, Error, TypeError, RangeError, Reflect }
+      ? { Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Float32Array, Float64Array }
       : (vm.runInContext(
-          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect })',
+          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Float32Array, Float64Array })',
           context,
         ) as Realm['intrinsics'])
   const R: Realm = {
     classes: [],
     exposed: {},
     unforgeable: {},
+    unforgeableDescriptors: {},
     legacy: {},
     globalDescriptors: undefined,
     global: (context ?? {}) as Record<PropertyKey, unknown>,
@@ -66,6 +72,7 @@ export function createRealm(isolated: boolean): Realm {
     frame: undefined,
     children: [],
     loadResource: undefined,
+    loadBinary: undefined,
     evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
     intrinsics,
   }
@@ -83,6 +90,9 @@ export function createRealm(isolated: boolean): Realm {
               ...Object.getOwnPropertyDescriptors(own),
             })
     }
+  }
+  for (const [iface, unforgeable] of Object.entries(R.unforgeable)) {
+    R.unforgeableDescriptors[Number(iface)] = Object.getOwnPropertyDescriptors(unforgeable)
   }
   return R
 }

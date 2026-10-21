@@ -1,0 +1,447 @@
+import { Buffer } from 'node:buffer'
+
+import { IFACE } from '../generated/ids.ts'
+import { domException } from '../errors.ts'
+import { attributeVersion, binding, treeVersion } from '../native.ts'
+import { EventTargetStateImpl, StateImpl } from '../objects.ts'
+import { type Platform, create, proxyOf } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { documentRealms } from '../wrap.ts'
+import { documentState } from './document.ts'
+import { idOfSelf } from './node.ts'
+import { queueTask } from './window.ts'
+
+const DESCRIPTORS = [
+  'style',
+  'weight',
+  'stretch',
+  'unicodeRange',
+  'featureSettings',
+  'variationSettings',
+  'display',
+  'ascentOverride',
+  'descentOverride',
+  'lineGapOverride',
+] as const
+
+type Descriptor = (typeof DESCRIPTORS)[number]
+
+interface FaceState {
+  realm: Realm
+  family: string
+  descriptors: Record<Descriptor, string>
+  status: 'unloaded' | 'loading' | 'loaded' | 'error'
+  source: string | Uint8Array
+  base: string
+  css: boolean
+  loaded: Promise<object>
+  resolve: (face: object) => void
+  reject: (error: unknown) => void
+  sets: Set<SetState>
+}
+
+interface SetState {
+  realm: Realm
+  document: number
+  added: object[]
+  css: Map<string, object>
+  pending: number
+  ready: Promise<object> | null
+  resolveReady: ((value: object) => void) | null
+  self: Platform | null
+  stamp: string
+}
+
+class FontFaceImpl extends StateImpl<FaceState> {}
+class FontFaceSetImpl extends EventTargetStateImpl<SetState> {}
+
+const faceState = (self: Platform): FaceState => StateImpl.state(self as FontFaceImpl)
+const setState = (self: Platform): SetState => EventTargetStateImpl.state(self as FontFaceSetImpl)
+
+const defaults: Record<Descriptor, string> = {
+  style: 'normal',
+  weight: 'normal',
+  stretch: 'normal',
+  unicodeRange: 'U+0-10FFFF',
+  featureSettings: 'normal',
+  variationSettings: 'normal',
+  display: 'auto',
+  ascentOverride: 'normal',
+  descentOverride: 'normal',
+  lineGapOverride: 'normal',
+}
+
+const STRETCH: Record<string, number> = {
+  'ultra-condensed': 50,
+  'extra-condensed': 62.5,
+  condensed: 75,
+  'semi-condensed': 87.5,
+  normal: 100,
+  'semi-expanded': 112.5,
+  expanded: 125,
+  'extra-expanded': 150,
+  'ultra-expanded': 200,
+}
+
+function numericDescriptors(descriptors: Record<Descriptor, string>): [number, number, number] {
+  const weightText = descriptors.weight.trim().split(/\s+/)[0]
+  const weight = weightText === 'bold' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
+  const styleText = descriptors.style.trim()
+  const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
+  const stretchText = descriptors.stretch.trim().split(/\s+/)[0]
+  const stretch = STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100)
+  return [weight, style, stretch]
+}
+
+const unquote = (value: string): string => {
+  const trimmed = value.trim()
+  return /^(['"]).*\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed
+}
+
+function sourceUrls(source: string): string[] {
+  const urls: string[] = []
+  for (const match of source.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g)) {
+    urls.push(match[1] ?? match[2] ?? match[3] ?? '')
+  }
+  return urls
+}
+
+function readBytes(R: Realm, url: string): Uint8Array | null {
+  if (url.startsWith('data:')) {
+    const comma = url.indexOf(',')
+    if (comma === -1) {
+      return null
+    }
+    const header = url.slice(5, comma)
+    const body = url.slice(comma + 1)
+    return /;base64$/i.test(header) ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1')
+  }
+  return R.loadBinary?.(url) ?? null
+}
+
+function settle(state: FaceState, face: object, ok: boolean): void {
+  state.status = ok ? 'loaded' : 'error'
+  if (ok) {
+    state.resolve(face)
+  } else {
+    state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`))
+  }
+  for (const set of state.sets) {
+    set.pending--
+    if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
+      const resolveReady = set.resolveReady
+      set.resolveReady = null
+      resolveReady(proxyOf(set.self))
+    }
+  }
+}
+
+function register(state: FaceState, bytes: Uint8Array | null): boolean {
+  if (bytes === null) {
+    return false
+  }
+  const [weight, style, stretch] = numericDescriptors(state.descriptors)
+  return binding.registerFont(state.family, bytes, weight, style, stretch)
+}
+
+function startLoad(face: object): void {
+  const state = faceState(face as Platform)
+  if (state.status !== 'unloaded') {
+    return
+  }
+  state.status = 'loading'
+  for (const set of state.sets) {
+    beginLoading(set)
+  }
+  const R = state.realm
+  queueTask(
+    R,
+    () => {
+      if (typeof state.source !== 'string') {
+        settle(state, face, register(state, state.source))
+        return
+      }
+      for (const candidate of sourceUrls(state.source)) {
+        let url: string
+        try {
+          url = new URL(candidate, state.base).href
+        } catch {
+          continue
+        }
+        if (register(state, readBytes(R, url))) {
+          settle(state, face, true)
+          return
+        }
+      }
+      settle(state, face, false)
+    },
+    0,
+  )
+}
+
+function beginLoading(set: SetState): void {
+  set.pending++
+  if (set.resolveReady === null) {
+    set.ready = new set.realm.intrinsics.Promise<object>((resolve) => {
+      set.resolveReady = resolve
+    })
+  }
+}
+
+function createFace(
+  R: Realm,
+  family: string,
+  source: string | Uint8Array,
+  descriptors: Partial<Record<Descriptor, string>>,
+  base: string,
+  css: boolean,
+  newTarget?: Function,
+): object {
+  let resolve!: (face: object) => void
+  let reject!: (error: unknown) => void
+  const loaded = new R.intrinsics.Promise<object>((accept, refuse) => {
+    resolve = accept
+    reject = refuse
+  })
+  loaded.catch(() => {})
+  const state: FaceState = {
+    realm: R,
+    family: unquote(family),
+    descriptors: { ...defaults, ...descriptors },
+    status: 'unloaded',
+    source,
+    base,
+    css,
+    loaded,
+    resolve,
+    reject,
+    sets: new Set(),
+  }
+  return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget)
+}
+
+function parseRule(
+  text: string,
+): { family: string; src: string; descriptors: Partial<Record<Descriptor, string>> } | null {
+  const body = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}'))
+  const values: Record<string, string> = {}
+  for (const match of body.matchAll(/([a-z-]+)\s*:\s*((?:[^;"']|"[^"]*"|'[^']*')*)/gi)) {
+    values[match[1].toLowerCase()] = match[2].trim()
+  }
+  if (values['font-family'] === undefined || values.src === undefined) {
+    return null
+  }
+  return {
+    family: values['font-family'],
+    src: values.src,
+    descriptors: {
+      style: values['font-style'] ?? 'normal',
+      weight: values['font-weight'] ?? 'normal',
+      stretch: values['font-stretch'] ?? 'normal',
+    },
+  }
+}
+
+const sets = new Map<number, object>()
+
+function sheetBase(document: number): string {
+  return documentState(document).url
+}
+
+export function syncFontFaces(document: number): void {
+  const set = sets.get(document)
+  const stamp = `${treeVersion()}:${attributeVersion()}`
+  if (set !== undefined && setState(set as Platform).stamp === stamp) {
+    return
+  }
+  const R = documentRealms[document]
+  if (R === undefined) {
+    return
+  }
+  const state = setState((set ?? fontsOf(R, document)) as Platform)
+  state.stamp = stamp
+  for (const rule of binding.fontFaces(document)) {
+    const key = `${rule.sheet}\u0000${rule.text}`
+    if (state.css.has(key)) {
+      continue
+    }
+    const parsed = parseRule(rule.text)
+    if (parsed === null) {
+      continue
+    }
+    const face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
+    faceState(face as Platform).sets.add(state)
+    state.css.set(key, face)
+    startLoad(face)
+  }
+}
+
+export function fontsOf(R: Realm, document: number): object {
+  let set = sets.get(document)
+  if (set === undefined) {
+    const state: SetState = {
+      realm: R,
+      document,
+      added: [],
+      css: new Map(),
+      pending: 0,
+      ready: null,
+      resolveReady: null,
+      self: null,
+      stamp: '',
+    }
+    set = create(R, IFACE.FontFaceSet, FontFaceSetImpl, [state])
+    state.self = set as Platform
+    sets.set(document, set)
+    syncFontFaces(document)
+  }
+  return set
+}
+
+export function forgetFonts(documents: Iterable<number>): void {
+  for (const document of documents) {
+    sets.delete(document)
+  }
+}
+
+const descriptorAccessors = Object.fromEntries(
+  DESCRIPTORS.flatMap((name) => [
+    [`get_${name}`, (_: Realm, self: Platform) => faceState(self).descriptors[name]],
+    [
+      `set_${name}`,
+      (_: Realm, self: Platform, value: string) => {
+        faceState(self).descriptors[name] = value
+      },
+    ],
+  ]),
+)
+
+const FontFace = {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    family: string,
+    source: unknown,
+    descriptors: Partial<Record<Descriptor, string>> = {},
+  ): object {
+    const bytes =
+      typeof source === 'string'
+        ? source
+        : ArrayBuffer.isView(source)
+          ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
+          : new Uint8Array(source as ArrayBuffer).slice()
+    const base = R.document === 0 ? 'about:blank' : documentState(R.document).url
+    const face = createFace(R, family, bytes, descriptors, base, false, newTarget)
+    if (typeof bytes !== 'string') {
+      startLoad(face)
+    }
+    return face
+  },
+  get_family: (_: Realm, self: Platform) => faceState(self).family,
+  set_family: (_: Realm, self: Platform, value: string) => {
+    faceState(self).family = value
+  },
+  ...descriptorAccessors,
+  get_status: (_: Realm, self: Platform) => faceState(self).status,
+  get_loaded: (_: Realm, self: Platform) => faceState(self).loaded,
+  load(_: Realm, self: Platform): Promise<object> {
+    startLoad(proxyOf(self))
+    return faceState(self).loaded
+  },
+}
+
+function familiesOf(R: Realm, font: string): string[] | null {
+  const document = R.document
+  if (document === 0) {
+    return null
+  }
+  const block = binding.styleSet(document, '', 'font', font, false)
+  if (block === null) {
+    return null
+  }
+  return binding
+    .styleValue(document, block, 'font-family')
+    .split(',')
+    .map((name) => unquote(name))
+}
+
+function members(self: Platform): object[] {
+  const state = setState(self)
+  syncFontFaces(state.document)
+  return [...state.css.values(), ...state.added]
+}
+
+const FontFaceSet = {
+  values: (_: Realm, self: Platform) => members(self),
+  add(R: Realm, self: Platform, face: object): object {
+    const state = setState(self)
+    const added = faceState(face as Platform)
+    if (added.css) {
+      throw domException(R, 'InvalidModificationError', 'CSS-connected font faces cannot be added.')
+    }
+    if (!state.added.includes(face)) {
+      state.added.push(face)
+      added.sets.add(state)
+      if (added.status === 'loading') {
+        beginLoading(state)
+      }
+    }
+    return proxyOf(self)
+  },
+  delete(_: Realm, self: Platform, face: object): boolean {
+    const state = setState(self)
+    const index = state.added.indexOf(face)
+    if (index === -1 || faceState(face as Platform).css) {
+      return false
+    }
+    state.added.splice(index, 1)
+    faceState(face as Platform).sets.delete(state)
+    return true
+  },
+  clear(_: Realm, self: Platform): void {
+    const state = setState(self)
+    for (const face of state.added) {
+      faceState(face as Platform).sets.delete(state)
+    }
+    state.added = []
+  },
+  get_ready(R: Realm, self: Platform): Promise<object> {
+    const state = setState(self)
+    syncFontFaces(state.document)
+    state.ready ??= R.intrinsics.Promise.resolve(proxyOf(self))
+    return state.ready
+  },
+  get_status(_: Realm, self: Platform): string {
+    const state = setState(self)
+    syncFontFaces(state.document)
+    return state.pending > 0 ? 'loading' : 'loaded'
+  },
+  load(R: Realm, self: Platform, font: string): Promise<object[]> {
+    const families = familiesOf(R, font)
+    if (families === null) {
+      return R.intrinsics.Promise.reject(domException(R, 'SyntaxError', `'${font}' is not a valid font.`))
+    }
+    const matching = members(self).filter((face) => families.includes(faceState(face as Platform).family))
+    for (const face of matching) {
+      startLoad(face)
+    }
+    return R.intrinsics.Promise.all(matching.map((face) => faceState(face as Platform).loaded)).then((faces) =>
+      R.intrinsics.Array.from(faces),
+    )
+  },
+  check(R: Realm, self: Platform, font: string): boolean {
+    const families = familiesOf(R, font)
+    if (families === null) {
+      throw domException(R, 'SyntaxError', `'${font}' is not a valid font.`)
+    }
+    return members(self)
+      .filter((face) => families.includes(faceState(face as Platform).family))
+      .every((face) => faceState(face as Platform).status === 'loaded')
+  },
+}
+
+export const fontImplementations = (): Record<string, Record<string, unknown>> => ({
+  FontFace,
+  FontFaceSet,
+  Document: { get_fonts: (R: Realm, self: Platform) => fontsOf(R, idOfSelf(self)) },
+})

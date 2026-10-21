@@ -1,4 +1,8 @@
 {
+  "css/css-cascade/all-prop-initial-xml.html": {
+    "pass": 234,
+    "total": 235
+  },
   "css/css-cascade/all-prop-revert-layer-noop.html": {
     "pass": 0,
     "total": 0,
@@ -34,6 +38,10 @@
     "pass": 0,
     "total": 7,
     "status": "TIMEOUT"
+  },
+  "css/css-cascade/layer-counter-style-override.html": {
+    "pass": 0,
+    "total": 4
   },
   "css/css-cascade/layer-cssom-insert-after-style.html": {
     "pass": 11,
@@ -1510,10 +1518,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom-view/cssom-view-img-attributes-001.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/cssom-view/dom-element-scroll.html": {
     "pass": 3,
     "total": 4
@@ -1619,8 +1623,7 @@
   },
   "css/cssom-view/getBoundingClientRect-empty-inline.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/cssom-view/getBoundingClientRect-newline.html": {
     "pass": 0,
@@ -1631,14 +1634,8 @@
     "total": 6
   },
   "css/cssom-view/getBoundingClientRect-shy.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/cssom-view/getBoundingClientRect-svg.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 2,
+    "total": 12
   },
   "css/cssom-view/getBoundingClientRect-zoom.html": {
     "pass": 2,
@@ -1693,7 +1690,7 @@
     "total": 1
   },
   "css/cssom-view/image-x-y-zoom.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "css/cssom-view/inheritance.html": {
@@ -2152,18 +2149,6 @@
     "pass": 0,
     "total": 8
   },
-  "css/cssom/computed-style-001.html": {
-    "pass": 3,
-    "total": 4
-  },
-  "css/cssom/computed-style-002.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom/computed-style-003.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/computed-style-004.html": {
     "pass": 0,
     "total": 2
@@ -2383,8 +2368,7 @@
   },
   "css/cssom/getComputedStyle-insets-relpos-inline.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 4
   },
   "css/cssom/getComputedStyle-insets-static.html": {
     "pass": 0,
@@ -2400,14 +2384,6 @@
     "pass": 0,
     "total": 0,
     "status": "TIMEOUT"
-  },
-  "css/cssom/getComputedStyle-layout-dependent-removed-ib-sibling.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom/getComputedStyle-layout-dependent-replaced-into-ib-split.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/cssom/getComputedStyle-pseudo-checkmark.html": {
     "pass": 2,
@@ -3481,12 +3457,8 @@
     "pass": 14,
     "total": 20
   },
-  "custom-elements/reactions/customized-builtins/HTMLCanvasElement.html": {
-    "pass": 0,
-    "total": 4
-  },
   "custom-elements/reactions/customized-builtins/HTMLImageElement.html": {
-    "pass": 12,
+    "pass": 16,
     "total": 22
   },
   "custom-elements/reactions/customized-builtins/HTMLMediaElement.html": {
@@ -4502,10 +4474,13 @@
     "pass": 3,
     "total": 4
   },
+  "dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js": {
+    "pass": 3,
+    "total": 4
+  },
   "dom/nodes/insertion-removing-steps/Node-append-meta-referrer-and-script-from-fragment.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "dom/nodes/insertion-removing-steps/Node-appendChild-script-and-default-style-meta-from-fragment.html": {
     "pass": 0,
@@ -5520,12 +5495,1733 @@
     "total": 2
   },
   "FileAPI/url/url-with-fetch.any.js": {
-    "pass": 0,
+    "pass": 9,
     "total": 16
   },
   "FileAPI/url/url-with-xhr.any.js": {
     "pass": 0,
     "total": 14
+  },
+  "html/canvas/color.window.js": {
+    "pass": 8,
+    "total": 15
+  },
+  "html/canvas/element/color-type/2d.color.type.u8p3.to.u8srgb.to.u8p3.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/color-type/2d.color.type.u8srgb.to.u8p3.to.u8srgb.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.detachedcanvas.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.svg.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.zerosource.image.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.colormix.currentcolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.colormix.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.colorObject.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.colorObject.transparency.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.CSSHSL.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.CSSRGB.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.parse.system.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.relativecolor.currentcolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.fillStyle.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.gradient.colormix.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.gradient.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.pattern.image.zeroheight.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.pattern.image.zerowidth.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.pattern.svgimage.nonexistent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.strokeStyle.colormix.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.strokeStyle.colorObject.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.strokeStyle.colorObject.transparency.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/fill-and-stroke-styles/2d.strokeStyle.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.layers.colorMatrix.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.layers.dropShadow.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/filters/2d.filter.value.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.beginLayer-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.ctm.getTransform.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.exceptions-are-no-op.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-restore.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.save-beginLayer-restore.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.invalid-calls.save-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.layer-rendering-state-reset-in-layer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.malformed-operations-with-promises.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/layers/2d.layer.malformed-operations.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer-save.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/layers/2d.layer.valid-calls.save-beginLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/line-styles/2d.line.cross.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/line-styles/2d.line.join.round.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/context-attributes/getContextAttributes.html": {
+    "pass": 9,
+    "total": 16
+  },
+  "html/canvas/element/manual/draw-element-image/animated-gif-pinned-to-element-image.tentative.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/animated-gif.tentative.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/backdrop-filter-bounds-expansion.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/canvas-transform-get-bounding-client-rect.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/canvas-transform-get-set.tentative.html": {
+    "pass": 1,
+    "total": 13
+  },
+  "html/canvas/element/manual/draw-element-image/canvas-transform-update-element-image.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/canvas-transform-update.tentative.html": {
+    "pass": 0,
+    "total": 13,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/captureElementImage.tentative.html": {
+    "pass": 0,
+    "total": 6,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/containment.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/content-drawable-no-hit-test.tentative.html": {
+    "pass": 1,
+    "total": 3,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/display-contents.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-different-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-image-detached.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-image-different-canvas.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-image-display-none.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-image-empty.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/draw-element-image-get-image-data.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/manual/draw-element-image/drawElementImage-dest-rect-non-finite.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/drawElementImage-dest-rect.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/drawElementImage-src-rect-non-finite.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/drawElementImage-src-rect.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/drawElementImage-zero-size.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/drawing-display-none-fails.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/element-image-fractional-size.tentative.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/error-conditions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/elementsFromPoint-update-element-geometry-offscreen.tentative.html": {
+    "pass": 0,
+    "total": 9
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/elementsFromPoint-update-element-geometry.tentative.html": {
+    "pass": 1,
+    "total": 21
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/elementsFromPoint.tentative.html": {
+    "pass": 1,
+    "total": 7
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/low-dpi-hit-test.tentative.html": {
+    "pass": 0,
+    "total": 3,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/selection.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/hit-test/z-index.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/intersection-observer-visibility.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/layout-canvas-children.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/moved-nested-content-drawable-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/moved-webgl-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/nested-content-drawable-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/nested-div-content-drawable-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-after-scroll-2.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-after-scroll.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-changedElements.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-css-animation.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-display-none.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-fires-post-intersection-observation-steps.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-fires-post-resize-observer.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-iframe-nested-invalidation.tentative.html": {
+    "pass": 0,
+    "total": 8,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-iframe-post-tree-order.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-iframe.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-post-tree-order-shadow-dom.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-post-tree-order.tentative.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-remove-drawable-element.tentative.html": {
+    "pass": 0,
+    "total": 7
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint-remove-non-drawable-element.tentative.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/element/manual/draw-element-image/onpaint.tentative.html": {
+    "pass": 4,
+    "total": 12,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/backdrop-filter-png-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-in-iframe-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-in-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-on-body-in-iframe-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-on-body-in-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-on-html-in-iframe-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-image-on-html-in-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-png-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/background-svg-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/border-png-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/border-svg-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/box-mask-png-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/box-mask-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/box-reflect-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/box-reflect-images-in-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/canvas-in-custom-element-images-ignored.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/embed-image-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-div-multi-filters-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-div-ref-external-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-div-ref-svg-feimage-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-div-ref-svg-feimage-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-div-ref-svg-mixed-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-svg-ref-svg-feimage-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/filtered-svg-ref-svg-feimage-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/fragment-mask-png-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/fragment-mask-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/html-images-cors-allowed.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/html-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/iframe-sandbox-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/iframes-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/nested-tainted-canvas-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/nested-tainted-html-in-canvas-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/object-image-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/picture-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/popover-show-hide-background-image-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-after-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-after-images-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-after-visited-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-background-image-iframe-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-background-image-iframe-modified-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-background-image-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-images-iframe-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/before-images-iframe-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/details-content-after-image-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/details-content-background-image-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/details-content-visited-link-currentcolor-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/details-content-visited-link-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-letter-background-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-letter-visited-link-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-letter-visited-link-currentcolor-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-line-background-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-line-background-images-moved-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-line-visited-link-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-line-visited-link-color-moved-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/first-line-visited-link-currentcolor-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/marker-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/pseudos/marker-visited-link-currentcolor-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/scrollbar-thumb-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/shape-image-png-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/shape-image-svg-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-background-image.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-frame.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-html-images.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-linear-gradient-href-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-linear-gradient-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-marker-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-mask-filter.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-mask-nested-filter.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-mask-on-svg-content-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-mask-visited.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-pattern-cross-origin-image.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-pattern-href-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-pattern-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-pattern-with-feImage-cross-origin-image.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-radial-gradient-href-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-radial-gradient-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-use-chained-outside-subtree-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-use-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/svg/svg-use-outside-subtree-images-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/video-ignored.tentative.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/image-map-area-visited-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-currentcolor-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-custom-selection-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-decoration-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-slotted-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-fill-stroke-color-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-linear-gradiant-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-pattern-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-radiant-gradiant-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-use-chained-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-svg-use-outside-subtree-ignored.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/requestPaint.tentative.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "html/canvas/element/manual/draw-element-image/triple-nested-content-drawable-canvas.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/draw-element-image/update-element-geometry-get-bounding-client-rect.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/draw-element-image/video.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_canvas.html": {
+    "pass": 150,
+    "total": 151
+  },
+  "html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_crossorigin.sub.html": {
+    "pass": 1,
+    "total": 4
+  },
+  "html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_svg_image_1.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_svg_image_with_foreign_object_does_not_taint.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/fill-and-stroke-styles/pattern-from-canvas-cross-origin-taint.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/fill-and-stroke-styles/pattern-from-image-cross-origin-taint.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/fill-and-stroke-styles/pattern-from-img-cross-origin-taint.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/fill-and-stroke-styles/pattern-from-video-cross-origin-taint.https.sub.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/filters/2d.filter.function-then-svg-reference.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/element/manual/filters/svg-diffuse-filter-visited-color-taints.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/filters/svg-drop-shadow-filter-visited-color-taints.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/filters/svg-filter-feImage-cross-origin-taint.https.sub.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/filters/svg-flood-filter-visited-color-taints.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/filters/svg-specular-filter-visited-color-taints.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/filters/tentative/idl-conversions/canvas-filter-sequence-conversion.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html": {
+    "pass": 2,
+    "total": 6,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-video-resize.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/canvas-ImageBitmap-close.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-colorSpaceConversion.html": {
+    "pass": 1,
+    "total": 3,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-drawImage.html": {
+    "pass": 0,
+    "total": 55,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation_none.html": {
+    "pass": 0,
+    "total": 8,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation.html": {
+    "pass": 0,
+    "total": 7
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-flipY.html": {
+    "pass": 0,
+    "total": 22,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-in-worker-transfer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-invalid-args.html": {
+    "pass": 6,
+    "total": 93,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html": {
+    "pass": 0,
+    "total": 27,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-resolves-in-task.any.js": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-serializable.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-sizeOverflow.html": {
+    "pass": 5,
+    "total": 7
+  },
+  "html/canvas/element/manual/imagebitmap/createImageBitmap-transfer.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/canvas/element/manual/imagebitmap/imagebitmap-replication-exif-orientation.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-color-space-settings.html": {
+    "pass": 5,
+    "total": 25
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html": {
+    "pass": 72,
+    "total": 208
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-canvas.html": {
+    "pass": 4,
+    "total": 16
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-cloned.html": {
+    "pass": 0,
+    "total": 208
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-image.html": {
+    "pass": 72,
+    "total": 208
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-ImageData.html": {
+    "pass": 4,
+    "total": 16
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-video.html": {
+    "pass": 0,
+    "total": 32
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-video.html": {
+    "pass": 0,
+    "total": 32
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage.https.html": {
+    "pass": 72,
+    "total": 240,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-pattern-canvas.html": {
+    "pass": 2,
+    "total": 8
+  },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-pattern-image.html": {
+    "pass": 36,
+    "total": 104
+  },
+  "html/canvas/element/path-objects/2d.path.isPointInPath.basic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/path-objects/2d.path.isPointInStroke.scaleddashes.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.basics.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.pixelFormat.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.draw.baseline.ideographic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.drawing.style.fontKerning.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.fontVariantCaps2.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.baselines.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.emHeights-low-ascent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.emHeights-zero-descent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.fillTextCluster-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.fillTextCluster-range.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.getActualBoundingBox-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.getActualBoundingBox-full-text.tentative.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/element/text/2d.text.measure.getActualBoundingBox.tentative.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "html/canvas/element/text/2d.text.measure.index-from-offset-edge-cases.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.index-from-offset-edges.tentative.html": {
+    "pass": 0,
+    "total": 10
+  },
+  "html/canvas/element/text/2d.text.measure.index-from-offset.tentative.html": {
+    "pass": 0,
+    "total": 40
+  },
+  "html/canvas/element/text/2d.text.measure.lang.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.lang.inherit.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.selection-rects-baselines.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.selection-rects-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.selection-rects.tentative.html": {
+    "pass": 0,
+    "total": 24
+  },
+  "html/canvas/element/text/2d.text.measure.strokeTextCluster-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.strokeTextCluster-range.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.text-clusters-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.text-clusters-position.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.text-clusters-split.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.measure.width.nullCharacter.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/2d.text.variationSelectors.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/text/parent-style-relative-units.html": {
+    "pass": 1,
+    "total": 2
+  },
+  "html/canvas/element/video/2d.video.invalid.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.getImageData.convert.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.p3.fillText.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.p3.fillText.shadow.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.p3.strokeText.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.toBlob.convert.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.jpeg.linear.float.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.png.linear.float.html": {
+    "pass": 0,
+    "total": 4,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/element/wide-gamut-canvas/2d.color.space.toDataURL.convert.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/offscreen/canvas-context/2d.getContext.options.any.js": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/color-type/2d.color.type.u8p3.to.u8srgb.to.u8p3.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/color-type/2d.color.type.u8srgb.to.u8p3.to.u8srgb.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/drawing-images-to-the-canvas/2d.drawImage.svg.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/drawing-images-to-the-canvas/2d.drawImage.zerosource.image.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.colormix.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.CSSHSL.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.CSSRGB.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-1.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-2.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-3.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-4.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.system.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.strokeStyle.colormix.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/fill-and-stroke-styles/2d.strokeStyle.relativecolor.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.layers.colorMatrix.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.layers.dropShadow.exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/filters/2d.filter.value.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.beginLayer-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.ctm.getTransform.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.exceptions-are-no-op.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-restore.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.save-beginLayer-restore.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.invalid-calls.save-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.layer-rendering-state-reset-in-layer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.malformed-operations-with-promises.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/offscreen/layers/2d.layer.malformed-operations.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-endLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-save.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/layers/2d.layer.valid-calls.save-beginLayer.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/line-styles/2d.line.cross.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/line-styles/2d.line.join.round.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/context-attributes/getContextAttributes.html": {
+    "pass": 9,
+    "total": 16
+  },
+  "html/canvas/offscreen/manual/convert-to-blob/offscreencanvas.convert.to.blob.html": {
+    "pass": 3,
+    "total": 8,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/offscreen/manual/convert-to-blob/offscreencanvas.convert.to.blob.w.html": {
+    "pass": 2,
+    "total": 16
+  },
+  "html/canvas/offscreen/manual/draw-element-image/animated-gif-worker.tentative.html": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "html/canvas/offscreen/manual/draw-element-image/canvas-transform-update-worker.tentative.html": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/canvas/offscreen/manual/draw-element-image/offscreenCanvas-drawElementImage-worker.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/draw-element-image/offscreenCanvas-drawElementImage.tentative.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/canvas/offscreen/manual/draw-element-image/video-worker.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/draw-generic-family/2d.text.draw.generic.family.w.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/canvas/offscreen/manual/filter/offscreencanvas.filter.w.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.getcontext.html": {
+    "pass": 4,
+    "total": 8
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.resize.html": {
+    "pass": 4,
+    "total": 10
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.lowlatency.nocrash.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.to.imagebitmap.html": {
+    "pass": 3,
+    "total": 6
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.to.imagebitmap.nocrash.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.to.imagebitmap.w.html": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfercontrol.to.offscreen.html": {
+    "pass": 0,
+    "total": 3
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfercontrol.to.offscreen.w.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transferrable.html": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transferrable.sw.https.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "ERROR"
+  },
+  "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transferrable.w.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "html/canvas/offscreen/path-objects/2d.path.isPointInPath.basic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/path-objects/2d.path.isPointInStroke.scaleddashes.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.center.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.end.ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.end.rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.left.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.right.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.start.ltr.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.align.start.rtl.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.alphabetic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.bottom.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.hanging.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.ideographic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.middle.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.baseline.top.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.fill.maxWidth.bound.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.fill.maxWidth.fontface.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.fontface.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.fontface.notinpage.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.fontface.repeat.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.basic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.collapse.end.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.collapse.nonspace.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.collapse.other.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.collapse.space.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.draw.space.collapse.start.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.drawing.style.fontKerning.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.fontVariantCaps2.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.small-font.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.whitespace.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.baselines.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.emHeights-low-ascent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.emHeights-zero-descent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.emHeights.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fillTextCluster-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fillTextCluster-range.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fontBoundingBox-reduced-ascent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fontBoundingBox-zero-descent.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fontBoundingBox.ahem.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.fontBoundingBox.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox-full-text.tentative.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox.tentative.html": {
+    "pass": 0,
+    "total": 6
+  },
+  "html/canvas/offscreen/text/2d.text.measure.index-from-offset-edge-cases.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.index-from-offset-edges.tentative.html": {
+    "pass": 0,
+    "total": 10
+  },
+  "html/canvas/offscreen/text/2d.text.measure.index-from-offset.tentative.html": {
+    "pass": 0,
+    "total": 40
+  },
+  "html/canvas/offscreen/text/2d.text.measure.lang.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.lang.inherit.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.selection-rects-baselines.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.selection-rects-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.selection-rects.tentative.html": {
+    "pass": 0,
+    "total": 24
+  },
+  "html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-options.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-range.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.text-clusters-exceptions.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.text-clusters-position.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.text-clusters-split.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.width.basic.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.width.empty.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.width.nullCharacter.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/text/2d.text.measure.width.space.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/canvas/offscreen/wide-gamut-canvas/2d.color.space.getImageData.convert.html": {
+    "pass": 0,
+    "total": 4
+  },
+  "html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.jpeg.linear.float.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
+  },
+  "html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.png.linear.float.html": {
+    "pass": 0,
+    "total": 2,
+    "status": "TIMEOUT"
   },
   "html/dom/access-key-label.html": {
     "pass": 1,
@@ -5797,7 +7493,8 @@
   },
   "html/dom/partial-updates/tentative/fragment/src-buffered.sub.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/dom/partial-updates/tentative/fragment/src-csp-cors.sub.html": {
     "pass": 0,
@@ -5853,7 +7550,7 @@
     "total": 1
   },
   "html/dom/reflection-embedded.html": {
-    "pass": 7572,
+    "pass": 7720,
     "total": 9429
   },
   "html/dom/reflection-forms-weekmonth.html": {
@@ -7190,7 +8887,8 @@
   },
   "html/semantics/embedded-content/media-elements/src_object_blob.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/media-elements/src_reflects_attribute_not_source_elements.html": {
     "pass": 0,
@@ -7891,189 +9589,98 @@
     "pass": 1,
     "total": 2
   },
-  "html/semantics/embedded-content/the-canvas-element/context.arguments.missing.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.casesensitive.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.emptystring.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.unrecognised.badname.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.unrecognised.badsuffix.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.unrecognised.nullsuffix.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/context.unrecognised.unicode.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/fallback.basic.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/fallback.multiple.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/fallback.nested.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/historical.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/imagedata.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "html/semantics/embedded-content/the-canvas-element/security.dataURI.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
   "html/semantics/embedded-content/the-canvas-element/security.drawImage.canvas.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.drawImage.canvas.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.drawImage.image.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.drawImage.image.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.fillStyle.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.fillStyle.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.strokeStyle.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.strokeStyle.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.timing.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.canvas.timing.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.create.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.create.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.cross.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.cross.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.fillStyle.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 18,
+    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.image.fillStyle.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.image.fillStyle.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.image.strokeStyle.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.pattern.image.strokeStyle.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.reset.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.reset.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.resize.cross.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/security.resize.redirect.html": {
     "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/size.attributes.style.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/embedded-content/the-canvas-element/toBlob-cross-realm-callback-report-exception.html": {
     "pass": 0,
@@ -8082,124 +9689,6 @@
   "html/semantics/embedded-content/the-canvas-element/toBlob.jpeg.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/semantics/embedded-content/the-canvas-element/toBlob.null.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-canvas-element/toBlob.png.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.arguments.1.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.arguments.2.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.arguments.3.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.bogustype.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.default.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpeg.alpha.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpeg.primarycolours.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpeg.quality.basic.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpeg.quality.notnumber.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpeg.quality.outsiderange.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.jpg.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.lowercase.ascii.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.lowercase.unicode.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.nocontext.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.png.complexcolours.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.png.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.png.primarycolours.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.unrecognised.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.zeroheight.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.zerosize.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/toDataURL.zerowidth.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-canvas-element/type.exists.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
   },
   "html/semantics/embedded-content/the-embed-element/document-getters-return-null-for-cross-origin.html": {
     "pass": 0,
@@ -8218,10 +9707,6 @@
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-embed-element/embed-dimension.html": {
-    "pass": 0,
-    "total": 2
   },
   "html/semantics/embedded-content/the-embed-element/embed-document-under-content-visibility-focus.html": {
     "pass": 0,
@@ -8787,26 +10272,20 @@
   },
   "html/semantics/embedded-content/the-img-element/404-response-with-actual-image-data.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/adoption.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 8,
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/already-loaded-image-sync-width.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/attr-img-fetchpriority.html": {
     "pass": 0,
     "total": 2
-  },
-  "html/semantics/embedded-content/the-img-element/available-images-onload.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/below-viewport-image-loading-lazy-load-event.html": {
     "pass": 0,
@@ -8814,7 +10293,7 @@
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/current-pixel-density/basic.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 14
   },
   "html/semantics/embedded-content/the-img-element/current-pixel-density/error.html": {
@@ -8823,11 +10302,8 @@
   },
   "html/semantics/embedded-content/the-img-element/currentSrc-blob-cache.html": {
     "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/data-url.html": {
-    "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-iframe.html": {
     "pass": 0,
@@ -8844,11 +10320,11 @@
     "total": 6
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-path-changes.html": {
-    "pass": 0,
+    "pass": 5,
     "total": 8
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-picture.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 8
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-svg.tentative.html": {
@@ -8860,28 +10336,19 @@
     "total": 1
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-with-quick-attach.html": {
-    "pass": 0,
+    "pass": 4,
     "total": 9
   },
   "html/semantics/embedded-content/the-img-element/decode/image-decode.html": {
-    "pass": 0,
+    "pass": 13,
     "total": 15
-  },
-  "html/semantics/embedded-content/the-img-element/delay-load-event-detached.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-img-element/delay-load-event-until-move-to-empty-source.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/delay-load-event.html": {
     "pass": 2,
     "total": 3
   },
   "html/semantics/embedded-content/the-img-element/disconnected-image-loading-lazy.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "html/semantics/embedded-content/the-img-element/empty-src-no-current-request.html": {
@@ -8894,13 +10361,8 @@
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/environment-changes/viewport-change.html": {
-    "pass": 18,
-    "total": 44,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/historical-progress-event.window.js": {
-    "pass": 1,
-    "total": 2
+    "pass": 22,
+    "total": 44
   },
   "html/semantics/embedded-content/the-img-element/image-alternate-no-store.window.js": {
     "pass": 0,
@@ -8910,15 +10372,7 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/Image-constructor.html": {
-    "pass": 0,
-    "total": 5
-  },
   "html/semantics/embedded-content/the-img-element/image-loading-eager.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-available.html": {
     "pass": 0,
     "total": 1
   },
@@ -8946,11 +10400,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-empty-src.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/the-img-element/image-loading-lazy-in-cross-origin-iframe-001.sub.html": {
     "pass": 0,
     "total": 1,
@@ -8960,10 +10409,6 @@
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-in-script-disabled-iframe.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/image-loading-lazy-in-scroller-horizontal.html": {
     "pass": 0,
@@ -9002,19 +10447,10 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-move-into-script-disabled-iframe.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/the-img-element/image-loading-lazy-multicol.html": {
     "pass": 0,
     "total": 1,
     "status": "ERROR"
-  },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-multiple-times.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/image-loading-lazy-referrerpolicy-change.sub.html": {
     "pass": 0,
@@ -9031,58 +10467,26 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-use-list-of-available-images.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/image-loading-lazy-zero-intersection-area.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/the-img-element/image-loading-lazy.html": {
     "pass": 0,
     "total": 4,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-img-element/img-complete-after-error.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/img-complete-invalid-url.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/the-img-element/img-picture-ancestor.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 4
   },
   "html/semantics/embedded-content/the-img-element/img-src-encoding-parse.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/img-src-in-synthetic-document.html": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/img.complete-2.html": {
-    "pass": 0,
-    "total": 2
-  },
   "html/semantics/embedded-content/the-img-element/img.complete.html": {
-    "pass": 0,
-    "total": 19,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/invalid-src.html": {
-    "pass": 0,
-    "total": 2,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/invisible-image.html": {
-    "pass": 0,
-    "total": 1
+    "pass": 18,
+    "total": 19
   },
   "html/semantics/embedded-content/the-img-element/list-of-available-images-does-not-coalesce-in-flight-requests.sub.tentative.html": {
     "pass": 0,
@@ -9093,56 +10497,26 @@
     "total": 0,
     "status": "ERROR"
   },
-  "html/semantics/embedded-content/the-img-element/natural-size-orientation.html": {
+  "html/semantics/embedded-content/the-img-element/move-element-and-scroll.html": {
     "pass": 0,
-    "total": 3,
-    "status": "TIMEOUT"
+    "total": 1
+  },
+  "html/semantics/embedded-content/the-img-element/natural-size-orientation.html": {
+    "pass": 1,
+    "total": 3
   },
   "html/semantics/embedded-content/the-img-element/naturalWidth-naturalHeight-width-height.html": {
-    "pass": 0,
+    "pass": 36,
     "total": 258
   },
-  "html/semantics/embedded-content/the-img-element/nonexistent-image.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/not-rendered-dimension-getter.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/null-image-source.html": {
-    "pass": 2,
-    "total": 3,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/the-img-element/picture-loading-lazy.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 4,
     "status": "ERROR"
   },
-  "html/semantics/embedded-content/the-img-element/relevant-mutations-lazy.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/the-img-element/relevant-mutations.html": {
-    "pass": 67,
+    "pass": 77,
     "total": 113
-  },
-  "html/semantics/embedded-content/the-img-element/remove-attribute-src.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/remove-element-and-scroll.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/reuse-img.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/scrolling-below-viewport-image-lazy-loading-in-iframe.html": {
     "pass": 0,
@@ -9154,25 +10528,10 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-display-none.html": {
-    "pass": 0,
-    "total": 179
-  },
-  "html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-quirks-mode.html": {
-    "pass": 0,
-    "total": 179
-  },
-  "html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-standards-mode.html": {
-    "pass": 0,
-    "total": 179
-  },
-  "html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-width-1000px.html": {
-    "pass": 0,
-    "total": 179
-  },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-2d.tentative.html": {
-    "pass": 0,
-    "total": 100
+    "pass": 34,
+    "total": 100,
+    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-auto-dynamic-attributes.html": {
     "pass": 0,
@@ -9181,17 +10540,17 @@
   },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-auto-resize-observer-removes-auto.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-auto-unrendered.html": {
-    "pass": 0,
+    "pass": 7,
     "total": 15,
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-auto.html": {
-    "pass": 0,
-    "total": 74
+    "pass": 37,
+    "total": 74,
+    "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/source-media-outside-doc.html": {
     "pass": 0,
@@ -9204,8 +10563,7 @@
   },
   "html/semantics/embedded-content/the-img-element/srcset-natural-size-in-dynamic-iframe.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/srcset/avoid-reload-on-resize.html": {
     "pass": 0,
@@ -9213,16 +10571,12 @@
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/srcset/parse-a-srcset-attribute.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 236
   },
   "html/semantics/embedded-content/the-img-element/srcset/select-an-image-source.html": {
     "pass": 0,
     "total": 13
-  },
-  "html/semantics/embedded-content/the-img-element/srcset/srcset-media-dynamic.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/srcset/srcset-w-reselect-on-resize.html": {
     "pass": 0,
@@ -9233,17 +10587,13 @@
     "total": 9
   },
   "html/semantics/embedded-content/the-img-element/svg-img-zero-height-with-viewbox.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "html/semantics/embedded-content/the-img-element/update-media.html": {
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/update-src-complete.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/the-img-element/update-the-image-data/current-request-microtask-002.html": {
     "pass": 0,
@@ -9261,12 +10611,12 @@
     "pass": 0,
     "total": 8
   },
-  "html/semantics/embedded-content/the-img-element/update-the-image-data/not-broken-while-load-task-scheduled.html": {
+  "html/semantics/embedded-content/the-img-element/update-the-image-data/src-then-lazy-load.html": {
     "pass": 0,
-    "total": 2
+    "total": 8
   },
   "html/semantics/embedded-content/the-img-element/update-the-source-set.html": {
-    "pass": 0,
+    "pass": 55,
     "total": 89
   },
   "html/semantics/embedded-content/the-img-element/usemap-casing.html": {
@@ -9274,9 +10624,8 @@
     "total": 8
   },
   "html/semantics/embedded-content/the-img-element/width-height-attribute-parsing.html": {
-    "pass": 0,
-    "total": 17,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 17
   },
   "html/semantics/embedded-content/the-object-element/document-getters-return-null-for-cross-origin.html": {
     "pass": 0,
@@ -9334,7 +10683,7 @@
     "total": 1
   },
   "html/semantics/embedded-content/the-video-element/intrinsic_sizes.htm": {
-    "pass": 0,
+    "pass": 3,
     "total": 5,
     "status": "TIMEOUT"
   },
@@ -11186,75 +12535,93 @@
   },
   "html/semantics/links/downloading-resources/header-origin-no-referrer-when-downgrade.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-no-referrer.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-origin-when-cross-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-same-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-strict-origin-when-cross-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-strict-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin-unsafe-url.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-no-referrer-when-downgrade.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-no-referrer.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-origin-when-cross-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-same-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-strict-origin-when-cross-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-strict-origin.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer-unsafe-url.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/downloading-resources/header-referrer.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "html/semantics/links/following-hyperlinks/activation-behavior.window.js": {
     "pass": 3,
@@ -12122,8 +13489,7 @@
   },
   "html/semantics/scripting-1/the-script-element/css-module/credentials.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/css-module/css-module-parse-error.html": {
     "pass": 0,
@@ -12542,8 +13908,7 @@
   },
   "html/semantics/scripting-1/the-script-element/json-module/credentials.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/json-module/http-accept-header.sub.html": {
     "pass": 0,
@@ -12691,8 +14056,7 @@
   },
   "html/semantics/scripting-1/the-script-element/module/credentials.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/module/crossorigin.html": {
     "pass": 0,
@@ -12769,12 +14133,12 @@
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html": {
     "pass": 0,
     "total": 0,
-    "status": "ERROR"
+    "status": "TIMEOUT"
   },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html": {
     "pass": 0,
     "total": 0,
-    "status": "ERROR"
+    "status": "TIMEOUT"
   },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html": {
     "pass": 0,
@@ -13567,8 +14931,7 @@
   },
   "html/semantics/scripting-1/the-script-element/text-module/credentials.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/text-module/http-accept-header.sub.html": {
     "pass": 0,
@@ -15170,11 +16533,6 @@
     "pass": 1,
     "total": 3
   },
-  "intersection-observer/img-lazy-loading-not-blocked-by-img-outside-viewport.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "intersection-observer/initial-observation-with-threshold.html": {
     "pass": 1,
     "total": 3
@@ -15542,11 +16900,6 @@
     "total": 9,
     "status": "TIMEOUT"
   },
-  "resize-observer/observe-006.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
-  },
   "resize-observer/observe-012.html": {
     "pass": 0,
     "total": 1
@@ -15584,7 +16937,7 @@
   },
   "resize-observer/svg.html": {
     "pass": 1,
-    "total": 2,
+    "total": 3,
     "status": "TIMEOUT"
   },
   "shadow-dom/accesskey.tentative.html": {

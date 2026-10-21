@@ -236,7 +236,11 @@ function $dictionaryBase(value, context) {
 }
 
 function $isArrayIndex(key) {
-  if (typeof key !== 'string') {
+  if (typeof key !== 'string' || key.length === 0) {
+    return false
+  }
+  const first = key.charCodeAt(0)
+  if (first < 48 || first > 57) {
     return false
   }
   const index = Number(key)
@@ -294,6 +298,9 @@ function $legacyHandler(spec) {
       return own(target, key, false) !== undefined || Reflect.has($getPrototypeOf(target) ?? {}, key)
     },
     get(target, key, receiver) {
+      if (spec.names === undefined && !$isArrayIndex(key)) {
+        return Reflect.get(target, key, receiver)
+      }
       const descriptor = own(target, key, false)
       if (descriptor === undefined) {
         const proto = $getPrototypeOf(target)

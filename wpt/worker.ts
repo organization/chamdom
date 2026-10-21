@@ -72,6 +72,18 @@ const load = (url: string): string | null => {
   }
 }
 
+function loadBytes(url: string): Uint8Array | null {
+  const parsed = new URL(url)
+  if (parsed.origin !== ORIGIN) {
+    return null
+  }
+  try {
+    return readFileSync(join(ROOT, decodeURIComponent(parsed.pathname)))
+  } catch {
+    return null
+  }
+}
+
 const CONTENT_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', xml: 'application/xml' }
 
 const fileInterceptor = requestInterceptor((request) => {
@@ -100,6 +112,7 @@ function openWindow(url: string, html: string, report: (window: object) => void)
     html,
     runScripts: true,
     loadResource: load,
+    loadBinary: loadBytes,
     console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
     beforeLoad: report,
   })
@@ -121,8 +134,12 @@ export function runTest(path: string): Promise<TestResult> {
       }
       settled = true
       clearTimeout(timer)
-      window?.close()
       resolve(result)
+      try {
+        window?.close()
+      } catch (error) {
+        process.send?.({ uncaught: String((error as Error)?.stack ?? error) })
+      }
     }
     let global: { timeout?: () => void } | undefined
     const expire = (): void => finish({ path, status: 'TIMEOUT', message: null, subtests: [] })

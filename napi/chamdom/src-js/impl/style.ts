@@ -11,6 +11,7 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
 import { parseURL } from './document.ts'
+import { metrics } from './geometry.ts'
 
 interface StyleState {
   element: number
@@ -257,7 +258,8 @@ function pseudoElement(value: string | null | undefined): string | null | undefi
 }
 
 const importURLs = new Map<number, string>()
-let importsChecked = ''
+let importsTree = -1
+let importsAttributes = -1
 
 function importBase(document: number, sheet: number, parent: number): string | undefined {
   if (parent !== 0) {
@@ -269,8 +271,7 @@ function importBase(document: number, sheet: number, parent: number): string | u
 }
 
 export function loadImports(context: number): void {
-  const stamp = `${treeVersion()}:${attributeVersion()}`
-  if (importsChecked === stamp) {
+  if (importsTree === treeVersion() && importsAttributes === attributeVersion()) {
     return
   }
   const document = ownerDocumentOf(context)
@@ -289,7 +290,36 @@ export function loadImports(context: number): void {
       binding.resolveImport(item.id, text ?? undefined)
     }
   }
-  importsChecked = `${treeVersion()}:${attributeVersion()}`
+  importsTree = treeVersion()
+  importsAttributes = attributeVersion()
+}
+
+const USED_SIZES = new Set(['width', 'height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'])
+const PADDING_SIDES: Record<string, number> = {
+  'padding-top': 0,
+  'padding-right': 1,
+  'padding-bottom': 2,
+  'padding-left': 3,
+}
+
+function usedSize(id: number, name: string): string | null {
+  const box = metrics(id)
+  if (box === null || box.inline) {
+    return null
+  }
+  let value: number
+  if (name === 'width' || name === 'height') {
+    const horizontal = name === 'width'
+    value = horizontal ? box.width : box.height
+    if (binding.computedValue(id, 'box-sizing', undefined) !== 'border-box') {
+      value -= horizontal
+        ? box.border[1] + box.border[3] + box.padding[1] + box.padding[3]
+        : box.border[0] + box.border[2] + box.padding[0] + box.padding[2]
+    }
+  } else {
+    value = box.padding[PADDING_SIDES[name]]
+  }
+  return `${Number(Math.max(0, value).toFixed(4))}px`
 }
 
 const computedCache = new Map<string, Map<string, string>>()
@@ -339,6 +369,12 @@ class ComputedValues {
     }
     if (name === 'overlay') {
       return this.#pseudo === undefined && isModal(this.#id) ? 'auto' : 'none'
+    }
+    if (this.#pseudo === undefined && USED_SIZES.has(name)) {
+      const used = usedSize(this.#id, name)
+      if (used !== null) {
+        return used
+      }
     }
     return binding.computedValue(this.#id, name, this.#pseudo) ?? ''
   }

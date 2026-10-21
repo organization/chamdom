@@ -16,6 +16,7 @@ use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
+use style::values::generics::counters::{Content, ContentItem};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
@@ -32,6 +33,17 @@ use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::styling::DEFAULT_VIEWPORT;
 use crate::tree::{Header, NodeId, NodeType, Tree};
+
+pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
+    FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    with_text(|context| context.register(family, data, descriptors))
+}
+
+pub(crate) static FONT_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn with_text<R>(f: impl FnOnce(&mut TextContext) -> R) -> R {
+    TEXT.with(|cell| f(cell.borrow_mut().get_or_insert_with(TextContext::new)))
+}
 
 thread_local! {
     static TEXT: RefCell<Option<TextContext>> = const { RefCell::new(None) };
@@ -68,6 +80,7 @@ struct LayoutKey {
     attributes: u32,
     data: u32,
     sheets: u32,
+    fonts: u32,
     viewport: (f32, f32),
 }
 
@@ -130,6 +143,18 @@ fn number_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -
         .filter(|value| value.is_finite() && *value >= 0.0)
 }
 
+#[allow(clippy::cast_precision_loss)]
+fn integer_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -> Option<f32> {
+    let value = tree.element(element)?.attribute(&ns!(), name)?;
+    let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
+    let value = value.strip_prefix('+').unwrap_or(value);
+    let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    value[..digits]
+        .parse::<u32>()
+        .ok()
+        .map(|number| number as f32)
+}
+
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
@@ -149,9 +174,34 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         return None;
     }
     Some(match record.name.local {
-        local_name!("img") => attributes(0.0, 0.0),
-        local_name!("canvas")
-        | local_name!("video")
+        local_name!("img") => {
+            let (natural_width, natural_height) = tree
+                .image_sizes
+                .get(&element)
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            let width = number_attribute(tree, element, &local_name!("width"));
+            let height = number_attribute(tree, element, &local_name!("height"));
+            match (width, height) {
+                (Some(width), None) if natural_width > 0.0 => Size {
+                    width,
+                    height: width * natural_height / natural_width,
+                },
+                (None, Some(height)) if natural_height > 0.0 => Size {
+                    width: height * natural_width / natural_height,
+                    height,
+                },
+                _ => Size {
+                    width: width.unwrap_or(natural_width),
+                    height: height.unwrap_or(natural_height),
+                },
+            }
+        }
+        local_name!("canvas") => Size {
+            width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
+            height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
+        },
+        local_name!("video")
         | local_name!("iframe")
         | local_name!("embed")
         | local_name!("object") => attributes(300.0, 150.0),
@@ -243,8 +293,12 @@ impl Tree {
         self.children(node).collect()
     }
 
-    fn collect_styles(&mut self, root: NodeId) -> HashMap<NodeId, Arc<ComputedValues>> {
+    fn collect_styles(
+        &mut self,
+        root: NodeId,
+    ) -> (HashMap<NodeId, Arc<ComputedValues>>, Generated) {
         let mut styles = HashMap::new();
+        let mut generated = HashMap::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             let Some(style) = self.resolve(node, node == root) else {
@@ -252,6 +306,13 @@ impl Tree {
             };
             if style.get_box().display.is_none() {
                 continue;
+            }
+            let pseudos = self.generated_styles(node);
+            let content = pseudos.map(|pseudo| {
+                pseudo.and_then(|pseudo| generated_text(&pseudo).map(|text| (pseudo, text)))
+            });
+            if content.iter().any(Option::is_some) {
+                generated.insert(node, content);
             }
             styles.insert(node, style);
             let children = self.layout_children(node);
@@ -262,7 +323,7 @@ impl Tree {
                     .filter(|&child| self.node_type(child) == NodeType::Element),
             );
         }
-        styles
+        (styles, generated)
     }
 
     fn layout_key(&self, document: NodeId) -> LayoutKey {
@@ -271,6 +332,7 @@ impl Tree {
             attributes: self.store.header_value(Header::AttributeVersion),
             data: self.store.data_version,
             sheets: self.sheets_version,
+            fonts: FONT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
             viewport: self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT),
         }
     }
@@ -282,17 +344,19 @@ impl Tree {
             .is_some_and(|layout| layout.key == self.layout_key(document));
         if !fresh {
             let root = self.document_element(document)?;
-            let styles = self.collect_styles(root);
+            let (styles, generated) = self.collect_styles(root);
             let key = self.layout_key(document);
             let mut builder = Builder {
                 tree: self,
                 document,
                 styles: &styles,
+                generated: &generated,
                 boxes: Vec::new(),
                 principal: HashMap::new(),
                 inline_roots: HashMap::new(),
                 blocks: HashMap::new(),
                 queue: Vec::new(),
+                texts: Vec::new(),
             };
             let root_box = builder.element_box(root);
             builder.drain();
@@ -553,20 +617,46 @@ fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Item {
     Text(NodeId),
     Element(NodeId),
+    Generated(NodeId, usize),
+}
+
+type Generated = HashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 2]>;
+
+fn generated_text(style: &ComputedValues) -> Option<String> {
+    if style.get_box().display.is_none() {
+        return None;
+    }
+    let Content::Items(items) = &style.get_counters().content else {
+        return None;
+    };
+    let mut text = String::new();
+    for item in &items.items[..items.alt_start.min(items.items.len())] {
+        match item {
+            ContentItem::String(value) => text.push_str(value),
+            ContentItem::Counter(..) | ContentItem::Counters(..) => text.push('0'),
+            ContentItem::OpenQuote => text.push('\u{201c}'),
+            ContentItem::CloseQuote => text.push('\u{201d}'),
+            _ => {}
+        }
+    }
+    Some(text)
 }
 
 struct Builder<'a> {
     tree: &'a Tree,
     document: NodeId,
     styles: &'a HashMap<NodeId, Arc<ComputedValues>>,
+    generated: &'a Generated,
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
     blocks: HashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
+    texts: Vec<(usize, String)>,
 }
 
 impl Builder<'_> {
@@ -633,15 +723,35 @@ impl Builder<'_> {
     }
 
     fn drain(&mut self) {
-        while let Some((index, element)) = self.queue.pop() {
-            match self.boxes[index].kind {
-                Kind::Flex | Kind::Grid => self.build_items(index, element),
-                _ => self.build_flow(index, element),
+        loop {
+            if let Some((index, element)) = self.queue.pop() {
+                match self.boxes[index].kind {
+                    Kind::Flex | Kind::Grid => self.build_items(index, element),
+                    _ => self.build_flow(index, element),
+                }
+            } else if let Some((index, text)) = self.texts.pop() {
+                self.build_text(index, &text);
+            } else {
+                break;
             }
         }
     }
 
+    fn generated(&self, element: NodeId, which: usize) -> Option<&(Arc<ComputedValues>, String)> {
+        self.generated.get(&element)?[which].as_ref()
+    }
+
     fn flatten(&self, node: NodeId, items: &mut Vec<Item>) {
+        if self.generated(node, 0).is_some() {
+            items.push(Item::Generated(node, 0));
+        }
+        self.flatten_children(node, items);
+        if self.generated(node, 1).is_some() {
+            items.push(Item::Generated(node, 1));
+        }
+    }
+
+    fn flatten_children(&self, node: NodeId, items: &mut Vec<Item>) {
         for child in self.tree.layout_children(node) {
             match self.tree.node_type(child) {
                 NodeType::Text => items.push(Item::Text(child)),
@@ -666,12 +776,62 @@ impl Builder<'_> {
         }
         let mut items = Vec::new();
         self.flatten(element, &mut items);
-        let result = items.iter().any(|item| match item {
-            Item::Text(_) => false,
-            Item::Element(child) => self.is_block_level(*child),
-        });
+        let result = items.iter().any(|item| self.item_is_block(*item));
         self.blocks.insert(element, result);
         result
+    }
+
+    fn item_is_block(&mut self, item: Item) -> bool {
+        match item {
+            Item::Text(_) => false,
+            Item::Element(child) => self.is_block_level(child),
+            Item::Generated(element, which) => {
+                self.generated(element, which).is_some_and(|(style, _)| {
+                    !is_out_of_flow(style)
+                        && !is_floating(style)
+                        && style.get_box().display.outside() != DisplayOutside::Inline
+                })
+            }
+        }
+    }
+
+    fn generated_box(&mut self, element: NodeId, which: usize) -> Option<usize> {
+        let (style, text) = self.generated(element, which)?.clone();
+        let display = style.get_box().display;
+        let kind = match display.inside() {
+            DisplayInside::Flex => Kind::Flex,
+            DisplayInside::Grid => Kind::Grid,
+            DisplayInside::FlowRoot | DisplayInside::TableCell | DisplayInside::Table => {
+                Kind::FlowRoot
+            }
+            _ => Kind::Flow,
+        };
+        let index = self.push(element, false, style, kind);
+        if !text.is_empty() {
+            self.texts.push((index, text));
+        }
+        Some(index)
+    }
+
+    fn build_text(&mut self, index: usize, text: &str) {
+        let style = self.boxes[index].style.clone();
+        let brush = self.boxes[index].element.get();
+        let layout = TEXT.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            let text_context = cell.get_or_insert_with(TextContext::new);
+            let mut builder = text_context.layout.tree_builder(
+                &mut text_context.fonts,
+                1.0,
+                true,
+                &text_style(brush, &style),
+            );
+            builder.push_text(text);
+            let mut layout = TextLayout::new();
+            builder.build_into(&mut layout);
+            layout
+        });
+        self.boxes[index].kind = Kind::Inline;
+        self.boxes[index].text = Some(Box::new(layout));
     }
 
     fn is_block_level(&mut self, element: NodeId) -> bool {
@@ -710,7 +870,7 @@ impl Builder<'_> {
     fn anonymous(&mut self, parent: usize, items: &[Item]) {
         if items.iter().all(|item| match item {
             Item::Text(text) => self.is_collapsible(*text),
-            Item::Element(_) => false,
+            Item::Element(_) | Item::Generated(..) => false,
         }) {
             return;
         }
@@ -726,10 +886,7 @@ impl Builder<'_> {
     fn build_flow(&mut self, index: usize, element: NodeId) {
         let mut items = Vec::new();
         self.flatten(element, &mut items);
-        let has_block = items.iter().any(|item| match item {
-            Item::Text(_) => false,
-            Item::Element(child) => self.is_block_level(*child),
-        });
+        let has_block = items.iter().any(|item| self.item_is_block(*item));
         if !has_block {
             self.build_inline(index, &items);
             return;
@@ -737,17 +894,22 @@ impl Builder<'_> {
         let mut run = Vec::new();
         for item in items {
             let block = match item {
-                Item::Text(_) => None,
+                Item::Text(_) => false,
                 Item::Element(child) => {
                     let style = &self.styles[&child];
-                    (self.is_block_level(child) || (run.is_empty() && is_out_of_flow(style)))
-                        .then_some(child)
+                    self.is_block_level(child) || (run.is_empty() && is_out_of_flow(style))
                 }
+                Item::Generated(..) => self.item_is_block(item),
             };
-            if let Some(child) = block {
+            if block {
                 self.anonymous(index, &run);
                 run.clear();
-                if let Some(child_box) = self.element_box(child) {
+                let child_box = match item {
+                    Item::Element(child) => self.element_box(child),
+                    Item::Generated(element, which) => self.generated_box(element, which),
+                    Item::Text(_) => None,
+                };
+                if let Some(child_box) = child_box {
                     self.boxes[index].children.push(child_box);
                 }
             } else {
@@ -762,15 +924,23 @@ impl Builder<'_> {
         self.flatten(element, &mut items);
         let mut run = Vec::new();
         for item in items {
-            match item {
-                Item::Text(_) => run.push(item),
+            let child_box = match item {
+                Item::Text(_) => {
+                    run.push(item);
+                    continue;
+                }
                 Item::Element(child) => {
                     self.anonymous(index, &run);
-                    run.clear();
-                    if let Some(child_box) = self.element_box(child) {
-                        self.boxes[index].children.push(child_box);
-                    }
+                    self.element_box(child)
                 }
+                Item::Generated(element, which) => {
+                    self.anonymous(index, &run);
+                    self.generated_box(element, which)
+                }
+            };
+            run.clear();
+            if let Some(child_box) = child_box {
+                self.boxes[index].children.push(child_box);
             }
         }
         self.anonymous(index, &run);
@@ -816,6 +986,37 @@ impl Builder<'_> {
                 self.inline_roots.insert(text, root);
                 *content |= !self.is_collapsible(text);
                 builder.push_text(self.tree.data(text));
+            }
+            Item::Generated(element, which) => {
+                let Some((style, text)) = self.generated(element, which).cloned() else {
+                    return;
+                };
+                let display = style.get_box().display;
+                if display.outside() == DisplayOutside::Inline
+                    && display.inside() == DisplayInside::Flow
+                    && !is_out_of_flow(&style)
+                {
+                    *content |= !text.is_empty();
+                    builder.push_style_span(text_style(element.get(), &style));
+                    builder.push_text(&text);
+                    builder.pop_style_span();
+                } else if let Some(child) = self.generated_box(element, which) {
+                    *content = true;
+                    self.boxes[root].children.push(child);
+                    builder.push_inline_box(InlineBox {
+                        id: child as u64,
+                        kind: if is_out_of_flow(&style) {
+                            InlineBoxKind::OutOfFlow
+                        } else {
+                            InlineBoxKind::InFlow
+                        },
+                        index: 0,
+                        width: 0.0,
+                        height: 0.0,
+                        baseline: None,
+                        vertical_align: vertical_align(&style),
+                    });
+                }
             }
             Item::Element(element) => {
                 let Some(style) = self.styles.get(&element).cloned() else {

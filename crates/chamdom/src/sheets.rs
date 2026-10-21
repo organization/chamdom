@@ -8,6 +8,7 @@ use html5ever::{local_name, ns};
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use style::custom_properties::AttrTaint;
 use style::media_queries::MediaList;
+use style::parser::Parse;
 use style::parser::ParserContext;
 use style::properties::parse_style_attribute;
 use style::selector_parser::SelectorParser;
@@ -18,6 +19,7 @@ use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
     DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
 };
+use style::stylesheets::{PageRule, PageSelectors};
 use style::values::CssUrl;
 use style_traits::{ParsingMode, ToCss};
 
@@ -534,6 +536,14 @@ impl Tree {
         }
     }
 
+    pub(crate) fn forget_owner(&mut self, node: NodeId) {
+        self.link_sources.remove(&node);
+        self.image_sizes.remove(&node);
+        if let Some(handle) = self.owner_sheets.remove(&node) {
+            self.detach_sheet(handle);
+        }
+    }
+
     pub fn set_link_source(&mut self, element: NodeId, source: Option<String>) {
         match source {
             Some(source) => self.link_sources.insert(element, source),
@@ -645,6 +655,33 @@ impl Tree {
             .collect()
     }
 
+    pub fn font_faces(&mut self, document: NodeId) -> Vec<(u32, String)> {
+        fn visit(
+            rules: &Locked<CssRules>,
+            guard: &SharedRwLockReadGuard,
+            handle: u32,
+            out: &mut Vec<(u32, String)>,
+        ) {
+            for rule in &rules.read_with(guard).0 {
+                if matches!(rule, CssRule::FontFace(_)) {
+                    out.push((handle, rule.to_css_string(guard)));
+                } else if let Some(children) = child_rules(rule, guard) {
+                    visit(&children, guard, handle, out);
+                }
+            }
+        }
+        let handles = self.collect_sheets(document);
+        let guard = self.store.style_lock.read();
+        let mut out = Vec::new();
+        for handle in handles {
+            if let Some(record) = self.sheet(handle) {
+                let contents = record.sheet.0.contents.read_with(&guard);
+                visit(&contents.rules, &guard, handle, &mut out);
+            }
+        }
+        out
+    }
+
     pub fn rule_text(&self, handle: u32, key: usize) -> String {
         let Some(rule) = self.rule(handle, key) else {
             return String::new();
@@ -718,18 +755,45 @@ impl Tree {
     }
 
     pub fn rule_selector(&self, handle: u32, key: usize) -> String {
-        let Some(CssRule::Style(rule)) = self.rule(handle, key) else {
-            return String::new();
-        };
         let guard = self.store.style_lock.read();
-        rule.read_with(&guard).selectors.to_css_string()
+        match self.rule(handle, key) {
+            Some(CssRule::Style(rule)) => rule.read_with(&guard).selectors.to_css_string(),
+            Some(CssRule::Page(rule)) => rule.read_with(&guard).selectors.to_css_string(),
+            _ => String::new(),
+        }
     }
 
     pub fn set_rule_selector(&mut self, handle: u32, key: usize, text: &str) -> bool {
-        let Some(CssRule::Style(rule)) = self.rule(handle, key) else {
-            return false;
+        let rule = match self.rule(handle, key) {
+            Some(CssRule::Style(rule)) => rule,
+            Some(CssRule::Page(rule)) => return self.set_page_selector(&rule, text),
+            _ => return false,
         };
         let Ok(selectors) = SelectorParser::parse_author_origin_no_namespace(text, &URL_DATA)
+        else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        let mut guard = lock.write();
+        rule.write_with(&mut guard).selectors = selectors;
+        self.touch_sheets();
+        true
+    }
+
+    fn set_page_selector(&mut self, rule: &Arc<Locked<PageRule>>, text: &str) -> bool {
+        let context = ParserContext::new(
+            Origin::Author,
+            &URL_DATA,
+            Some(CssRuleType::Page),
+            ParsingMode::DEFAULT,
+            SelectorQuirksMode::NoQuirks,
+            Cow::default(),
+            None,
+            None,
+            AttrTaint::default(),
+        );
+        let mut parser = Parser::new(text);
+        let Ok(selectors) = parser.parse_entirely(|input| PageSelectors::parse(&context, input))
         else {
             return false;
         };

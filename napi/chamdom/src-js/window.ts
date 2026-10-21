@@ -12,6 +12,7 @@ import { Platform, create, registerProxy } from './platform.ts'
 import { createRealm, type Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import { loadDocument, startParser, type ResourceLoader } from './loader.ts'
+import { fetchGlobals } from './impl/fetch.ts'
 
 export interface WindowOptions {
   url?: string
@@ -25,6 +26,7 @@ export interface WindowOptions {
   onNotImplemented?: (message: string) => void
   runScripts?: boolean
   loadResource?: ResourceLoader
+  loadBinary?: (url: string) => Uint8Array | null
   beforeLoad?: (window: Window & typeof globalThis) => void
 }
 
@@ -70,6 +72,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.notImplemented = options.onNotImplemented
   R.runScripts = runScripts
   R.loadResource = options.loadResource
+  R.loadBinary = options.loadBinary
   R.frame = frame
   frame?.parent.children.push(R)
   const state: WindowState = {
@@ -108,6 +111,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     URLSearchParams,
     TextEncoder,
     TextDecoder,
+    ...fetchGlobals(R),
   }
   for (const [name, value] of Object.entries(extras)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
@@ -178,6 +182,7 @@ function openFrame(parent: Realm, element: number): Realm {
       height: frameSize(element, 'height', 150),
       runScripts: parent.runScripts,
       loadResource: parent.loadResource,
+      loadBinary: parent.loadBinary,
       onNotImplemented: parent.notImplemented,
       console: Reflect.get(parent.global, 'console') as Console,
     },

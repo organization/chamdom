@@ -35,6 +35,7 @@ export const SPECS = [
   'css-properties-values-api',
   'resize-observer',
   'intersection-observer',
+  'css-font-loading',
 ]
 
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType

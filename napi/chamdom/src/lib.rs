@@ -1,5 +1,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
+pub mod canvas;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem;
@@ -7,7 +9,9 @@ use std::rc::Rc;
 
 use chamdom::{DomError, NameContext, NodeId, Page, ParserStep, QuirksMode, Selectors, Tree};
 use napi::Either;
-use napi::bindgen_prelude::{ArrayBuffer, Env, Error, Result, Uint32Array};
+use napi::bindgen_prelude::{
+    ArrayBuffer, Env, Error, Float64Array, Result, Uint8Array, Uint32Array,
+};
 use napi_derive::napi;
 
 thread_local! {
@@ -626,19 +630,25 @@ pub fn is_being_rendered(element: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn layout_metrics(element: u32) -> Option<Vec<f64>> {
+pub fn layout_metrics(element: u32, mut buffer: Float64Array) -> bool {
+    // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
+    let out = unsafe { buffer.as_mut() };
     with(|tree| {
-        tree.layout_metrics(node(element)).map(|metrics| {
-            metrics
-                .rect
-                .iter()
-                .chain(&metrics.border)
-                .chain(&metrics.padding)
-                .chain(&metrics.scroll)
-                .map(|&value| f64::from(value))
-                .chain([if metrics.inline { 1.0 } else { 0.0 }])
-                .collect()
-        })
+        let Some(metrics) = tree.layout_metrics(node(element)) else {
+            return false;
+        };
+        let values = metrics
+            .rect
+            .iter()
+            .chain(&metrics.border)
+            .chain(&metrics.padding)
+            .chain(&metrics.scroll)
+            .map(|&value| f64::from(value))
+            .chain([if metrics.inline { 1.0 } else { 0.0 }]);
+        for (slot, value) in out.iter_mut().zip(values) {
+            *slot = value;
+        }
+        true
     })
 }
 
@@ -668,6 +678,45 @@ pub struct PendingImport {
     pub url: String,
     pub sheet: u32,
     pub parent: u32,
+}
+
+#[napi(object)]
+pub struct FontFaceRule {
+    pub sheet: u32,
+    pub text: String,
+}
+
+#[napi(catch_unwind)]
+pub fn font_faces(document: u32) -> Vec<FontFaceRule> {
+    with(|tree| {
+        tree.font_faces(node(document))
+            .into_iter()
+            .map(|(sheet, text)| FontFaceRule { sheet, text })
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn register_font(
+    family: String,
+    data: Uint8Array,
+    weight: f64,
+    style: f64,
+    stretch: f64,
+) -> bool {
+    chamdom::register_font(
+        &family,
+        data.to_vec(),
+        [weight as f32, style as f32, stretch as f32],
+    )
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn set_image_size(element: u32, width: f64, height: f64) {
+    let size = (width > 0.0 || height > 0.0).then_some((width as f32, height as f32));
+    with(|tree| tree.set_image_size(node(element), size));
 }
 
 #[napi(catch_unwind)]

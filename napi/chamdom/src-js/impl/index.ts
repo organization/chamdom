@@ -55,6 +55,10 @@ import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from
 import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
 import { fileImplementations } from './file.ts'
 import { geometryImplementations } from './geometry.ts'
+import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
+import { matrixImplementations } from './matrix.ts'
+import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
+import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
 import { HTMLDialogElement, forgetModal } from './dialog.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
@@ -248,6 +252,8 @@ hooks.attributeChanged = (_R, id, localName, _namespace, _oldValue, value) => {
   if ((localName === 'href' || localName === 'rel') && elementLocalName(id) === 'link') {
     loadLink(id)
   }
+  canvasAttributeChanged(id, localName)
+  imageAttributeChanged(id, localName)
 }
 Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
@@ -436,8 +442,17 @@ for (const [name, entry] of Object.entries(formImplementations)) {
   implementations[name] = { ...implementations[name], ...entry }
 }
 implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...HTMLDialogElement }
-for (const [name, entry] of Object.entries({ ...renderingImplementations, ...geometryImplementations })) {
-  implementations[name] = { ...implementations[name], ...entry }
+for (const group of [
+  renderingImplementations,
+  geometryImplementations,
+  canvasImplementations(),
+  matrixImplementations(),
+  { HTMLImageElement, Window: { createImageBitmap } },
+  fontImplementations(),
+] as Record<string, Record<string, unknown>>[]) {
+  for (const [name, entry] of Object.entries(group)) {
+    implementations[name] = { ...implementations[name], ...entry }
+  }
 }
 
 function staticNodeListLive(R: Realm, root: number, filter: (id: number) => boolean): object {
@@ -527,6 +542,7 @@ function releaseDocuments(documents: number[]): void {
   forgetReleased(released)
   forgetSheets(documents)
   forgetModal(documents)
+  forgetFonts(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)
@@ -534,6 +550,8 @@ function releaseDocuments(documents: number[]): void {
   forgetNodes(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
+  forgetCanvases(released)
+  forgetImages(released)
 }
 
 onNodesReleased((ids) => {
@@ -541,6 +559,8 @@ onNodesReleased((ids) => {
   forgetNodes(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
+  forgetCanvases(ids)
+  forgetImages(ids)
 }, hasShadowRoots)
 
 onCollected((document) => {

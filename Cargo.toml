@@ -36,6 +36,13 @@ taffy = { version = "=0.15.0", default-features = false, features = [
   "detailed_layout_info",
 ] }
 url = "2.5"
+skrifa = "=0.44.0"
+gif = { version = "=0.14.2", default-features = false, features = ["std"] }
+image-webp = "=0.2.4"
+zune-core = "0.5"
+zune-jpeg = "=0.5.15"
+zune-png = { version = "=0.5.2", default-features = false, features = ["std"] }
+vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "text", "f32_pipeline"] }
 napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
 napi-build = "2.6.0"
 napi-derive = "3.6.12"

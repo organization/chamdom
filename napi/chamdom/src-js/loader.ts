@@ -9,6 +9,7 @@ import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
+import { imageInserted } from './impl/image.ts'
 import {
   CONNECTED,
   KIND,
@@ -345,8 +346,11 @@ export function syncResources(): void {
     if ((read(id, KIND) & CONNECTED) === 0) {
       continue
     }
-    if (elementLocalName(id) === 'link') {
+    const name = elementLocalName(id)
+    if (name === 'link') {
       loadLink(id)
+    } else if (name === 'img') {
+      imageInserted(id)
     } else {
       startScript(id)
     }

@@ -97,11 +97,13 @@ interface Metrics {
   inline: boolean
 }
 
+const metricsBuffer = new Float64Array(15)
+
 export function metrics(id: number): Metrics | null {
   syncStates(id)
   loadImports(id)
-  const values = binding.layoutMetrics(id)
-  if (values === null || values === undefined) {
+  const values = metricsBuffer
+  if (!binding.layoutMetrics(id, values)) {
     return null
   }
   return {

@@ -1,0 +1,1387 @@
+pub mod color;
+pub mod image;
+pub mod path;
+pub mod text;
+
+use std::sync::{Arc, OnceLock};
+
+use vello_cpu::color::DynamicColor;
+use vello_cpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+use vello_cpu::kurbo::{
+    Affine, BezPath, Cap, Join, ParamCurveNearest, PathEl, Point, Rect, Shape, Stroke,
+};
+use vello_cpu::peniko::{
+    BlendMode, ColorStop, ColorStops, Compose, Extend, Fill, Gradient, ImageQuality, ImageSampler,
+    InterpolationAlphaSpace, Mix,
+};
+use vello_cpu::{
+    Image, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext, RenderMode, Resources,
+    TargetInit,
+};
+
+pub use color::Rgba;
+pub use path::{CanvasPath, PathError};
+pub use vello_cpu::{Pixmap, kurbo, peniko};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Composite {
+    Blend(Mix),
+    Compose(Compose),
+}
+
+const COMPOSITES: [(&str, Composite); 27] = [
+    ("clear", Composite::Compose(Compose::Clear)),
+    ("source-over", Composite::Compose(Compose::SrcOver)),
+    ("source-in", Composite::Compose(Compose::SrcIn)),
+    ("source-out", Composite::Compose(Compose::SrcOut)),
+    ("source-atop", Composite::Compose(Compose::SrcAtop)),
+    ("destination-over", Composite::Compose(Compose::DestOver)),
+    ("destination-in", Composite::Compose(Compose::DestIn)),
+    ("destination-out", Composite::Compose(Compose::DestOut)),
+    ("destination-atop", Composite::Compose(Compose::DestAtop)),
+    ("lighter", Composite::Compose(Compose::Plus)),
+    ("copy", Composite::Compose(Compose::Copy)),
+    ("xor", Composite::Compose(Compose::Xor)),
+    ("multiply", Composite::Blend(Mix::Multiply)),
+    ("screen", Composite::Blend(Mix::Screen)),
+    ("overlay", Composite::Blend(Mix::Overlay)),
+    ("darken", Composite::Blend(Mix::Darken)),
+    ("lighten", Composite::Blend(Mix::Lighten)),
+    ("color-dodge", Composite::Blend(Mix::ColorDodge)),
+    ("color-burn", Composite::Blend(Mix::ColorBurn)),
+    ("hard-light", Composite::Blend(Mix::HardLight)),
+    ("soft-light", Composite::Blend(Mix::SoftLight)),
+    ("difference", Composite::Blend(Mix::Difference)),
+    ("exclusion", Composite::Blend(Mix::Exclusion)),
+    ("hue", Composite::Blend(Mix::Hue)),
+    ("saturation", Composite::Blend(Mix::Saturation)),
+    ("color", Composite::Blend(Mix::Color)),
+    ("luminosity", Composite::Blend(Mix::Luminosity)),
+];
+
+impl Composite {
+    const SOURCE_OVER: Self = Self::Compose(Compose::SrcOver);
+
+    fn blend_mode(self) -> BlendMode {
+        match self {
+            Self::Blend(mix) => BlendMode::new(mix, Compose::SrcOver),
+            Self::Compose(compose) => BlendMode::new(Mix::Normal, compose),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        COMPOSITES
+            .iter()
+            .find(|(_, value)| *value == self)
+            .map_or("source-over", |(name, _)| name)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Paint {
+    Color(Rgba),
+    Gradient(u32),
+    Pattern(u32),
+}
+
+#[derive(Clone)]
+pub enum GradientShape {
+    Linear(Point, Point),
+    Radial(Point, f64, Point, f64),
+    Conic(Point, f64),
+}
+
+pub struct GradientRecord {
+    shape: GradientShape,
+    stops: Vec<(f64, Rgba)>,
+}
+
+pub struct PatternRecord {
+    image: Arc<Pixmap>,
+    repeat_x: bool,
+    repeat_y: bool,
+    transform: Affine,
+}
+
+#[derive(Default)]
+struct Clip {
+    paths: Vec<(BezPath, Fill)>,
+    mask: OnceLock<Option<Mask>>,
+}
+
+#[derive(Clone)]
+struct State {
+    transform: Affine,
+    fill: Paint,
+    stroke: Paint,
+    line_width: f64,
+    cap: Cap,
+    join: Join,
+    miter_limit: f64,
+    dash: Vec<f64>,
+    dash_offset: f64,
+    alpha: f64,
+    composite: Composite,
+    shadow_offset: (f64, f64),
+    shadow_blur: f64,
+    shadow_color: Rgba,
+    smoothing: bool,
+    smoothing_quality: &'static str,
+    clip: Option<Arc<Clip>>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            transform: Affine::IDENTITY,
+            fill: Paint::Color(Rgba::BLACK),
+            stroke: Paint::Color(Rgba::BLACK),
+            line_width: 1.0,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            miter_limit: 10.0,
+            dash: Vec::new(),
+            dash_offset: 0.0,
+            alpha: 1.0,
+            composite: Composite::SOURCE_OVER,
+            shadow_offset: (0.0, 0.0),
+            shadow_blur: 0.0,
+            shadow_color: Rgba::TRANSPARENT,
+            smoothing: true,
+            smoothing_quality: "low",
+            clip: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum NumberProperty {
+    LineWidth,
+    MiterLimit,
+    GlobalAlpha,
+    ShadowOffsetX,
+    ShadowOffsetY,
+    ShadowBlur,
+    LineDashOffset,
+    ImageSmoothingEnabled,
+}
+
+impl NumberProperty {
+    pub fn from_index(index: u32) -> Option<Self> {
+        Some(match index {
+            0 => Self::LineWidth,
+            1 => Self::MiterLimit,
+            2 => Self::GlobalAlpha,
+            3 => Self::ShadowOffsetX,
+            4 => Self::ShadowOffsetY,
+            5 => Self::ShadowBlur,
+            6 => Self::LineDashOffset,
+            7 => Self::ImageSmoothingEnabled,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum StringProperty {
+    LineCap,
+    LineJoin,
+    GlobalCompositeOperation,
+    ShadowColor,
+    ImageSmoothingQuality,
+}
+
+impl StringProperty {
+    pub fn from_index(index: u32) -> Option<Self> {
+        Some(match index {
+            0 => Self::LineCap,
+            1 => Self::LineJoin,
+            2 => Self::GlobalCompositeOperation,
+            3 => Self::ShadowColor,
+            4 => Self::ImageSmoothingQuality,
+            _ => return None,
+        })
+    }
+}
+
+struct Drawing<'a> {
+    paint: PaintType,
+    paint_transform: Affine,
+    region: Option<(Rect, Affine)>,
+    path: &'a BezPath,
+    transform: Affine,
+    action: &'a Action<'a>,
+    stroke: Option<Stroke>,
+}
+
+impl Drawing<'_> {
+    fn paint_into(&self, render: &mut RenderContext, resources: &mut Resources) {
+        if let Some((region, region_transform)) = self.region {
+            render.set_transform(region_transform);
+            render.set_fill_rule(Fill::NonZero);
+            render.push_clip_layer(&region.to_path(0.1));
+        }
+        render.set_transform(self.transform);
+        render.set_paint(self.paint.clone());
+        render.set_paint_transform(self.paint_transform);
+        match self.action {
+            Action::Fill(rule) => {
+                render.set_fill_rule(*rule);
+                render.fill_path(self.path);
+            }
+            Action::Stroke => {
+                if let Some(stroke) = &self.stroke {
+                    render.set_stroke(stroke.clone());
+                }
+                render.stroke_path(self.path);
+            }
+            Action::Text(runs, stroke) => {
+                if let (true, Some(style)) = (*stroke, &self.stroke) {
+                    render.set_stroke(style.clone());
+                }
+                for run in *runs {
+                    let builder = render
+                        .glyph_run(resources, &run.font)
+                        .font_size(run.size)
+                        .normalized_coords(&run.coords)
+                        .hint(false);
+                    let glyphs = run.glyphs.iter().copied();
+                    let _ = if *stroke {
+                        builder.stroke_glyphs(glyphs)
+                    } else {
+                        builder.fill_glyphs(glyphs)
+                    };
+                }
+            }
+        }
+        if self.region.is_some() {
+            render.pop_layer();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum TextAlign {
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Clone, Copy)]
+pub enum TextBaseline {
+    Top,
+    Hanging,
+    Middle,
+    Alphabetic,
+    Ideographic,
+    Bottom,
+}
+
+pub struct TextOptions {
+    pub align: TextAlign,
+    pub baseline: TextBaseline,
+    pub rtl: bool,
+    pub letter_spacing: f32,
+    pub word_spacing: f32,
+}
+
+impl TextOptions {
+    pub fn from_indices(align: u32, baseline: u32, rtl: bool, spacing: (f32, f32)) -> Self {
+        Self {
+            align: match align {
+                1 => TextAlign::End,
+                2 => TextAlign::Left,
+                3 => TextAlign::Right,
+                4 => TextAlign::Center,
+                _ => TextAlign::Start,
+            },
+            baseline: match baseline {
+                0 => TextBaseline::Top,
+                1 => TextBaseline::Hanging,
+                2 => TextBaseline::Middle,
+                4 => TextBaseline::Ideographic,
+                5 => TextBaseline::Bottom,
+                _ => TextBaseline::Alphabetic,
+            },
+            rtl,
+            letter_spacing: spacing.0,
+            word_spacing: spacing.1,
+        }
+    }
+}
+
+pub enum Action<'a> {
+    Fill(Fill),
+    Stroke,
+    Text(&'a [text::GlyphRun], bool),
+}
+
+pub struct Context2D {
+    width: u16,
+    height: u16,
+    bitmap: Pixmap,
+    blank: bool,
+    render: Option<RenderContext>,
+    complete: Option<bool>,
+    resources: Resources,
+    state: State,
+    stack: Vec<State>,
+    pub path: CanvasPath,
+}
+
+#[derive(Default)]
+pub struct Canvases {
+    contexts: Vec<Option<Box<Context2D>>>,
+    free_contexts: Vec<u32>,
+    pub shared: Shared,
+}
+
+#[derive(Default)]
+pub struct Shared {
+    gradients: Vec<Option<GradientRecord>>,
+    patterns: Vec<Option<PatternRecord>>,
+    paths: Vec<Option<CanvasPath>>,
+    images: Vec<Option<Arc<Pixmap>>>,
+}
+
+fn insert<T>(items: &mut Vec<Option<T>>, item: T) -> u32 {
+    let index = items.iter().position(Option::is_none).unwrap_or_else(|| {
+        items.push(None);
+        items.len() - 1
+    });
+    items[index] = Some(item);
+    u32::try_from(index + 1).expect("fewer than 2^32 canvas objects")
+}
+
+fn slot<T>(items: &[Option<T>], handle: u32) -> Option<&T> {
+    items.get((handle as usize).checked_sub(1)?)?.as_ref()
+}
+
+fn slot_mut<T>(items: &mut [Option<T>], handle: u32) -> Option<&mut T> {
+    items.get_mut((handle as usize).checked_sub(1)?)?.as_mut()
+}
+
+fn release<T>(items: &mut [Option<T>], handle: u32) {
+    if let Some(item) = (handle as usize)
+        .checked_sub(1)
+        .and_then(|index| items.get_mut(index))
+    {
+        *item = None;
+    }
+}
+
+fn clamp_size(value: u32) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+impl Canvases {
+    pub fn create(&mut self, width: u32, height: u32) -> u32 {
+        let context = Box::new(Context2D::new(clamp_size(width), clamp_size(height)));
+        if let Some(index) = self.free_contexts.pop() {
+            self.contexts[index as usize - 1] = Some(context);
+            return index;
+        }
+        insert(&mut self.contexts, context)
+    }
+
+    pub fn release(&mut self, handle: u32) {
+        if slot(&self.contexts, handle).is_some() {
+            release(&mut self.contexts, handle);
+            self.free_contexts.push(handle);
+        }
+    }
+
+    pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
+        let context = slot_mut(&mut self.contexts, handle)?;
+        Some((context, &mut self.shared))
+    }
+
+    pub fn snapshot(&mut self, handle: u32) -> Option<Arc<Pixmap>> {
+        let context = slot_mut(&mut self.contexts, handle)?;
+        context.flush();
+        Some(Arc::new(context.bitmap.clone()))
+    }
+}
+
+impl Shared {
+    pub fn create_gradient(&mut self, shape: GradientShape) -> u32 {
+        insert(
+            &mut self.gradients,
+            GradientRecord {
+                shape,
+                stops: Vec::new(),
+            },
+        )
+    }
+
+    pub fn add_stop(&mut self, gradient: u32, offset: f64, color: Rgba) {
+        if let Some(record) = slot_mut(&mut self.gradients, gradient) {
+            let index = record
+                .stops
+                .iter()
+                .position(|(existing, _)| *existing > offset)
+                .unwrap_or(record.stops.len());
+            record.stops.insert(index, (offset, color));
+        }
+    }
+
+    pub fn release_gradient(&mut self, gradient: u32) {
+        release(&mut self.gradients, gradient);
+    }
+
+    pub fn create_pattern(&mut self, image: Arc<Pixmap>, repetition: &str) -> u32 {
+        let (repeat_x, repeat_y) = match repetition {
+            "repeat-x" => (true, false),
+            "repeat-y" => (false, true),
+            "no-repeat" => (false, false),
+            _ => (true, true),
+        };
+        insert(
+            &mut self.patterns,
+            PatternRecord {
+                image,
+                repeat_x,
+                repeat_y,
+                transform: Affine::IDENTITY,
+            },
+        )
+    }
+
+    pub fn set_pattern_transform(&mut self, pattern: u32, transform: Affine) {
+        if let Some(record) = slot_mut(&mut self.patterns, pattern) {
+            record.transform = transform;
+        }
+    }
+
+    pub fn release_pattern(&mut self, pattern: u32) {
+        release(&mut self.patterns, pattern);
+    }
+
+    pub fn create_path(&mut self, path: CanvasPath) -> u32 {
+        insert(&mut self.paths, path)
+    }
+
+    pub fn path(&self, handle: u32) -> Option<&CanvasPath> {
+        slot(&self.paths, handle)
+    }
+
+    pub fn path_mut(&mut self, handle: u32) -> Option<&mut CanvasPath> {
+        slot_mut(&mut self.paths, handle)
+    }
+
+    pub fn release_path(&mut self, handle: u32) {
+        release(&mut self.paths, handle);
+    }
+
+    pub fn add_image(&mut self, image: Arc<Pixmap>) -> u32 {
+        insert(&mut self.images, image)
+    }
+
+    pub fn image(&self, handle: u32) -> Option<Arc<Pixmap>> {
+        slot(&self.images, handle).cloned()
+    }
+
+    pub fn release_image(&mut self, handle: u32) {
+        release(&mut self.images, handle);
+    }
+
+    fn paint(&self, paint: &Paint, smoothing: bool) -> Option<(PaintType, Option<Rect>)> {
+        match paint {
+            Paint::Color(color) => Some((PaintType::Solid(color.to_alpha_color()), None)),
+            Paint::Gradient(handle) => {
+                let record = slot(&self.gradients, *handle)?;
+                Some((gradient_paint(record)?, None))
+            }
+            Paint::Pattern(handle) => {
+                let record = slot(&self.patterns, *handle)?;
+                let extend = |repeat| if repeat { Extend::Repeat } else { Extend::Pad };
+                let image = Image {
+                    image: ImageSource::Pixmap(record.image.clone()),
+                    sampler: ImageSampler {
+                        x_extend: extend(record.repeat_x),
+                        y_extend: extend(record.repeat_y),
+                        quality: if smoothing {
+                            ImageQuality::Medium
+                        } else {
+                            ImageQuality::Low
+                        },
+                        alpha: 1.0,
+                    },
+                };
+                let width = f64::from(record.image.width());
+                let height = f64::from(record.image.height());
+                let far = 1e7;
+                let region = (!record.repeat_x || !record.repeat_y).then(|| {
+                    Rect::new(
+                        if record.repeat_x { -far } else { 0.0 },
+                        if record.repeat_y { -far } else { 0.0 },
+                        if record.repeat_x { far } else { width },
+                        if record.repeat_y { far } else { height },
+                    )
+                });
+                Some((PaintType::Image(image), region))
+            }
+        }
+    }
+
+    fn pattern_transform(&self, paint: &Paint) -> Affine {
+        match paint {
+            Paint::Pattern(handle) => {
+                slot(&self.patterns, *handle).map_or(Affine::IDENTITY, |record| record.transform)
+            }
+            Paint::Gradient(handle) => {
+                match slot(&self.gradients, *handle).map(|record| &record.shape) {
+                    Some(GradientShape::Conic(center, angle)) => {
+                        Affine::translate(center.to_vec2()) * Affine::rotate(*angle)
+                    }
+                    _ => Affine::IDENTITY,
+                }
+            }
+            Paint::Color(_) => Affine::IDENTITY,
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn gradient_paint(record: &GradientRecord) -> Option<PaintType> {
+    if record.stops.is_empty() {
+        return Some(PaintType::Solid(Rgba::TRANSPARENT.to_alpha_color()));
+    }
+    let mut gradient = match record.shape {
+        GradientShape::Linear(start, end) => {
+            if start == end {
+                return None;
+            }
+            Gradient::new_linear(start, end)
+        }
+        GradientShape::Radial(start, start_radius, end, end_radius) => {
+            if start == end && start_radius.total_cmp(&end_radius).is_eq() {
+                return None;
+            }
+            Gradient::new_two_point_radial(start, start_radius as f32, end, end_radius as f32)
+        }
+        GradientShape::Conic(..) => {
+            Gradient::new_sweep(Point::ORIGIN, 0.0, std::f64::consts::TAU as f32)
+        }
+    }
+    .with_extend(Extend::Pad)
+    .with_interpolation_alpha_space(InterpolationAlphaSpace::Unpremultiplied);
+    let stops: Vec<ColorStop> = record
+        .stops
+        .iter()
+        .map(|(offset, color)| ColorStop {
+            offset: *offset as f32,
+            color: DynamicColor::from_alpha_color(color.to_alpha_color()),
+        })
+        .collect();
+    gradient.stops = ColorStops::from(stops.as_slice());
+    Some(PaintType::Gradient(gradient))
+}
+
+fn render_context(width: u16, height: u16) -> RenderContext {
+    RenderContext::new(width.max(1), height.max(1))
+}
+
+fn settings(clear: bool) -> RasterizerSettings {
+    RasterizerSettings {
+        render_mode: RenderMode::OptimizeQuality,
+        target_init: if clear {
+            TargetInit::Clear(vello_cpu::color::AlphaColor::TRANSPARENT)
+        } else {
+            TargetInit::SrcOver
+        },
+        ..RasterizerSettings::default()
+    }
+}
+
+impl Context2D {
+    fn new(width: u16, height: u16) -> Self {
+        Self {
+            width,
+            height,
+            bitmap: Pixmap::new(width, height),
+            blank: true,
+            render: None,
+            complete: None,
+            resources: Resources::new(),
+            state: State::default(),
+            stack: Vec::new(),
+            path: CanvasPath::default(),
+        }
+    }
+
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        *self = Self::new(clamp_size(width), clamp_size(height));
+    }
+
+    pub fn clear_bitmap(&mut self) {
+        self.flush();
+        self.bitmap = Pixmap::new(self.width, self.height);
+        self.blank = true;
+    }
+
+    pub fn reset(&mut self) {
+        let (width, height) = (self.width, self.height);
+        *self = Self::new(width, height);
+    }
+
+    fn empty(&self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    pub fn save(&mut self) {
+        self.stack.push(self.state.clone());
+    }
+
+    pub fn restore(&mut self) {
+        if let Some(state) = self.stack.pop() {
+            self.state = state;
+        }
+    }
+
+    pub fn transform(&self) -> Affine {
+        self.state.transform
+    }
+
+    pub fn set_transform(&mut self, transform: Affine) {
+        if transform.as_coeffs().iter().all(|value| value.is_finite()) {
+            self.state.transform = transform;
+        }
+    }
+
+    pub fn multiply_transform(&mut self, transform: Affine) {
+        if transform.as_coeffs().iter().all(|value| value.is_finite()) {
+            self.state.transform *= transform;
+        }
+    }
+
+    pub fn number(&self, property: NumberProperty) -> f64 {
+        let state = &self.state;
+        match property {
+            NumberProperty::LineWidth => state.line_width,
+            NumberProperty::MiterLimit => state.miter_limit,
+            NumberProperty::GlobalAlpha => state.alpha,
+            NumberProperty::ShadowOffsetX => state.shadow_offset.0,
+            NumberProperty::ShadowOffsetY => state.shadow_offset.1,
+            NumberProperty::ShadowBlur => state.shadow_blur,
+            NumberProperty::LineDashOffset => state.dash_offset,
+            NumberProperty::ImageSmoothingEnabled => f64::from(u8::from(state.smoothing)),
+        }
+    }
+
+    pub fn set_number(&mut self, property: NumberProperty, value: f64) {
+        let state = &mut self.state;
+        if !value.is_finite() {
+            return;
+        }
+        match property {
+            NumberProperty::LineWidth if value > 0.0 => state.line_width = value,
+            NumberProperty::MiterLimit if value > 0.0 => state.miter_limit = value,
+            NumberProperty::GlobalAlpha if (0.0..=1.0).contains(&value) => state.alpha = value,
+            NumberProperty::ShadowOffsetX => state.shadow_offset.0 = value,
+            NumberProperty::ShadowOffsetY => state.shadow_offset.1 = value,
+            NumberProperty::ShadowBlur if value >= 0.0 => state.shadow_blur = value,
+            NumberProperty::LineDashOffset => state.dash_offset = value,
+            NumberProperty::ImageSmoothingEnabled => state.smoothing = value != 0.0,
+            _ => {}
+        }
+    }
+
+    pub fn string(&self, property: StringProperty) -> String {
+        let state = &self.state;
+        match property {
+            StringProperty::LineCap => match state.cap {
+                Cap::Butt => "butt",
+                Cap::Round => "round",
+                Cap::Square => "square",
+            }
+            .to_owned(),
+            StringProperty::LineJoin => match state.join {
+                Join::Miter => "miter",
+                Join::Round => "round",
+                Join::Bevel => "bevel",
+            }
+            .to_owned(),
+            StringProperty::GlobalCompositeOperation => state.composite.name().to_owned(),
+            StringProperty::ShadowColor => state.shadow_color.serialize(),
+            StringProperty::ImageSmoothingQuality => state.smoothing_quality.to_owned(),
+        }
+    }
+
+    pub fn set_string(&mut self, property: StringProperty, value: &str, current: Rgba) {
+        let state = &mut self.state;
+        match property {
+            StringProperty::LineCap => {
+                state.cap = match value {
+                    "butt" => Cap::Butt,
+                    "round" => Cap::Round,
+                    "square" => Cap::Square,
+                    _ => return,
+                };
+            }
+            StringProperty::LineJoin => {
+                state.join = match value {
+                    "miter" => Join::Miter,
+                    "round" => Join::Round,
+                    "bevel" => Join::Bevel,
+                    _ => return,
+                };
+            }
+            StringProperty::GlobalCompositeOperation => {
+                if let Some((_, composite)) = COMPOSITES.iter().find(|(name, _)| *name == value) {
+                    state.composite = *composite;
+                }
+            }
+            StringProperty::ShadowColor => {
+                if let Some(color) = color::parse(value, current) {
+                    state.shadow_color = color;
+                }
+            }
+            StringProperty::ImageSmoothingQuality => {
+                state.smoothing_quality = match value {
+                    "low" => "low",
+                    "medium" => "medium",
+                    "high" => "high",
+                    _ => return,
+                };
+            }
+        }
+    }
+
+    pub fn paint(&self, stroke: bool) -> &Paint {
+        if stroke {
+            &self.state.stroke
+        } else {
+            &self.state.fill
+        }
+    }
+
+    pub fn set_paint(&mut self, stroke: bool, paint: Paint) {
+        if stroke {
+            self.state.stroke = paint;
+        } else {
+            self.state.fill = paint;
+        }
+    }
+
+    pub fn line_dash(&self) -> &[f64] {
+        &self.state.dash
+    }
+
+    pub fn set_line_dash(&mut self, segments: &[f64]) {
+        if segments
+            .iter()
+            .any(|segment| !segment.is_finite() || *segment < 0.0)
+        {
+            return;
+        }
+        self.state.dash = if segments.len() % 2 == 1 {
+            segments.repeat(2)
+        } else {
+            segments.to_vec()
+        };
+    }
+
+    fn stroke_style(&self) -> Stroke {
+        let state = &self.state;
+        let mut stroke = Stroke::new(state.line_width)
+            .with_caps(state.cap)
+            .with_join(state.join)
+            .with_miter_limit(state.miter_limit);
+        if !state.dash.is_empty() && state.dash.iter().any(|segment| *segment > 0.0) {
+            stroke = stroke.with_dashes(state.dash_offset, state.dash.iter().copied());
+        }
+        stroke
+    }
+
+    fn render(&mut self, complete: bool) -> (&mut RenderContext, &mut Resources) {
+        if self.complete == Some(false) && complete {
+            self.flush();
+        }
+        let (width, height) = (self.width, self.height);
+        let render = self
+            .render
+            .get_or_insert_with(|| render_context(width, height));
+        if self.complete.is_none() {
+            let background = complete && !self.blank;
+            if background {
+                render.set_transform(Affine::IDENTITY);
+                render.set_paint_transform(Affine::IDENTITY);
+                render.set_blend_mode(BlendMode::default());
+                render.set_paint(PaintType::Image(Image {
+                    image: ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
+                    sampler: ImageSampler {
+                        x_extend: Extend::Pad,
+                        y_extend: Extend::Pad,
+                        quality: ImageQuality::Low,
+                        alpha: 1.0,
+                    },
+                }));
+                render.fill_rect(&Rect::new(0.0, 0.0, f64::from(width), f64::from(height)));
+            }
+            self.complete = Some(complete || self.blank);
+        }
+        (
+            self.render
+                .as_mut()
+                .expect("render context was just created"),
+            &mut self.resources,
+        )
+    }
+
+    pub fn flush(&mut self) {
+        let Some(complete) = self.complete.take() else {
+            return;
+        };
+        let Some(render) = self.render.as_mut() else {
+            return;
+        };
+        render.flush();
+        render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
+        render.reset();
+        self.blank = false;
+    }
+
+    fn clip_mask(&self, clip: &Clip) -> Option<Mask> {
+        clip.mask
+            .get_or_init(|| {
+                let mut render = render_context(self.width, self.height);
+                for (path, rule) in &clip.paths {
+                    render.set_fill_rule(*rule);
+                    render.push_clip_layer(path);
+                }
+                render.set_paint(PaintType::Solid(Rgba::BLACK.to_alpha_color()));
+                render.fill_rect(&Rect::new(
+                    0.0,
+                    0.0,
+                    f64::from(self.width),
+                    f64::from(self.height),
+                ));
+                for _ in &clip.paths {
+                    render.pop_layer();
+                }
+                let mut pixmap = Pixmap::new(self.width.max(1), self.height.max(1));
+                render.flush();
+                render.render_with(&mut pixmap, &mut Resources::new(), settings(true));
+                Some(Mask::new_alpha(&pixmap))
+            })
+            .clone()
+    }
+
+    fn draw(&mut self, shared: &Shared, path: &BezPath, transform: Affine, action: &Action) {
+        if self.empty() {
+            return;
+        }
+        let stroke = matches!(action, Action::Stroke | Action::Text(_, true));
+        let paint = self.paint(stroke).clone();
+        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing) else {
+            return;
+        };
+        let source = self.state.transform * shared.pattern_transform(&paint);
+        self.draw_with(paint_type, region, source, path, transform, action);
+    }
+
+    fn draw_with(
+        &mut self,
+        paint_type: PaintType,
+        region: Option<Rect>,
+        source: Affine,
+        path: &BezPath,
+        transform: Affine,
+        action: &Action,
+    ) {
+        let paint_transform = if transform.determinant() == 0.0 {
+            Affine::IDENTITY
+        } else {
+            transform.inverse() * source
+        };
+        let composite = self.state.composite;
+        let alpha = self.state.alpha;
+        let clip = self.state.clip.clone();
+        let mask = clip
+            .as_ref()
+            .filter(|clip| clip.paths.len() > 1)
+            .and_then(|clip| self.clip_mask(clip));
+        let shape = Drawing {
+            paint: paint_type,
+            paint_transform,
+            region: region.map(|region| (region, source)),
+            path,
+            transform,
+            action,
+            stroke: matches!(action, Action::Stroke | Action::Text(_, true))
+                .then(|| self.stroke_style()),
+        };
+        let shadow = self.shadow_filter();
+        let complete = !matches!(composite, Composite::Compose(Compose::SrcOver));
+        let (render, resources) = self.render(complete);
+        let layered = complete || alpha < 1.0 || clip.is_some();
+        let composite_layer = |render: &mut RenderContext| {
+            if !layered {
+                return;
+            }
+            let single = clip
+                .as_ref()
+                .filter(|clip| clip.paths.len() == 1)
+                .map(|clip| &clip.paths[0]);
+            render.set_transform(Affine::IDENTITY);
+            if let Some((_, rule)) = single {
+                render.set_fill_rule(*rule);
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            render.push_layer(
+                single.map(|(path, _)| path),
+                Some(composite.blend_mode()),
+                Some(alpha as f32),
+                mask.clone(),
+                None,
+            );
+        };
+        if let Some(filter) = shadow {
+            composite_layer(render);
+            render.set_transform(Affine::IDENTITY);
+            render.push_layer(None, None, None, None, Some(filter));
+            shape.paint_into(render, resources);
+            render.pop_layer();
+            if layered {
+                render.pop_layer();
+            }
+        }
+        composite_layer(render);
+        shape.paint_into(render, resources);
+        if layered {
+            render.pop_layer();
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn shadow_filter(&self) -> Option<Filter> {
+        let state = &self.state;
+        let (dx, dy) = state.shadow_offset;
+        if state.shadow_color.is_transparent()
+            || (dx == 0.0 && dy == 0.0 && state.shadow_blur == 0.0)
+        {
+            return None;
+        }
+        Some(Filter::from_primitive(FilterPrimitive::DropShadowOnly {
+            dx: dx as f32,
+            dy: dy as f32,
+            std_deviation: (state.shadow_blur / 2.0) as f32,
+            color: state.shadow_color.to_alpha_color(),
+            edge_mode: EdgeMode::None,
+        }))
+    }
+
+    #[allow(clippy::many_single_char_names)]
+    pub fn draw_image(&mut self, image: &Arc<Pixmap>, source: Rect, destination: Rect) {
+        let width = f64::from(image.width());
+        let height = f64::from(image.height());
+        if self.empty()
+            || source.width() == 0.0
+            || source.height() == 0.0
+            || width == 0.0
+            || height == 0.0
+        {
+            return;
+        }
+        let scale_x = destination.width() / source.width();
+        let scale_y = destination.height() / source.height();
+        let clipped = source.intersect(Rect::new(0.0, 0.0, width, height));
+        if clipped.width() <= 0.0 || clipped.height() <= 0.0 {
+            return;
+        }
+        let target = Rect::new(
+            destination.x0 + (clipped.x0 - source.x0) * scale_x,
+            destination.y0 + (clipped.y0 - source.y0) * scale_y,
+            destination.x0 + (clipped.x1 - source.x0) * scale_x,
+            destination.y0 + (clipped.y1 - source.y0) * scale_y,
+        );
+        let mapping = Affine::translate((destination.x0, destination.y0))
+            * Affine::scale_non_uniform(scale_x, scale_y)
+            * Affine::translate((-source.x0, -source.y0));
+        let paint = PaintType::Image(Image {
+            image: ImageSource::Pixmap(image.clone()),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality: if self.state.smoothing {
+                    ImageQuality::Medium
+                } else {
+                    ImageQuality::Low
+                },
+                alpha: 1.0,
+            },
+        });
+        let transform = self.state.transform;
+        let path = target.to_path(0.1);
+        self.draw_with(
+            paint,
+            None,
+            transform * mapping,
+            &path,
+            transform,
+            &Action::Fill(Fill::NonZero),
+        );
+    }
+
+    fn text_offsets(shaped: &text::Shaped, options: &TextOptions) -> (f64, f64) {
+        let width = shaped.width;
+        let shift = match (options.align, options.rtl) {
+            (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
+            (TextAlign::Start, true) | (TextAlign::End, false) | (TextAlign::Right, _) => -width,
+            (TextAlign::Center, _) => -width / 2.0,
+        };
+        let (ascent, descent) = (shaped.ascent, shaped.descent);
+        let baseline = match options.baseline {
+            TextBaseline::Top => ascent,
+            TextBaseline::Hanging => ascent * 0.8,
+            TextBaseline::Middle => (ascent - descent) / 2.0,
+            TextBaseline::Alphabetic => 0.0,
+            TextBaseline::Ideographic | TextBaseline::Bottom => -descent,
+        };
+        (shift, baseline)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_text(
+        &mut self,
+        shared: &Shared,
+        content: &str,
+        position: Point,
+        max_width: f64,
+        font: &text::FontSpec,
+        options: &TextOptions,
+        stroke: bool,
+    ) {
+        if self.empty()
+            || !position.x.is_finite()
+            || !position.y.is_finite()
+            || (!max_width.is_nan() && max_width <= 0.0)
+        {
+            return;
+        }
+        let layout = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        if layout.runs.is_empty() {
+            return;
+        }
+        let (shift, baseline) = Self::text_offsets(&layout, options);
+        let squeeze = if !max_width.is_nan() && layout.width > max_width {
+            max_width / layout.width
+        } else {
+            1.0
+        };
+        let transform = self.state.transform
+            * Affine::translate((position.x, position.y))
+            * Affine::scale_non_uniform(squeeze, 1.0)
+            * Affine::translate((shift, baseline));
+        if transform.determinant() == 0.0 {
+            return;
+        }
+        let paint = self.paint(stroke).clone();
+        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing) else {
+            return;
+        };
+        let source = self.state.transform * shared.pattern_transform(&paint);
+        self.draw_with(
+            paint_type,
+            region,
+            source,
+            &BezPath::new(),
+            transform,
+            &Action::Text(&layout.runs, stroke),
+        );
+    }
+
+    pub fn measure_text(content: &str, font: &text::FontSpec, options: &TextOptions) -> [f64; 12] {
+        let shaped = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        let (shift, baseline) = Self::text_offsets(&shaped, options);
+        let ink = shaped.ink.unwrap_or_default();
+        let (ascent, descent) = (shaped.ascent, shaped.descent);
+        [
+            shaped.width,
+            -(shift + ink.x0),
+            shift + ink.x1,
+            -(baseline + ink.y0),
+            baseline + ink.y1,
+            ascent - baseline,
+            descent + baseline,
+            ascent - baseline,
+            descent + baseline,
+            ascent * 0.8 - baseline,
+            -baseline,
+            -(baseline + descent),
+        ]
+    }
+
+    pub fn fill_path(&mut self, shared: &Shared, path: &BezPath, rule: Fill) {
+        self.draw(shared, path, Affine::IDENTITY, &Action::Fill(rule));
+    }
+
+    pub fn stroke_path(&mut self, shared: &Shared, device_path: &BezPath) {
+        let transform = self.state.transform;
+        if transform.determinant() == 0.0 {
+            return;
+        }
+        let mut path = device_path.clone();
+        path.apply_affine(transform.inverse());
+        self.draw(shared, &path, transform, &Action::Stroke);
+    }
+
+    pub fn fill_rect(&mut self, shared: &Shared, x: f64, y: f64, width: f64, height: f64) {
+        if ![x, y, width, height].iter().all(|value| value.is_finite())
+            || width == 0.0
+            || height == 0.0
+        {
+            return;
+        }
+        let path = Rect::new(x, y, x + width, y + height).to_path(0.1);
+        let transform = self.state.transform;
+        self.draw(shared, &path, transform, &Action::Fill(Fill::NonZero));
+    }
+
+    pub fn stroke_rect(&mut self, shared: &Shared, x: f64, y: f64, width: f64, height: f64) {
+        if ![x, y, width, height].iter().all(|value| value.is_finite())
+            || (width == 0.0 && height == 0.0)
+        {
+            return;
+        }
+        let mut path = BezPath::new();
+        path.move_to((x, y));
+        if width == 0.0 || height == 0.0 {
+            path.line_to((x + width, y + height));
+            path.close_path();
+        } else {
+            path.line_to((x + width, y));
+            path.line_to((x + width, y + height));
+            path.line_to((x, y + height));
+            path.close_path();
+        }
+        let transform = self.state.transform;
+        if transform.determinant() == 0.0 {
+            return;
+        }
+        self.draw(shared, &path, transform, &Action::Stroke);
+    }
+
+    pub fn clear_rect(&mut self, x: f64, y: f64, width: f64, height: f64) {
+        if ![x, y, width, height].iter().all(|value| value.is_finite())
+            || width == 0.0
+            || height == 0.0
+            || self.empty()
+        {
+            return;
+        }
+        let path = Rect::new(x, y, x + width, y + height).to_path(0.1);
+        let transform = self.state.transform;
+        let clip = self.state.clip.clone();
+        let mask = clip
+            .as_ref()
+            .filter(|clip| clip.paths.len() > 1)
+            .and_then(|clip| self.clip_mask(clip));
+        let (render, _) = self.render(true);
+        let single = clip
+            .as_ref()
+            .filter(|clip| clip.paths.len() == 1)
+            .map(|clip| &clip.paths[0]);
+        render.set_transform(Affine::IDENTITY);
+        if let Some((_, rule)) = single {
+            render.set_fill_rule(*rule);
+        }
+        render.push_layer(
+            single.map(|(path, _)| path),
+            Some(BlendMode::new(Mix::Normal, Compose::DestOut)),
+            None,
+            mask,
+            None,
+        );
+        render.set_transform(transform);
+        render.set_paint_transform(Affine::IDENTITY);
+        render.set_paint(PaintType::Solid(Rgba::BLACK.to_alpha_color()));
+        render.set_fill_rule(Fill::NonZero);
+        render.fill_path(&path);
+        render.pop_layer();
+    }
+
+    pub fn clip(&mut self, path: &BezPath, rule: Fill) {
+        let mut paths = self
+            .state
+            .clip
+            .as_ref()
+            .map(|clip| clip.paths.clone())
+            .unwrap_or_default();
+        paths.push((path.clone(), rule));
+        self.state.clip = Some(Arc::new(Clip {
+            paths,
+            mask: OnceLock::new(),
+        }));
+    }
+
+    pub fn is_point_in_path(path: &BezPath, point: Point, rule: Fill) -> bool {
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return false;
+        }
+        let path = &closed(path);
+        let winding = path.winding(point);
+        let inside = match rule {
+            Fill::NonZero => winding != 0,
+            Fill::EvenOdd => winding % 2 != 0,
+        };
+        inside || on_edge(path, point)
+    }
+
+    pub fn is_point_in_stroke(&self, device_path: &BezPath, point: Point) -> bool {
+        let transform = self.state.transform;
+        if !point.x.is_finite() || !point.y.is_finite() || transform.determinant() == 0.0 {
+            return false;
+        }
+        let mut path = device_path.clone();
+        path.apply_affine(transform.inverse());
+        let outline = vello_cpu::kurbo::stroke(
+            path.iter(),
+            &self.stroke_style(),
+            &vello_cpu::kurbo::StrokeOpts::default(),
+            0.01,
+        );
+        let local = transform.inverse() * point;
+        outline.winding(local) != 0 || on_edge(&outline, local)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn get_image_data(&mut self, x: i64, y: i64, width: u32, height: u32, out: &mut [u8]) {
+        self.flush();
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let pixels = self.bitmap.data();
+        for row in 0..i64::from(height) {
+            for column in 0..i64::from(width) {
+                let source_x = x + column;
+                let source_y = y + row;
+                let offset = ((row * i64::from(width) + column) * 4) as usize;
+                let Some(target) = out.get_mut(offset..offset + 4) else {
+                    return;
+                };
+                if source_x < 0
+                    || source_y < 0
+                    || source_x >= canvas_width
+                    || source_y >= canvas_height
+                {
+                    target.fill(0);
+                    continue;
+                }
+                let pixel = pixels[(source_y * canvas_width + source_x) as usize];
+                let alpha = u32::from(pixel.a);
+                let unpremultiply = |channel: u8| {
+                    (u32::from(channel) * 255 + alpha / 2)
+                        .checked_div(alpha)
+                        .map_or(0, |value| value.min(255) as u8)
+                };
+                target.copy_from_slice(&[
+                    unpremultiply(pixel.r),
+                    unpremultiply(pixel.g),
+                    unpremultiply(pixel.b),
+                    pixel.a,
+                ]);
+            }
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn put_image_data(
+        &mut self,
+        data: &[u8],
+        data_width: u32,
+        origin: (i64, i64),
+        dirty: (i64, i64, i64, i64),
+    ) {
+        self.flush();
+        let (dx, dy) = origin;
+        let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let stride = i64::from(data_width);
+        let pixels = self.bitmap.data_mut();
+        for row in dirty_y..dirty_y + dirty_height {
+            for column in dirty_x..dirty_x + dirty_width {
+                let target_x = dx + column;
+                let target_y = dy + row;
+                if target_x < 0
+                    || target_y < 0
+                    || target_x >= canvas_width
+                    || target_y >= canvas_height
+                {
+                    continue;
+                }
+                let offset = ((row * stride + column) * 4) as usize;
+                let Some(source) = data.get(offset..offset + 4) else {
+                    continue;
+                };
+                let alpha = u32::from(source[3]);
+                let premultiply = |channel: u8| ((u32::from(channel) * alpha + 127) / 255) as u8;
+                let pixel = &mut pixels[(target_y * canvas_width + target_x) as usize];
+                pixel.r = premultiply(source[0]);
+                pixel.g = premultiply(source[1]);
+                pixel.b = premultiply(source[2]);
+                pixel.a = source[3];
+            }
+        }
+        self.blank = false;
+    }
+
+    pub fn rgba(&mut self) -> Vec<u8> {
+        let (width, height) = (self.width, self.height);
+        let mut out = vec![0; usize::from(width) * usize::from(height) * 4];
+        self.get_image_data(0, 0, u32::from(width), u32::from(height), &mut out);
+        out
+    }
+}
+
+fn closed(path: &BezPath) -> BezPath {
+    let mut out = BezPath::new();
+    let mut open = false;
+    for element in path.elements() {
+        match element {
+            PathEl::MoveTo(_) => {
+                if open {
+                    out.close_path();
+                }
+                open = true;
+            }
+            PathEl::ClosePath => open = false,
+            _ => {}
+        }
+        out.push(*element);
+    }
+    if open {
+        out.close_path();
+    }
+    out
+}
+
+fn on_edge(path: &BezPath, point: Point) -> bool {
+    path.segments()
+        .any(|segment| segment.nearest(point, 1e-6).distance_sq < 1e-12)
+}
+
+pub fn encode_png(rgba: &[u8], width: u16, height: u16) -> Vec<u8> {
+    let options = zune_core::options::EncoderOptions::new(
+        usize::from(width),
+        usize::from(height),
+        zune_core::colorspace::ColorSpace::RGBA,
+        zune_core::bit_depth::BitDepth::Eight,
+    );
+    let mut out = Vec::new();
+    zune_png::PngEncoder::new(rgba, options)
+        .encode(&mut out)
+        .expect("encoding into a Vec does not fail");
+    out
+}

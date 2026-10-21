@@ -27,6 +27,7 @@ const DEFAULT_DIRECTORIES = [
   'css/mediaqueries',
   'resize-observer',
   'intersection-observer',
+  'html/canvas',
 ]
 const SKIPPED_DIRECTORIES = new Set([
   'resources',
@@ -107,7 +108,14 @@ tests.sort()
 
 const workers = Math.min(availableParallelism(), Math.max(1, Math.ceil(tests.length / 20)))
 const BATCH = 25
-const queue = [...tests]
+const spread = (path: string): number => {
+  let hash = 2166136261
+  for (let index = 0; index < path.length; index++) {
+    hash = Math.imul(hash ^ path.charCodeAt(index), 16777619)
+  }
+  return hash >>> 0
+}
+const queue = [...tests].sort((a, b) => spread(a) - spread(b))
 const results = new Map<string, TestResult>()
 
 const children = new Set<ChildProcess>()
@@ -131,8 +139,10 @@ function runBatch(paths: string[]): Promise<void> {
     children.add(child)
     let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
     child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string }) => {
-      clearTimeout(watchdog)
-      watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+      if (message.uncaught === undefined) {
+        clearTimeout(watchdog)
+        watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+      }
       if (message.result !== undefined) {
         results.set(message.result.path, message.result)
         pending.splice(pending.indexOf(message.result.path), 1)

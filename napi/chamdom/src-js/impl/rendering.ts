@@ -9,6 +9,7 @@ import { reportException } from './events.ts'
 import { blur, focusedElement } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
 import { hooks } from './hooks.ts'
+import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { isBeingRendered } from './html.ts'
 import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
@@ -107,6 +108,7 @@ export function renderingWanted(R: Realm): boolean {
   const rendering = renderings.get(R)
   return (
     focusedElement(R.document) !== 0 ||
+    hasDeferredImages(R) ||
     (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0))
   )
 }
@@ -137,6 +139,7 @@ function updateRendering(R: Realm): void {
   if (rendering.intersection.size > 0) {
     updateIntersections(R, rendering, time)
   }
+  loadVisibleImages(R)
 }
 
 const flatParent = (id: number): number => {

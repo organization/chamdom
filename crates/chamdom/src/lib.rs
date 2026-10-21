@@ -1,8 +1,11 @@
+pub mod canvas;
 mod cssom;
 mod dom;
 mod element;
 mod escape;
 mod layout;
+
+pub use layout::register_font;
 mod names;
 mod parse;
 mod select;

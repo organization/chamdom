@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FontInfoOverride, FontStyle, FontWeight, FontWidth,
+    GenericFamily, SourceCache,
+};
 use parley::{FontContext, LayoutContext};
 
 static AHEM: &[u8] = include_bytes!("../../fonts/Ahem.ttf");
@@ -47,5 +50,30 @@ impl TextContext {
             },
             layout: LayoutContext::new(),
         }
+    }
+}
+
+impl TextContext {
+    pub(crate) fn register(&mut self, family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
+        let [weight, style, stretch] = descriptors;
+        let font_style = match style {
+            1.0 => FontStyle::Italic,
+            2.0 => FontStyle::Oblique(None),
+            _ => FontStyle::Normal,
+        };
+        !self
+            .fonts
+            .collection
+            .register_fonts(
+                Blob::new(std::sync::Arc::new(data)),
+                Some(FontInfoOverride {
+                    family_name: Some(family),
+                    width: Some(FontWidth::from_percentage(stretch)),
+                    style: Some(font_style),
+                    weight: Some(FontWeight::new(weight)),
+                    axes: None,
+                }),
+            )
+            .is_empty()
     }
 }

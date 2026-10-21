@@ -192,6 +192,8 @@ pub struct Tree {
     pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
     pub(crate) imports: Vec<ImportRecord>,
     pub(crate) pending_imports: Vec<u32>,
+    pub canvases: crate::canvas::Canvases,
+    pub(crate) image_sizes: HashMap<NodeId, (f32, f32)>,
 }
 
 impl Default for Tree {
@@ -233,6 +235,8 @@ impl Default for Tree {
             sheet_lists: HashMap::new(),
             imports: Vec::new(),
             pending_imports: Vec::new(),
+            canvases: crate::canvas::Canvases::default(),
+            image_sizes: HashMap::new(),
         }
     }
 }
@@ -527,7 +531,8 @@ impl Store {
         self.element(node).is_some_and(|element| {
             (element.name.ns == ns!(html)
                 && (element.name.local == local_name!("link")
-                    || element.name.local == local_name!("script")))
+                    || element.name.local == local_name!("script")
+                    || element.name.local == local_name!("img")))
                 || (element.name.ns == ns!(svg) && element.name.local == local_name!("script"))
         })
     }
@@ -649,6 +654,10 @@ impl Tree {
             kind == 9 || (kind != 0 && store.is_shadow_root(node))
         };
         let store = &*self.store;
+        self.link_sources
+            .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.image_sizes
+            .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.sheet_lists.retain(|&root, _| live(store, root));
         self.adopted_sheets.retain(|&root, _| live(store, root));
         let dead: Vec<NodeId> = self
@@ -662,6 +671,14 @@ impl Tree {
             self.store.shadow_styles.remove(&root);
         }
         released
+    }
+
+    pub fn set_image_size(&mut self, element: NodeId, size: Option<(f32, f32)>) {
+        match size {
+            Some(size) => self.image_sizes.insert(element, size),
+            None => self.image_sizes.remove(&element),
+        };
+        self.store.bump_attribute_version();
     }
 
     pub fn header(&self) -> &Page {

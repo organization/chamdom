@@ -60,18 +60,27 @@ class AttributeCache {
     this.#load = load
   }
 
+  static #slot(id: number, name: string): number {
+    return (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095
+  }
+
   get(id: number, name: string): string | null {
     const version = attributeVersion() + 1
-    const slot = (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095
+    const slot = AttributeCache.#slot(id, name)
     if (this.#ids[slot] === id && this.#versions[slot] === version && this.#names[slot] === name) {
       return this.#values[slot]
     }
     const value = this.#load(id, name)
+    this.set(id, name, value)
+    return value
+  }
+
+  set(id: number, name: string, value: string | null): void {
+    const slot = AttributeCache.#slot(id, name)
     this.#ids[slot] = id
-    this.#versions[slot] = version
+    this.#versions[slot] = attributeVersion() + 1
     this.#names[slot] = name
     this.#values[slot] = value
-    return value
   }
 }
 
@@ -105,6 +114,9 @@ export function setAttributeValue(
   const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
   const qualifiedName = prefix === null ? localName : `${prefix}:${localName}`
   check(R, binding.setAttributeNs(id, namespace, qualifiedName, value))
+  if (namespace === null) {
+    byLocalName.set(id, localName, value)
+  }
   changed(R, id, localName, namespace, oldValue, value)
 }
 

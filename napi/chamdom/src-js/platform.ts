@@ -74,9 +74,9 @@ export function create<T extends Platform>(
   newTarget?: Function,
 ): T {
   const target = Reflect.construct(Impl, [iface, ...args], newTarget ?? R.classes[iface]) as T
-  const unforgeable = R.unforgeable[iface]
+  const unforgeable = R.unforgeableDescriptors[iface]
   if (unforgeable !== undefined) {
-    Object.defineProperties(target, Object.getOwnPropertyDescriptors(unforgeable))
+    Object.defineProperties(target, unforgeable)
   }
   const handler = R.legacy[iface]
   if (handler !== undefined) {
