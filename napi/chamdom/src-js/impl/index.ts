@@ -17,6 +17,7 @@ import type { Realm } from '../realm.ts'
 import {
   documentRealms,
   forgetReleased,
+  onNodesReleased,
   onCollected,
   ownerDocumentOf,
   peekWrapper,
@@ -534,6 +535,13 @@ function releaseDocuments(documents: number[]): void {
   forgetObservedNodes(released)
   forgetShadowNodes(released)
 }
+
+onNodesReleased((ids) => {
+  forgetReleased(ids)
+  forgetNodes(ids)
+  forgetObservedNodes(ids)
+  forgetShadowNodes(ids)
+}, hasShadowRoots)
 
 onCollected((document) => {
   if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {

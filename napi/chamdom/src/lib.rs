@@ -879,6 +879,16 @@ pub fn connected_frames() -> Uint32Array {
 }
 
 #[napi(catch_unwind)]
+pub fn release_detached(root: u32) -> Uint32Array {
+    Uint32Array::new(with(|tree| {
+        tree.release_detached(node(root))
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
+    }))
+}
+
+#[napi(catch_unwind)]
 pub fn release_documents(documents: Vec<u32>) -> Uint32Array {
     let documents: Vec<NodeId> = documents.into_iter().filter_map(NodeId::new).collect();
     Uint32Array::new(with(|tree| {

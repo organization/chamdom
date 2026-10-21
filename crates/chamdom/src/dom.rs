@@ -791,6 +791,10 @@ impl Tree {
     }
 
     pub(crate) fn release_unreachable(&mut self, root: NodeId) {
+        self.release_unreachable_into(root, &mut Vec::new());
+    }
+
+    fn release_unreachable_into(&mut self, root: NodeId, released: &mut Vec<NodeId>) {
         if self.parent(root).is_some() || self.parsers.contains_key(&self.owner_document(root)) {
             return;
         }
@@ -806,10 +810,26 @@ impl Tree {
                 .element(node)
                 .and_then(|element| element.template_contents)
             {
-                self.release_unreachable(contents);
+                self.release_unreachable_into(contents, released);
             }
             self.store.release(node);
+            released.push(node);
         }
+    }
+
+    pub fn release_detached(&mut self, root: NodeId) -> Vec<NodeId> {
+        let flags = self.flags(root);
+        if flags & Flags::TYPE == 0
+            || flags & Flags::GROUP_ROOT == 0
+            || flags & (Flags::CONNECTED | Flags::SHADOW_ROOT) != 0
+            || self.node_type(root) == NodeType::Document
+        {
+            return Vec::new();
+        }
+        self.store.set_flag(root, Flags::GROUP_ROOT, false);
+        let mut released = Vec::new();
+        self.release_unreachable_into(root, &mut released);
+        released
     }
 
     pub fn get_attribute(&self, element: NodeId, qualified_name: &str) -> Option<&str> {

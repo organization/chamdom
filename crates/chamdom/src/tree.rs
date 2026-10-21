@@ -102,6 +102,7 @@ impl Flags {
     pub const XML_DOCUMENT: u32 = 1 << 10;
     pub const NOT_DEFINED: u32 = 1 << 11;
     pub const SCRIPT_STARTED: u32 = 1 << 12;
+    pub const GROUP_ROOT: u32 = 1 << 13;
 }
 
 #[derive(Clone, Copy)]

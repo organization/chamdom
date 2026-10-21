@@ -6,13 +6,18 @@ import {
   DOCUMENT_FRAGMENT_NODE,
   DOCUMENT_NODE,
   DOCUMENT_TYPE_NODE,
+  CONNECTED,
   ELEMENT_NODE,
+  FIRST_CHILD,
+  GROUP_ROOT,
   KIND,
   NAME,
+  NEXT_SIBLING,
   NS_HTML,
   NS_MATHML,
   NS_SVG,
   OWNER_DOCUMENT,
+  PARENT,
   PROCESSING_INSTRUCTION_NODE,
   SHADOW_ROOT,
   TEXT_NODE,
@@ -135,7 +140,181 @@ export function pinDocument(document: number): void {
 
 export const retain = (id: number): object | undefined => {
   const document = ownerDocumentOf(id)
-  return pinned[document] === true ? undefined : groupOf(document)
+  return pinned[document] === true ? (wrap(id) ?? undefined) : groupOf(document)
+}
+
+interface Detached {
+  root: number
+  members: Map<number, object>
+  ids: Set<number>
+  ref: WeakRef<Detached>
+}
+
+const detached = new Map<number, WeakRef<Detached>>()
+const memberOf: (WeakRef<Detached> | undefined)[] = []
+let strongCreated = 0
+let strongLive = 0
+let liveAtSweep = 0
+let released: (ids: Uint32Array) => void = () => {}
+
+let shadowProbe = (): boolean => true
+
+export const onNodesReleased = (callback: (ids: Uint32Array) => void, shadows: () => boolean): void => {
+  released = callback
+  shadowProbe = shadows
+}
+
+const detachedRegistry = new FinalizationRegistry<{ root: number; ref: WeakRef<Detached>; ids: Set<number> }>(
+  ({ root, ref, ids }) => {
+    for (const id of ids) {
+      if (memberOf[id] === ref) {
+        memberOf[id] = undefined
+        write(id, KIND, read(id, KIND) & ~WRAPPED)
+      }
+    }
+    if (detached.get(root) === ref) {
+      detached.delete(root)
+      const freed = binding.releaseDetached(root)
+      if (freed.length > 0) {
+        released(freed)
+      }
+    }
+  },
+)
+
+function groupRoot(id: number): number {
+  let node = id
+  for (;;) {
+    const parent = read(node, PARENT)
+    if (parent !== 0) {
+      node = parent
+      continue
+    }
+    if ((read(node, KIND) & SHADOW_ROOT) !== 0) {
+      const host = read(node, NAME)
+      if (host !== 0) {
+        node = host
+        continue
+      }
+    }
+    return node
+  }
+}
+
+function detachedGroup(root: number): Detached {
+  let group = detached.get(root)?.deref()
+  if (group === undefined) {
+    const members = new Map<number, object>()
+    const ids = new Set<number>()
+    const created: Detached = { root, members, ids, ref: undefined as unknown as WeakRef<Detached> }
+    created.ref = new WeakRef(created)
+    detached.set(root, created.ref)
+    detachedRegistry.register(created, { root, ref: created.ref, ids })
+    write(root, KIND, read(root, KIND) | GROUP_ROOT)
+    group = created
+  }
+  return group
+}
+
+function join(group: Detached, id: number, object: object): void {
+  group.members.set(id, object)
+  group.ids.add(id)
+  memberOf[id] = group.ref
+  Platform.keep(Platform.unwrap(object)!, group)
+}
+
+function leave(id: number): object | undefined {
+  const group = memberOf[id]?.deref()
+  memberOf[id] = undefined
+  const object = group?.members.get(id)
+  group?.members.delete(id)
+  group?.ids.delete(id)
+  return object
+}
+
+function strengthen(id: number): void {
+  const object = leave(id)
+  if (object !== undefined) {
+    Platform.keep(Platform.unwrap(object)!, undefined)
+    wrappers[id] = object
+    strongLive++
+  }
+}
+
+function placeDetached(id: number, object: object): void {
+  const root = groupRoot(id)
+  if ((read(root, KIND) & 0xf) === DOCUMENT_NODE) {
+    wrappers[id] = object
+    strongLive++
+    return
+  }
+  join(detachedGroup(root), id, object)
+}
+
+function sweep(): void {
+  strongCreated = 0
+  for (let id = 1; id < wrappers.length; id++) {
+    const object = wrappers[id]
+    if (object === undefined) {
+      continue
+    }
+    const kind = read(id, KIND)
+    if ((kind & CONNECTED) !== 0 || (kind & 0xf) === DOCUMENT_NODE || pinned[ownerDocumentOf(id)] !== true) {
+      continue
+    }
+    wrappers[id] = undefined
+    strongLive--
+    placeDetached(id, object)
+  }
+  for (const ref of [...detached.values()]) {
+    const group = ref.deref()
+    if (group === undefined) {
+      continue
+    }
+    for (const id of [...group.members.keys()]) {
+      if ((read(id, KIND) & CONNECTED) !== 0) {
+        strengthen(id)
+      } else if (groupRoot(id) !== group.root) {
+        const object = leave(id)!
+        placeDetached(id, object)
+      }
+    }
+  }
+  liveAtSweep = strongLive
+}
+
+export function regroup(node: number, parent: number): void {
+  if (detached.size === 0 || node === 0) {
+    return
+  }
+  const start = (read(node, KIND) & 0xf) === DOCUMENT_FRAGMENT_NODE && read(node, PARENT) === 0 ? parent : node
+  if (start === 0) {
+    return
+  }
+  const connected = (read(start, KIND) & CONNECTED) !== 0
+  const root = connected ? 0 : groupRoot(start)
+  const visit = (id: number): void => {
+    const group = memberOf[id]?.deref()
+    if (group !== undefined) {
+      if (connected) {
+        strengthen(id)
+      } else if (group.root !== root) {
+        const object = leave(id)!
+        join(detachedGroup(root), id, object)
+      }
+    }
+    if (id !== root && (read(id, KIND) & GROUP_ROOT) !== 0) {
+      write(id, KIND, read(id, KIND) & ~GROUP_ROOT)
+    }
+    const shadow = (read(id, KIND) & 0xf) === ELEMENT_NODE && shadowProbe() ? binding.shadowRoot(id) : 0
+    if (shadow !== 0) {
+      visit(shadow)
+    }
+    for (let child = read(id, FIRST_CHILD); child !== 0; child = read(child, NEXT_SIBLING)) {
+      visit(child)
+    }
+  }
+  visit(start)
 }
 
 export function tie<T extends object>(object: T, owner: number | object): T {
@@ -157,7 +336,7 @@ export function peekWrapper(id: number): object | undefined {
   if (object !== undefined || (read(id, KIND) & WRAPPED) === 0) {
     return object
   }
-  return groups[ownerDocumentOf(id)]?.deref()?.wrappers.get(id)
+  return memberOf[id]?.deref()?.members.get(id) ?? groups[ownerDocumentOf(id)]?.deref()?.wrappers.get(id)
 }
 
 export function registerWrapper(id: number, object: object): void {
@@ -165,6 +344,10 @@ export function registerWrapper(id: number, object: object): void {
   const document = ownerDocumentOf(id)
   if (pinned[document] === true) {
     wrappers[id] = object
+    strongLive++
+    if (++strongCreated > Math.max(8192, liveAtSweep)) {
+      sweep()
+    }
     return
   }
   const group = groupOf(document)
@@ -182,7 +365,10 @@ export function syncAdopted(): void {
     const previous = moved[index + 1]
     let object: object | undefined
     if (pinned[previous] === true) {
-      object = wrappers[id]
+      object = wrappers[id] ?? leave(id)
+      if (wrappers[id] !== undefined) {
+        strongLive--
+      }
       wrappers[id] = undefined
     } else {
       const group = groups[previous]?.deref()
@@ -198,7 +384,11 @@ export function syncAdopted(): void {
 
 export function forgetReleased(ids: Uint32Array): void {
   for (const id of ids) {
+    if (wrappers[id] !== undefined) {
+      strongLive--
+    }
     wrappers[id] = undefined
+    leave(id)
     if (tokens[id] !== undefined) {
       registry.unregister(tokens[id])
       tokens[id] = undefined

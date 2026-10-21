@@ -2,7 +2,7 @@ import { check, domException } from '../errors.ts'
 import { binding } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf } from '../wrap.ts'
+import { ownerDocumentOf, regroup } from '../wrap.ts'
 import { attrState } from './attr.ts'
 import { hooks } from './hooks.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
@@ -16,10 +16,12 @@ const after = (R: Realm): void => {
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
     check(R, binding.insertBefore(parent, node, child))
+    regroup(node, parent)
     after(R)
   },
   append(R: Realm, node: number, parent: number): void {
     check(R, binding.insertBefore(parent, node, 0))
+    regroup(node, parent)
     after(R)
   },
   ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
@@ -27,14 +29,17 @@ export const mutations = {
   },
   replaceAll(R: Realm, node: number, parent: number): void {
     binding.replaceAll(parent, node)
+    regroup(node, parent)
     after(R)
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
     check(R, binding.replaceChild(parent, node, child))
+    regroup(node, parent)
     after(R)
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
     check(R, binding.replaceChild(parent, node, child))
+    regroup(node, parent)
     after(R)
   },
   move(R: Realm, node: number, parent: number, child: number): void {
@@ -42,6 +47,7 @@ export const mutations = {
       throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be moved.')
     }
     check(R, binding.moveBefore(parent, node, child))
+    regroup(node, parent)
     after(R)
   },
   remove(R: Realm, id: number): void {
@@ -115,6 +121,7 @@ export const mutations = {
     const parent = parentOf(id)
     if (parent !== 0) {
       check(R, binding.insertBefore(parent, created, nextSiblingOf(id)))
+      regroup(created, parent)
       after(R)
       const index = indexOf(id)
       for (const range of liveRanges()) {
