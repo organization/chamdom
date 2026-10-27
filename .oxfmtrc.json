@@ -10,6 +10,7 @@
     "pnpm-lock.yaml",
     "napi/chamdom/binding.js",
     "napi/chamdom/binding.d.ts",
+    "napi/chamdom/npm",
     "crates/chamdom/css"
   ]
 }

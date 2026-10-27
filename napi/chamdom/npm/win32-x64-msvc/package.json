@@ -1,0 +1,19 @@
+{
+  "name": "chamdom-win32-x64-msvc",
+  "version": "0.0.0",
+  "cpu": [
+    "x64"
+  ],
+  "main": "chamdom.win32-x64-msvc.node",
+  "files": [
+    "chamdom.win32-x64-msvc.node"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "os": [
+    "win32"
+  ]
+}
