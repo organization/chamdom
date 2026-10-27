@@ -12,7 +12,7 @@ import { parseURL } from './document.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { childrenOf, firstChildOf, kindOf, parentOf } from './tree.ts'
+import { childrenOf, firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const isHTMLName = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -46,50 +46,64 @@ function innerText(id: number): string {
   }
   const items: (string | number)[] = []
   const computed = (element: number, property: string): string => binding.computedValue(element, property) ?? ''
-  const collect = (node: number): void => {
-    const visible = computed(node, 'visibility') === 'visible'
-    const preserve = computed(node, 'white-space-collapse') !== 'collapse'
-    for (const child of childrenOf(node)) {
-      const kind = kindOf(child)
-      if (kind === TEXT_NODE) {
-        if (visible) {
-          const data = binding.data(child)
-          items.push(preserve ? data : data.replace(/[\t\n\f\r ]+/g, ' '))
-        }
-        continue
+  const frames: { child: number; visible: boolean; preserve: boolean; breaks: number }[] = []
+  const enter = (node: number, breaks: number): void => {
+    frames.push({
+      child: firstChildOf(node),
+      visible: computed(node, 'visibility') === 'visible',
+      preserve: computed(node, 'white-space-collapse') !== 'collapse',
+      breaks,
+    })
+  }
+  enter(id, 0)
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1]
+    const child = frame.child
+    if (child === 0) {
+      frames.pop()
+      if (frame.breaks > 0) {
+        items.push(frame.breaks)
       }
-      if (kind !== ELEMENT_NODE) {
-        continue
+      continue
+    }
+    frame.child = nextSiblingOf(child)
+    const kind = kindOf(child)
+    if (kind === TEXT_NODE) {
+      if (frame.visible) {
+        const data = binding.data(child)
+        items.push(frame.preserve ? data : data.replace(/[\t\n\f\r ]+/g, ' '))
       }
-      const display = computed(child, 'display')
-      if (display === 'none') {
-        continue
+      continue
+    }
+    if (kind !== ELEMENT_NODE) {
+      continue
+    }
+    const display = computed(child, 'display')
+    if (display === 'none') {
+      continue
+    }
+    const name = namespaceOf(child) === NS_HTML ? elementLocalName(child) : ''
+    if (name === 'br') {
+      items.push('\n')
+      continue
+    }
+    if (display === 'table-cell') {
+      if (items.length > 0 && parentOf(child) !== 0 && child !== firstElement(parentOf(child))) {
+        items.push('\t')
       }
-      const name = namespaceOf(child) === NS_HTML ? elementLocalName(child) : ''
-      if (name === 'br') {
-        items.push('\n')
-        continue
-      }
-      if (display === 'table-cell') {
-        if (items.length > 0 && parentOf(child) !== 0 && child !== firstElement(parentOf(child))) {
-          items.push('\t')
-        }
-        collect(child)
-        continue
-      }
-      const breaks = name === 'p' ? 2 : isBlockLevel(display) || display === 'table-row' ? 1 : 0
-      if (breaks > 0) {
-        items.push(breaks)
-      }
-      if (!REPLACED.has(name)) {
-        collect(child)
-      }
-      if (breaks > 0) {
-        items.push(breaks)
-      }
+      enter(child, 0)
+      continue
+    }
+    const breaks = name === 'p' ? 2 : isBlockLevel(display) || display === 'table-row' ? 1 : 0
+    if (breaks > 0) {
+      items.push(breaks)
+    }
+    if (!REPLACED.has(name)) {
+      enter(child, breaks)
+    } else if (breaks > 0) {
+      items.push(breaks)
     }
   }
-  collect(id)
   let text = ''
   let pending = 0
   for (const item of items) {
@@ -335,18 +349,23 @@ export const HTMLElement = {
   get_autofocus: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'autofocus') !== null,
 }
 
+export function contentEditable(id: number): boolean | undefined {
+  const value = getAttributeValue(id, 'contenteditable')
+  if (value === null) {
+    return undefined
+  }
+  const lowered = asciiLowercase(value)
+  if (lowered === '' || lowered === 'true' || lowered === 'plaintext-only') {
+    return true
+  }
+  return lowered === 'false' ? false : undefined
+}
+
 export function isEditingHost(id: number): boolean {
   for (let current = id; current !== 0 && kindOf(current) === ELEMENT_NODE; current = parentOf(current)) {
-    const value = getAttributeValue(current, 'contenteditable')
-    if (value === null) {
-      continue
-    }
-    const lowered = asciiLowercase(value)
-    if (lowered === '' || lowered === 'true' || lowered === 'plaintext-only') {
-      return true
-    }
-    if (lowered === 'false') {
-      return false
+    const editable = contentEditable(current)
+    if (editable !== undefined) {
+      return editable
     }
   }
   return hooks.designMode(ownerDocumentOf(id))
