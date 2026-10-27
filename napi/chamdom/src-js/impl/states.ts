@@ -1,12 +1,13 @@
 import { ELEMENT_NODE, binding, elementLocalName, treeVersion } from '../native.ts'
 import { ownerDocumentOf } from '../wrap.ts'
 import { documentState } from './document.ts'
+import { getAttributeValue } from './element.ts'
 import { isModal, modalVersion } from './dialog.ts'
 import { focusVersion, focusedElement } from './focus.ts'
 import { formStatesVersion, stateBits } from './forms.ts'
-import { isEditingHost } from './html.ts'
+import { contentEditable } from './html.ts'
 import { hooks } from './hooks.ts'
-import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 const FOCUS = 2
 const FOCUS_RING = 1073741824
@@ -15,8 +16,7 @@ const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
 const READ_WRITE = 16777216
-const SELECTOR =
-  'input,select,textarea,button,form,fieldset,option,optgroup,dialog,[contenteditable],[contenteditable] *'
+const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog'
 
 const STATE_ATTRIBUTES = new Set([
   'checked',
@@ -91,6 +91,57 @@ function targetElement(document: number, url: string): number {
   return binding.elementById(document, fragment) ?? 0
 }
 
+function stateTargets(root: number, designMode: boolean): Set<number> {
+  if (designMode) {
+    return new Set(binding.querySelectorAll(root, '*') ?? [])
+  }
+  const targets = new Set<number>()
+  const addDescendants = (host: number): void =>
+    forEachDescendant(host, (id) => {
+      if (kindOf(id) === ELEMENT_NODE) {
+        targets.add(id)
+      }
+    })
+  if (kindOf(root) === ELEMENT_NODE && getAttributeValue(root, 'contenteditable') !== null) {
+    addDescendants(root)
+  } else {
+    for (const host of binding.querySelectorAll(root, '[contenteditable]') ?? []) {
+      if (!targets.has(host)) {
+        targets.add(host)
+        addDescendants(host)
+      }
+    }
+  }
+  for (const id of binding.querySelectorAll(root, SELECTOR) ?? []) {
+    targets.add(id)
+  }
+  return targets
+}
+
+function editability(): (id: number) => boolean {
+  const known = new Map<number, boolean>()
+  return (id) => {
+    const path: number[] = []
+    let editable: boolean | undefined
+    for (let current = id; current !== 0 && kindOf(current) === ELEMENT_NODE; current = parentOf(current)) {
+      editable = known.get(current)
+      if (editable !== undefined) {
+        break
+      }
+      path.push(current)
+      editable = contentEditable(current)
+      if (editable !== undefined) {
+        break
+      }
+    }
+    editable ??= hooks.designMode(ownerDocumentOf(id))
+    for (const node of path) {
+      known.set(node, editable)
+    }
+    return editable
+  }
+}
+
 function flatParent(id: number): number {
   const parent = parentOf(id)
   return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
@@ -110,7 +161,8 @@ export function syncStates(context: number): void {
   for (let node = active; node !== 0; node = flatParent(node)) {
     chain.add(node)
   }
-  const targets = new Set<number>(binding.querySelectorAll(root, designMode ? '*' : SELECTOR) ?? [])
+  const targets = stateTargets(root, designMode)
+  const isEditingHost = editability()
   for (const id of chain) {
     targets.add(id)
   }

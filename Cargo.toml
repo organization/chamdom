@@ -20,6 +20,7 @@ memchr = "2.8.3"
 memchr-n = "=0.1.9"
 parley = { version = "=0.12.0", default-features = false, features = ["std"] }
 selectors = "=0.41.0"
+stacker = "0.1.25"
 style = { version = "=0.22.0", package = "stylo" }
 style_config = { version = "=0.22.0", package = "stylo_static_prefs" }
 style_dom = { version = "=0.22.0", package = "stylo_dom" }

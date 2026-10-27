@@ -2,7 +2,7 @@ import { check, domException } from '../errors.ts'
 import { binding } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, regroup } from '../wrap.ts'
+import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
 import { attrState } from './attr.ts'
 import { hooks } from './hooks.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
@@ -15,11 +15,13 @@ const after = (R: Realm): void => {
 
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
+    noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, child))
     regroup(node, parent)
     after(R)
   },
   append(R: Realm, node: number, parent: number): void {
+    noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, 0))
     regroup(node, parent)
     after(R)
@@ -28,16 +30,19 @@ export const mutations = {
     check(R, binding.ensurePreInsertValidity(node, parent, child))
   },
   replaceAll(R: Realm, node: number, parent: number): void {
+    noteRemoval(parent, node === 0 ? 0 : parentOf(node))
     binding.replaceAll(parent, node)
     regroup(node, parent)
     after(R)
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
+    noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
     after(R)
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
+    noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
     after(R)
@@ -53,23 +58,28 @@ export const mutations = {
   remove(R: Realm, id: number): void {
     const parent = parentOf(id)
     if (parent !== 0) {
+      noteRemoval(parent)
       check(R, binding.removeChild(parent, id))
       after(R)
     }
   },
   replaceAllWithText(R: Realm, id: number, text: string): void {
+    noteRemoval(id)
     binding.setTextContent(id, text)
     after(R)
   },
   setInnerHTML(R: Realm, id: number, html: string): void {
+    noteRemoval(id, binding.templateContents(id))
     binding.setInnerHtml(id, html)
     after(R)
   },
   setHTMLUnsafe(R: Realm, id: number, html: string): void {
+    noteRemoval(id, binding.templateContents(id))
     binding.setHtmlUnsafe(id, html)
     after(R)
   },
   adopt(R: Realm, id: number, document: number): void {
+    noteRemoval(parentOf(id))
     binding.adopt(id, document)
     after(R)
   },

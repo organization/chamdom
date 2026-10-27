@@ -143,11 +143,15 @@ export const retain = (id: number): object | undefined => {
   return pinned[document] === true ? (wrap(id) ?? undefined) : groupOf(document)
 }
 
-interface Detached {
+interface Held {
   root: number
-  members: Map<number, object>
   ids: Set<number>
   ref: WeakRef<Detached>
+}
+
+interface Detached {
+  held: Held
+  members: Map<number, object>
 }
 
 const detached = new Map<number, WeakRef<Detached>>()
@@ -155,6 +159,7 @@ const memberOf: (WeakRef<Detached> | undefined)[] = []
 let strongCreated = 0
 let strongLive = 0
 let liveAtSweep = 0
+let exact = true
 let released: (ids: Uint32Array) => void = () => {}
 
 let shadowProbe = (): boolean => true
@@ -164,52 +169,43 @@ export const onNodesReleased = (callback: (ids: Uint32Array) => void, shadows: (
   shadowProbe = shadows
 }
 
-const detachedRegistry = new FinalizationRegistry<{ root: number; ref: WeakRef<Detached>; ids: Set<number> }>(
-  ({ root, ref, ids }) => {
-    for (const id of ids) {
-      if (memberOf[id] === ref) {
-        memberOf[id] = undefined
-        write(id, KIND, read(id, KIND) & ~WRAPPED)
-      }
+const detachedRegistry = new FinalizationRegistry<Held>(({ root, ref, ids }) => {
+  for (const id of ids) {
+    if (memberOf[id] === ref) {
+      memberOf[id] = undefined
+      write(id, KIND, read(id, KIND) & ~WRAPPED)
     }
-    if (detached.get(root) === ref) {
-      detached.delete(root)
-      const freed = binding.releaseDetached(root)
-      if (freed.length > 0) {
-        released(freed)
-      }
+  }
+  if (detached.get(root) === ref) {
+    detached.delete(root)
+    const freed = binding.releaseDetached(root)
+    if (freed.length > 0) {
+      released(freed)
     }
-  },
-)
+  }
+})
+
+function upward(node: number): number {
+  const parent = read(node, PARENT)
+  return parent !== 0 || (read(node, KIND) & SHADOW_ROOT) === 0 ? parent : read(node, NAME)
+}
 
 function groupRoot(id: number): number {
   let node = id
-  for (;;) {
-    const parent = read(node, PARENT)
-    if (parent !== 0) {
-      node = parent
-      continue
-    }
-    if ((read(node, KIND) & SHADOW_ROOT) !== 0) {
-      const host = read(node, NAME)
-      if (host !== 0) {
-        node = host
-        continue
-      }
-    }
-    return node
+  for (let next = upward(node); next !== 0; next = upward(node)) {
+    node = next
   }
+  return node
 }
 
 function detachedGroup(root: number): Detached {
   let group = detached.get(root)?.deref()
   if (group === undefined) {
-    const members = new Map<number, object>()
-    const ids = new Set<number>()
-    const created: Detached = { root, members, ids, ref: undefined as unknown as WeakRef<Detached> }
-    created.ref = new WeakRef(created)
-    detached.set(root, created.ref)
-    detachedRegistry.register(created, { root, ref: created.ref, ids })
+    const held: Held = { root, ids: new Set(), ref: undefined as unknown as WeakRef<Detached> }
+    const created: Detached = { held, members: new Map() }
+    held.ref = new WeakRef(created)
+    detached.set(root, held.ref)
+    detachedRegistry.register(created, held)
     write(root, KIND, read(root, KIND) | GROUP_ROOT)
     group = created
   }
@@ -218,8 +214,8 @@ function detachedGroup(root: number): Detached {
 
 function join(group: Detached, id: number, object: object): void {
   group.members.set(id, object)
-  group.ids.add(id)
-  memberOf[id] = group.ref
+  group.held.ids.add(id)
+  memberOf[id] = group.held.ref
   Platform.keep(Platform.unwrap(object)!, group)
 }
 
@@ -228,7 +224,7 @@ function leave(id: number): object | undefined {
   memberOf[id] = undefined
   const object = group?.members.get(id)
   group?.members.delete(id)
-  group?.ids.delete(id)
+  group?.held.ids.delete(id)
   return object
 }
 
@@ -241,8 +237,7 @@ function strengthen(id: number): void {
   }
 }
 
-function placeDetached(id: number, object: object): void {
-  const root = groupRoot(id)
+function placeDetached(id: number, object: object, root: number): void {
   if ((read(root, KIND) & 0xf) === DOCUMENT_NODE) {
     wrappers[id] = object
     strongLive++
@@ -253,6 +248,26 @@ function placeDetached(id: number, object: object): void {
 
 function sweep(): void {
   strongCreated = 0
+  const roots = new Map<number, number>()
+  const rootOf = (id: number): number => {
+    const path: number[] = []
+    let node = id
+    let root = roots.get(node)
+    while (root === undefined) {
+      path.push(node)
+      const next = upward(node)
+      if (next === 0) {
+        root = node
+      } else {
+        node = next
+        root = roots.get(node)
+      }
+    }
+    for (const visited of path) {
+      roots.set(visited, root)
+    }
+    return root
+  }
   for (let id = 1; id < wrappers.length; id++) {
     const object = wrappers[id]
     if (object === undefined) {
@@ -264,7 +279,7 @@ function sweep(): void {
     }
     wrappers[id] = undefined
     strongLive--
-    placeDetached(id, object)
+    placeDetached(id, object, rootOf(id))
   }
   let members = 0
   for (const ref of [...detached.values()]) {
@@ -276,47 +291,103 @@ function sweep(): void {
     for (const id of [...group.members.keys()]) {
       if ((read(id, KIND) & CONNECTED) !== 0) {
         strengthen(id)
-      } else if (groupRoot(id) !== group.root) {
+      } else if (rootOf(id) !== group.held.root) {
         const object = leave(id)!
-        placeDetached(id, object)
+        placeDetached(id, object, rootOf(id))
       }
     }
   }
   liveAtSweep = strongLive + members
+  exact = true
 }
 
-export function regroup(node: number, parent: number): void {
-  if (detached.size === 0 || node === 0) {
+const isDetachedParent = (id: number): boolean => id !== 0 && (read(id, KIND) & CONNECTED) === 0
+
+export function noteRemoval(parent: number, other = 0): void {
+  if (detached.size > 0 && (isDetachedParent(parent) || isDetachedParent(other))) {
+    exact = false
+  }
+}
+
+function moveMembers(from: Detached, into: Detached): void {
+  for (const [id, object] of from.members) {
+    leave(id)
+    join(into, id, object)
+  }
+}
+
+function merge(group: Detached, root: number): void {
+  const target = detached.get(root)?.deref()
+  if (target !== undefined && target.members.size >= group.members.size) {
+    moveMembers(group, target)
     return
   }
-  const start = (read(node, KIND) & 0xf) === DOCUMENT_FRAGMENT_NODE && read(node, PARENT) === 0 ? parent : node
-  if (start === 0) {
-    return
+  if (target !== undefined) {
+    moveMembers(target, group)
   }
+  detached.delete(group.held.root)
+  group.held.root = root
+  detached.set(root, group.held.ref)
+  write(root, KIND, read(root, KIND) | GROUP_ROOT)
+}
+
+function regroupSubtree(start: number): void {
   const connected = (read(start, KIND) & CONNECTED) !== 0
   const root = connected ? 0 : groupRoot(start)
-  const visit = (id: number): void => {
+  const shadows = shadowProbe()
+  const pending = [start]
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     const group = memberOf[id]?.deref()
     if (group !== undefined) {
       if (connected) {
         strengthen(id)
-      } else if (group.root !== root) {
+      } else if (group.held.root !== root) {
         const object = leave(id)!
         join(detachedGroup(root), id, object)
       }
     }
-    if (id !== root && (read(id, KIND) & GROUP_ROOT) !== 0) {
-      write(id, KIND, read(id, KIND) & ~GROUP_ROOT)
+    const kind = read(id, KIND)
+    if (id !== root && (kind & GROUP_ROOT) !== 0) {
+      write(id, KIND, kind & ~GROUP_ROOT)
     }
-    const shadow = (read(id, KIND) & 0xf) === ELEMENT_NODE && shadowProbe() ? binding.shadowRoot(id) : 0
+    const shadow = (kind & 0xf) === ELEMENT_NODE && shadows ? binding.shadowRoot(id) : 0
     if (shadow !== 0) {
-      visit(shadow)
+      pending.push(shadow)
     }
     for (let child = read(id, FIRST_CHILD); child !== 0; child = read(child, NEXT_SIBLING)) {
-      visit(child)
+      pending.push(child)
     }
   }
-  visit(start)
+}
+
+export function regroup(node: number, parent: number): void {
+  if (detached.size === 0 || node === 0 || parent === 0) {
+    return
+  }
+  const kind = read(node, KIND)
+  const fragment = (kind & 0xf) === DOCUMENT_FRAGMENT_NODE && read(node, PARENT) === 0
+  if (!exact || (kind & SHADOW_ROOT) !== 0) {
+    regroupSubtree(fragment ? parent : node)
+    return
+  }
+  if (!fragment && (kind & GROUP_ROOT) !== 0) {
+    write(node, KIND, kind & ~GROUP_ROOT)
+  }
+  const group = detached.get(node)?.deref()
+  if (group === undefined) {
+    return
+  }
+  const kept = fragment && memberOf[node] === group.held.ref ? leave(node) : undefined
+  if ((read(parent, KIND) & CONNECTED) !== 0) {
+    for (const id of group.members.keys()) {
+      strengthen(id)
+    }
+  } else if (group.members.size > 0) {
+    merge(group, groupRoot(parent))
+  }
+  if (kept !== undefined) {
+    join(detachedGroup(node), node, kept)
+  }
 }
 
 export function tie<T extends object>(object: T, owner: number | object): T {

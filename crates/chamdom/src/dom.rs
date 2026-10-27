@@ -1,6 +1,7 @@
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 
 use crate::element::Attribute;
+use crate::ensure_sufficient_stack;
 use crate::names::{
     NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
     is_valid_doctype_name, is_valid_element_local_name, is_xml_name, validate_and_extract,
@@ -269,9 +270,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
+            || self.is_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -367,9 +366,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
+            || self.is_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -412,11 +409,7 @@ impl Tree {
         child: Option<NodeId>,
     ) -> Result<(), DomError> {
         use NodeType::{Document, DocumentType, Element, Text};
-        if self.root(parent) != self.root(node)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
-        {
+        if self.root(parent) != self.root(node) || self.is_inclusive_ancestor(node, parent) {
             return Err(DomError::HierarchyRequest);
         }
         if child.is_some_and(|child| self.parent(child) != Some(parent)) {
@@ -786,7 +779,7 @@ impl Tree {
                 .and_then(|element| element.template_contents)
             {
                 let owner = self.template_owner(document);
-                self.adopt(contents, owner);
+                ensure_sufficient_stack(|| self.adopt(contents, owner));
             }
         }
         if let Some(log) = &mut self.store.log {
@@ -814,7 +807,7 @@ impl Tree {
                 .element(node)
                 .and_then(|element| element.template_contents)
             {
-                self.release_unreachable_into(contents, released);
+                ensure_sufficient_stack(|| self.release_unreachable_into(contents, released));
             }
             self.forget_owner(node);
             self.store.release(node);
@@ -1045,7 +1038,8 @@ impl Tree {
                     let owner = self.owner_document(copied);
                     let children: Vec<NodeId> = self.children(contents).collect();
                     for child in children {
-                        let cloned = self.clone_node(child, owner, true);
+                        let cloned =
+                            ensure_sufficient_stack(|| self.clone_node(child, owner, true));
                         self.insert(cloned, copied, None);
                     }
                 }
@@ -1057,7 +1051,8 @@ impl Tree {
                     {
                         let children: Vec<NodeId> = self.children(shadow).collect();
                         for child in children {
-                            let cloned = self.clone_node(child, document, true);
+                            let cloned =
+                                ensure_sufficient_stack(|| self.clone_node(child, document, true));
                             self.insert(cloned, copied, None);
                         }
                     }
@@ -1095,7 +1090,8 @@ impl Tree {
             };
             let children: Vec<NodeId> = self.children(node).collect();
             for child in children {
-                let cloned = self.clone_node(child, copy_document, true);
+                let cloned =
+                    ensure_sufficient_stack(|| self.clone_node(child, copy_document, true));
                 self.insert(cloned, copy, None);
             }
         }
