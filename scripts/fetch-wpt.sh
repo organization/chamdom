@@ -3,11 +3,16 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="$root/third_party/wpt"
-revision="${WPT_REVISION:-master}"
+revision="${WPT_REVISION:-cfddf189bbfee915fcc42e97592e4dfd5085e02d}"
 
 if [ ! -d "$target/.git" ]; then
-  git clone --quiet --depth 1 --filter=blob:none --sparse --branch "$revision" \
+  git clone --quiet --no-checkout --depth 1 --filter=blob:none --sparse \
     https://github.com/web-platform-tests/wpt.git "$target"
+fi
+
+if [ "$(git -C "$target" rev-parse HEAD 2>/dev/null)" != "$revision" ]; then
+  git -C "$target" fetch --quiet --depth 1 --filter=blob:none origin "$revision"
+  git -C "$target" checkout --quiet FETCH_HEAD
 fi
 
 git -C "$target" sparse-checkout set --no-cone \
