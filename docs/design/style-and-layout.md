@@ -12,7 +12,7 @@ Stylo 0.22.0 (crate `stylo`, library `style`) runs in servo mode. Each document 
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
 - Preferences that Servo leaves off, such as grid, `:has()` and `:nth-child(of)`, are turned on at start.
-- Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
+- Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
 - `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
 - The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.
 - `CSSStyleDeclaration` gets its camel-cased, webkit-cased and dashed attributes from Stylo's enabled longhands, shorthands and aliases, so the attributes match what `CSS.supports` accepts.
@@ -45,8 +45,18 @@ Layout runs on the first geometry query and is cached until the tree, attributes
 - The box tree is built from the flat tree: shadow roots replace their host's children, slots take their assigned nodes, `display: contents` elements are flattened and `display: none` elements are dropped.
 - taffy 0.15.0 lays the boxes out through its low-level traits, reading Stylo styles through stylo_taffy 0.3.0-beta.4 without copying them.
 - A block container whose in-flow children are all inline-level becomes an inline root laid out by Parley 0.12.0. Mixed content is split into anonymous block boxes, and an inline element that contains block-level descendants is treated as block-level.
+- `::before` and `::after` generate boxes from their `content` value. Strings and quotes are rendered, and counters render as 0.
 - Atomic inlines (`inline-block` and replaced elements) are Parley inline boxes sized by taffy. An absolutely positioned box inside inline content becomes an out-of-flow box placed at its static position from Parley.
 - The conversion from Stylo styles to Parley styles in `layout/text_style.rs` is adapted from Blitz (MIT OR Apache-2.0), and the file keeps Blitz's notice.
+
+### Tables
+
+Before boxes are built, `layout/table.rs` rewrites each table's styles so taffy's grid algorithm can lay it out, as Blitz does.
+
+- The table becomes a grid with one track per column. A column whose single-column cells set a fixed width gets a fixed track; the other columns are auto tracks and share the extra width.
+- Rows and row groups become `display: contents`, and cells are grid items placed by row and column with `colspan` and `rowspan`.
+- `border-spacing` becomes the grid gap plus zero-width edge tracks, so the spacing sits inside the table and only applies when the table has cells.
+- An auto-width table gets `width: fit-content`. Other direct children of a table align to the top of their row.
 
 ### Fonts
 
@@ -54,13 +64,14 @@ Only the bundled Ahem font (public domain, CC0) is registered, and every generic
 
 ### Approximations
 
-- Table rows are laid out as flex rows and table cells as flow roots. There is no table layout algorithm.
+- Captions sit in the first grid rows of the table instead of a wrapper box outside it, so tables with captions report a different `offsetWidth` and `offsetHeight` from browsers. Rows and row groups have no boxes, so their `getBoundingClientRect` is empty.
 - Floats inside inline content are placed as inline boxes.
-- Replaced elements use these intrinsic sizes: `<img>` takes its `width` and `height` attributes or 0 by 0; `<canvas>`, `<video>`, `<iframe>`, `<embed>` and `<object>` are 300 by 150; inputs and textareas are sized from `size`, `cols`, `rows` and the font size.
+- Replaced elements use these intrinsic sizes: `<img>` takes its decoded natural size once loaded (keeping the aspect ratio when only `width` or `height` is given), otherwise its `width` and `height` attributes, otherwise 0 by 0; `<canvas>`, `<video>`, `<iframe>`, `<embed>` and `<object>` are 300 by 150; inputs and textareas are sized from `size`, `cols`, `rows` and the font size.
 
 ### Geometry APIs
 
 - `getBoundingClientRect`, `getClientRects` (one rectangle per line for inline elements), `offsetTop`, `offsetLeft`, `offsetWidth`, `offsetHeight`, `offsetParent`, `clientTop`, `clientLeft`, `clientWidth`, `clientHeight`, `scrollWidth`, `scrollHeight`, `elementFromPoint`, `elementsFromPoint`, `checkVisibility` and `document.scrollingElement` read the layout.
+- `elementFromPoint` and `elementsFromPoint` follow the paint order of each stacking context: positive `z-index` contexts first, then positioned boxes, in-flow boxes and negative `z-index` contexts.
 - `scroll`, `scrollTo`, `scrollBy` and `scrollIntoView` return a resolved `Promise<ScrollResult>`. Element scroll offsets are kept in JavaScript and shift the client rectangles of descendants; they do not move boxes in Rust. Window scrolling is clamped to the document's extent, which includes absolutely positioned boxes.
 - iframe windows get a viewport from the iframe's `width` and `height` attributes, 300 by 150 by default.
 - `innerText` follows computed `display`, `visibility` and `white-space-collapse`.
@@ -104,6 +115,5 @@ happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zer
 ## Not done yet
 
 - `:dir()`, `:hover` and `:active` are not tracked.
-- `::before` and `::after` do not generate boxes in layout.
 - Restyle and relayout are not incremental.
-- Vertical writing modes, `position: sticky`, a table layout algorithm and hit testing that follows `z-index` are missing.
+- Vertical writing modes and `position: sticky` are missing; sticky boxes are laid out as static.
