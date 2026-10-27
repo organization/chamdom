@@ -308,14 +308,7 @@ impl Tree {
     ) -> (HashMap<NodeId, Arc<ComputedValues>>, Generated) {
         let mut styles = HashMap::new();
         let mut generated = HashMap::new();
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            let Some(style) = self.resolve(node, node == root) else {
-                continue;
-            };
-            if style.get_box().display.is_none() {
-                continue;
-            }
+        for (node, style) in self.resolve_tree(root, Self::layout_children) {
             let pseudos = self.generated_styles(node);
             let content = pseudos.map(|pseudo| {
                 pseudo.and_then(|pseudo| generated_text(&pseudo).map(|text| (pseudo, text)))
@@ -324,13 +317,6 @@ impl Tree {
                 generated.insert(node, content);
             }
             styles.insert(node, style);
-            let children = self.layout_children(node);
-            stack.extend(
-                children
-                    .into_iter()
-                    .rev()
-                    .filter(|&child| self.node_type(child) == NodeType::Element),
-            );
         }
         (styles, generated)
     }
