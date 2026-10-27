@@ -1,6 +1,20 @@
-import * as binding from '../binding.js'
+import * as loaded from '../binding.js'
 
-export { binding }
+const wellFormed = (value: unknown): unknown =>
+  typeof value === 'function'
+    ? (...args: unknown[]) =>
+        Reflect.apply(
+          value,
+          undefined,
+          args.map((arg) => (typeof arg === 'string' ? arg.toWellFormed() : arg)),
+        )
+    : value
+
+// HACK: emnapi's napi_get_value_string_utf8 joins a lone surrogate with the next code unit; V8 gives U+FFFD.
+export const binding: typeof loaded =
+  loaded.__napiBindingTarget === 'native'
+    ? loaded
+    : (Object.fromEntries(Object.entries(loaded).map(([name, value]) => [name, wellFormed(value)])) as typeof loaded)
 
 export const PARENT = 0
 export const FIRST_CHILD = 1

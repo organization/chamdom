@@ -41,14 +41,16 @@ Tested on 2026-10-28 on macOS arm64 with Node 26.11.1, Rust 1.99.1 and @napi-rs/
 ## Results
 
 - A smoke script run with `NAPI_RS_FORCE_WASI=error` passes on the `.wasm` and on the native addon: `createWindow`, `innerHTML`, `getComputedStyle` (`rgb(255, 0, 0)`), `getBoundingClientRect` (a 50x20 box at 8, 8), 5000 appended elements spread over several pages, `MutationObserver` records, and canvas `getTransform` and `getImageData`.
-- `NAPI_RS_FORCE_WASI=error node wpt/run.ts dom domparsing html/syntax`, the CI subset, passes 61727 of 66335 subtests in 1004 files in 2m 36s. The native addon on the same machine passes 61726 in 2m 38s. The totals move by one or two between runs because a few tests depend on timing.
-- One file passes fewer subtests than on native in every run: `domparsing/DOMParser-parseFromString-xml-parsererror.html` passes 20 of 23 instead of 21. The failing subtest is "A lone surrogate is replaced with U+FFFD".
+- `NAPI_RS_FORCE_WASI=error node wpt/run.ts dom domparsing html/syntax`, the CI subset, passes 61726 of 66335 subtests in 1004 files in 2m 40s, with no file below the native expectations. The native addon on the same machine passes 61726 in 2m 38s. The totals move by one or two between runs because a few tests depend on timing.
+- Before the lone surrogate workaround below, `domparsing/DOMParser-parseFromString-xml-parsererror.html` passed 20 of 23 on wasm instead of 21 in every run. The failing subtest was "A lone surrogate is replaced with U+FFFD". It now passes 21 of 23 on both.
 
-## Known difference: lone surrogates
+## Lone surrogates
 
-- emnapi's `napi_get_value_string_utf8` (`stringToUTF8` in `@emnapi/core`) treats every surrogate as the first half of a pair and combines it with the next code unit. V8 replaces a lone surrogate with U+FFFD.
+- emnapi's `napi_get_value_string_utf8` (`stringToUTF8` in `@emnapi/core`) treats every surrogate as the first half of a pair and combines it with the next code unit. V8 replaces a lone surrogate with U+FFFD. `"a\uD800bc"` reaches Rust as `a`, U+10062, `c`, and a lone surrogate at the end of a string becomes U+10000.
 - The bytes stay valid UTF-8, so napi-rs's `String::from_utf8_unchecked` is still sound. Rust sees a wrong character and loses the code unit after it.
-- Any string with a lone surrogate that JS passes to Rust is affected. The fix belongs in emnapi.
+- @emnapi/core 2.0.0-beta.2, 1.11.3 (the latest stable release) and emnapi's main branch as of 2026-10-16 have the same code. The fix belongs in `stringToUTF8` and `lengthBytesUTF8` in emnapi's `packages/emnapi/src/string.ts`: combine only a high surrogate followed by a low one, and write U+FFFD otherwise.
+- Until then, `src-js/native.ts` works around it. When `__napiBindingTarget` is not `native`, `binding` wraps every function of the loaded module so that string arguments go through `String.prototype.toWellFormed()`, which replaces lone surrogates with U+FFFD as V8 does. Binding functions take strings only as plain arguments, never inside arrays or objects, so this covers every string JS passes to Rust.
+- On native, `binding` is the loaded module itself, so native calls do not change.
 
 ## Packaging
 
