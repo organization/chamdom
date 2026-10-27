@@ -864,6 +864,10 @@ const textAccessors = Object.fromEntries(
           if (allowed !== undefined && !allowed.includes(value)) {
             return
           }
+          if (name === 'filter') {
+            setFilter(self, value)
+            return
+          }
           if (name === 'letterSpacing' || name === 'wordSpacing') {
             const state = contextState(self)
             const context = state.element === 0 ? state.realm.document : state.element
@@ -879,6 +883,67 @@ const textAccessors = Object.fromEntries(
       ],
     ]),
 )
+
+function filterLength(token: string): number | null {
+  return /^[+-]?0+(\.0*)?$/.test(token) ? 0 : resolveSize(token, 10)
+}
+
+function splitTopLevel(value: string): string[] {
+  const tokens: string[] = []
+  let depth = 0
+  let current = ''
+  for (const character of value) {
+    depth += character === '(' ? 1 : character === ')' ? -1 : 0
+    if (depth === 0 && /\s/.test(character)) {
+      if (current !== '') {
+        tokens.push(current)
+      }
+      current = ''
+    } else {
+      current += character
+    }
+  }
+  return current === '' ? tokens : [...tokens, current]
+}
+
+function filterSpec(value: string): [kind: number, dx: number, dy: number, blur: number, color: string] {
+  const blur = /^blur\(\s*([^()]*?)\s*\)$/i.exec(value)
+  if (blur !== null) {
+    const radius = blur[1] === '' ? 0 : filterLength(blur[1])
+    return radius === null ? [0, 0, 0, 0, ''] : [1, 0, 0, radius, '']
+  }
+  const shadow = /^drop-shadow\((.*)\)$/i.exec(value)
+  if (shadow !== null) {
+    const lengths: number[] = []
+    const color: string[] = []
+    for (const token of splitTopLevel(shadow[1])) {
+      const length = filterLength(token)
+      if (length === null) {
+        color.push(token)
+      } else {
+        lengths.push(length)
+      }
+    }
+    if (lengths.length >= 2) {
+      return [2, lengths[0], lengths[1], lengths[2] ?? 0, color.length === 0 ? 'currentcolor' : color.join(' ')]
+    }
+  }
+  return [0, 0, 0, 0, '']
+}
+
+function setFilter(self: Platform, value: string): void {
+  const trimmed = value.trim()
+  if (
+    trimmed === '' ||
+    /^(inherit|initial|unset|revert|revert-layer)$/i.test(trimmed) ||
+    !binding.cssSupportsDeclaration('filter', value)
+  ) {
+    return
+  }
+  const state = contextState(self)
+  state.styles.text.filter = value
+  binding.canvasSetFilter(handleOf(self), ...filterSpec(trimmed), state.element)
+}
 
 function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
   return [width < 0 ? x + width : x, height < 0 ? y + height : y, Math.abs(width), Math.abs(height)]

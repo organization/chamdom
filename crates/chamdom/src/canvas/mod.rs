@@ -128,6 +128,7 @@ struct State {
     smoothing: bool,
     smoothing_quality: &'static str,
     clip: Option<Arc<Clip>>,
+    filter: Option<Filter>,
 }
 
 impl Default for State {
@@ -150,6 +151,7 @@ impl Default for State {
             smoothing: true,
             smoothing_quality: "low",
             clip: None,
+            filter: None,
         }
     }
 }
@@ -201,6 +203,21 @@ impl StringProperty {
             4 => Self::ImageSmoothingQuality,
             _ => return None,
         })
+    }
+}
+
+fn filtered(
+    render: &mut RenderContext,
+    filter: Option<&Filter>,
+    paint: impl FnOnce(&mut RenderContext),
+) {
+    if let Some(filter) = filter {
+        render.set_transform(Affine::IDENTITY);
+        render.push_layer(None, None, None, None, Some(filter.clone()));
+        paint(render);
+        render.pop_layer();
+    } else {
+        paint(render);
     }
 }
 
@@ -718,6 +735,33 @@ impl Context2D {
         }
     }
 
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn set_filter(
+        &mut self,
+        kind: u32,
+        offset: (f64, f64),
+        blur: f64,
+        color: &str,
+        current: Rgba,
+    ) {
+        self.state.filter = match kind {
+            1 => Some(Filter::from_primitive(FilterPrimitive::GaussianBlur {
+                std_deviation: blur as f32,
+                edge_mode: EdgeMode::None,
+            })),
+            2 => color::parse(color, current).map(|color| {
+                Filter::from_primitive(FilterPrimitive::DropShadow {
+                    dx: offset.0 as f32,
+                    dy: offset.1 as f32,
+                    std_deviation: (blur / 2.0) as f32,
+                    color: color.to_alpha_color(),
+                    edge_mode: EdgeMode::None,
+                })
+            }),
+            _ => None,
+        };
+    }
+
     pub fn set_string(&mut self, property: StringProperty, value: &str, current: Rgba) {
         let state = &mut self.state;
         match property {
@@ -923,6 +967,7 @@ impl Context2D {
                 .then(|| self.stroke_style()),
         };
         let shadow = self.shadow_filter();
+        let own_filter = self.state.filter.clone();
         let complete = !matches!(composite, Composite::Compose(Compose::SrcOver));
         let (render, resources) = self.render(complete);
         let layered = complete || alpha < 1.0 || clip.is_some();
@@ -951,14 +996,18 @@ impl Context2D {
             composite_layer(render);
             render.set_transform(Affine::IDENTITY);
             render.push_layer(None, None, None, None, Some(filter));
-            shape.paint_into(render, resources);
+            filtered(render, own_filter.as_ref(), |render| {
+                shape.paint_into(render, resources);
+            });
             render.pop_layer();
             if layered {
                 render.pop_layer();
             }
         }
         composite_layer(render);
-        shape.paint_into(render, resources);
+        filtered(render, own_filter.as_ref(), |render| {
+            shape.paint_into(render, resources);
+        });
         if layered {
             render.pop_layer();
         }

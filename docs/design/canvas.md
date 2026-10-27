@@ -21,6 +21,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - A batch that only uses `source-over` is rasterized onto the existing bitmap. Other composite operations need the existing pixels in the scene, so the context first flushes the pending `source-over` batch, then starts a scene whose first command draws the current bitmap as an image, and rasterizes that scene into a cleared target.
 - A draw with a clip, a `globalAlpha` below 1 or a composite operation other than `source-over` is wrapped in one vello layer that carries the blend mode, the alpha and the clip. A single clip path becomes the layer's clip path. Several clip paths are rasterized into an alpha mask once per clip state and passed as the layer mask.
 - `clearRect` draws the rectangle with `destination-out` inside the clip.
+- `filter` accepts any value the CSS `filter` property accepts and ignores empty strings and CSS-wide keywords. A value that is a single `blur()` or `drop-shadow()` wraps each drawing in a vello filter layer with an identity transform, inside the shadow and compositing layers. Other values, including lists of several functions, draw without an effect, because vello 0.3 supports only one filter primitive per layer and no color matrix filters.
 - Shadows use vello's `DropShadowOnly` filter in a layer pushed with an identity transform, so `shadowOffsetX`, `shadowOffsetY` and `shadowBlur` (a standard deviation of `shadowBlur / 2`) are in canvas pixels and ignore the current transform. The shadow layer is composited before the shape with the same composite operation, alpha and clip.
 
 ## Paths and transforms
@@ -58,7 +59,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Not implemented
 
-- The `filter` property and `CanvasFilter`
+- `filter` functions other than a single `blur()` or `drop-shadow()`, and `CanvasFilter`
 - `beginLayer` and `endLayer`
 - `display-p3` and other wide gamut color spaces, and serializations such as `color(srgb ...)`
 - The `TextMetrics` selection methods

@@ -5516,10 +5516,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/element/filters/2d.filter.value.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/element/layers/2d.layer.beginLayer-options.tentative.html": {
     "pass": 0,
     "total": 1
@@ -6666,10 +6662,6 @@
     "total": 1
   },
   "html/canvas/offscreen/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.value.html": {
     "pass": 0,
     "total": 1
   },
