@@ -29,6 +29,7 @@ interface RawResponse {
   url: string
   headers: [string, string][]
   body: Uint8Array
+  stream?: ReadableStream<Uint8Array> | null
 }
 
 interface Request {
@@ -59,6 +60,7 @@ interface XHRState {
   cached: { value: unknown } | undefined
   generation: number
   timer: ReturnType<typeof setTimeout> | undefined
+  controller?: AbortController
 }
 
 class XHRImpl extends EventTargetStateImpl<XHRState> {}
@@ -174,7 +176,8 @@ async function load(R: Realm, request: Request, signal: AbortSignal): Promise<Ra
     statusText: response.statusText,
     url: response.url,
     headers: [...response.headers],
-    body: new Uint8Array(await response.arrayBuffer()),
+    body: new Uint8Array(),
+    stream: response.body as ReadableStream<Uint8Array> | null,
   }
 }
 
@@ -257,9 +260,10 @@ function contentLength(response: RawResponse): number {
   return Number.isFinite(length) ? length : response.body.length
 }
 
-function receive(R: Realm, self: Platform, response: RawResponse): void {
+const stale = (self: Platform, generation: number): boolean => stateOf(self).generation !== generation
+
+function receiveHeaders(R: Realm, self: Platform, response: RawResponse): void {
   const state = stateOf(self)
-  clearTimeout(state.timer)
   if (state.async && !state.uploadComplete) {
     state.uploadComplete = true
     if (state.uploadListener) {
@@ -270,28 +274,80 @@ function receive(R: Realm, self: Platform, response: RawResponse): void {
   }
   state.response = response
   state.cached = undefined
-  const length = response.body.length
-  const total = contentLength(response)
   if (state.async) {
     state.readyState = HEADERS_RECEIVED
     fire(R, target(self), 'readystatechange')
-    if (state.readyState !== HEADERS_RECEIVED) {
+  }
+}
+
+function receiveBody(R: Realm, self: Platform, chunk: Uint8Array): void {
+  const state = stateOf(self)
+  const response = state.response!
+  const body = new Uint8Array(response.body.length + chunk.length)
+  body.set(response.body)
+  body.set(chunk, response.body.length)
+  response.body = body
+  state.cached = undefined
+  if (!state.async) {
+    return
+  }
+  if (state.readyState === HEADERS_RECEIVED) {
+    state.readyState = LOADING
+    fire(R, target(self), 'readystatechange')
+    if (state.readyState !== LOADING) {
       return
     }
-    if (length > 0) {
-      state.readyState = LOADING
-      fire(R, target(self), 'readystatechange')
-      if (state.readyState !== LOADING) {
-        return
-      }
-      progress(R, target(self), 'progress', length, total)
-    }
   }
+  progress(R, target(self), 'progress', body.length, contentLength(response))
+}
+
+function finishResponse(R: Realm, self: Platform): void {
+  const state = stateOf(self)
+  clearTimeout(state.timer)
+  const response = state.response!
+  const length = response.body.length
+  const total = contentLength(response)
   state.readyState = DONE
   state.send = false
   fire(R, target(self), 'readystatechange')
   progress(R, target(self), 'load', length, total)
   progress(R, target(self), 'loadend', length, total)
+}
+
+function receive(R: Realm, self: Platform, response: RawResponse): void {
+  const generation = stateOf(self).generation
+  const body = response.body
+  receiveHeaders(R, self, { ...response, body: new Uint8Array() })
+  if (stale(self, generation) || stateOf(self).readyState === UNSENT) {
+    return
+  }
+  if (body.length > 0) {
+    receiveBody(R, self, body)
+    if (stale(self, generation)) {
+      return
+    }
+  }
+  finishResponse(R, self)
+}
+
+async function pump(R: Realm, self: Platform, generation: number, stream: ReadableStream<Uint8Array>): Promise<void> {
+  const reader = stream.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (stale(self, generation)) {
+        await reader.cancel().catch(() => {})
+        return
+      }
+      if (done) {
+        break
+      }
+      queueTask(R, () => stale(self, generation) || receiveBody(R, self, value), 0)
+    }
+    queueTask(R, () => stale(self, generation) || finishResponse(R, self), 0)
+  } catch {
+    queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0)
+  }
 }
 
 function header(headers: [string, string][], name: string): string | null {
@@ -432,6 +488,8 @@ function addContentType(request: Request, extracted: { type: string | null } | n
 function terminate(state: XHRState): void {
   state.generation++
   clearTimeout(state.timer)
+  state.controller?.abort()
+  state.controller = undefined
 }
 
 function startTimer(R: Realm, self: Platform, controller: AbortController): void {
@@ -453,6 +511,7 @@ function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): v
   const state = stateOf(self)
   const generation = state.generation
   const controller = new AbortController()
+  state.controller = controller
   const windowSignal = R.requests.signal
   const signal = AbortSignal.any([controller.signal, windowSignal])
   startTimer(R, self, controller)
@@ -475,6 +534,17 @@ function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): v
             }
             if (response === null) {
               requestError(R, self, 'error')
+            } else if (response.stream !== undefined) {
+              receiveHeaders(R, self, response)
+              if (response.stream === null) {
+                if (!stale(self, generation)) {
+                  finishResponse(R, self)
+                }
+              } else if (stale(self, generation)) {
+                void response.stream.cancel().catch(() => {})
+              } else {
+                void pump(R, self, generation, response.stream)
+              }
             } else {
               receive(R, self, response)
             }
