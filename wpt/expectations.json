@@ -1598,7 +1598,7 @@
     "total": 6
   },
   "css/cssom-view/elementsFromPoint-table.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 4
   },
   "css/cssom-view/elementsFromPoint.html": {
@@ -3418,10 +3418,6 @@
     "pass": 0,
     "total": 8
   },
-  "custom-elements/reactions/Attr.html": {
-    "pass": 0,
-    "total": 2
-  },
   "custom-elements/reactions/CSSStyleDeclaration.html": {
     "pass": 22,
     "total": 30
@@ -3504,7 +3500,7 @@
     "total": 1
   },
   "custom-elements/reactions/Node.html": {
-    "pass": 7,
+    "pass": 11,
     "total": 14
   },
   "custom-elements/reactions/Range.html": {
@@ -4223,10 +4219,6 @@
     "pass": 3,
     "total": 13,
     "status": "TIMEOUT"
-  },
-  "dom/historical-mutation-events.html": {
-    "pass": 1,
-    "total": 10
   },
   "dom/idlharness.window.js": {
     "pass": 0,
@@ -15000,18 +14992,6 @@
   "html/semantics/tabular-data/processing-model-1/col-span-limits.html": {
     "pass": 3,
     "total": 5
-  },
-  "html/semantics/tabular-data/processing-model-1/rowspan-0-quirks.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "html/semantics/tabular-data/processing-model-1/rowspan-0.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "html/semantics/tabular-data/processing-model-1/span-limits.html": {
-    "pass": 3,
-    "total": 6
   },
   "html/semantics/tabular-data/the-caption-element/caption_001.html": {
     "pass": 0,

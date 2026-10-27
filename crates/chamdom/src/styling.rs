@@ -29,6 +29,7 @@ use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNod
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::media_queries::{MediaList, MediaType};
+use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
     ComputedValues, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
@@ -1002,6 +1003,18 @@ impl Tree {
             });
         }
         true
+    }
+
+    pub(crate) fn derived_style(
+        &self,
+        document: NodeId,
+        base: &ComputedValues,
+        edit: impl FnOnce(&mut StyleBuilder<'_>),
+    ) -> Arc<ComputedValues> {
+        let device = self.styles[&document].stylist.device();
+        let mut builder = StyleBuilder::for_derived_style(device, None, base, None);
+        edit(&mut builder);
+        builder.build()
     }
 
     pub(crate) fn anonymous_style(

@@ -1,4 +1,5 @@
 mod fonts;
+mod table;
 mod text_style;
 
 use std::cell::RefCell;
@@ -145,16 +146,17 @@ fn number_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -
         .filter(|value| value.is_finite() && *value >= 0.0)
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn integer_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -> Option<f32> {
+fn unsigned_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -> Option<u32> {
     let value = tree.element(element)?.attribute(&ns!(), name)?;
     let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
     let value = value.strip_prefix('+').unwrap_or(value);
     let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    value[..digits]
-        .parse::<u32>()
-        .ok()
-        .map(|number| number as f32)
+    value[..digits].parse::<u32>().ok()
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn integer_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) -> Option<f32> {
+    unsigned_attribute(tree, element, name).map(|number| number as f32)
 }
 
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
@@ -346,7 +348,8 @@ impl Tree {
             .is_some_and(|layout| layout.key == self.layout_key(document));
         if !fresh {
             let root = self.document_element(document)?;
-            let (styles, generated) = self.collect_styles(root);
+            let (mut styles, generated) = self.collect_styles(root);
+            self.emulate_tables(document, &mut styles);
             let key = self.layout_key(document);
             let mut builder = Builder {
                 tree: self,
