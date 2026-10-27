@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
 import vm from 'node:vm'
 
@@ -147,6 +147,9 @@ function resourceFetcher(
           break
         }
       }
+      if (response === undefined && url.startsWith('file:')) {
+        return new Uint8Array(await readFile(fileURLToPath(url)))
+      }
       if (response === undefined) {
         if (url.startsWith('http:') || url.startsWith('https:')) {
           const cookie = cookieJar.getCookieStringSync(url)
@@ -159,7 +162,8 @@ function resourceFetcher(
           cookieJar.setCookieSync(value, response.url, { ignoreError: true })
         }
       }
-      if (!response.ok && response.type !== 'opaque') {
+      const frame = element !== null && /^i?frame$/.test((element as Element).localName)
+      if (!response.ok && response.type !== 'opaque' && !frame) {
         throw new Error(`Resource was not loaded. Status: ${response.status}`)
       }
       return new Uint8Array(await response.arrayBuffer())
@@ -256,6 +260,7 @@ export class JSDOM {
           } catch {}
         },
       },
+      loadSubresources: options.resources !== undefined,
       fetchResource:
         options.resources === undefined
           ? undefined

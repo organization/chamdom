@@ -38,6 +38,7 @@ export interface WindowOptions {
   loadResource?: ResourceLoader
   loadBinary?: (url: string) => Uint8Array | null
   fetchResource?: ResourceFetcher
+  loadSubresources?: boolean
   contentType?: string
   cookies?: CookieStore
   onError?: (error: unknown) => void
@@ -134,6 +135,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
   R.fetchResource = options.fetchResource
+  R.loadSubresources = options.loadSubresources !== false
   R.cookies = options.cookies
   R.onError = options.onError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
@@ -224,8 +226,19 @@ function navigateFrame(R: Realm, url: string, html: string): void {
   })
   R.document = document
   windowOf(R).document = document
+  resizeFrame(R)
   startParser(document, html)
   loadDocument(R)
+}
+
+function resizeFrame(R: Realm): void {
+  const element = R.frame!.element
+  const width = frameSize(element, 'width', 300)
+  const height = frameSize(element, 'height', 150)
+  const runtime = windowOf(R).runtime as { innerWidth: number; innerHeight: number }
+  runtime.innerWidth = width
+  runtime.innerHeight = height
+  binding.setViewport(R.document, width, height)
 }
 
 function processFrameAttributes(element: number, R: Realm, initial: boolean): void {
@@ -245,6 +258,9 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     return
   }
+  if (!parent.loadSubresources) {
+    return
+  }
   const load = (): void => {
     if (R.fetchResource === undefined) {
       navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
@@ -252,7 +268,11 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     const release = delayLoad(ownerDocumentOf(element))
     void fetchText(R, url.href, element).then((html) => {
-      navigateFrame(R, url.href, html ?? '')
+      if (html === null) {
+        fire(parent, wrap(element)!, 'error')
+      } else {
+        navigateFrame(R, url.href, html)
+      }
       release()
     })
   }
@@ -281,6 +301,8 @@ function openFrame(parent: Realm, element: number): Realm {
       loadResource: parent.loadResource,
       loadBinary: parent.loadBinary,
       fetchResource: parent.fetchResource,
+      loadSubresources: parent.loadSubresources,
+      userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
       onNotImplemented: parent.notImplemented,
       console: Reflect.get(parent.global, 'console') as Console,
     },
@@ -357,6 +379,13 @@ hooks.frameAttributeChanged = (element) => {
   const child = frames.get(element)
   if (child !== undefined) {
     processFrameAttributes(element, child, false)
+  }
+}
+
+hooks.frameResized = (element) => {
+  const child = frames.get(element)
+  if (child !== undefined && !windowOf(child).closed) {
+    resizeFrame(child)
   }
 }
 

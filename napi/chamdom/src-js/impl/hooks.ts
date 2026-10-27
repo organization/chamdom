@@ -88,5 +88,6 @@ export const hooks = {
   frames: (_R: Realm): Realm[] => [],
   contentWindow: (_element: number): object | null => null,
   frameAttributeChanged: (_element: number): void => {},
+  frameResized: (_element: number): void => {},
   forgetFrames: (_R: Realm): void => {},
 }

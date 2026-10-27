@@ -171,6 +171,9 @@ export function updateImageData(id: number): void {
       return
     }
     state.pending = false
+    if (!R.loadSubresources) {
+      return
+    }
     if (!isActive(realmOfNode(id), id)) {
       settleDecodes(R, state, false)
       return

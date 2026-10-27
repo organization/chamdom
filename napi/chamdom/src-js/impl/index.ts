@@ -10,7 +10,10 @@ import {
   elementLocalName,
   namespaceOf,
   read,
+  TEXT_NODE,
 } from '../native.ts'
+import { mutations } from './mutations.ts'
+import { reflect } from './reflect.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -48,7 +51,7 @@ import {
 } from './node.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { documentClose, documentOpen, documentWrite, loadLink, syncResources } from '../loader.ts'
-import { forEachDescendant, kindOf, parentOf } from './tree.ts'
+import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
@@ -252,6 +255,8 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   }
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)
+  } else if (localName === 'width' || localName === 'height') {
+    hooks.frameResized(id)
   }
   if ((localName === 'href' || localName === 'rel') && elementLocalName(id) === 'link') {
     loadLink(id)
@@ -404,8 +409,25 @@ const loadingAttribute = {
   set_loading: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'loading', value),
 }
 implementations.HTMLImageElement = { ...implementations.HTMLImageElement, ...loadingAttribute }
+implementations.HTMLScriptElement = {
+  ...implementations.HTMLScriptElement,
+  get_src: (_: Realm, self: Platform) => reflect.url(self, 'src'),
+  set_src: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'src', value),
+  get_text(_: Realm, self: Platform): string {
+    let text = ''
+    for (let child = firstChildOf(idOfSelf(self)); child !== 0; child = nextSiblingOf(child)) {
+      if (kindOf(child) === TEXT_NODE) {
+        text += binding.textContent(child) ?? ''
+      }
+    }
+    return text
+  },
+  set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+}
 const frameElement = {
   ...loadingAttribute,
+  get_srcdoc: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'srcdoc') ?? '',
+  set_srcdoc: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'srcdoc', value),
   get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
   get_contentDocument(_: Realm, self: Platform): object | null {
     const window = hooks.contentWindow(idOfSelf(self))

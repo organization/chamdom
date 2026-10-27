@@ -28,6 +28,7 @@ export interface Realm {
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
   fetchResource: ((url: string, element: object | null) => Promise<Uint8Array | null>) | undefined
+  loadSubresources: boolean
   cookies: { get(url: string): string; set(url: string, value: string): void } | undefined
   onError: ((error: unknown) => void) | undefined
   top: { value: unknown } | undefined
@@ -111,6 +112,7 @@ export function createRealm(isolated: boolean): Realm {
     loadResource: undefined,
     loadBinary: undefined,
     fetchResource: undefined,
+    loadSubresources: true,
     cookies: undefined,
     onError: undefined,
     top: undefined,

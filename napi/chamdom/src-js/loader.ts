@@ -64,6 +64,9 @@ export function whenLoaded(document: number, callback: () => void): void {
 }
 
 const fetchedScripts = new Map<number, string | null>()
+const preparedSources = new Map<number, string>()
+
+const scriptSource = (script: number): string | null => preparedSources.get(script) ?? getAttributeValue(script, 'src')
 
 const JAVASCRIPT_TYPES = new Set([
   '',
@@ -125,7 +128,8 @@ function executeScript(
   fetched?: string | null,
 ): void {
   const state = documentState(document)
-  const source = getAttributeValue(script, 'src')
+  const source = scriptSource(script)
+  preparedSources.delete(script)
   let code: string | null
   let filename: string
   if (source !== null) {
@@ -173,9 +177,17 @@ function prepareScript(R: Realm, document: number, script: number, session: Pars
   if (!isClassicScript(script)) {
     return
   }
-  if (getAttributeValue(script, 'src') === null) {
+  const source = getAttributeValue(script, 'src')
+  if (source === null) {
     executeScript(R, document, script, session)
-  } else if (getAttributeValue(script, 'async') !== null) {
+    return
+  }
+  if (!R.loadSubresources) {
+    return
+  }
+  const url = parseURL(document, source)
+  preparedSources.set(script, url === null ? source : url.href)
+  if (getAttributeValue(script, 'async') !== null) {
     session.async.push(script)
   } else if (getAttributeValue(script, 'defer') !== null) {
     session.deferred.push(script)
@@ -191,7 +203,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
         return 0
       }
       const script = session.pending
-      const source = getAttributeValue(script, 'src')
+      const source = scriptSource(script)
       const url = source === null ? null : parseURL(document, source)
       if (R.fetchResource !== undefined && url !== null && !fetchedScripts.has(script)) {
         if (!session.fetching) {
@@ -235,7 +247,7 @@ function resumeParser(R: Realm, document: number, session: ParserSession): void 
 }
 
 function fetchScript(R: Realm, document: number, script: number): Promise<string | null> {
-  const source = getAttributeValue(script, 'src')
+  const source = scriptSource(script)
   const url = source === null ? null : parseURL(document, source)
   return url === null ? Promise.resolve(null) : fetchText(R, url.href, script)
 }
@@ -390,6 +402,10 @@ export function loadLink(id: number): void {
     binding.setLinkSource(id, null)
     return
   }
+  if (!R.loadSubresources) {
+    binding.setLinkSource(id, null)
+    return
+  }
   const url = parseURL(document, href)
   if (R.fetchResource !== undefined && url !== null) {
     const release = delayLoad(document)
@@ -439,6 +455,8 @@ function startScript(id: number): void {
   }
   if (source === null) {
     executeScript(R, document, id, undefined)
+  } else if (!R.loadSubresources) {
+    return
   } else if (R.fetchResource !== undefined) {
     const release = delayLoad(document)
     void fetchScript(R, document, id).then((code) => {
