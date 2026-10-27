@@ -7,6 +7,7 @@ use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
 use crate::element::Attribute;
+use crate::ensure_sufficient_stack;
 use crate::tree::{DomError, Flags, NodeId, NodeType, Tree};
 
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
@@ -498,7 +499,7 @@ impl XmlSerializer<'_> {
             element
         };
         for child in self.tree.children(container).collect::<Vec<_>>() {
-            self.node(child, inherited_namespace.as_deref(), &mut map)?;
+            ensure_sufficient_stack(|| self.node(child, inherited_namespace.as_deref(), &mut map))?;
         }
         self.out.push_str("</");
         self.out.push_str(&qualified_name);

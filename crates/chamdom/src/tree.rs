@@ -322,6 +322,14 @@ impl Store {
         iter::successors(Some(node), |&node| self.parent(node))
     }
 
+    pub fn is_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        node == of
+            || (self.first_child(node).is_some()
+                && self
+                    .inclusive_ancestors(of)
+                    .any(|ancestor| ancestor == node))
+    }
+
     pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         iter::successors(self.first_child(root), move |&node| {
             self.following(node, root)

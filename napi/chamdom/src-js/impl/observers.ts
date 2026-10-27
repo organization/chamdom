@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { typeError } from '../errors.ts'
-import { binding } from '../native.ts'
+import { CONNECTED, KIND, binding, read } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -117,6 +117,9 @@ export function registerIterator(iterator: NodeIteratorImpl): void {
 }
 
 const isInclusiveDescendant = (node: number, ancestor: number): boolean => {
+  if ((read(node, KIND) & CONNECTED) !== (read(ancestor, KIND) & CONNECTED)) {
+    return false
+  }
   for (let current = node; current !== 0; current = parentOf(current)) {
     if (current === ancestor) {
       return true

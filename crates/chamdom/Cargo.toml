@@ -15,6 +15,7 @@ memchr-n.workspace = true
 parley.workspace = true
 quick-xml.workspace = true
 selectors.workspace = true
+stacker.workspace = true
 style.workspace = true
 style_config.workspace = true
 style_dom.workspace = true

@@ -146,10 +146,7 @@ impl TreeSink for Sink {
         let mut tree = self.tree();
         match child {
             NodeOrText::AppendNode(node) => {
-                if !tree
-                    .inclusive_ancestors(*parent)
-                    .any(|ancestor| ancestor == node)
-                {
+                if !tree.is_inclusive_ancestor(node, *parent) {
                     tree.insert(node, *parent, None);
                 }
             }
@@ -209,10 +206,7 @@ impl TreeSink for Sink {
         let parent = tree.parent(*sibling).expect("siblings have a parent");
         match child {
             NodeOrText::AppendNode(node) => {
-                if !tree
-                    .inclusive_ancestors(parent)
-                    .any(|ancestor| ancestor == node)
-                {
+                if !tree.is_inclusive_ancestor(node, parent) {
                     tree.insert(node, parent, Some(*sibling));
                 }
             }
@@ -248,10 +242,7 @@ impl TreeSink for Sink {
 
     fn reparent_children(&self, node: &NodeId, new_parent: &NodeId) {
         let mut tree = self.tree();
-        if tree
-            .inclusive_ancestors(*new_parent)
-            .any(|ancestor| ancestor == *node)
-        {
+        if tree.is_inclusive_ancestor(*node, *new_parent) {
             return;
         }
         while let Some(child) = tree.first_child(*node) {

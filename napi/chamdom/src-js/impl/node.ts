@@ -244,6 +244,43 @@ function isEqual(a: Platform, b: Platform): boolean {
 }
 
 function isEqualId(a: number, b: number): boolean {
+  let x = a
+  let y = b
+  for (;;) {
+    if (!isEqualShallow(x, y)) {
+      return false
+    }
+    const xChild = firstChildOf(x)
+    const yChild = firstChildOf(y)
+    if ((xChild === 0) !== (yChild === 0)) {
+      return false
+    }
+    if (xChild !== 0) {
+      x = xChild
+      y = yChild
+      continue
+    }
+    for (;;) {
+      if (x === a) {
+        return true
+      }
+      const xNext = nextSiblingOf(x)
+      const yNext = nextSiblingOf(y)
+      if ((xNext === 0) !== (yNext === 0)) {
+        return false
+      }
+      if (xNext !== 0) {
+        x = xNext
+        y = yNext
+        break
+      }
+      x = parentOf(x)
+      y = parentOf(y)
+    }
+  }
+}
+
+function isEqualShallow(a: number, b: number): boolean {
   const kind = kindOf(a)
   if (kind !== kindOf(b)) {
     return false
@@ -302,16 +339,7 @@ function isEqualId(a: number, b: number): boolean {
     default:
       break
   }
-  let x = firstChildOf(a)
-  let y = firstChildOf(b)
-  while (x !== 0 && y !== 0) {
-    if (!isEqualId(x, y)) {
-      return false
-    }
-    x = nextSiblingOf(x)
-    y = nextSiblingOf(y)
-  }
-  return x === 0 && y === 0
+  return true
 }
 
 const DISCONNECTED = 0x01

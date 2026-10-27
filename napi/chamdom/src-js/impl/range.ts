@@ -20,16 +20,13 @@ import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { mutations } from './mutations.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
-  childrenOf,
   firstChildOf,
   following,
   indexOf,
   isInclusiveAncestor,
   kindOf,
-  lastChildOf,
   nextSiblingOf,
   parentOf,
-  previousSiblingOf,
   rootOf,
 } from './tree.ts'
 
@@ -169,12 +166,31 @@ const isPartiallyContained = (state: LiveRange, node: number): boolean =>
   isInclusiveAncestor(node, state.start) !== isInclusiveAncestor(node, state.end)
 
 function commonAncestor(a: number, b: number): number {
+  const ancestors = new Set<number>()
+  for (let ancestor = b; ancestor !== 0; ancestor = parentOf(ancestor)) {
+    ancestors.add(ancestor)
+  }
   for (let ancestor = a; ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (isInclusiveAncestor(ancestor, b)) {
+    if (ancestors.has(ancestor)) {
       return ancestor
     }
   }
   return 0
+}
+
+function childrenBetween(first: number, stop: number, into: number[] = []): number[] {
+  for (let child = first; child !== 0 && child !== stop; child = nextSiblingOf(child)) {
+    into.push(child)
+  }
+  return into
+}
+
+function pathBelow(ancestor: number, node: number): number[] {
+  const path: number[] = []
+  for (let current = node; current !== ancestor; current = parentOf(current)) {
+    path.push(current)
+  }
+  return path.reverse()
 }
 
 function replaceDataOf(R: Realm, id: number, offset: number, count: number, data: string): void {
@@ -187,7 +203,37 @@ function cloneCharacterData(R: Realm, id: number, start: number, end: number): n
   return clone
 }
 
+interface Level extends Generator<Level, number, number> {}
+
 function processContents(R: Realm, state: LiveRange, mode: 'clone' | 'extract'): number {
+  const common = commonAncestor(state.start, state.end)
+  const startPath = pathBelow(common, state.start)
+  const endPath = pathBelow(common, state.end)
+  const levels = [contents(R, state, mode, common, startPath, endPath, 0)]
+  let fragment = 0
+  for (;;) {
+    const step = levels[levels.length - 1].next(fragment)
+    if (!step.done) {
+      levels.push(step.value)
+      continue
+    }
+    levels.pop()
+    fragment = step.value
+    if (levels.length === 0) {
+      return fragment
+    }
+  }
+}
+
+function* contents(
+  R: Realm,
+  state: LiveRange,
+  mode: 'clone' | 'extract',
+  common: number,
+  startPath: number[],
+  endPath: number[],
+  depth: number,
+): Level {
   const document = ownerDocumentOf(state.start)
   const fragment = binding.createDocumentFragment(document)
   if (isCollapsed(state)) {
@@ -202,45 +248,20 @@ function processContents(R: Realm, state: LiveRange, mode: 'clone' | 'extract'):
     }
     return fragment
   }
-  const common = commonAncestor(start, end)
-  let firstPartiallyContained = 0
-  if (!isInclusiveAncestor(start, end)) {
-    for (const child of childrenOf(common)) {
-      if (isPartiallyContained(state, child)) {
-        firstPartiallyContained = child
-        break
-      }
-    }
-  }
-  let lastPartiallyContained = 0
-  if (!isInclusiveAncestor(end, start)) {
-    for (let child = lastChildOf(common); child !== 0; child = previousSiblingOf(child)) {
-      if (isPartiallyContained(state, child)) {
-        lastPartiallyContained = child
-        break
-      }
-    }
-  }
-  const contained: number[] = []
-  for (const child of childrenOf(common)) {
-    if (isContained(state, child)) {
-      contained.push(child)
-    }
-  }
+  const firstPartiallyContained = start === common ? 0 : startPath[depth]
+  const lastPartiallyContained = end === common ? 0 : endPath[depth]
+  const contained = childrenBetween(
+    firstPartiallyContained !== 0 ? nextSiblingOf(firstPartiallyContained) : childAt(common, startOffset),
+    lastPartiallyContained !== 0 ? lastPartiallyContained : childAt(common, endOffset),
+  )
   if (contained.some((child) => kindOf(child) === DOCUMENT_TYPE_NODE)) {
     throw domException(R, 'HierarchyRequestError', 'The range contains a doctype.')
   }
   let newNode = start
   let newOffset = startOffset
-  if (mode === 'extract') {
-    if (!isInclusiveAncestor(start, end)) {
-      let reference = start
-      while (parentOf(reference) !== 0 && !isInclusiveAncestor(parentOf(reference), end)) {
-        reference = parentOf(reference)
-      }
-      newNode = parentOf(reference)
-      newOffset = indexOf(reference) + 1
-    }
+  if (mode === 'extract' && firstPartiallyContained !== 0) {
+    newNode = common
+    newOffset = indexOf(firstPartiallyContained) + 1
   }
   if (firstPartiallyContained !== 0) {
     if (isCharacterData(kindOf(firstPartiallyContained))) {
@@ -258,7 +279,7 @@ function processContents(R: Realm, state: LiveRange, mode: 'clone' | 'extract'):
         end: firstPartiallyContained,
         endOffset: nodeLength(firstPartiallyContained),
       }
-      const subfragment = processContents(R, sub, mode)
+      const subfragment = yield contents(R, sub, mode, firstPartiallyContained, startPath, endPath, depth + 1)
       mutations.append(R, subfragment, clone)
     }
   }
@@ -280,7 +301,7 @@ function processContents(R: Realm, state: LiveRange, mode: 'clone' | 'extract'):
       const clone = mutations.clone(R, lastPartiallyContained, false)
       mutations.append(R, clone, fragment)
       const sub: LiveRange = { start: lastPartiallyContained, startOffset: 0, end, endOffset }
-      const subfragment = processContents(R, sub, mode)
+      const subfragment = yield contents(R, sub, mode, lastPartiallyContained, startPath, endPath, depth + 1)
       mutations.append(R, subfragment, clone)
     }
   }
@@ -302,22 +323,32 @@ function deleteContents(R: Realm, state: LiveRange): void {
     replaceDataOf(R, start, startOffset, endOffset - startOffset, '')
     return
   }
+  const common = commonAncestor(start, end)
+  const startPath = pathBelow(common, start)
+  const endPath = pathBelow(common, end)
   const toRemove: number[] = []
-  const root = commonAncestor(start, end)
-  for (let node = following(root, root); node !== 0; node = following(node, root)) {
-    if (isContained(state, node) && !isContained(state, parentOf(node))) {
-      toRemove.push(node)
-    }
+  if (startPath.length > 0 && !isCharacterData(kindOf(start))) {
+    childrenBetween(childAt(start, startOffset), 0, toRemove)
+  }
+  for (let i = startPath.length - 1; i > 0; i--) {
+    childrenBetween(nextSiblingOf(startPath[i]), 0, toRemove)
+  }
+  childrenBetween(
+    startPath.length > 0 ? nextSiblingOf(startPath[0]) : childAt(common, startOffset),
+    endPath.length > 0 ? endPath[0] : childAt(common, endOffset),
+    toRemove,
+  )
+  for (let i = 1; i < endPath.length; i++) {
+    childrenBetween(firstChildOf(endPath[i - 1]), endPath[i], toRemove)
+  }
+  if (endPath.length > 0 && !isCharacterData(kindOf(end))) {
+    childrenBetween(firstChildOf(end), childAt(end, endOffset), toRemove)
   }
   let newNode = start
   let newOffset = startOffset
-  if (!isInclusiveAncestor(start, end)) {
-    let reference = start
-    while (parentOf(reference) !== 0 && !isInclusiveAncestor(parentOf(reference), end)) {
-      reference = parentOf(reference)
-    }
-    newNode = parentOf(reference)
-    newOffset = indexOf(reference) + 1
+  if (startPath.length > 0) {
+    newNode = common
+    newOffset = indexOf(startPath[0]) + 1
   }
   if (isCharacterData(kindOf(start))) {
     replaceDataOf(R, start, startOffset, nodeLength(start) - startOffset, '')

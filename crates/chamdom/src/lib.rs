@@ -36,3 +36,7 @@ pub use tree::{
     Doctype, DocumentRecord, DomError, Field, Flags, Header, NodeId, NodeType, Page, QuirksMode,
     Store, Tree,
 };
+
+pub(crate) fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, f)
+}
