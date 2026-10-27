@@ -298,7 +298,18 @@ function $legacyHandler(spec) {
       return own(target, key, false) !== undefined || Reflect.has($getPrototypeOf(target) ?? {}, key)
     },
     get(target, key, receiver) {
-      if (spec.names === undefined && !$isArrayIndex(key)) {
+      const index = $isArrayIndex(key)
+      if (index && spec.length !== undefined) {
+        const position = Number(key)
+        if (position < spec.length(target)) {
+          return spec.item(target, position)
+        }
+        if (spec.namedOnly !== true) {
+          const proto = $getPrototypeOf(target)
+          return proto === null ? undefined : Reflect.get(proto, key, receiver)
+        }
+      }
+      if (spec.names === undefined && !index) {
         return Reflect.get(target, key, receiver)
       }
       const descriptor = own(target, key, false)
