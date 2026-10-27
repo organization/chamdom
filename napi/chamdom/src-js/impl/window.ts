@@ -437,6 +437,8 @@ interface StorageArea {
 
 interface StorageState {
   area: StorageArea
+  window: WindowState
+  kind: 'local' | 'session'
 }
 
 class StorageImpl extends StateImpl<StorageState> {}
@@ -467,6 +469,12 @@ function areaFor(R: Realm, kind: 'local' | 'session', origin: string): StorageAr
   return area
 }
 
+function storageObject(R: Realm, window: WindowState, kind: 'local' | 'session'): object {
+  return create(R, IFACE.Storage, StorageImpl, [
+    { area: areaFor(window.realm, kind, storageOrigin(window)), window, kind },
+  ])
+}
+
 function storageOrigin(state: WindowState): string {
   const url = documentURL(state)
   const frame = state.realm.frame
@@ -476,15 +484,53 @@ function storageOrigin(state: WindowState): string {
   return url.origin
 }
 
+function broadcastStorage(self: Platform, key: string | null, oldValue: string | null, newValue: string | null): void {
+  const source = StateImpl.state(self as StorageImpl)
+  const url = documentURL(source.window).href
+  const origin = storageOrigin(source.window)
+  let top = source.window.realm
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  const visit = (R: Realm): void => {
+    for (const child of R.children) {
+      visit(child)
+    }
+    if (R.window === undefined) {
+      return
+    }
+    const window = windowState(R.window)
+    if (window === source.window || window.closed || storageOrigin(window) !== origin) {
+      return
+    }
+    const storageArea =
+      source.kind === 'local' ? Window.get_localStorage(R, R.window) : Window.get_sessionStorage(R, R.window)
+    queueTask(
+      R,
+      () => {
+        if (!window.closed) {
+          fire(R, globalOf(window), 'storage', { key, oldValue, newValue, url, storageArea }, IFACE.StorageEvent)
+        }
+      },
+      0,
+    )
+  }
+  visit(top)
+}
+
 function setStorageItem(R: Realm, self: Platform, key: string, value: string): void {
   const area = storageArea(self)
   const previous = area.map.get(key)
+  if (previous === value) {
+    return
+  }
   const used = area.used - (previous === undefined ? 0 : key.length + previous.length) + key.length + value.length
   if (used > area.quota) {
     throw domException(R, 'QuotaExceededError', `Setting the value of '${key}' exceeded the storage quota.`)
   }
   area.map.set(key, value)
   area.used = used
+  broadcastStorage(self, key, previous ?? null, value)
 }
 
 function removeStorageItem(self: Platform, key: string): void {
@@ -493,6 +539,7 @@ function removeStorageItem(self: Platform, key: string): void {
   if (previous !== undefined) {
     area.map.delete(key)
     area.used -= key.length + previous.length
+    broadcastStorage(self, key, previous, null)
   }
 }
 
@@ -503,8 +550,12 @@ const Storage = {
   setItem: setStorageItem,
   removeItem: (_: Realm, self: Platform, key: string) => removeStorageItem(self, key),
   clear(_: Realm, self: Platform): void {
+    if (storageMap(self).size === 0) {
+      return
+    }
     storageMap(self).clear()
     storageArea(self).used = 0
+    broadcastStorage(self, null, null, null)
   },
   supportedPropertyNames: (_: Realm, self: Platform) => [...storageMap(self).keys()],
   namedGetter: (_: Realm, self: Platform, key: string) => storageMap(self).get(key) ?? null,
@@ -661,15 +712,11 @@ const Window = {
   cancelAnimationFrame: (R: Realm, _: Platform, id: number) => cancelFrame(R, id),
   get_localStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
-    return cached(runtime(state), 'localStorage', () =>
-      create(R, IFACE.Storage, StorageImpl, [{ area: areaFor(state.realm, 'local', storageOrigin(state)) }]),
-    )
+    return cached(runtime(state), 'localStorage', () => storageObject(R, state, 'local'))
   },
   get_sessionStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
-    return cached(runtime(state), 'sessionStorage', () =>
-      create(R, IFACE.Storage, StorageImpl, [{ area: areaFor(state.realm, 'session', storageOrigin(state)) }]),
-    )
+    return cached(runtime(state), 'sessionStorage', () => storageObject(R, state, 'session'))
   },
   get_innerWidth: (_: Realm, self: Platform) => runtime(windowState(self)).innerWidth,
   get_innerHeight: (_: Realm, self: Platform) => runtime(windowState(self)).innerHeight,
