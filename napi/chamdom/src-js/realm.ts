@@ -8,6 +8,7 @@ import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
 import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
+import { realmsByPrototype } from './platform.ts'
 
 export interface Realm {
   classes: Function[]
@@ -97,7 +98,7 @@ export function createRealm(isolated: boolean): Realm {
           '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Float32Array, Float64Array })',
           context,
         ) as Realm['intrinsics'])
-  const R: Realm = {
+  const realm: Realm = {
     classes: [],
     exposed: {},
     unforgeable: {},
@@ -125,6 +126,11 @@ export function createRealm(isolated: boolean): Realm {
     urlOnlyNavigation: false,
     evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
     intrinsics,
+  }
+  const R = realm
+  if (context !== undefined) {
+    realmsByPrototype.set(vm.runInContext('Function.prototype', context) as object, R)
+    realmsByPrototype.set(intrinsics.Object.prototype, R)
   }
   factory(implementations, H, R)
   if (!cacheWritten) {

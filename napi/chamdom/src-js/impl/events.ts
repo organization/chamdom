@@ -12,7 +12,7 @@ import {
   read,
 } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
-import { Platform, create, proxyOf } from '../platform.ts'
+import { Platform, create, proxyOf, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
@@ -473,6 +473,24 @@ function invoke(state: EventState, event: Platform, index: number, phase: 'captu
   innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)
 }
 
+function callbackRealm(callback: object): Realm | undefined {
+  for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
+    const realm = realmsByPrototype.get(proto as object)
+    if (realm !== undefined) {
+      return realm
+    }
+  }
+  return undefined
+}
+
+function fromInactiveWindow(callback: unknown): boolean {
+  if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
+    return false
+  }
+  const window = callbackRealm(callback)?.window
+  return window !== undefined && EventTargetStateImpl.state(window).closed === true
+}
+
 function innerInvoke(
   state: EventState,
   event: Platform,
@@ -489,6 +507,9 @@ function innerInvoke(
     }
     found = true
     if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
+      continue
+    }
+    if (fromInactiveWindow(listener.callback)) {
       continue
     }
     if (listener.once) {
@@ -720,7 +741,7 @@ export function setEventHandler(R: Realm, target: EventTargetImpl, type: string,
 
 function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: unknown): unknown {
   const callback = handler.value
-  if (typeof callback !== 'function') {
+  if (typeof callback !== 'function' || fromInactiveWindow(callback)) {
     return undefined
   }
   const state = eventState(Platform.unwrap(event as object)!)

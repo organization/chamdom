@@ -75,6 +75,10 @@ export const adoptedCount = (): number => header[ADOPTED_COUNT]
 
 export const attributeVersion = (): number => header[ATTRIBUTE_VERSION]
 
+export const touchAttributes = (): void => {
+  header[ATTRIBUTE_VERSION]++
+}
+
 export const resourceCount = (): number => header[RESOURCE_COUNT]
 
 export const nodeType = (id: number): number => read(id, KIND) & TYPE_MASK

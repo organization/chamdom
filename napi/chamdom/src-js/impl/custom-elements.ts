@@ -5,6 +5,7 @@ import {
   ELEMENT_NODE,
   KIND,
   NOT_DEFINED,
+  touchAttributes,
   NS_HTML,
   binding,
   elementLocalName,
@@ -85,6 +86,7 @@ function elementState(id: number): ElementState {
 const setDefined = (id: number, defined: boolean): void => {
   const kind = read(id, KIND)
   write(id, KIND, defined ? kind & ~NOT_DEFINED : kind | NOT_DEFINED)
+  touchAttributes()
 }
 
 export const isCustom = (id: number): boolean => elementStates.get(id)?.state === 'custom'

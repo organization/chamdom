@@ -2935,14 +2935,6 @@
     "pass": 0,
     "total": 3
   },
-  "css/selectors/invalidation/defined-in-has.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/invalidation/defined.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/selectors/invalidation/fullscreen-pseudo-class-in-has.html": {
     "pass": 0,
     "total": 2,
@@ -3791,16 +3783,12 @@
     "pass": 3,
     "total": 5
   },
-  "dom/events/event-listener-not-fully-active-callback.html": {
-    "pass": 1,
-    "total": 4
-  },
   "dom/events/event-listener-not-fully-active-navigated.html": {
     "pass": 0,
     "total": 3
   },
   "dom/events/event-listener-not-fully-active-target.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 16
   },
   "dom/events/Event-timestamp-high-resolution.html": {
@@ -10690,7 +10678,7 @@
   "html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html": {
     "pass": 0,
     "total": 36,
-    "status": "ERROR"
+    "status": "TIMEOUT"
   },
   "html/semantics/forms/form-submission-0/form-double-submit-to-different-origin-frame.html": {
     "pass": 0,
@@ -13347,10 +13335,6 @@
     "total": 1
   },
   "html/semantics/scripting-1/the-script-element/execution-timing/083.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/084.html": {
     "pass": 0,
     "total": 1
   },
