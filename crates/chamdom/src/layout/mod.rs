@@ -2,6 +2,7 @@ mod fonts;
 mod text_style;
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use html5ever::{local_name, ns};
@@ -17,6 +18,7 @@ use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::generics::counters::{Content, ContentItem};
+use style::values::generics::position::GenericZIndex;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
@@ -549,44 +551,92 @@ impl Tree {
         let Some(&start) = layout.principal.get(&root) else {
             return Some(root);
         };
-        let mut hit = root;
-        let mut stack = vec![start];
+        Some(self.hit_context(layout, start, x, y).unwrap_or(root))
+    }
+
+    fn hit_context(
+        &self,
+        layout: &DocumentLayout,
+        context: usize,
+        x: f32,
+        y: f32,
+    ) -> Option<NodeId> {
+        let mut negative = Vec::new();
+        let mut flow = Vec::new();
+        let mut positioned = Vec::new();
+        let mut positive = Vec::new();
+        let mut stack: Vec<usize> = paint_children(layout, context).rev().collect();
         while let Some(index) = stack.pop() {
-            let item = &layout.boxes[index];
-            let size = item.layout.size;
-            let inherited = item.style.get_inherited_box();
-            let inside = x >= item.origin.x
-                && y >= item.origin.y
-                && x < item.origin.x + size.width
-                && y < item.origin.y + size.height;
-            if inside
-                && inherited.visibility == Visibility::Visible
-                && item.style.get_inherited_ui().pointer_events
-                    != style::computed_values::pointer_events::T::None
-            {
-                hit = item.element;
-                if item.text.is_some() {
-                    for (&element, &owner) in &layout.inline_roots {
-                        if owner == index
-                            && self.node_type(element) == NodeType::Element
-                            && self.fragments(layout, element).iter().any(|rect| {
-                                x >= rect[0]
-                                    && y >= rect[1]
-                                    && x < rect[0] + rect[2]
-                                    && y < rect[1] + rect[3]
-                            })
-                            && self
-                                .inclusive_ancestors(element)
-                                .any(|ancestor| ancestor == hit)
-                        {
-                            hit = element;
-                        }
-                    }
+            let style = &layout.boxes[index].style;
+            let z = z_index(style);
+            if creates_stacking_context(style) {
+                let z = z.unwrap_or(0);
+                match z.cmp(&0) {
+                    Ordering::Less => negative.push((z, index)),
+                    Ordering::Equal => positioned.push(index),
+                    Ordering::Greater => positive.push((z, index)),
                 }
+                continue;
             }
-            for &child in item.children.iter().chain(&item.hoisted).rev() {
-                if !(layout.boxes[child].out_of_flow && item.children.contains(&child)) {
-                    stack.push(child);
+            if style.get_box().position != Position::Static {
+                positioned.push(index);
+                continue;
+            }
+            flow.push(index);
+            stack.extend(paint_children(layout, index).rev());
+        }
+        negative.sort_by_key(|&(z, _)| z);
+        positive.sort_by_key(|&(z, _)| z);
+        positive
+            .iter()
+            .rev()
+            .map(|&(_, index)| index)
+            .chain(positioned.iter().rev().copied())
+            .find_map(|index| self.hit_context(layout, index, x, y))
+            .or_else(|| {
+                flow.iter()
+                    .rev()
+                    .find_map(|&index| self.hit_box(layout, index, x, y))
+            })
+            .or_else(|| {
+                negative
+                    .iter()
+                    .rev()
+                    .find_map(|&(_, index)| self.hit_context(layout, index, x, y))
+            })
+            .or_else(|| self.hit_box(layout, context, x, y))
+    }
+
+    fn hit_box(&self, layout: &DocumentLayout, index: usize, x: f32, y: f32) -> Option<NodeId> {
+        let item = &layout.boxes[index];
+        let size = item.layout.size;
+        let inside = x >= item.origin.x
+            && y >= item.origin.y
+            && x < item.origin.x + size.width
+            && y < item.origin.y + size.height;
+        if !inside
+            || item.style.get_inherited_box().visibility != Visibility::Visible
+            || item.style.get_inherited_ui().pointer_events
+                == style::computed_values::pointer_events::T::None
+        {
+            return None;
+        }
+        let mut hit = item.element;
+        if item.text.is_some() {
+            for (&element, &owner) in &layout.inline_roots {
+                if owner == index
+                    && self.node_type(element) == NodeType::Element
+                    && self.fragments(layout, element).iter().any(|rect| {
+                        x >= rect[0]
+                            && y >= rect[1]
+                            && x < rect[0] + rect[2]
+                            && y < rect[1] + rect[3]
+                    })
+                    && self
+                        .inclusive_ancestors(element)
+                        .any(|ancestor| ancestor == hit)
+                {
+                    hit = element;
                 }
             }
         }
@@ -596,6 +646,31 @@ impl Tree {
     pub(crate) fn release_layouts(&mut self, document: NodeId) {
         self.layouts.remove(&document);
     }
+}
+
+fn paint_children(
+    layout: &DocumentLayout,
+    index: usize,
+) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    let item = &layout.boxes[index];
+    item.children
+        .iter()
+        .copied()
+        .filter(move |&child| !layout.boxes[child].out_of_flow)
+        .chain(item.hoisted.iter().copied())
+}
+
+fn z_index(style: &ComputedValues) -> Option<i32> {
+    match style.get_position().z_index {
+        GenericZIndex::Integer(value) => Some(value),
+        GenericZIndex::Auto => None,
+    }
+}
+
+fn creates_stacking_context(style: &ComputedValues) -> bool {
+    (style.get_box().position != Position::Static && z_index(style).is_some())
+        || style.get_effects().opacity < 1.0
+        || !style.get_box().transform.0.is_empty()
 }
 
 fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
