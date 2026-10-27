@@ -14,11 +14,13 @@ import {
   PREFIXED,
   PROCESSING_INSTRUCTION_NODE,
   TEXT_NODE,
+  attributeVersion as nativeAttributeVersion,
   binding,
   elementLocalName,
   isXMLDocument,
   namespaceOf,
   read,
+  treeVersion,
 } from '../native.ts'
 import { NodeImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
@@ -542,24 +544,70 @@ export const ParentNode = {
     mutations.move(R, nodeId(node), idOfSelf(self), child === null ? 0 : nodeId(child))
   },
   querySelector(R: Realm, self: Platform, selectors: string): object | null {
-    syncStates(idOfSelf(self))
-    const result = binding.querySelector(idOfSelf(self), selectors)
+    const root = idOfSelf(self)
+    syncStates(root)
+    const entry = cachedQuery(root, selectors)
+    if (entry?.first !== undefined) {
+      return wrap(entry.first)
+    }
+    const result = binding.querySelector(root, selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
+    }
+    if (entry !== undefined) {
+      entry.first = result
     }
     return wrap(result)
   },
   querySelectorAll(R: Realm, self: Platform, selectors: string): object {
-    syncStates(idOfSelf(self))
-    const result = binding.querySelectorAll(idOfSelf(self), selectors)
+    const root = idOfSelf(self)
+    syncStates(root)
+    const entry = cachedQuery(root, selectors)
+    if (entry?.all !== undefined) {
+      return staticNodeList(R, entry.all.slice())
+    }
+    const result = binding.querySelectorAll(root, selectors)
     if (result === null) {
       throw selectorError(R, selectors)
     }
-    return staticNodeList(R, Array.from(result))
+    const ids = Array.from(result)
+    if (entry !== undefined) {
+      entry.all = ids
+      entry.first = ids[0] ?? 0
+    }
+    return staticNodeList(R, ids.slice())
   },
   getElementById(_: Realm, self: Platform, elementId: string): object | null {
     return wrap(binding.elementById(idOfSelf(self), elementId))
   },
+}
+
+interface CachedQuery {
+  tree: number
+  attributes: number
+  first?: number
+  all?: number[]
+}
+
+const queries = new Map<string, CachedQuery>()
+
+function cachedQuery(root: number, selectors: string): CachedQuery | undefined {
+  if (selectors.includes('empty')) {
+    return undefined
+  }
+  const key = `${root} ${selectors}`
+  const tree = treeVersion()
+  const attributes = nativeAttributeVersion()
+  const entry = queries.get(key)
+  if (entry !== undefined && entry.tree === tree && entry.attributes === attributes) {
+    return entry
+  }
+  if (queries.size >= 512) {
+    queries.clear()
+  }
+  const created: CachedQuery = { tree, attributes }
+  queries.set(key, created)
+  return created
 }
 
 export const Node = {
