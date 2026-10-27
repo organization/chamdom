@@ -27,6 +27,43 @@ import type { Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
+export type ResourceFetcher = (url: string, element: object | null) => Promise<Uint8Array | null>
+
+export function fetchText(R: Realm, url: string, element: number): Promise<string | null> {
+  return R.fetchResource!(url, element === 0 ? null : wrap(element)).then(
+    (bytes) => (bytes === null ? null : new TextDecoder().decode(bytes)),
+    () => null,
+  )
+}
+
+export function delayLoad(document: number): () => void {
+  const state = documentState(document)
+  state.loadDelay++
+  let released = false
+  return () => {
+    if (released) {
+      return
+    }
+    released = true
+    state.loadDelay--
+    if (state.loadDelay === 0 && state.loadReady !== undefined) {
+      const ready = state.loadReady
+      state.loadReady = undefined
+      ready()
+    }
+  }
+}
+
+export function whenLoaded(document: number, callback: () => void): void {
+  const state = documentState(document)
+  if (state.loadDelay === 0) {
+    callback()
+  } else {
+    state.loadReady = callback
+  }
+}
+
+const fetchedScripts = new Map<number, string | null>()
 
 const JAVASCRIPT_TYPES = new Set([
   '',
@@ -55,6 +92,7 @@ interface ParserSession {
   async: number[]
   scriptCreated: boolean
   ignoreDestructiveWrites: number
+  fetching: boolean
 }
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
@@ -79,14 +117,21 @@ export function runScript(R: Realm, code: string, filename: string): void {
 
 let executing = 0
 
-function executeScript(R: Realm, document: number, script: number, session: ParserSession | undefined): void {
+function executeScript(
+  R: Realm,
+  document: number,
+  script: number,
+  session: ParserSession | undefined,
+  fetched?: string | null,
+): void {
   const state = documentState(document)
   const source = getAttributeValue(script, 'src')
   let code: string | null
   let filename: string
   if (source !== null) {
     const url = parseURL(document, source)
-    code = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
+    code =
+      fetched !== undefined ? fetched : url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
     if (code === null) {
       fire(R, wrap(script)!, 'error')
       return
@@ -146,9 +191,24 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
         return 0
       }
       const script = session.pending
+      const source = getAttributeValue(script, 'src')
+      const url = source === null ? null : parseURL(document, source)
+      if (R.fetchResource !== undefined && url !== null && !fetchedScripts.has(script)) {
+        if (!session.fetching) {
+          session.fetching = true
+          void fetchText(R, url.href, script).then((code) => {
+            fetchedScripts.set(script, code)
+            session.fetching = false
+            resumeParser(R, document, session)
+          })
+        }
+        return 0
+      }
+      const fetched = fetchedScripts.get(script)
+      fetchedScripts.delete(script)
       session.pending = 0
       session.nesting++
-      executeScript(R, document, script, session)
+      executeScript(R, document, script, session, fetched)
       session.nesting--
       continue
     }
@@ -168,32 +228,65 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
   }
 }
 
+function resumeParser(R: Realm, document: number, session: ParserSession): void {
+  if (sessions.get(documentState(document)) === session && runParser(R, document, session, false) === -1) {
+    finishParsing(R, document, session)
+  }
+}
+
+function fetchScript(R: Realm, document: number, script: number): Promise<string | null> {
+  const source = getAttributeValue(script, 'src')
+  const url = source === null ? null : parseURL(document, source)
+  return url === null ? Promise.resolve(null) : fetchText(R, url.href, script)
+}
+
+function runDeferred(R: Realm, document: number, session: ParserSession, then: () => void): void {
+  if (R.fetchResource === undefined) {
+    for (const script of session.deferred) {
+      executeScript(R, document, script, session)
+    }
+    then()
+    return
+  }
+  const pending = session.deferred.map((script) => fetchScript(R, document, script))
+  void Promise.all(pending).then((codes) => {
+    session.deferred.forEach((script, index) => executeScript(R, document, script, session, codes[index]))
+    then()
+  })
+}
+
 function finishParsing(R: Realm, document: number, session: ParserSession): void {
   const state = documentState(document)
   state.readyState = 'interactive'
   fire(R, wrap(document)!, 'readystatechange')
-  for (const script of session.deferred) {
-    executeScript(R, document, script, session)
-  }
-  sessions.delete(state)
-  fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
-  for (const script of session.async) {
-    hooks.setTimeout(R, () => executeScript(R, document, script, session), 0)
-  }
-  hooks.setTimeout(
-    R,
-    () => {
-      state.readyState = 'complete'
-      fire(R, wrap(document)!, 'readystatechange')
-      if (R.window !== undefined && R.document === document) {
-        fire(R, R.global, 'load', {}, undefined, true)
-        if (R.frame !== undefined) {
-          fire(R.frame.parent, wrap(R.frame.element)!, 'load')
-        }
+  const release = delayLoad(document)
+  runDeferred(R, document, session, () => {
+    sessions.delete(state)
+    fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
+    for (const script of session.async) {
+      if (R.fetchResource === undefined) {
+        hooks.setTimeout(R, () => executeScript(R, document, script, session), 0)
+      } else {
+        const done = delayLoad(document)
+        void fetchScript(R, document, script).then((code) => {
+          executeScript(R, document, script, session, code)
+          done()
+        })
       }
-    },
-    0,
-  )
+    }
+    hooks.setTimeout(R, release, 0)
+  })
+  const load = (): void => {
+    state.readyState = 'complete'
+    fire(R, wrap(document)!, 'readystatechange')
+    if (R.window !== undefined && R.document === document) {
+      fire(R, R.global, 'load', {}, undefined, true)
+      if (R.frame !== undefined) {
+        fire(R.frame.parent, wrap(R.frame.element)!, 'load')
+      }
+    }
+  }
+  whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)))
 }
 
 export function startParser(document: number, html: string): void {
@@ -213,6 +306,7 @@ export function loadDocument(R: Realm): void {
     async: [],
     scriptCreated: false,
     ignoreDestructiveWrites: 0,
+    fetching: false,
   }
   sessions.set(state, session)
   if (runParser(R, document, session, false) === -1) {
@@ -243,6 +337,7 @@ export function documentOpen(R: Realm, document: number): void {
     async: [],
     scriptCreated: true,
     ignoreDestructiveWrites: 0,
+    fetching: false,
   })
   state.readyState = 'loading'
 }
@@ -296,6 +391,17 @@ export function loadLink(id: number): void {
     return
   }
   const url = parseURL(document, href)
+  if (R.fetchResource !== undefined && url !== null) {
+    const release = delayLoad(document)
+    void fetchText(R, url.href, id).then((text) => {
+      if ((read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href) {
+        binding.setLinkSource(id, text)
+        fire(R, wrap(id)!, text === null ? 'error' : 'load')
+      }
+      release()
+    })
+    return
+  }
   const text = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
   const deferred = executing > 0
   if (!deferred) {
@@ -333,6 +439,12 @@ function startScript(id: number): void {
   }
   if (source === null) {
     executeScript(R, document, id, undefined)
+  } else if (R.fetchResource !== undefined) {
+    const release = delayLoad(document)
+    void fetchScript(R, document, id).then((code) => {
+      executeScript(R, document, id, undefined, code)
+      release()
+    })
   } else {
     hooks.setTimeout(R, () => executeScript(R, document, id, undefined), 0)
   }

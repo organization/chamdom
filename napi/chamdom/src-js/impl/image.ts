@@ -11,6 +11,7 @@ import { fire } from './events.ts'
 import { metrics } from './geometry.ts'
 import { idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
+import { delayLoad } from '../loader.ts'
 import { scheduleRendering } from './rendering.ts'
 import { queueTask } from './window.ts'
 
@@ -180,7 +181,22 @@ export function updateImageData(id: number): void {
       scheduleRendering(R)
       return
     }
-    const bytes = readBytes(R, url.href)
+    if (R.fetchResource !== undefined && url.protocol !== 'data:') {
+      const release = delayLoad(ownerDocumentOf(id))
+      void R.fetchResource(url.href, wrap(id))
+        .then(
+          (bytes) => decode(bytes),
+          () => decode(null),
+        )
+        .finally(release)
+      return
+    }
+    decode(readBytes(R, url.href))
+  }
+  const decode = (bytes: Uint8Array | null): void => {
+    if (state.generation !== generation) {
+      return
+    }
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
     if (decoded.length < 3) {
       fail()
@@ -233,8 +249,14 @@ export function deferUntilVisible(R: Realm, id: number, load: () => void): boole
   return true
 }
 
-export const hasDeferredImages = (R: Realm): boolean =>
-  [...deferred.keys()].some((id) => ownerDocumentOf(id) === R.document)
+export function hasDeferredImages(R: Realm): boolean {
+  for (const id of deferred.keys()) {
+    if (ownerDocumentOf(id) === R.document) {
+      return true
+    }
+  }
+  return false
+}
 
 export function loadVisibleImages(R: Realm): void {
   for (const [id, load] of [...deferred]) {
@@ -269,7 +291,7 @@ export function imageInserted(id: number): void {
 }
 
 export function forgetImages(ids: Uint32Array): void {
-  if (images.size === 0) {
+  if (images.size === 0 && deferred.size === 0) {
     return
   }
   for (const id of ids) {

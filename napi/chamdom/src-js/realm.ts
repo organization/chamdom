@@ -27,6 +27,7 @@ export interface Realm {
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
+  fetchResource: ((url: string, element: object | null) => Promise<Uint8Array | null>) | undefined
   cookies: { get(url: string): string; set(url: string, value: string): void } | undefined
   onError: ((error: unknown) => void) | undefined
   top: { value: unknown } | undefined
@@ -109,6 +110,7 @@ export function createRealm(isolated: boolean): Realm {
     children: [],
     loadResource: undefined,
     loadBinary: undefined,
+    fetchResource: undefined,
     cookies: undefined,
     onError: undefined,
     top: undefined,

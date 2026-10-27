@@ -51,6 +51,8 @@ export interface DocumentState {
   currentScript: number
   designMode: boolean
   availableImages?: Set<string>
+  loadDelay: number
+  loadReady?: () => void
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -62,6 +64,7 @@ export function documentState(document: number): DocumentState {
       url: 'about:blank',
       contentType: isXMLDocument(document) ? 'application/xml' : 'text/html',
       encoding: 'UTF-8',
+      loadDelay: 0,
       readyState: 'complete',
       referrer: '',
       lastModified: new Date(),

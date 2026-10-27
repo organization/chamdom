@@ -12,7 +12,15 @@ import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts
 import { Platform, create, registerProxy } from './platform.ts'
 import { createRealm, type Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
-import { loadDocument, startParser, type ResourceLoader } from './loader.ts'
+import {
+  delayLoad,
+  fetchText,
+  loadDocument,
+  startParser,
+  whenLoaded,
+  type ResourceFetcher,
+  type ResourceLoader,
+} from './loader.ts'
 import { fetchGlobals } from './impl/fetch.ts'
 import { deferUntilVisible } from './impl/image.ts'
 
@@ -29,6 +37,7 @@ export interface WindowOptions {
   runScripts?: boolean
   loadResource?: ResourceLoader
   loadBinary?: (url: string) => Uint8Array | null
+  fetchResource?: ResourceFetcher
   contentType?: string
   cookies?: CookieStore
   onError?: (error: unknown) => void
@@ -124,6 +133,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
+  R.fetchResource = options.fetchResource
   R.cookies = options.cookies
   R.onError = options.onError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
@@ -176,15 +186,18 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   if (streaming) {
     loadDocument(R)
   } else if (frame === undefined) {
-    hooks.setTimeout(
-      R,
-      () => {
-        if (isActive(R, document)) {
-          fire(R, R.global, 'load', {}, undefined, true)
-        }
-      },
-      0,
-    )
+    const load = (): void => {
+      if (isActive(R, document)) {
+        fire(R, R.global, 'load', {}, undefined, true)
+      }
+    }
+    if (R.fetchResource === undefined) {
+      hooks.setTimeout(R, load, 0)
+    } else {
+      const release = delayLoad(document)
+      whenLoaded(document, () => hooks.setTimeout(R, load, 0))
+      hooks.setTimeout(R, release, 0)
+    }
   }
   return window
 }
@@ -232,7 +245,17 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     return
   }
-  const load = (): void => navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
+  const load = (): void => {
+    if (R.fetchResource === undefined) {
+      navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
+      return
+    }
+    const release = delayLoad(ownerDocumentOf(element))
+    void fetchText(R, url.href, element).then((html) => {
+      navigateFrame(R, url.href, html ?? '')
+      release()
+    })
+  }
   hooks.setTimeout(
     parent,
     () => {
@@ -257,6 +280,7 @@ function openFrame(parent: Realm, element: number): Realm {
       runScripts: parent.runScripts,
       loadResource: parent.loadResource,
       loadBinary: parent.loadBinary,
+      fetchResource: parent.fetchResource,
       onNotImplemented: parent.notImplemented,
       console: Reflect.get(parent.global, 'console') as Console,
     },

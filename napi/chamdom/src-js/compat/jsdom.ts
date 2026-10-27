@@ -102,6 +102,80 @@ function consoleFor(virtualConsole: VirtualConsole): Console {
   return target as unknown as Console
 }
 
+const kCallback = Symbol('requestInterceptor')
+
+type InterceptorCallback = (request: Request, context: { element: Element | null }) => unknown
+
+interface ResourceOptions {
+  userAgent?: string
+  dispatcher?: { compose?: (...interceptors: unknown[]) => unknown }
+  interceptors?: unknown[]
+}
+
+const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`
+
+function resourceFetcher(
+  resources: ResourceOptions,
+  cookieJar: CookieJar,
+  virtualConsole: VirtualConsole,
+  referrer: () => string,
+): (url: string, element: object | null) => Promise<Uint8Array | null> {
+  const interceptors = resources.interceptors ?? []
+  const callbacks = interceptors.filter(
+    (interceptor): interceptor is { [kCallback]: InterceptorCallback } =>
+      typeof interceptor === 'function' && kCallback in interceptor,
+  )
+  const transport = interceptors.filter((interceptor) => !callbacks.includes(interceptor as never))
+  const dispatcher =
+    transport.length > 0 && resources.dispatcher?.compose !== undefined
+      ? resources.dispatcher.compose(...transport)
+      : resources.dispatcher
+  const userAgent = resources.userAgent ?? DEFAULT_USER_AGENT
+  return async (url, element) => {
+    try {
+      const headers: Record<string, string> = { 'User-Agent': userAgent, Accept: '*/*' }
+      if (referrer() !== '') {
+        headers.Referer = referrer()
+      }
+      let response: Response | undefined
+      for (const callback of callbacks) {
+        const result = await callback[kCallback](new Request(url, { headers }), {
+          element: element as Element | null,
+        })
+        if (result instanceof Response) {
+          response = result
+          break
+        }
+      }
+      if (response === undefined) {
+        if (url.startsWith('http:') || url.startsWith('https:')) {
+          const cookie = cookieJar.getCookieStringSync(url)
+          if (cookie !== '') {
+            headers.Cookie = cookie
+          }
+        }
+        response = await fetch(url, { headers, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit)
+        for (const value of response.headers.getSetCookie()) {
+          cookieJar.setCookieSync(value, response.url, { ignoreError: true })
+        }
+      }
+      if (!response.ok && response.type !== 'opaque') {
+        throw new Error(`Resource was not loaded. Status: ${response.status}`)
+      }
+      return new Uint8Array(await response.arrayBuffer())
+    } catch (cause) {
+      if (element !== null) {
+        const name = (element as Element).localName
+        virtualConsole.emit(
+          'jsdomError',
+          jsdomError('resource-loading', `Could not load ${name}: "${url}"`, { cause, url }),
+        )
+      }
+      return null
+    }
+  }
+}
+
 export interface ConstructorOptions {
   url?: string
   referrer?: string
@@ -109,7 +183,7 @@ export interface ConstructorOptions {
   includeNodeLocations?: boolean
   storageQuota?: number
   runScripts?: 'dangerously' | 'outside-only'
-  resources?: 'usable' | Record<string, unknown>
+  resources?: 'usable' | ResourceOptions
   virtualConsole?: VirtualConsole
   cookieJar?: CookieJar
   pretendToBeVisual?: boolean
@@ -182,6 +256,19 @@ export class JSDOM {
           } catch {}
         },
       },
+      fetchResource:
+        options.resources === undefined
+          ? undefined
+          : resourceFetcher(
+              options.resources === 'usable' ? {} : options.resources,
+              cookieJar,
+              virtualConsole,
+              () => this[kWindow]?.document.URL ?? '',
+            ),
+      userAgent:
+        typeof options.resources === 'object' && options.resources.userAgent !== undefined
+          ? options.resources.userAgent
+          : DEFAULT_USER_AGENT,
       onError: (error) => virtualConsole.emit('jsdomError', uncaught(error)),
       onNotImplemented: (message) =>
         virtualConsole.emit('jsdomError', jsdomError('not-implemented', `Not implemented: ${message}`)),
@@ -316,8 +403,8 @@ function hideVisualApis(window: Window & typeof globalThis): void {
   }
 }
 
-export function requestInterceptor(callback: (request: Request, context: { element: Element | null }) => unknown) {
-  return callback
+export function requestInterceptor(callback: InterceptorCallback): (dispatch: unknown) => unknown {
+  return Object.assign((dispatch: unknown) => dispatch, { [kCallback]: callback })
 }
 
 export { toughCookie }
