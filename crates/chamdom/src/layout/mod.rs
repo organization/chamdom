@@ -34,6 +34,7 @@ use taffy::{
 
 use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
+use crate::ensure_sufficient_stack;
 use crate::styling::DEFAULT_VIEWPORT;
 use crate::tree::{Header, NodeId, NodeType, Tree};
 
@@ -41,6 +42,10 @@ pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool
     FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     with_text(|context| context.register(family, data, descriptors))
 }
+
+// HACK: parley resolves nested span styles recursively and panics past u16::MAX styles, so inline
+// elements nested deeper than this keep their ancestor's text style.
+const MAX_INLINE_DEPTH: usize = 256;
 
 pub(crate) static FONT_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -595,17 +600,16 @@ impl Tree {
             .rev()
             .map(|&(_, index)| index)
             .chain(positioned.iter().rev().copied())
-            .find_map(|index| self.hit_context(layout, index, x, y))
+            .find_map(|index| ensure_sufficient_stack(|| self.hit_context(layout, index, x, y)))
             .or_else(|| {
                 flow.iter()
                     .rev()
                     .find_map(|&index| self.hit_box(layout, index, x, y))
             })
             .or_else(|| {
-                negative
-                    .iter()
-                    .rev()
-                    .find_map(|&(_, index)| self.hit_context(layout, index, x, y))
+                negative.iter().rev().find_map(|&(_, index)| {
+                    ensure_sufficient_stack(|| self.hit_context(layout, index, x, y))
+                })
             })
             .or_else(|| self.hit_box(layout, context, x, y))
     }
@@ -686,12 +690,12 @@ fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
     for position in 0..boxes[index].children.len() {
         let child = boxes[index].children[position];
         if !boxes[child].out_of_flow {
-            place(boxes, child, origin);
+            ensure_sufficient_stack(|| place(boxes, child, origin));
         }
     }
     for position in 0..boxes[index].hoisted.len() {
         let child = boxes[index].hoisted[position];
-        place(boxes, child, origin);
+        ensure_sufficient_stack(|| place(boxes, child, origin));
     }
 }
 
@@ -838,7 +842,7 @@ impl Builder<'_> {
                         continue;
                     };
                     if style.get_box().display.is_contents() {
-                        self.flatten(child, items);
+                        ensure_sufficient_stack(|| self.flatten(child, items));
                     } else {
                         items.push(Item::Element(child));
                     }
@@ -925,7 +929,7 @@ impl Builder<'_> {
         }
         display.inside() == DisplayInside::Flow
             && replaced_size(self.tree, element, style).is_none()
-            && self.contains_block(element)
+            && ensure_sufficient_stack(|| self.contains_block(element))
     }
 
     fn is_collapsible(&self, text: NodeId) -> bool {
@@ -1038,7 +1042,7 @@ impl Builder<'_> {
                 &text_style(brush, &root_style),
             );
             for item in items {
-                self.push_inline(&mut builder, index, item, &mut content);
+                self.push_inline(&mut builder, index, item, &mut content, 0);
             }
             let mut layout = TextLayout::new();
             builder.build_into(&mut layout);
@@ -1058,6 +1062,7 @@ impl Builder<'_> {
         root: usize,
         item: &Item,
         content: &mut bool,
+        depth: usize,
     ) {
         match *item {
             Item::Text(text) => {
@@ -1128,13 +1133,20 @@ impl Builder<'_> {
                     && !replaced
                 {
                     self.inline_roots.insert(element, root);
-                    builder.push_style_span(text_style(element.get(), &style));
+                    let styled = depth < MAX_INLINE_DEPTH;
+                    if styled {
+                        builder.push_style_span(text_style(element.get(), &style));
+                    }
                     let mut items = Vec::new();
                     self.flatten(element, &mut items);
                     for child in &items {
-                        self.push_inline(builder, root, child, content);
+                        ensure_sufficient_stack(|| {
+                            self.push_inline(builder, root, child, content, depth + 1);
+                        });
                     }
-                    builder.pop_style_span();
+                    if styled {
+                        builder.pop_style_span();
+                    }
                 } else if let Some(child) = self.element_box(element) {
                     *content = true;
                     self.boxes[root].children.push(child);
@@ -1465,8 +1477,10 @@ impl LayoutPartialTree for Pass<'_> {
     }
 
     fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
-        compute_cached_layout(self, node, inputs, |tree, node, inputs| {
-            tree.dispatch(node, inputs, None)
+        ensure_sufficient_stack(|| {
+            compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+                tree.dispatch(node, inputs, None)
+            })
         })
     }
 }
@@ -1531,8 +1545,10 @@ impl LayoutBlockContainer for Pass<'_> {
         inputs: LayoutInput,
         block_context: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
-        compute_cached_layout(self, node, inputs, |tree, node, inputs| {
-            tree.dispatch(node, inputs, block_context)
+        ensure_sufficient_stack(|| {
+            compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+                tree.dispatch(node, inputs, block_context)
+            })
         })
     }
 }
