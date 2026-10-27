@@ -301,8 +301,8 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
   whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)))
 }
 
-export function startParser(document: number, html: string): void {
-  binding.openParser(document, true)
+export function startParser(document: number, html: string, scripting: boolean): void {
+  binding.openParser(document, scripting)
   binding.parserAppend(document, html)
   binding.closeParser(document)
 }

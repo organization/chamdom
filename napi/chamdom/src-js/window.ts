@@ -192,7 +192,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
   }
   if (streaming && !xml) {
-    startParser(document, html)
+    startParser(document, html, true)
   } else if (!xml) {
     hooks.registerParsedShadowRoots(document)
   }
@@ -328,7 +328,7 @@ function navigateFrame(R: Realm, url: string, html: string): void {
   R.document = document
   windowOf(R).document = document
   resizeFrame(R)
-  startParser(document, html)
+  startParser(document, html, R.runScripts)
   loadDocument(R)
 }
 
