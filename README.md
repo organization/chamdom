@@ -1,3 +1,93 @@
 # chamdom
 
 A DOM implementation for Node.js and Bun, written in Rust.
+
+chamdom aims to replace jsdom, happy-dom and linkedom, mainly as a test environment for Vitest and Jest. It is loaded through Node-API (napi-rs). The node tree lives in Rust: JavaScript reads the tree structure directly from shared memory pages without calling into Rust, and calls into Rust for writes and whole-tree work.
+
+HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the selectors crate from Servo and Firefox. Layout uses taffy for block, flex, grid and tables (emulated as grids), with Parley for inline text. Canvas 2D draws with vello_cpu, and images decode with zune-png, zune-jpeg, gif and image-webp.
+
+## What it covers
+
+- DOM, events, ranges, traversal, mutation observers, shadow DOM and custom elements
+- HTML parser and serializer
+- Forms
+- CSSOM and `getComputedStyle`
+- Geometry from layout: `getBoundingClientRect`, `offset*`, `client*`, `elementFromPoint`
+- `ResizeObserver` and `IntersectionObserver`
+- Canvas 2D, including `getImageData` and `toDataURL`
+- Image loading and `FontFace`
+- `XMLHttpRequest`, `localStorage` and `sessionStorage`
+- Optional script execution in an isolated `vm` context
+- Vitest and Jest environments
+- Compatibility modules for the jsdom, linkedom and happy-dom APIs
+
+## Usage
+
+chamdom is not published to npm yet. It needs Node.js 22.14 or later.
+
+```js
+import { closeWindow, createWindow } from 'chamdom'
+
+const window = createWindow({
+  url: 'https://example.com/',
+  html: '<style>p { width: 120px }</style><p class="greeting">Hello</p>',
+})
+const greeting = window.document.querySelector('.greeting')
+console.log(greeting.textContent, greeting.getBoundingClientRect().width) // Hello 120
+closeWindow(window)
+```
+
+`createWindow` also takes options for running scripts, loading subresources, cookies and storage. They are listed in [docs/design/compat.md](docs/design/compat.md#resource-loading-options).
+
+### Test environments
+
+With the `vitest-environment-chamdom` package installed:
+
+```js
+// vitest.config.js
+export default {
+  test: {
+    environment: 'chamdom',
+    environmentOptions: { chamdom: { url: 'http://localhost:3000' } },
+  },
+}
+```
+
+With the `jest-environment-chamdom` package installed, set `testEnvironment: 'chamdom'` and put options such as `url` directly in `testEnvironmentOptions`.
+
+### Compatibility modules
+
+```js
+import { JSDOM } from 'chamdom/compat/jsdom'
+
+const dom = new JSDOM('<p>Hi</p>', { url: 'https://example.com/' })
+console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
+```
+
+`chamdom/compat/linkedom` provides `parseHTML` and `DOMParser`, and `chamdom/compat/happy-dom` provides `Window` and `GlobalRegistrator`. How each module is checked against its library's own tests is in [docs/design/compat.md](docs/design/compat.md).
+
+## Status
+
+As of 2026-10-27, 147,150 of 174,132 web platform test subtests pass in 7,919 test files. The test suites of these libraries run against chamdom:
+
+| Suite                 | Result              |
+| --------------------- | ------------------- |
+| user-event            | 515 of 520 pass     |
+| dom-testing-library   | 656 of 657 pass     |
+| jest-dom              | 312 of 316 pass     |
+| React Testing Library | 248 pass, 3 skipped |
+
+Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md), and design notes are in [docs/design](docs/design).
+
+## Limitations
+
+- Only the Ahem test font is bundled and system fonts are off, so every glyph is 1em wide. Text sizes are the same on every machine but differ from browsers.
+- Bun has not been tested yet, and there is no WebAssembly build.
+- `:hover`, `:active` and `:dir()` are not tracked.
+- `position: sticky` is laid out as static, and vertical writing modes are missing.
+- Restyle and relayout redo the whole document instead of the changed parts.
+- The canvas `filter` property only draws a single `blur()` or `drop-shadow()`.
+
+## License
+
+MIT. The user agent stylesheets copied from Servo keep their MPL-2.0 license, and the Stylo, selectors and cssparser crates are MPL-2.0.
