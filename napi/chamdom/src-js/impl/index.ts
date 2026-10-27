@@ -591,4 +591,3 @@ onCollected((document) => {
   }
 })
 
-export { installPropertyAccessors } from './style.ts'

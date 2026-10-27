@@ -149,16 +149,14 @@ export function inlineStyle(R: Realm, self: Platform): object {
   const extra = NodeImpl.extra(self as NodeImpl)
   const id = idOfSelf(self)
   return (extra.style ??= tie(
-    create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
-      { element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null },
-    ]),
+    createStyle(R, [{ element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null }]),
     self,
   )) as object
 }
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
-    create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
+    createStyle(R, [
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,
@@ -193,16 +191,30 @@ function attributesOf(name: string): string[] {
   return attributes
 }
 
-export function installPropertyAccessors(R: Realm): void {
+let accessorList: [attribute: string, name: string][] | undefined
+
+const accessors = (): [string, string][] =>
+  (accessorList ??= [...supportedProperties()].flatMap((name) =>
+    attributesOf(name).map((attribute): [string, string] => [attribute, name]),
+  ))
+
+const accessorsInstalled = new WeakSet<Realm>()
+
+function createStyle(R: Realm, args: unknown[]): object {
+  if (!accessorsInstalled.has(R)) {
+    accessorsInstalled.add(R)
+    installPropertyAccessors(R)
+  }
+  return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, args)
+}
+
+function installPropertyAccessors(R: Realm): void {
   const prototype = R.classes[IFACE.CSSStyleProperties]?.prototype as object | undefined
   if (prototype === undefined) {
     return
   }
-  for (const name of supportedProperties()) {
-    for (const attribute of attributesOf(name)) {
-      if (Object.hasOwn(prototype, attribute)) {
-        continue
-      }
+  for (const [attribute, name] of accessors()) {
+    if (!Object.hasOwn(prototype, attribute)) {
       Object.defineProperty(prototype, attribute, {
         get(this: object) {
           const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration])
@@ -389,7 +401,7 @@ class ComputedValues {
 }
 
 export function computedStyle(R: Realm, element: object, pseudo?: string | null): object {
-  return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, [
+  return createStyle(R, [
     {
       element: 0,
       readonly: true,

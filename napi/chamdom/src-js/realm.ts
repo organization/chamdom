@@ -6,7 +6,7 @@ import vm from 'node:vm'
 import source, { hash } from './generated/interfaces.ts'
 import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
-import { implementations, installPropertyAccessors } from './impl/index.ts'
+import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
 
 export interface Realm {
@@ -120,7 +120,6 @@ export function createRealm(isolated: boolean): Realm {
   if (!cacheWritten) {
     writeCache()
   }
-  installPropertyAccessors(R)
   for (let iface = 0; iface < END.length; iface++) {
     const own = R.unforgeable[iface]
     const inherited = PARENT[iface] === -1 ? undefined : R.unforgeable[PARENT[iface]]
