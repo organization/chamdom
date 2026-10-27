@@ -214,7 +214,8 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     url.hash !== '' &&
     url.href.slice(0, url.href.length - url.hash.length) ===
       current.href.slice(0, current.href.length - current.hash.length)
-  if (!sameDocument && !(url.href === current.href && url.hash !== '')) {
+  const crossDocument = !sameDocument && !(url.href === current.href && url.hash !== '')
+  if (crossDocument && !R.urlOnlyNavigation) {
     R.notImplemented?.(`navigation to ${url.href}`)
     return
   }
@@ -227,7 +228,7 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     data.index++
   }
   setDocumentURL(state, url)
-  if (oldURL !== url.href) {
+  if (oldURL !== url.href && !crossDocument) {
     queueMicrotask(() => {
       fire(R, globalOf(state), 'hashchange', { oldURL, newURL: url.href }, IFACE.HashChangeEvent)
     })
@@ -472,12 +473,12 @@ const Window = {
     const R = windowState(self).realm
     return R.frame === undefined ? globalOf(windowState(self)) : R.frame.parent.global
   },
-  get_top(_: Realm, self: Platform): object {
+  get_top(_: Realm, self: Platform): unknown {
     let R = windowState(self).realm
     while (R.frame !== undefined) {
       R = R.frame.parent
     }
-    return R.global
+    return R.top === undefined ? R.global : R.top.value
   },
   get_document: (_: Realm, self: Platform) => wrap(windowState(self).document),
   get_name: (_: Realm, self: Platform) => windowState(self).name,
@@ -526,14 +527,14 @@ const Window = {
   open: () => null,
   get_originAgentCluster: () => false,
   alert(R: Realm): void {
-    R.notImplemented?.('window.alert')
+    R.notImplemented?.("Window's alert() method")
   },
   confirm(R: Realm): boolean {
-    R.notImplemented?.('window.confirm')
+    R.notImplemented?.("Window's confirm() method")
     return false
   },
   prompt(R: Realm): string | null {
-    R.notImplemented?.('window.prompt')
+    R.notImplemented?.("Window's prompt() method")
     return null
   },
   print(R: Realm): void {

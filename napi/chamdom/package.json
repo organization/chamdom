@@ -22,6 +22,18 @@
       "types": "./dist/environments/jest.d.ts",
       "default": "./dist/environments/jest.js"
     },
+    "./compat/happy-dom": {
+      "types": "./dist/compat/happy-dom.d.ts",
+      "default": "./dist/compat/happy-dom.js"
+    },
+    "./compat/jsdom": {
+      "types": "./dist/compat/jsdom.d.ts",
+      "default": "./dist/compat/jsdom.js"
+    },
+    "./compat/linkedom": {
+      "types": "./dist/compat/linkedom.d.ts",
+      "default": "./dist/compat/linkedom.js"
+    },
     "./binding.js": "./binding.js"
   },
   "scripts": {
@@ -39,6 +51,7 @@
     "@webref/idl": "catalog:",
     "jest-mock": "catalog:",
     "jest-util": "catalog:",
+    "tough-cookie": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "webidl2": "catalog:"
@@ -47,6 +60,7 @@
     "@jest/fake-timers": ">=29",
     "jest-mock": ">=29",
     "jest-util": ">=29",
+    "tough-cookie": ">=6",
     "vitest": ">=3"
   },
   "peerDependenciesMeta": {
@@ -60,6 +74,9 @@
       "optional": true
     },
     "vitest": {
+      "optional": true
+    },
+    "tough-cookie": {
       "optional": true
     }
   },

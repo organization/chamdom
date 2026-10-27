@@ -212,6 +212,9 @@ catalogs:
     oxlint:
       specifier: 1.89.0
       version: 1.89.0
+    tough-cookie:
+      specifier: 6.0.2
+      version: 6.0.2
     typescript:
       specifier: 7.0.2
       version: 7.0.2
@@ -290,6 +293,9 @@ importers:
       jest-util:
         specifier: 'catalog:'
         version: 30.5.1
+      tough-cookie:
+        specifier: 'catalog:'
+        version: 6.0.2
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

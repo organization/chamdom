@@ -1,10 +1,22 @@
 import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
-import { DOCUMENT_FRAGMENT_NODE, DOCUMENT_NODE, ELEMENT_NODE, KIND, PARENT, SHADOW_ROOT, read } from '../native.ts'
+import {
+  DOCUMENT_FRAGMENT_NODE,
+  DOCUMENT_NODE,
+  ELEMENT_NODE,
+  KIND,
+  PARENT,
+  SHADOW_ROOT,
+  elementLocalName,
+  isHTMLElement,
+  read,
+} from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { peekWrapper, realmOfNode, wrap } from '../wrap.ts'
+import { ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
+import { bodyOf, documentState } from './document.ts'
+import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 
 export const NONE = 0
@@ -451,6 +463,9 @@ function invoke(state: EventState, event: Platform, index: number, phase: 'captu
   if (target === null) {
     return
   }
+  if (state.realm.runScripts) {
+    ensureAttributeHandler(state.realm, target, state.type)
+  }
   const list = EventTargetImpl.peekListeners(target)?.get(state.type)
   if (list === undefined || list.length === 0) {
     return
@@ -549,13 +564,135 @@ interface Handler {
   listener: Listener
 }
 
+const WINDOW_REFLECTING = new Set([
+  'afterprint',
+  'beforeprint',
+  'beforeunload',
+  'blur',
+  'error',
+  'focus',
+  'hashchange',
+  'languagechange',
+  'load',
+  'message',
+  'messageerror',
+  'offline',
+  'online',
+  'pagehide',
+  'pagereveal',
+  'pageshow',
+  'pageswap',
+  'popstate',
+  'rejectionhandled',
+  'resize',
+  'scroll',
+  'storage',
+  'unhandledrejection',
+  'unload',
+])
+
+class RawHandler {
+  readonly body: string
+  readonly element: number
+  readonly type: string
+
+  constructor(body: string, element: number, type: string) {
+    this.body = body
+    this.element = element
+    this.type = type
+  }
+}
+
+const isBodyElement = (id: number): boolean =>
+  isHTMLElement(id) && (elementLocalName(id) === 'body' || elementLocalName(id) === 'frameset')
+
+function eventHandlerOwner(target: EventTargetImpl, type: string): EventTargetImpl {
+  if (!WINDOW_REFLECTING.has(type) || !NodeImpl.isNode(target)) {
+    return target
+  }
+  const id = NodeImpl.id(target)
+  if (!isBodyElement(id)) {
+    return target
+  }
+  const realm = realmOfNode(id)
+  return realm.window !== undefined && realm.document === ownerDocumentOf(id) ? realm.window : target
+}
+
+function handlerElement(target: EventTargetImpl, type: string): number {
+  if (target instanceof WindowImpl) {
+    const realm = EventTargetStateImpl.state(target).realm as Realm
+    return WINDOW_REFLECTING.has(type) && realm.document !== undefined ? bodyOf(realm.document) : 0
+  }
+  if (!NodeImpl.isNode(target) || (read(NodeImpl.id(target), KIND) & 0xf) !== ELEMENT_NODE) {
+    return 0
+  }
+  const id = NodeImpl.id(target)
+  return WINDOW_REFLECTING.has(type) && eventHandlerOwner(target, type) !== target ? 0 : id
+}
+
+function scriptingEnabled(id: number): boolean {
+  const document = ownerDocumentOf(id)
+  return realmOfNode(id).runScripts && documentState(document).browsingContext
+}
+
+function ensureAttributeHandler(R: Realm, target: EventTargetImpl, type: string): void {
+  if (EventTargetImpl.peekHandlers(target)?.has(type) === true) {
+    return
+  }
+  const element = handlerElement(target, type)
+  if (element === 0 || !scriptingEnabled(element)) {
+    return
+  }
+  const body = getAttributeValue(element, `on${type}`)
+  if (body !== null) {
+    setEventHandler(R, target, type, new RawHandler(body, element, type))
+  }
+}
+
+export function attributeHandlerChanged(R: Realm, id: number, type: string, value: string | null): void {
+  if (!scriptingEnabled(id)) {
+    return
+  }
+  const element = wrap(id) as Record<string, unknown>
+  if (!(`on${type}` in element)) {
+    return
+  }
+  setEventHandler(
+    R,
+    Platform.unwrap(element) as EventTargetImpl,
+    type,
+    value === null ? null : new RawHandler(value, id, type),
+  )
+}
+
+function compileHandler(R: Realm, raw: RawHandler, owner: EventTargetImpl): unknown {
+  const element = wrap(raw.element) as { form?: unknown }
+  const document = wrap(ownerDocumentOf(raw.element))
+  const parameters =
+    raw.type === 'error' && owner instanceof WindowImpl ? 'event, source, lineno, colno, error' : 'event'
+  try {
+    const factory = realmOfNode(raw.element).evaluate(
+      `(function (document, form, element) { with (document) with (form || {}) with (element) return function on${raw.type}(${parameters}) {\n${raw.body}\n} })`,
+    ) as (document: unknown, form: unknown, element: unknown) => unknown
+    return factory(document, element.form ?? null, element)
+  } catch (error) {
+    reportException(R, error)
+    return null
+  }
+}
+
 export function getEventHandler(R: Realm, target: EventTargetImpl, type: string): unknown {
-  const owner = hooks.eventHandlerOwner(R, target, type)
-  return EventTargetImpl.handlers(owner).get(type)?.value ?? null
+  const owner = eventHandlerOwner(target, type)
+  ensureAttributeHandler(R, owner, type)
+  const handler = EventTargetImpl.peekHandlers(owner)?.get(type)
+  if (handler?.value instanceof RawHandler) {
+    handler.value = compileHandler(R, handler.value, owner)
+  }
+  return handler?.value ?? null
 }
 
 export function setEventHandler(R: Realm, target: EventTargetImpl, type: string, value: unknown): void {
-  const owner = hooks.eventHandlerOwner(R, target, type)
+  const owner = eventHandlerOwner(target, type)
   const handlers = EventTargetImpl.handlers(owner)
   const callable = typeof value === 'object' || typeof value === 'function' ? value : null
   const existing = handlers.get(type) as Handler | undefined
@@ -571,6 +708,9 @@ export function setEventHandler(R: Realm, target: EventTargetImpl, type: string,
   }
   const handler: Handler = { value: callable, listener: undefined as unknown as Listener }
   const callback = function (this: unknown, event: unknown): unknown {
+    if (handler.value instanceof RawHandler) {
+      handler.value = compileHandler(R, handler.value, owner)
+    }
     return runEventHandler(R, handler, this, event)
   }
   addEventListener(R, owner, type, callback, false)

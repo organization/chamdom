@@ -1,4 +1,5 @@
 import { IFACE } from './generated/ids.ts'
+import { decode, toBytes } from './encoding.ts'
 import { parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
@@ -13,10 +14,11 @@ import { createRealm, type Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import { loadDocument, startParser, type ResourceLoader } from './loader.ts'
 import { fetchGlobals } from './impl/fetch.ts'
+import { deferUntilVisible } from './impl/image.ts'
 
 export interface WindowOptions {
   url?: string
-  html?: string
+  html?: string | ArrayBufferView | ArrayBuffer
   isolated?: boolean
   userAgent?: string
   width?: number
@@ -27,8 +29,19 @@ export interface WindowOptions {
   runScripts?: boolean
   loadResource?: ResourceLoader
   loadBinary?: (url: string) => Uint8Array | null
+  contentType?: string
+  cookies?: CookieStore
+  onError?: (error: unknown) => void
+  urlOnlyNavigation?: boolean
   beforeLoad?: (window: Window & typeof globalThis) => void
 }
+
+export interface CookieStore {
+  get(url: string): string
+  set(url: string, value: string): void
+}
+
+const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
 
 class WindowURL extends URL {
   static override createObjectURL(object: Blob): string {
@@ -54,25 +67,50 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   const R = createRealm(isolated)
   const runScripts = options.runScripts === true
   const streaming = runScripts && frame === undefined
-  const document = streaming ? binding.createDocument(false) : binding.parseHtml(options.html ?? '', false)
-  if (streaming) {
-    startParser(document, options.html ?? '')
+  const contentType = (options.contentType ?? 'text/html').split(';')[0].trim().toLowerCase()
+  const xml = XML_TYPES.test(contentType)
+  const bytes = toBytes(options.html)
+  const { text: html, encoding } =
+    bytes === undefined
+      ? { text: String(options.html ?? ''), encoding: 'UTF-8' }
+      : decode(bytes, options.contentType ?? '', xml)
+  let document: number
+  if (xml) {
+    const parsed = binding.parseXml(html)
+    if (typeof parsed !== 'number') {
+      throw new SyntaxError(`XML parsing error: ${parsed}`)
+    }
+    document = parsed
   } else {
+    document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
+  }
+  if (streaming && !xml) {
+    startParser(document, html)
+  } else if (!xml) {
     hooks.registerParsedShadowRoots(document)
   }
-  registerDocument(R, document, {
-    url,
-    contentType: 'text/html',
-    readyState: 'complete',
-    browsingContext: true,
-    referrer: options.referrer ?? '',
-  })
+  registerDocument(
+    R,
+    document,
+    {
+      url,
+      contentType,
+      encoding,
+      readyState: 'complete',
+      browsingContext: true,
+      referrer: options.referrer ?? '',
+    },
+    xml ? IFACE.XMLDocument : undefined,
+  )
   R.document = document
   binding.setViewport(document, options.width ?? 1024, options.height ?? 768)
   R.notImplemented = options.onNotImplemented
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
+  R.cookies = options.cookies
+  R.onError = options.onError
+  R.urlOnlyNavigation = options.urlOnlyNavigation === true
   R.frame = frame
   frame?.parent.children.push(R)
   const state: WindowState = {
@@ -120,6 +158,16 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   options.beforeLoad?.(window)
   if (streaming) {
     loadDocument(R)
+  } else if (frame === undefined) {
+    hooks.setTimeout(
+      R,
+      () => {
+        if (isActive(R, document)) {
+          fire(R, R.global, 'load', {}, undefined, true)
+        }
+      },
+      0,
+    )
   }
   return window
 }
@@ -167,7 +215,16 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     return
   }
-  hooks.setTimeout(parent, () => navigateFrame(R, url.href, R.loadResource?.(url.href) ?? ''), 0)
+  const load = (): void => navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
+  hooks.setTimeout(
+    parent,
+    () => {
+      if (!deferUntilVisible(parent, element, load)) {
+        load()
+      }
+    },
+    0,
+  )
 }
 
 const frameSize = (element: number, name: string, fallback: number): number => {

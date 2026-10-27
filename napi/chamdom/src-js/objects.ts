@@ -26,6 +26,10 @@ export class EventTargetImpl extends Platform {
     return (target.#handlers ??= new Map())
   }
 
+  static peekHandlers(target: EventTargetImpl): Map<string, { value: unknown; listener: Listener }> | undefined {
+    return target.#handlers
+  }
+
   static isEventTarget(value: unknown): value is EventTargetImpl {
     return typeof value === 'object' && value !== null && #listeners in value
   }

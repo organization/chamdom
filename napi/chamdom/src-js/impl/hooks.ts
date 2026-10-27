@@ -1,4 +1,3 @@
-import type { EventTargetImpl } from '../objects.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 
@@ -22,7 +21,6 @@ export const hooks = {
   setTimeout: (_R: Realm, callback: () => void, milliseconds: number): void => {
     setTimeout(callback, milliseconds)
   },
-  eventHandlerOwner: (_R: Realm, target: EventTargetImpl, _type: string): EventTargetImpl => target,
   baseURL: unset('baseURL') as (document: number) => string,
   creatorBaseURL: (_document: number): string => 'about:blank',
   createAttr: unset('createAttr') as (

@@ -40,6 +40,7 @@ import { childrenOf, firstChildOf, forEachDescendant, isShadowRootId, kindOf, ne
 export interface DocumentState {
   url: string
   contentType: string
+  encoding: string
   readyState: 'loading' | 'interactive' | 'complete'
   referrer: string
   lastModified: Date
@@ -49,6 +50,7 @@ export interface DocumentState {
   activeElement: number
   currentScript: number
   designMode: boolean
+  availableImages?: Set<string>
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -59,6 +61,7 @@ export function documentState(document: number): DocumentState {
     state = {
       url: 'about:blank',
       contentType: isXMLDocument(document) ? 'application/xml' : 'text/html',
+      encoding: 'UTF-8',
       readyState: 'complete',
       referrer: '',
       lastModified: new Date(),
@@ -316,9 +319,9 @@ export const Document = {
   get_URL: (_: Realm, self: Platform) => documentState(docOf(self)).url,
   get_documentURI: (_: Realm, self: Platform) => documentState(docOf(self)).url,
   get_compatMode: (_: Realm, self: Platform) => (binding.quirksMode(docOf(self)) === 2 ? 'BackCompat' : 'CSS1Compat'),
-  get_characterSet: () => 'UTF-8',
-  get_charset: () => 'UTF-8',
-  get_inputEncoding: () => 'UTF-8',
+  get_characterSet: (_: Realm, self: Platform) => documentState(docOf(self)).encoding,
+  get_charset: (_: Realm, self: Platform) => documentState(docOf(self)).encoding,
+  get_inputEncoding: (_: Realm, self: Platform) => documentState(docOf(self)).encoding,
   get_contentType: (_: Realm, self: Platform) => documentState(docOf(self)).contentType,
   get_doctype(_: Realm, self: Platform): object | null {
     for (const child of childrenOf(docOf(self))) {

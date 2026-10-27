@@ -30,8 +30,8 @@ import {
 import { Attr, createAttr } from './attr.ts'
 import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
 import { DOMImplementation, Document, XMLDocument, baseURL, bodyOf, documentState, documentStates } from './document.ts'
-import { DOMTokenList, Element, NamedNodeMap } from './element.ts'
-import { createEvent, dispatch, eventImplementations, windowObject } from './events.ts'
+import { DOMTokenList, Element, NamedNodeMap, getAttributeValue, setAttributeValue } from './element.ts'
+import { attributeHandlerChanged, createEvent, dispatch, eventImplementations, windowObject } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
@@ -238,8 +238,11 @@ hooks.assignedSlot = assignedSlot
 hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.afterObservers = fireSlotChanges
-hooks.attributeChanged = (_R, id, localName, _namespace, _oldValue, value) => {
+hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   noteAttribute(localName)
+  if (namespace === null && localName.startsWith('on')) {
+    attributeHandlerChanged(R, id, localName.slice(2), value)
+  }
   if (hasShadowRoots() && (localName === 'slot' || localName === 'name')) {
     refreshSlots()
   }
@@ -295,8 +298,16 @@ hooks.nodeListOf = (R, self, key, filter) => {
   }
   return list
 }
-hooks.getCookie = (document) => documentState(document).cookie.join('; ')
+hooks.getCookie = (document) => {
+  const store = documentRealms[document]?.cookies
+  return store === undefined ? documentState(document).cookie.join('; ') : store.get(documentState(document).url)
+}
 hooks.setCookie = (document, value) => {
+  const store = documentRealms[document]?.cookies
+  if (store !== undefined) {
+    store.set(documentState(document).url, value)
+    return
+  }
   const pair = value.split(';')[0].trim()
   const name = pair.split('=')[0]
   const state = documentState(document)
@@ -385,7 +396,14 @@ implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarku
 implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
 implementations.CSSStyleProperties = CSSStyleProperties
 implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
+const loadingAttribute = {
+  get_loading: (_: Realm, self: Platform) =>
+    getAttributeValue(idOfSelf(self), 'loading')?.toLowerCase() === 'lazy' ? 'lazy' : 'eager',
+  set_loading: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'loading', value),
+}
+implementations.HTMLImageElement = { ...implementations.HTMLImageElement, ...loadingAttribute }
 const frameElement = {
+  ...loadingAttribute,
   get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
   get_contentDocument(_: Realm, self: Platform): object | null {
     const window = hooks.contentWindow(idOfSelf(self))
@@ -511,7 +529,11 @@ hooks.reportException = (R, error) => {
       true,
     )
     if (dispatch(R, Platform.unwrap(event)!, windowObject(R.window))) {
-      output.error(error)
+      if (R.onError === undefined) {
+        output.error(error)
+      } else {
+        R.onError(error)
+      }
     }
   } finally {
     reporting = false

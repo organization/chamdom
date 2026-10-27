@@ -24,6 +24,10 @@ export interface Realm {
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
+  cookies: { get(url: string): string; set(url: string, value: string): void } | undefined
+  onError: ((error: unknown) => void) | undefined
+  top: { value: unknown } | undefined
+  urlOnlyNavigation: boolean
   evaluate: (code: string) => unknown
   intrinsics: {
     Array: ArrayConstructor
@@ -73,6 +77,10 @@ export function createRealm(isolated: boolean): Realm {
     children: [],
     loadResource: undefined,
     loadBinary: undefined,
+    cookies: undefined,
+    onError: undefined,
+    top: undefined,
+    urlOnlyNavigation: false,
     evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
     intrinsics,
   }

@@ -174,7 +174,8 @@ export function updateImageData(id: number): void {
       settleDecodes(R, state, false)
       return
     }
-    if (isLazy(id) && !nearViewport(id)) {
+    const available = documentState(ownerDocumentOf(id)).availableImages
+    if (isLazy(id) && available?.has(url.href) !== true && !nearViewport(id)) {
       deferred.set(id, load)
       scheduleRendering(R)
       return
@@ -189,6 +190,7 @@ export function updateImageData(id: number): void {
     state.width = decoded[1]
     state.height = decoded[2]
     state.state = 'available'
+    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Set()).add(url.href)
     binding.setImageSize(id, state.width, state.height)
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
@@ -220,6 +222,15 @@ function nearViewport(id: number): boolean {
   const left = box.x - view.scrollX
   const top = box.y - view.scrollY
   return left <= view.innerWidth && top <= view.innerHeight && left + box.width >= 0 && top + box.height >= 0
+}
+
+export function deferUntilVisible(R: Realm, id: number, load: () => void): boolean {
+  if (!isLazy(id) || nearViewport(id)) {
+    return false
+  }
+  deferred.set(id, load)
+  scheduleRendering(R)
+  return true
 }
 
 export const hasDeferredImages = (R: Realm): boolean =>
