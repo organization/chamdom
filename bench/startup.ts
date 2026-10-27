@@ -4,6 +4,7 @@ const RUNS = 10
 const HTML = '<!doctype html><html><head></head><body><p>hello</p></body></html>'
 
 const scripts: Record<string, string> = {
+  chamdom: `const { createWindow } = await import('chamdom'); mark(); createWindow({ html: ${JSON.stringify(HTML)} });`,
   linkedom: `const { parseHTML } = await import('linkedom'); mark(); parseHTML(${JSON.stringify(HTML)});`,
   'happy-dom': `const { Window } = await import('happy-dom'); mark(); const window = new Window(); window.document.write(${JSON.stringify(HTML)});`,
   jsdom: `const { JSDOM } = await import('jsdom'); mark(); new JSDOM(${JSON.stringify(HTML)});`,

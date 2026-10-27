@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { createWindow } from 'chamdom'
 import { Window } from 'happy-dom'
 import { JSDOM } from 'jsdom'
 import { parseHTML } from 'linkedom'
-
-import { createDom } from './spike/dom.ts'
 
 interface MiniElement {
   appendChild<T>(node: T): T
@@ -21,7 +20,7 @@ const HTML = '<!doctype html><html><head></head><body></body></html>'
 const ROWS = 6000
 
 const libraries: Record<string, () => MiniDocument> = {
-  chamdom: () => new (createDom().Document)() as unknown as MiniDocument,
+  chamdom: () => createWindow({ html: HTML }).document as unknown as MiniDocument,
   linkedom: () => parseHTML(HTML).document as unknown as MiniDocument,
   'happy-dom': () => new Window().document as unknown as MiniDocument,
   jsdom: () => new JSDOM(HTML).window.document as unknown as MiniDocument,
