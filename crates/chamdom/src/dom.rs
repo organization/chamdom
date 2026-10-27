@@ -269,9 +269,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
+            || self.is_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -367,9 +365,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
+            || self.is_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -412,11 +408,7 @@ impl Tree {
         child: Option<NodeId>,
     ) -> Result<(), DomError> {
         use NodeType::{Document, DocumentType, Element, Text};
-        if self.root(parent) != self.root(node)
-            || self
-                .inclusive_ancestors(parent)
-                .any(|ancestor| ancestor == node)
-        {
+        if self.root(parent) != self.root(node) || self.is_inclusive_ancestor(node, parent) {
             return Err(DomError::HierarchyRequest);
         }
         if child.is_some_and(|child| self.parent(child) != Some(parent)) {
