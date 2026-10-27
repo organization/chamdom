@@ -81,7 +81,7 @@ export const mutations = {
     const removed = Math.min(count, current.length - offset)
     queueCharacterDataRecord(id, current)
     binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed))
-    for (const range of liveRanges()) {
+    for (const range of liveRanges(id)) {
       if (range.start === id && range.startOffset > offset && range.startOffset <= offset + removed) {
         range.startOffset = offset
       }
@@ -124,7 +124,7 @@ export const mutations = {
       regroup(created, parent)
       after(R)
       const index = indexOf(id)
-      for (const range of liveRanges()) {
+      for (const range of liveRanges(id)) {
         if (range.start === id && range.startOffset > offset) {
           range.start = created
           range.startOffset -= offset

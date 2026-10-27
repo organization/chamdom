@@ -18,7 +18,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { mutations } from './mutations.ts'
-import { type LiveRange, registerRange } from './observers.ts'
+import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
   childrenOf,
   firstChildOf,
@@ -152,6 +152,7 @@ function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, s
     state.end = node
     state.endOffset = offset
   }
+  rangeMoved(state)
 }
 
 const isCollapsed = (state: LiveRange): boolean => state.start === state.end && state.startOffset === state.endOffset
@@ -479,6 +480,7 @@ export const Range = {
     state.startOffset = index
     state.end = parent
     state.endOffset = index + 1
+    rangeMoved(state)
   },
   selectNodeContents(R: Realm, self: Platform, node: object): void {
     const id = boundaryNode(R, node)
@@ -490,6 +492,7 @@ export const Range = {
     state.startOffset = 0
     state.end = id
     state.endOffset = nodeLength(id)
+    rangeMoved(state)
   },
   compareBoundaryPoints(R: Realm, self: Platform, how: number, sourceRange: object): number {
     if (how > 3) {

@@ -357,14 +357,22 @@ export function registerWrapper(id: number, object: object): void {
   Platform.keep(Platform.unwrap(object)!, group)
 }
 
+let adoptedListener: (previous: number) => void = () => {}
+
+export const onAdopted = (listener: (previous: number) => void): void => {
+  adoptedListener = listener
+}
+
 export function syncAdopted(): void {
   if (adoptedCount() === 0) {
     return
   }
   const moved = binding.takeAdopted()
+  const documents = new Set<number>()
   for (let index = 0; index < moved.length; index += 2) {
     const id = moved[index]
     const previous = moved[index + 1]
+    documents.add(previous)
     let object: object | undefined
     if (pinned[previous] === true) {
       object = wrappers[id] ?? leave(id)
@@ -382,6 +390,7 @@ export function syncAdopted(): void {
       registerWrapper(id, object)
     }
   }
+  documents.forEach(adoptedListener)
 }
 
 export function forgetReleased(ids: Uint32Array): void {

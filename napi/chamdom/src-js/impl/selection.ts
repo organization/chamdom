@@ -9,7 +9,7 @@ import { documentState } from './document.ts'
 import { fire } from './events.ts'
 import { inputType, textareaValue, inputValue } from './forms.ts'
 import { hooks } from './hooks.ts'
-import { type LiveRange } from './observers.ts'
+import { type LiveRange, rangeMoved } from './observers.ts'
 import { RangeImpl, comparePoints, createRange, nodeLength } from './range.ts'
 import { indexOf, isInclusiveAncestor, kindOf, parentOf, rootOf } from './tree.ts'
 import { isHTMLName } from './html.ts'
@@ -78,6 +78,7 @@ function setRange(
   live.startOffset = startOffset
   live.end = end
   live.endOffset = endOffset
+  rangeMoved(live)
   state.range = range
   state.direction = direction
   changed(state)

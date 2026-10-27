@@ -4,7 +4,7 @@ import { binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, realmOfNode, syncAdopted, tie, wrap } from '../wrap.ts'
+import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, syncAdopted, tie, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -36,25 +36,76 @@ export interface LiveRange {
   end: number
   endOffset: number
   keep?: object
+  holder?: RangeHolder
 }
 
-const ranges = new Set<WeakRef<LiveRange>>()
-const rangeRegistry = new FinalizationRegistry<WeakRef<LiveRange>>((reference) => ranges.delete(reference))
+interface RangeHolder {
+  ref: WeakRef<LiveRange>
+  document: number
+}
+
+const ranges = new Map<number, Set<RangeHolder>>()
+
+function rangesOf(document: number): Set<RangeHolder> {
+  let set = ranges.get(document)
+  if (set === undefined) {
+    set = new Set()
+    ranges.set(document, set)
+  }
+  return set
+}
+
+function forgetHolder(holder: RangeHolder): void {
+  const set = ranges.get(holder.document)
+  set?.delete(holder)
+  if (set?.size === 0) {
+    ranges.delete(holder.document)
+  }
+}
+
+const rangeRegistry = new FinalizationRegistry<RangeHolder>(forgetHolder)
 
 export function registerRange(range: LiveRange): void {
   enableMutationLog()
-  const reference = new WeakRef(range)
-  ranges.add(reference)
-  rangeRegistry.register(range, reference)
+  const holder: RangeHolder = { ref: new WeakRef(range), document: ownerDocumentOf(range.start) }
+  range.holder = holder
+  rangesOf(holder.document).add(holder)
+  rangeRegistry.register(range, holder)
 }
 
-export function* liveRanges(): Generator<LiveRange> {
-  for (const reference of ranges) {
-    const range = reference.deref()
-    if (range === undefined) {
-      ranges.delete(reference)
-    } else {
-      yield range
+export function rangeMoved(range: LiveRange): void {
+  const holder = range.holder
+  const document = ownerDocumentOf(range.start)
+  if (holder !== undefined && holder.document !== document) {
+    forgetHolder(holder)
+    holder.document = document
+    rangesOf(document).add(holder)
+  }
+}
+
+onAdopted((previous) => {
+  for (const holder of [...(ranges.get(previous) ?? [])]) {
+    const range = holder.ref.deref()
+    if (range !== undefined) {
+      rangeMoved(range)
+    }
+  }
+})
+
+export function* liveRanges(node: number, other = node): Generator<LiveRange> {
+  const document = ownerDocumentOf(node)
+  const second = ownerDocumentOf(other)
+  for (const set of [ranges.get(document), second === document ? undefined : ranges.get(second)]) {
+    if (set === undefined) {
+      continue
+    }
+    for (const holder of set) {
+      const range = holder.ref.deref()
+      if (range === undefined) {
+        set.delete(holder)
+      } else {
+        yield range
+      }
     }
   }
 }
@@ -75,7 +126,7 @@ const isInclusiveDescendant = (node: number, ancestor: number): boolean => {
 }
 
 function rangeRemovingSteps(node: number, parent: number, index: number): void {
-  for (const range of liveRanges()) {
+  for (const range of liveRanges(parent, node)) {
     if (isInclusiveDescendant(range.start, node)) {
       range.start = parent
       range.startOffset = index
@@ -94,7 +145,7 @@ function rangeRemovingSteps(node: number, parent: number, index: number): void {
 }
 
 function rangeInsertSteps(parent: number, index: number, count: number): void {
-  for (const range of liveRanges()) {
+  for (const range of liveRanges(parent)) {
     if (range.start === parent && range.startOffset > index) {
       range.startOffset += count
     }
