@@ -156,6 +156,9 @@ function runBatch(paths: string[]): Promise<void> {
       children.delete(child)
       clearTimeout(watchdog)
       if (pending.length > 0) {
+        if (verbose) {
+          console.error(`worker exited with ${code ?? signal} during ${pending[0]}; batch: ${paths.join(' ')}`)
+        }
         const [crashed, ...rest] = pending
         results.set(crashed, { path: crashed, status: 'CRASH', message: `exit ${code ?? signal}`, subtests: [] })
         queue.unshift(...rest)
@@ -196,7 +199,7 @@ for (const path of tests) {
   const previous = expectations[path] ?? { pass: result.subtests.length, total: result.subtests.length }
   if (pass < previous.pass || ((previous.status ?? 'OK') === 'OK' && result.status !== 'OK')) {
     regressions.push(
-      `${path}: ${pass}/${result.subtests.length} (expected ${previous.pass}/${previous.total})${result.status === 'OK' ? '' : ` [${result.status}]`}`,
+      `${path}: ${pass}/${result.subtests.length} (expected ${previous.pass}/${previous.total})${result.status === 'OK' ? '' : ` [${result.status}]`}${result.status === 'CRASH' ? ` ${result.message}` : ''}`,
     )
     if (verbose) {
       for (const subtest of result.subtests.filter((item) => item.status !== 0)) {
