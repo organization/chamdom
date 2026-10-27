@@ -10,6 +10,10 @@
     "pnpm-lock.yaml",
     "napi/chamdom/binding.js",
     "napi/chamdom/binding.d.ts",
+    "napi/chamdom/browser.js",
+    "napi/chamdom/*.wasi*",
+    "napi/chamdom/wasi-worker*.mjs",
+    "napi/chamdom/npm",
     "crates/chamdom/css"
   ]
 }

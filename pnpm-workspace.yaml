@@ -1,18 +1,23 @@
 packages:
   - napi/*
+  - napi/*/npm/*
   - packages/*
   - bench
   - wpt
 
 catalog:
+  '@emnapi/core': 2.0.0-beta.2
+  '@emnapi/runtime': 2.0.0-beta.2
   '@jest/fake-timers': 30.5.2
   '@napi-rs/cli': 3.10.8
+  '@napi-rs/wasm-runtime': 1.2.6
   '@testing-library/dom': 10.4.2
   '@types/jsdom': 30.0.0
   '@types/node': 26.6.5
   '@types/webidl2': 24.4.4
   '@webref/css': 8.7.7
   '@webref/idl': 3.85.2
+  emnapi: 2.0.0-beta.2
   happy-dom: 21.0.3
   jest-mock: 30.5.2
   jest-util: 30.5.1

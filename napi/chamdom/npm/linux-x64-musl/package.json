@@ -1,0 +1,22 @@
+{
+  "name": "chamdom-linux-x64-musl",
+  "version": "0.0.0",
+  "cpu": [
+    "x64"
+  ],
+  "main": "chamdom.linux-x64-musl.node",
+  "files": [
+    "chamdom.linux-x64-musl.node"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "os": [
+    "linux"
+  ],
+  "libc": [
+    "musl"
+  ]
+}

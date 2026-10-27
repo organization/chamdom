@@ -1,6 +1,20 @@
-import * as binding from '../binding.js'
+import * as loaded from '../binding.js'
 
-export { binding }
+const wellFormed = (value: unknown): unknown =>
+  typeof value === 'function'
+    ? (...args: unknown[]) =>
+        Reflect.apply(
+          value,
+          undefined,
+          args.map((arg) => (typeof arg === 'string' ? arg.toWellFormed() : arg)),
+        )
+    : value
+
+// HACK: emnapi's napi_get_value_string_utf8 joins a lone surrogate with the next code unit; V8 gives U+FFFD.
+export const binding: typeof loaded =
+  loaded.__napiBindingTarget === 'native'
+    ? loaded
+    : (Object.fromEntries(Object.entries(loaded).map(([name, value]) => [name, wellFormed(value)])) as typeof loaded)
 
 export const PARENT = 0
 export const FIRST_CHILD = 1
@@ -47,12 +61,15 @@ const ADOPTED_COUNT = 3
 const ATTRIBUTE_VERSION = 4
 const RESOURCE_COUNT = 5
 
-const header = new Uint32Array(binding.header())
+const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
+  buffer instanceof Uint32Array ? buffer : new Uint32Array(buffer)
+
+const header = view(binding.header())
 const pages: Uint32Array[] = []
 
 const loadPage = (index: number): Uint32Array => {
   while (pages.length <= index && pages.length < header[PAGE_COUNT]) {
-    pages.push(new Uint32Array(binding.page(pages.length)))
+    pages.push(view(binding.page(pages.length)))
   }
   return pages[index]
 }
