@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "bench": "node boundary.ts",
-    "baseline": "node baseline.ts",
+    "baseline": "node --expose-gc baseline.ts",
     "startup": "node startup.ts",
     "memory": "node memory.ts",
     "large": "node large.ts"

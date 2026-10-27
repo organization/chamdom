@@ -9,6 +9,7 @@ import {
   elementLocalName,
   isXMLDocument,
   namespaceOf,
+  treeVersion,
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
@@ -82,6 +83,27 @@ class AttributeCache {
     this.#names[slot] = name
     this.#values[slot] = value
   }
+}
+
+const matchResults = new Map<string, Map<number, boolean>>()
+let matchVersions = [-1, -1]
+let matchEntries = 0
+
+function matchesFor(selectors: string): Map<number, boolean> {
+  const tree = treeVersion()
+  const attributes = attributeVersion()
+  if (matchVersions[0] !== tree || matchVersions[1] !== attributes || matchEntries > 100_000) {
+    matchResults.clear()
+    matchVersions = [tree, attributes]
+    matchEntries = 0
+  }
+  let results = matchResults.get(selectors)
+  if (results === undefined) {
+    results = new Map()
+    matchResults.set(selectors, results)
+  }
+  matchEntries++
+  return results
 }
 
 const byLocalName = new AttributeCache((id, name) => binding.getAttributeNs(id, null, name))
@@ -645,11 +667,18 @@ export const Element = {
     return wrap(result)
   },
   matches(R: Realm, self: Platform, selectors: string): boolean {
-    syncStates(idOfSelf(self))
-    const result = binding.matches(idOfSelf(self), selectors)
+    const id = idOfSelf(self)
+    syncStates(id)
+    const cache = selectors.includes('empty') ? undefined : matchesFor(selectors)
+    const known = cache?.get(id)
+    if (known !== undefined) {
+      return known
+    }
+    const result = binding.matches(id, selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
     }
+    cache?.set(id, result === 1)
     return result === 1
   },
   webkitMatchesSelector: (R: Realm, self: Platform, selectors: string) => Element.matches(R, self, selectors),
