@@ -32,16 +32,18 @@ Node 26.11.1, Apple M5 Pro, mitata 1.0.34, average time per iteration:
 
 ## Memory
 
-18000 nodes (6000 rows of `div > span > text`, `class` attribute on each `div`), built with the same DOM calls in every library, delta after forced GC, Node 26.11.1, three runs. `heapUsed` and `external` were identical across runs; RSS varied.
+18000 nodes (6000 rows of `div > span > text`, `class` attribute on each `div`), built with the same DOM calls in every library, delta after forced GC, Node 26.11.1, three runs at commit 1e7570d. `heapUsed` and `external` were identical across runs; RSS varied.
 
-| library           | heapUsed | external               | per node (heap + external) |
-| ----------------- | -------- | ---------------------- | -------------------------- |
-| chamdom spike (C) | 0.94 MB  | 0.99 MB (shared pages) | about 112 bytes            |
-| linkedom          | 9.94 MB  | 0                      | about 580 bytes            |
-| jsdom             | 24.1 MB  | 0                      | about 1.4 KB               |
-| happy-dom         | 75.1 MB  | 0                      | about 4.4 KB               |
+| library   | heapUsed | external               | per node (heap + external) |
+| --------- | -------- | ---------------------- | -------------------------- |
+| chamdom   | 3.88 MB  | 1.23 MB (shared pages) | about 300 bytes            |
+| linkedom  | 9.94 MB  | 0                      | about 580 bytes            |
+| jsdom     | 24.2 MB  | 0                      | about 1.4 KB               |
+| happy-dom | 75.1 MB  | 0                      | about 4.4 KB               |
 
-Rust side tables (attribute lists, text data) are not visible to V8; RSS growth for chamdom was 1.8-2.6 MB.
+Rust side tables (attribute lists, text data) are not visible to V8; RSS growth for chamdom was 9.8-11.0 MB.
+
+The M0 spike (variant C) used 0.94 MB of heap and 0.99 MB of shared pages, about 112 bytes per node. Since then the node record has grown from 8 to 10 fields (40 bytes, adding `Data` and `OwnerDocument` in `crates/chamdom/src/tree.rs`), which accounts for the larger shared pages.
 
 ## Decision
 
