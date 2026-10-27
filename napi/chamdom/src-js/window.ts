@@ -50,8 +50,8 @@ export interface WindowOptions {
 }
 
 export interface CookieStore {
-  get(url: string): string
-  set(url: string, value: string): void
+  get(url: string, http?: boolean): string
+  set(url: string, value: string, http?: boolean): void
 }
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
@@ -321,6 +321,8 @@ function openFrame(parent: Realm, element: number): Realm {
       fetchResource: parent.fetchResource,
       loadSubresources: parent.loadSubresources,
       storageQuota: parent.storageQuota,
+      cookies: parent.cookies,
+      onError: parent.onError,
       visual: parent.visual,
       userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
       onNotImplemented: parent.notImplemented,

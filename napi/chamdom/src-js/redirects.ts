@@ -1,0 +1,42 @@
+export interface CookieAccess {
+  get(url: string): string
+  set(url: string, value: string): void
+}
+
+const MAX_REDIRECTS = 20
+
+export async function fetchFollowingRedirects(
+  url: string,
+  init: RequestInit,
+  cookies: CookieAccess | undefined,
+): Promise<Response> {
+  let current = url
+  let method = init.method ?? 'GET'
+  let body = init.body
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const headers = new Headers(init.headers)
+    const cookie = cookies?.get(current) ?? ''
+    if (cookie !== '') {
+      headers.set('cookie', cookie)
+    }
+    const response = await fetch(current, { ...init, method, body, headers, redirect: 'manual' })
+    for (const value of response.headers.getSetCookie()) {
+      cookies?.set(current, value)
+    }
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status >= 400 || location === null) {
+      return response
+    }
+    await response.body?.cancel()
+    try {
+      current = new URL(location, current).href
+    } catch {
+      throw new TypeError(`Invalid redirect URL: ${location}`)
+    }
+    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
+      method = 'GET'
+      body = undefined
+    }
+  }
+  throw new TypeError(`Too many redirects for ${url}`)
+}

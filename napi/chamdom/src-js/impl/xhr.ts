@@ -15,6 +15,7 @@ import { createBlob, hostBlobOf } from './file.ts'
 import { fire, objectOf } from './events.ts'
 import { formDataEntries } from './forms.ts'
 import { queueTask } from './window.ts'
+import { type CookieAccess, fetchFollowingRedirects } from '../redirects.ts'
 
 const UNSENT = 0
 const OPENED = 1
@@ -111,7 +112,7 @@ function localResponse(R: Realm, url: URL, read: (path: string) => Uint8Array | 
       ? null
       : { status: 200, statusText: 'OK', url: url.href, headers: [['content-type', decoded.type]], body: decoded.bytes }
   }
-  const type = contentTypeOf(url)
+  const type = url.protocol === 'file:' ? undefined : contentTypeOf(url)
   const headers: [string, string][] = type === undefined ? [] : [['content-type', type]]
   if (R.loadBinary !== undefined) {
     const bytes = R.loadBinary(url.href)
@@ -127,17 +128,14 @@ function localResponse(R: Realm, url: URL, read: (path: string) => Uint8Array | 
 const isNetwork = (R: Realm, url: URL): boolean =>
   R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')
 
-function withCookies(R: Realm, request: Request): [string, string][] {
-  const cookie = request.credentials ? R.cookies?.get(request.url.href) : undefined
-  return cookie === undefined || cookie === '' ? request.headers : [...request.headers, ['cookie', cookie]]
-}
+const httpCookies = (R: Realm): CookieAccess | undefined =>
+  R.cookies === undefined
+    ? undefined
+    : { get: (url) => R.cookies!.get(url, true), set: (url, value) => R.cookies!.set(url, value, true) }
 
-function storeCookies(R: Realm, request: Request, url: string, cookies: string[]): void {
-  if (request.credentials && R.cookies !== undefined) {
-    for (const cookie of cookies) {
-      R.cookies.set(url, cookie)
-    }
-  }
+function withCookies(R: Realm, request: Request): [string, string][] {
+  const cookie = request.credentials ? R.cookies?.get(request.url.href, true) : undefined
+  return cookie === undefined || cookie === '' ? request.headers : [...request.headers, ['cookie', cookie]]
 }
 
 async function load(R: Realm, request: Request, signal: AbortSignal): Promise<RawResponse | null> {
@@ -161,13 +159,16 @@ async function load(R: Realm, request: Request, signal: AbortSignal): Promise<Ra
       }
     })
   }
-  const response = await fetch(url.href, {
-    method: request.method,
-    headers: withCookies(R, request),
-    body: request.body === null ? undefined : Buffer.from(request.body),
-    signal,
-  })
-  storeCookies(R, request, response.url, response.headers.getSetCookie())
+  const response = await fetchFollowingRedirects(
+    url.href,
+    {
+      method: request.method,
+      headers: request.headers,
+      body: request.body === null ? undefined : Buffer.from(request.body),
+      signal,
+    },
+    request.credentials ? httpCookies(R) : undefined,
+  )
   return {
     status: response.status,
     statusText: response.statusText,
@@ -200,7 +201,7 @@ function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
     }),
     maxBuffer: Infinity,
   })
-  let parsed: (Omit<RawResponse, 'body'> & { body: string; cookies: string[] }) | { error: string }
+  let parsed: (Omit<RawResponse, 'body'> & { body: string; cookies: [string, string][] }) | { error: string }
   try {
     parsed = JSON.parse(result.stdout.toString('utf8'))
   } catch {
@@ -209,7 +210,11 @@ function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
   if ('error' in parsed) {
     return parsed.error === 'timeout' ? 'timeout' : null
   }
-  storeCookies(R, request, parsed.url, parsed.cookies)
+  if (request.credentials && R.cookies !== undefined) {
+    for (const [url, cookie] of parsed.cookies) {
+      R.cookies.set(url, cookie, true)
+    }
+  }
   return { ...parsed, body: Buffer.from(parsed.body, 'base64') }
 }
 

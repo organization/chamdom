@@ -9,6 +9,7 @@ import * as toughCookie from 'tough-cookie'
 
 import { documentState } from '../impl/document.ts'
 import { toBytes } from '../encoding.ts'
+import { type CookieAccess, fetchFollowingRedirects } from '../redirects.ts'
 import { binding, isXMLDocument } from '../native.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId } from '../wrap.ts'
@@ -102,6 +103,13 @@ function consoleFor(virtualConsole: VirtualConsole): Console {
   return target as unknown as Console
 }
 
+const jarAccess = (jar: CookieJar): CookieAccess => ({
+  get: (url) => jar.getCookieStringSync(url),
+  set: (url, value) => {
+    jar.setCookieSync(value, url, { ignoreError: true })
+  },
+})
+
 const kCallback = Symbol('requestInterceptor')
 
 type InterceptorCallback = (request: Request, context: { element: Element | null }) => unknown
@@ -151,16 +159,11 @@ function resourceFetcher(
         return new Uint8Array(await readFile(fileURLToPath(url)))
       }
       if (response === undefined) {
-        if (url.startsWith('http:') || url.startsWith('https:')) {
-          const cookie = cookieJar.getCookieStringSync(url)
-          if (cookie !== '') {
-            headers.Cookie = cookie
-          }
-        }
-        response = await fetch(url, { headers, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit)
-        for (const value of response.headers.getSetCookie()) {
-          cookieJar.setCookieSync(value, response.url, { ignoreError: true })
-        }
+        response = await fetchFollowingRedirects(
+          url,
+          { headers, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit,
+          /^https?:/.test(url) ? jarAccess(cookieJar) : undefined,
+        )
       }
       const frame = element !== null && /^i?frame$/.test((element as Element).localName)
       if (!response.ok && response.type !== 'opaque' && !frame) {
@@ -253,10 +256,10 @@ export class JSDOM {
       runScripts: runScripts === 'dangerously',
       console: consoleFor(virtualConsole),
       cookies: {
-        get: (target) => cookieJar.getCookieStringSync(target, { http: false }),
-        set: (target, value) => {
+        get: (target, http) => cookieJar.getCookieStringSync(target, { http: http === true }),
+        set: (target, value, http) => {
           try {
-            cookieJar.setCookieSync(value, target, { http: false, ignoreError: true })
+            cookieJar.setCookieSync(value, target, { http: http === true, ignoreError: true })
           } catch {}
         },
       },
@@ -381,17 +384,11 @@ export class JSDOM {
     if (normalized.referrer !== undefined) {
       headers.Referer = normalized.referrer
     }
-    const cookie = await normalized.cookieJar.getCookieString(requested.href)
-    if (cookie !== '') {
-      headers.Cookie = cookie
-    }
-    const response = await fetch(requested.href, {
-      headers,
-      ...(resources.dispatcher === undefined ? {} : { dispatcher: resources.dispatcher }),
-    } as RequestInit)
-    for (const value of response.headers.getSetCookie()) {
-      await normalized.cookieJar.setCookie(value, response.url, { ignoreError: true })
-    }
+    const response = await fetchFollowingRedirects(
+      requested.href,
+      { headers, ...(resources.dispatcher === undefined ? {} : { dispatcher: resources.dispatcher }) } as RequestInit,
+      jarAccess(normalized.cookieJar),
+    )
     if (!response.ok) {
       throw new Error(`Resource was not loaded. Status: ${response.status}`)
     }

@@ -31,7 +31,9 @@ export interface Realm {
   loadSubresources: boolean
   storageQuota: number
   visual: boolean
-  cookies: { get(url: string): string; set(url: string, value: string): void } | undefined
+  cookies:
+    | { get(url: string, http?: boolean): string; set(url: string, value: string, http?: boolean): void }
+    | undefined
   onError: ((error: unknown) => void) | undefined
   top: { value: unknown } | undefined
   urlOnlyNavigation: boolean
