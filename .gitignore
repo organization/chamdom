@@ -30,6 +30,10 @@ node_modules/
 dist/
 napi/chamdom/binding.js
 napi/chamdom/binding.d.ts
+napi/chamdom/browser.js
+napi/chamdom/**/*.wasm
+napi/chamdom/**/*.wasi*
+napi/chamdom/**/wasi-worker*.mjs
 
 # Upstream test suites
 third_party/

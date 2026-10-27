@@ -8,10 +8,10 @@ use chamdom::canvas::{
     StringProperty, TextOptions, color, encode_png,
 };
 use chamdom::{NodeId, Tree};
-use napi::bindgen_prelude::{Buffer, Float64Array, Uint8Array, Uint8ClampedArray};
+use napi::bindgen_prelude::{Buffer, Env, Float64Array, Uint8Array, Uint8ClampedArray};
 use napi_derive::napi;
 
-use crate::with;
+use crate::{with, write_back};
 
 const PATH_FLAG: u32 = 1 << 31;
 
@@ -113,13 +113,14 @@ pub fn canvas_restore(handle: u32) {
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_get_transform(handle: u32, mut out: Float64Array) {
+pub fn canvas_get_transform(env: &Env, handle: u32, mut out: Float64Array) -> napi::Result<()> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
-    let out = unsafe { out.as_mut() };
+    let slots = unsafe { out.as_mut() };
     let coefficients = with_context(handle, |context, _| context.transform().as_coeffs());
-    for (slot, value) in out.iter_mut().zip(coefficients) {
+    for (slot, value) in slots.iter_mut().zip(coefficients) {
         *slot = value;
     }
+    write_back(env, &mut out)
 }
 
 #[napi(catch_unwind)]
@@ -558,13 +559,21 @@ pub fn canvas_draw_image(handle: u32, image: u32, values: Float64Array) {
 
 #[napi(catch_unwind)]
 #[allow(clippy::cast_possible_truncation)]
-pub fn canvas_get_image_data(handle: u32, x: f64, y: f64, mut out: Uint8ClampedArray, width: u32) {
+pub fn canvas_get_image_data(
+    env: &Env,
+    handle: u32,
+    x: f64,
+    y: f64,
+    mut out: Uint8ClampedArray,
+    width: u32,
+) -> napi::Result<()> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
-    let out = unsafe { out.as_mut() };
-    let height = u32::try_from(out.len() / 4 / (width.max(1) as usize)).unwrap_or(0);
+    let pixels = unsafe { out.as_mut() };
+    let height = u32::try_from(pixels.len() / 4 / (width.max(1) as usize)).unwrap_or(0);
     with_context(handle, |context, _| {
-        context.get_image_data(x as i64, y as i64, width, height, out);
+        context.get_image_data(x as i64, y as i64, width, height, pixels);
     });
+    write_back(env, &mut out)
 }
 
 #[napi(catch_unwind)]

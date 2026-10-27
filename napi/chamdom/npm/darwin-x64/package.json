@@ -1,0 +1,19 @@
+{
+  "name": "chamdom-darwin-x64",
+  "version": "0.0.0",
+  "cpu": [
+    "x64"
+  ],
+  "main": "chamdom.darwin-x64.node",
+  "files": [
+    "chamdom.darwin-x64.node"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "os": [
+    "darwin"
+  ]
+}

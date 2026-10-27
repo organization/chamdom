@@ -1,7 +1,7 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { ELEMENT_NODE, binding } from '../native.ts'
-import { StateImpl } from '../objects.ts'
+import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
@@ -126,6 +126,9 @@ function updateRendering(R: Realm): void {
     } catch (error) {
       reportException(R, error)
     }
+  }
+  if (R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true) {
+    return
   }
   const document = R.document
   syncStates(document)

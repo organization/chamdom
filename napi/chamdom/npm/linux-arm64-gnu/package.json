@@ -1,0 +1,22 @@
+{
+  "name": "chamdom-linux-arm64-gnu",
+  "version": "0.0.0",
+  "cpu": [
+    "arm64"
+  ],
+  "main": "chamdom.linux-arm64-gnu.node",
+  "files": [
+    "chamdom.linux-arm64-gnu.node"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "os": [
+    "linux"
+  ],
+  "libc": [
+    "glibc"
+  ]
+}
