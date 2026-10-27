@@ -47,7 +47,7 @@ use style::stylesheets::{
 };
 use style::stylist::{CascadeData, RuleInclusion, Stylist};
 use style::thread_state::{self, ThreadState};
-use style::traversal::{UndisplayedStyleCache, resolve_style};
+use style::traversal::UndisplayedStyleCache;
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
@@ -674,6 +674,61 @@ pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
 
 pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
 
+fn layout_parent_style(
+    cache: &UndisplayedStyleCache,
+    mut ancestor: Option<ElementRef<'_>>,
+) -> Option<Arc<ComputedValues>> {
+    while let Some(element) = ancestor {
+        let style = cache.get(&opaque_element(element.0.node()))?;
+        if !style.is_display_contents() {
+            return Some(style.clone());
+        }
+        ancestor = element.as_node_ref().traversal_parent();
+    }
+    None
+}
+
+fn resolve_element<'a>(
+    context: &mut StyleContext<'_, ElementRef<'a>>,
+    cache: &mut UndisplayedStyleCache,
+    pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    element: ElementRef<'a>,
+    depth: usize,
+) -> Arc<ComputedValues> {
+    let mut path = vec![element];
+    while let Some(parent) = path[path.len() - 1].as_node_ref().traversal_parent()
+        && !cache.contains_key(&opaque_element(parent.0.node()))
+    {
+        path.push(parent);
+    }
+    for (index, element) in path.into_iter().enumerate().rev() {
+        let parent = element.as_node_ref().traversal_parent();
+        let parent_style =
+            parent.and_then(|parent| cache.get(&opaque_element(parent.0.node())).cloned());
+        let layout_parent_style = layout_parent_style(cache, parent);
+        let bloom = &mut context.thread_local.bloom_filter;
+        bloom.insert_parents_recovering(element, depth - index);
+        context.thread_local.current_dom_depth = bloom.matching_depth();
+        let styles: ElementStyles = StyleResolverForElement::new(
+            element,
+            context,
+            RuleInclusion::All,
+            PseudoElementResolution::Force,
+        )
+        .resolve_style(parent_style.as_deref(), layout_parent_style.as_deref())
+        .into();
+        cache.insert(opaque_element(element.0.node()), styles.primary().clone());
+        pseudos.insert(
+            element.0.node(),
+            [
+                styles.pseudos.get(&PseudoElement::Before).cloned(),
+                styles.pseudos.get(&PseudoElement::After).cloned(),
+            ],
+        );
+    }
+    cache[&opaque_element(element.0.node())].clone()
+}
+
 impl Tree {
     fn prepared_key(&self) -> [u32; 4] {
         [
@@ -936,34 +991,26 @@ impl Tree {
             animations: DocumentAnimationSet::default(),
             registered_speculative_painters: &NoPainters,
         };
+        let target = ElementRef::new(&self.store, element)?;
+        let depth = target.as_node_ref().depth();
+        thread_state::enter(ThreadState::LAYOUT);
         let mut thread_local = ThreadLocalStyleContext::new();
         let mut context = StyleContext {
             shared: &shared,
             thread_local: &mut thread_local,
         };
-        let target = ElementRef::new(&self.store, element)?;
-        thread_state::enter(ThreadState::LAYOUT);
-        let styles = resolve_style(
+        let primary = resolve_element(
             &mut context,
+            &mut style.cache,
+            &mut style.pseudos,
             target,
-            RuleInclusion::All,
-            None,
-            Some(&mut style.cache),
+            depth,
         );
+        drop(thread_local);
         thread_state::exit(ThreadState::LAYOUT);
-        let primary = styles.primary().clone();
-        style.cache.insert(opaque_element(element), primary.clone());
-        style.pseudos.insert(
-            element,
-            [
-                styles.pseudos.get(&PseudoElement::Before).cloned(),
-                styles.pseudos.get(&PseudoElement::After).cloned(),
-            ],
-        );
         Some(primary)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_tree(
         &mut self,
         root: NodeId,
@@ -1025,41 +1072,7 @@ impl Tree {
             let primary = if let Some(cached) = cache.get(&opaque_element(node)) {
                 cached.clone()
             } else {
-                let parent_style =
-                    parent.and_then(|parent| cache.get(&opaque_element(parent.0.node())).cloned());
-                let styles: ElementStyles = if let Some(parent_style) = parent_style {
-                    let bloom = &mut context.thread_local.bloom_filter;
-                    bloom.insert_parents_recovering(element, depth);
-                    context.thread_local.current_dom_depth = bloom.matching_depth();
-                    let layout_parent =
-                        Some(&*parent_style).filter(|style| !style.is_display_contents());
-                    StyleResolverForElement::new(
-                        element,
-                        &mut context,
-                        RuleInclusion::All,
-                        PseudoElementResolution::Force,
-                    )
-                    .resolve_style(Some(&parent_style), layout_parent)
-                    .into()
-                } else {
-                    resolve_style(
-                        &mut context,
-                        element,
-                        RuleInclusion::All,
-                        None,
-                        Some(&mut *cache),
-                    )
-                };
-                let primary = styles.primary().clone();
-                cache.insert(opaque_element(node), primary.clone());
-                pseudos.insert(
-                    node,
-                    [
-                        styles.pseudos.get(&PseudoElement::Before).cloned(),
-                        styles.pseudos.get(&PseudoElement::After).cloned(),
-                    ],
-                );
-                primary
+                resolve_element(&mut context, cache, pseudos, element, depth)
             };
             if primary.get_box().display.is_none() {
                 continue;
@@ -1163,6 +1176,14 @@ impl Tree {
         let primary = self.computed_style(element)?;
         let document = self.owner_document(element);
         let style = self.styles.get(&document)?;
+        let eager = match pseudo {
+            PseudoElement::Before => Some(0),
+            PseudoElement::After => Some(1),
+            _ => None,
+        };
+        if let Some(found) = eager.and_then(|index| style.pseudos.get(&element)?[index].clone()) {
+            return Some(found);
+        }
         let author = self.store.style_lock.read();
         let ua = USER_AGENT.lock.read();
         let guards = StylesheetGuards {
