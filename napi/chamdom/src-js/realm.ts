@@ -1,6 +1,9 @@
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import vm from 'node:vm'
 
-import source from './generated/interfaces.ts'
+import source, { hash } from './generated/interfaces.ts'
 import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
 import { implementations, installPropertyAccessors } from './impl/index.ts'
@@ -44,8 +47,37 @@ export interface Realm {
 }
 
 let script: vm.Script | undefined
+let cacheWritten = false
 
-const compiled = (): vm.Script => (script ??= new vm.Script(source, { filename: 'chamdom:interfaces.js' }))
+const cacheFile = join(tmpdir(), `chamdom-${hash}-${process.version}-${process.arch}.v8cache`)
+
+function readCache(): Buffer | undefined {
+  try {
+    return readFileSync(cacheFile)
+  } catch {
+    return undefined
+  }
+}
+
+function compiled(): vm.Script {
+  if (script === undefined) {
+    const cachedData = readCache()
+    script = new vm.Script(source, { filename: 'chamdom:interfaces.js', cachedData })
+    cacheWritten = cachedData !== undefined && !script.cachedDataRejected
+  }
+  return script
+}
+
+function writeCache(): void {
+  cacheWritten = true
+  const temporary = `${cacheFile}.${process.pid}`
+  try {
+    writeFileSync(temporary, script!.createCachedData())
+    renameSync(temporary, cacheFile)
+  } catch {
+    rmSync(temporary, { force: true })
+  }
+}
 
 type Factory = (I: unknown, host: unknown, realm: Realm) => Realm
 
@@ -85,6 +117,9 @@ export function createRealm(isolated: boolean): Realm {
     intrinsics,
   }
   factory(implementations, H, R)
+  if (!cacheWritten) {
+    writeCache()
+  }
   installPropertyAccessors(R)
   for (let iface = 0; iface < END.length; iface++) {
     const own = R.unforgeable[iface]

@@ -55,6 +55,22 @@ hooks.registerRealm = (document, R) => {
   documentRealms[document] ??= R
 }
 
+export function defineLazy(target: object, name: string, get: () => unknown): void {
+  const define = (value: unknown): void => {
+    Object.defineProperty(target, name, { value, writable: true, enumerable: false, configurable: true })
+  }
+  Object.defineProperty(target, name, {
+    get() {
+      const value = get()
+      define(value)
+      return value
+    },
+    set: define,
+    enumerable: false,
+    configurable: true,
+  })
+}
+
 export function createWindow(options: WindowOptions = {}): Window & typeof globalThis {
   const window = openWindow(options, undefined)
   hooks.reconcileFrames()
@@ -154,6 +170,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   for (const [name, value] of Object.entries(extras)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
+  defineLazy(global, 'Headers', () => Headers)
   const window = global as unknown as Window & typeof globalThis
   options.beforeLoad?.(window)
   if (streaming) {

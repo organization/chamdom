@@ -1,4 +1,4 @@
-import { type WindowOptions, closeChamdomWindow, createWindow } from '../window.ts'
+import { type WindowOptions, closeChamdomWindow, createWindow, defineLazy } from '../window.ts'
 
 export interface EnvironmentOptions {
   url?: string
@@ -28,6 +28,8 @@ const HOST_GLOBALS = [
   'fetch',
 ]
 
+const NETWORK_GLOBALS = new Set(['Headers', 'Request', 'Response', 'fetch'])
+
 export function createTestWindow(
   options: EnvironmentOptions,
   isolated: boolean,
@@ -45,7 +47,9 @@ export function createTestWindow(
   const target = window as unknown as Record<string, unknown>
   const host = globalThis as unknown as Record<string, unknown>
   for (const name of HOST_GLOBALS) {
-    if (host[name] !== undefined && !(name in target)) {
+    if (NETWORK_GLOBALS.has(name)) {
+      defineLazy(target, name, () => host[name])
+    } else if (host[name] !== undefined && !(name in target)) {
       Object.defineProperty(target, name, { value: host[name], writable: true, enumerable: false, configurable: true })
     }
   }

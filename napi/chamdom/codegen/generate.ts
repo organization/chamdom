@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 import type * as W from 'webidl2'
@@ -1279,7 +1280,10 @@ export const CSS_PROPERTIES: readonly CSSProperty[] = ${json(cssProperties)}
 
 const output = new URL('../src-js/generated/', import.meta.url)
 mkdirSync(output, { recursive: true })
-writeFileSync(new URL('interfaces.ts', output), `export default ${json(script)}\n`)
+writeFileSync(
+  new URL('interfaces.ts', output),
+  `export default ${json(script)}\nexport const hash = ${json(createHash('sha256').update(script).digest('hex').slice(0, 16))}\n`,
+)
 writeFileSync(new URL('ids.ts', output), ids)
 writeFileSync(new URL('css.ts', output), cssModule)
 console.log(`generated ${model.order.length} interfaces, ${helperCount} helpers, ${script.length} bytes`)

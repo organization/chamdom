@@ -206,5 +206,5 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
     })
   }
 
-  return { fetch, Response, Headers }
+  return { fetch, Response }
 }
