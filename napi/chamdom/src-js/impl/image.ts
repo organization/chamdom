@@ -186,10 +186,11 @@ export function updateImageData(id: number): void {
     }
     if (R.fetchResource !== undefined && url.protocol !== 'data:') {
       const release = delayLoad(ownerDocumentOf(id))
-      void R.fetchResource(url.href, wrap(id), R.requests.signal)
+      const signal = R.requests.signal
+      void R.fetchResource(url.href, wrap(id), signal)
         .then(
-          (bytes) => decode(bytes),
-          () => decode(null),
+          (bytes) => signal.aborted || decode(bytes),
+          () => signal.aborted || decode(null),
         )
         .finally(release)
       return

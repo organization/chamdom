@@ -29,10 +29,15 @@ import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 export type ResourceLoader = (url: string) => string | null
 export type ResourceFetcher = (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null>
 
-export function fetchText(R: Realm, url: string, element: number): Promise<string | null> {
-  return R.fetchResource!(url, element === 0 ? null : wrap(element), R.requests.signal).then(
-    (bytes) => (bytes === null ? null : new TextDecoder().decode(bytes)),
-    () => null,
+export const CANCELED = Symbol('canceled')
+
+type Fetched = string | null | typeof CANCELED
+
+export function fetchText(R: Realm, url: string, element: number): Promise<Fetched> {
+  const signal = R.requests.signal
+  return R.fetchResource!(url, element === 0 ? null : wrap(element), signal).then(
+    (bytes) => (signal.aborted ? CANCELED : bytes === null ? null : new TextDecoder().decode(bytes)),
+    () => (signal.aborted ? CANCELED : null),
   )
 }
 
@@ -63,7 +68,7 @@ export function whenLoaded(document: number, callback: () => void): void {
   }
 }
 
-const fetchedScripts = new Map<number, string | null>()
+const fetchedScripts = new Map<number, Fetched>()
 const preparedSources = new Map<number, string>()
 
 const scriptSource = (script: number): string | null => preparedSources.get(script) ?? getAttributeValue(script, 'src')
@@ -125,8 +130,12 @@ function executeScript(
   document: number,
   script: number,
   session: ParserSession | undefined,
-  fetched?: string | null,
+  fetched?: Fetched,
 ): void {
+  if (fetched === CANCELED) {
+    preparedSources.delete(script)
+    return
+  }
   const state = documentState(document)
   const source = scriptSource(script)
   preparedSources.delete(script)
@@ -246,7 +255,7 @@ function resumeParser(R: Realm, document: number, session: ParserSession): void 
   }
 }
 
-function fetchScript(R: Realm, document: number, script: number): Promise<string | null> {
+function fetchScript(R: Realm, document: number, script: number): Promise<Fetched> {
   const source = scriptSource(script)
   const url = source === null ? null : parseURL(document, source)
   return url === null ? Promise.resolve(null) : fetchText(R, url.href, script)
@@ -410,6 +419,10 @@ export function loadLink(id: number): void {
   if (R.fetchResource !== undefined && url !== null) {
     const release = delayLoad(document)
     void fetchText(R, url.href, id).then((text) => {
+      if (text === CANCELED) {
+        release()
+        return
+      }
       if ((read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href) {
         binding.setLinkSource(id, text)
         fire(R, wrap(id)!, text === null ? 'error' : 'load')

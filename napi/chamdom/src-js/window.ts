@@ -13,6 +13,7 @@ import { Platform, create, registerProxy } from './platform.ts'
 import { createRealm, type Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
+  CANCELED,
   delayLoad,
   fetchText,
   loadDocument,
@@ -369,6 +370,10 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     const release = delayLoad(ownerDocumentOf(element))
     void fetchText(R, url.href, element).then((html) => {
+      if (html === CANCELED) {
+        release()
+        return
+      }
       if (html === null) {
         fire(parent, wrap(element)!, 'error')
       } else {
