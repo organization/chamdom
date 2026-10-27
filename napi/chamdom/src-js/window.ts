@@ -54,6 +54,75 @@ export interface CookieStore {
   set(url: string, value: string, http?: boolean): void
 }
 
+const JS_GLOBALS = [
+  'Object',
+  'Function',
+  'Array',
+  'Number',
+  'parseFloat',
+  'parseInt',
+  'Infinity',
+  'NaN',
+  'undefined',
+  'Boolean',
+  'String',
+  'Symbol',
+  'Date',
+  'Promise',
+  'RegExp',
+  'Error',
+  'AggregateError',
+  'EvalError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+  'TypeError',
+  'URIError',
+  'JSON',
+  'Math',
+  'Intl',
+  'ArrayBuffer',
+  'Atomics',
+  'Uint8Array',
+  'Int8Array',
+  'Uint16Array',
+  'Int16Array',
+  'Uint32Array',
+  'Int32Array',
+  'BigUint64Array',
+  'BigInt64Array',
+  'Uint8ClampedArray',
+  'Float32Array',
+  'Float64Array',
+  'Float16Array',
+  'DataView',
+  'Map',
+  'BigInt',
+  'Set',
+  'Iterator',
+  'WeakMap',
+  'WeakSet',
+  'Proxy',
+  'Reflect',
+  'FinalizationRegistry',
+  'WeakRef',
+  'decodeURI',
+  'decodeURIComponent',
+  'encodeURI',
+  'encodeURIComponent',
+  'escape',
+  'unescape',
+  'eval',
+  'isFinite',
+  'isNaN',
+  'Temporal',
+  'SuppressedError',
+  'DisposableStack',
+  'AsyncDisposableStack',
+  'SharedArrayBuffer',
+  'WebAssembly',
+]
+
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
 
 class WindowURL extends URL {
@@ -192,6 +261,20 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     TextEncoder,
     TextDecoder,
     ...fetchGlobals(R),
+  }
+  if (R.context === undefined) {
+    for (const name of JS_GLOBALS) {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
+      if (descriptor !== undefined) {
+        Object.defineProperty(global, name, descriptor)
+      }
+    }
+    Object.defineProperty(global, 'globalThis', {
+      value: global,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    })
   }
   for (const [name, value] of Object.entries(extras)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
