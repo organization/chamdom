@@ -376,6 +376,7 @@ pub struct Selectors(SelectorList<SelectorImpl>);
 
 impl Selectors {
     pub fn parse(selectors: &str) -> Result<Self, DomError> {
+        crate::styling::enable_preferences();
         SelectorParser::parse_author_origin_no_namespace(selectors, &URL_DATA)
             .map(Self)
             .map_err(|_| DomError::Syntax)
