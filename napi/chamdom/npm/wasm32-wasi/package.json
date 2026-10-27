@@ -1,0 +1,26 @@
+{
+  "name": "chamdom-wasm32-wasi",
+  "version": "0.0.0",
+  "main": "chamdom.wasi.cjs",
+  "files": [
+    "chamdom.wasm32-wasi.wasm",
+    "chamdom.wasi.cjs",
+    "chamdom.wasi.d.cts",
+    "chamdom.wasi-browser.js",
+    "wasi-worker.mjs",
+    "wasi-worker-browser.mjs"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14.0 <23.0.0-0 || >=23.5.0"
+  },
+  "types": "chamdom.wasi.d.cts",
+  "browser": "chamdom.wasi-browser.js",
+  "type": "module",
+  "dependencies": {
+    "@napi-rs/wasm-runtime": "~1.2.6",
+    "@emnapi/core": "2.0.0-beta.2",
+    "@emnapi/runtime": "2.0.0-beta.2"
+  }
+}

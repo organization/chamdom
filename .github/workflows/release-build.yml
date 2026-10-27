@@ -33,6 +33,8 @@ jobs:
             flags: -x
           - host: windows-latest
             target: x86_64-pc-windows-msvc
+          - host: ubuntu-latest
+            target: wasm32-wasip1-threads
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v4
@@ -61,5 +63,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bindings-${{ matrix.target }}
-          path: napi/chamdom/*.node
+          path: |
+            napi/chamdom/*.node
+            napi/chamdom/*.wasm
+            napi/chamdom/*.wasi*.cjs
+            napi/chamdom/*.wasi*.d.cts
+            napi/chamdom/*.wasi*-browser.js
+            napi/chamdom/wasi-worker*.mjs
           if-no-files-found: error

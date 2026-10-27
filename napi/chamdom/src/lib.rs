@@ -9,9 +9,7 @@ use std::rc::Rc;
 
 use chamdom::{DomError, NameContext, NodeId, Page, ParserStep, QuirksMode, Selectors, Tree};
 use napi::Either;
-use napi::bindgen_prelude::{
-    ArrayBuffer, Env, Error, Float64Array, Result, Uint8Array, Uint32Array,
-};
+use napi::bindgen_prelude::{Env, Error, Float64Array, Result, Uint8Array, Uint32Array};
 use napi_derive::napi;
 
 thread_local! {
@@ -50,13 +48,99 @@ fn found(node: Option<NodeId>) -> u32 {
     node.map_or(0, NodeId::get)
 }
 
-fn share(env: &Env, page: Page) -> Result<ArrayBuffer<'_>> {
+#[cfg(not(target_family = "wasm"))]
+type Shared<'env> = napi::bindgen_prelude::ArrayBuffer<'env>;
+
+#[cfg(target_family = "wasm")]
+type Shared<'env> = napi::bindgen_prelude::Unknown<'env>;
+
+#[cfg(target_family = "wasm")]
+#[link(wasm_import_module = "emnapi")]
+unsafe extern "C" {
+    fn emnapi_create_memory_view(
+        env: napi::sys::napi_env,
+        kind: i32,
+        data: *mut std::ffi::c_void,
+        len: usize,
+        finalize: napi::sys::napi_finalize,
+        hint: *mut std::ffi::c_void,
+        result: *mut napi::sys::napi_value,
+    ) -> napi::sys::napi_status;
+
+    fn emnapi_sync_memory(
+        env: napi::sys::napi_env,
+        js_to_wasm: bool,
+        value: *mut napi::sys::napi_value,
+        offset: usize,
+        len: usize,
+    ) -> napi::sys::napi_status;
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn write_back<T: napi::bindgen_prelude::ToNapiValue>(env: &Env, array: T) -> Result<()> {
+    // SAFETY: `array` came from JS during this call, so the value it refers to is alive.
+    let mut value = unsafe { napi::bindgen_prelude::ToNapiValue::to_napi_value(env.raw(), array) }?;
+    // SAFETY: emnapi gave Rust a copy of the JS buffer in wasm memory; this copies it back.
+    napi::check_status!(unsafe {
+        emnapi_sync_memory(env.raw(), false, &raw mut value, 0, usize::MAX)
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[allow(clippy::unnecessary_wraps, clippy::trivially_copy_pass_by_ref)]
+pub(crate) fn write_back<T>(_: &Env, _: T) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(target_family = "wasm")]
+fn share(env: &Env, page: Page) -> Result<Shared<'_>> {
+    use std::ffi::c_void;
+
+    const UINT32_ARRAY: i32 = 6;
+
+    unsafe extern "C" fn release(_: napi::sys::napi_env, _: *mut c_void, hint: *mut c_void) {
+        // SAFETY: `hint` is the box `share` leaked for this view.
+        drop(unsafe { Box::from_raw(hint.cast::<Page>()) });
+    }
+
+    let data = page.as_ptr().cast_mut().cast::<c_void>();
+    let len = mem::size_of_val(&*page);
+    let hint = Box::into_raw(Box::new(page));
+    let mut view = std::ptr::null_mut();
+    // SAFETY: the finalizer owns `page`, so the allocation outlives the view. On
+    // wasm32-wasip1-threads linear memory is a SharedArrayBuffer, so growing it does not detach
+    // the view, and pages never move.
+    let status = unsafe {
+        emnapi_create_memory_view(
+            env.raw(),
+            UINT32_ARRAY,
+            data,
+            len,
+            Some(release),
+            hint.cast(),
+            &raw mut view,
+        )
+    };
+    if status != napi::sys::Status::napi_ok {
+        // SAFETY: emnapi did not attach the finalizer, so the box is still ours.
+        drop(unsafe { Box::from_raw(hint) });
+        return Err(Error::new(
+            status.into(),
+            "emnapi_create_memory_view failed",
+        ));
+    }
+    // SAFETY: `view` is the Uint32Array emnapi just created in this env.
+    Ok(unsafe { Shared::from_raw_unchecked(env.raw(), view) })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn share(env: &Env, page: Page) -> Result<Shared<'_>> {
     let data = page.as_ptr().cast_mut().cast::<u8>();
     let len = mem::size_of_val(&*page);
     // SAFETY: the finalizer owns `page`, so the allocation outlives the ArrayBuffer.
     // Rust touches the memory through atomics and only while JS is not running.
     let buffer =
-        unsafe { ArrayBuffer::from_external(env, data, len, page, |_, page: Page| drop(page)) }?;
+        unsafe { Shared::from_external(env, data, len, page, |_, page: Page| drop(page)) }?;
     if buffer.as_ptr() == data.cast_const() {
         Ok(buffer)
     } else {
@@ -66,13 +150,13 @@ fn share(env: &Env, page: Page) -> Result<ArrayBuffer<'_>> {
     }
 }
 
-#[napi(catch_unwind)]
-pub fn header(env: &Env) -> Result<ArrayBuffer<'_>> {
+#[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
+pub fn header(env: &Env) -> Result<Shared<'_>> {
     share(env, with(|tree| tree.header().clone()))
 }
 
-#[napi(catch_unwind)]
-pub fn page(env: &Env, index: u32) -> Result<ArrayBuffer<'_>> {
+#[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
+pub fn page(env: &Env, index: u32) -> Result<Shared<'_>> {
     share(env, with(|tree| tree.pages()[index as usize].clone()))
 }
 
@@ -508,10 +592,12 @@ pub fn set_mutation_log(enabled: bool) {
 }
 
 #[napi(catch_unwind)]
-pub fn drain_mutation_log(mut buffer: Uint32Array) -> u32 {
+pub fn drain_mutation_log(env: &Env, mut buffer: Uint32Array) -> Result<u32> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
     let slice = unsafe { buffer.as_mut() };
-    u32::try_from(with(|tree| tree.drain_mutation_log(slice))).unwrap_or(u32::MAX)
+    let count = u32::try_from(with(|tree| tree.drain_mutation_log(slice))).unwrap_or(u32::MAX);
+    write_back(env, &mut buffer)?;
+    Ok(count)
 }
 
 #[napi(catch_unwind)]
@@ -630,10 +716,10 @@ pub fn is_being_rendered(element: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn layout_metrics(element: u32, mut buffer: Float64Array) -> bool {
+pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Result<bool> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
     let out = unsafe { buffer.as_mut() };
-    with(|tree| {
+    let found = with(|tree| {
         let Some(metrics) = tree.layout_metrics(node(element)) else {
             return false;
         };
@@ -649,7 +735,9 @@ pub fn layout_metrics(element: u32, mut buffer: Float64Array) -> bool {
             *slot = value;
         }
         true
-    })
+    });
+    write_back(env, &mut buffer)?;
+    Ok(found)
 }
 
 #[napi(catch_unwind)]

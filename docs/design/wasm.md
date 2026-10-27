@@ -2,44 +2,72 @@
 
 ## Context
 
-The plan lists a WASM fallback for hosts that cannot load a native addon. napi-rs can build an addon for `wasm32-wasip1-threads`. Its generated loader falls back to the `.wasm` when no native binary loads, and `NAPI_RS_FORCE_WASI` forces it.
+The plan lists a WASM fallback for hosts that cannot load a native addon. napi-rs can build an addon for `wasm32-wasip1-threads`. Its generated loader falls back to the `.wasm` when no native binary loads, and `NAPI_RS_FORCE_WASI` forces it. The target now works through the JS layer and is listed in `napi.targets`.
 
-## What was tried
+## Setup
 
 Tested on 2026-10-28 on macOS arm64 with Node 26.11.1, Rust 1.99.1 and @napi-rs/cli 3.10.8:
 
-- `rustup target add wasm32-wasip1-threads`.
-- Added `emnapi`, `@emnapi/core` and `@emnapi/runtime` 2.0.0-beta.2 and `@napi-rs/wasm-runtime` 1.2.6 as devDependencies of `napi/chamdom`. The CLI reads the `emnapi` package to find its link archives and requires the three emnapi packages to have the same version.
-- `napi build --platform --release --target wasm32-wasip1-threads --esm --js binding.js --dts binding.d.ts`.
-- No WASI SDK was installed. Nothing in the dependency tree needs a C compiler (there is no `cc` crate), so `rust-lld` links the module.
+- `emnapi`, `@emnapi/core` and `@emnapi/runtime` 2.0.0-beta.2 and `@napi-rs/wasm-runtime` 1.2.6 are devDependencies of `napi/chamdom`, pinned in the pnpm catalog. The CLI reads the `emnapi` package to find its link archives and requires the three emnapi packages to have the same version. 2.0.0-beta.2 is a beta.
+- No WASI SDK is needed. Nothing in the dependency tree needs a C compiler, so `rust-lld` links the module.
+- A clean release build takes about 1m 22s. `chamdom.wasm32-wasi.wasm` is 7.6 MB.
+- Node prints `ExperimentalWarning: WASI is an experimental feature`.
+- Stylo, fonts and threads behave as before: no style thread pool starts, only the bundled Ahem font is registered, and nothing in chamdom spawns threads.
+
+## How pages reach JS
+
+- The boundary (`docs/design/boundary.md`, variant C) keeps node records and a header of counters in Rust-owned pages that JS reads and writes through `Uint32Array` views. `share()` in `napi/chamdom/src/lib.rs` hands each page to JS once.
+- Native targets are unchanged: `share()` wraps the page in `ArrayBuffer::from_external` and checks that the buffer points at the page.
+- Under emnapi, `napi_create_external_arraybuffer` gives JS a one-time copy instead, and napi-rs reports the source pointer, so that check cannot see the copy. On `target_family = "wasm"`, `share()` therefore calls `emnapi_create_memory_view` instead, which creates a `Uint32Array` over the page's bytes in wasm memory. The view is made over wasm memory directly, so no pointer check is needed.
+- napi-sys has no binding for `emnapi_create_memory_view`, and emnapi provides it as a JS import, not in its link archives. It is declared `extern "C"` with `#[link(wasm_import_module = "emnapi")]`.
+- The view's finalizer owns a clone of the page's `Arc`, so the page outlives the view. On `wasm32-wasip1-threads` the memory is a `SharedArrayBuffer`: growing it does not detach the view, and pages never move.
+- `header()` and `page()` are typed `ArrayBuffer | Uint32Array`. `src-js/native.ts` wraps an `ArrayBuffer` in a `Uint32Array` and uses a `Uint32Array` as it is.
+
+## Buffers Rust fills for JS
+
+- Four bindings write into a typed array that JS passes in: `layoutMetrics` (geometry such as `getBoundingClientRect`), `drainMutationLog` (records for `MutationObserver`), `canvasGetTransform` and `canvasGetImageData`.
+- Under emnapi, `napi_get_typedarray_info` gives Rust a copy of the JS buffer in wasm memory, so these writes never reached JS. `getBoundingClientRect` returned all zeros.
+- `write_back()` in `lib.rs` fixes this. On wasm it calls `emnapi_sync_memory` to copy the wasm copy back into the JS buffer. On native it does nothing.
+- napi-rs has `TypedArray::sync` for this, but it cannot be used: it passes a `napi_value` where emnapi takes a `napi_value*`, and an element count where emnapi takes a byte length.
+- Buffers that JS passes as input need nothing. When `FinalizationRegistry` exists, as in Node, emnapi copies the JS bytes into wasm memory again on every call.
+
+## Panics
+
+- `wasm32-wasip1-threads` aborts on panic. A panic becomes a wasm trap (`RuntimeError: unreachable`) that leaves the thread-local tree's `RefCell` borrowed, so every later call in that process fails with `RefCell already borrowed`. On native, `#[napi(catch_unwind)]` turns a panic into a JS exception and the process goes on.
+- The first WPT run on wasm crashed 3 files in the CI subset this way, and 10 files when running `dom/nodes` alone, with `node type 0 is never stored`.
+- The cause was also present on native, where `catch_unwind` hid it. `updateRendering` in `src-js/impl/rendering.ts` runs the `requestAnimationFrame` callbacks and then calls `syncStates` on the realm's document. When a callback closes the window, the document is already released and Rust reads a released node. The WPT worker does this in `dom/nodes/ParentNode-querySelector-All.html`, which finishes inside a frame callback. `updateRendering` now stops after the callbacks when the window is closed.
+- Any other Rust panic still ends the wasm instance for that process.
 
 ## Results
 
-- Build: a clean build compiles and links in about 1m 36s. The release `chamdom.wasm32-wasi.wasm` is 7.6 MB. The CLI also writes `chamdom.wasi.cjs`, `chamdom.wasi-browser.js`, `wasi-worker.mjs` and `wasi-worker-browser.mjs`.
-- Stylo: builds. It depends on rayon, but chamdom computes styles without the parallel traversal (`crates/chamdom/src/styling.rs`), so no style thread pool starts. Calling the raw binding (`parseHtml`, `querySelectorAll`, `computedValue`, `layoutClientRects`) on the `.wasm` returns the same values as the native addon: `rgb(255, 0, 0)`, a 50x20 box at (8, 8), and the same text line boxes.
-- Fonts: no issue. Only the bundled Ahem font is registered (`include_bytes!`) and system fonts are off, so nothing touches the file system or system font APIs.
-- Threads: the threaded target builds and loads. Node prints `ExperimentalWarning: WASI is an experimental feature`. Nothing in chamdom spawns threads today.
-- The JS layer does not work: `createWindow()` throws `TypeError: Cannot read properties of undefined (reading '15')` in `read()` in `dist/native.js`, called from `kindOf` in `impl/tree.js`.
+- A smoke script run with `NAPI_RS_FORCE_WASI=error` passes on the `.wasm` and on the native addon: `createWindow`, `innerHTML`, `getComputedStyle` (`rgb(255, 0, 0)`), `getBoundingClientRect` (a 50x20 box at 8, 8), 5000 appended elements spread over several pages, `MutationObserver` records, and canvas `getTransform` and `getImageData`.
+- `NAPI_RS_FORCE_WASI=error node wpt/run.ts dom domparsing html/syntax`, the CI subset, passes 61727 of 66335 subtests in 1004 files in 2m 36s. The native addon on the same machine passes 61726 in 2m 38s. The totals move by one or two between runs because a few tests depend on timing.
+- One file passes fewer subtests than on native in every run: `domparsing/DOMParser-parseFromString-xml-parsererror.html` passes 20 of 23 instead of 21. The failing subtest is "A lone surrogate is replaced with U+FFFD".
 
-## Why it does not work yet
+## Known difference: lone surrogates
 
-- The boundary (`docs/design/boundary.md`, variant C) keeps node records and a header of counters in Rust-owned pages. Rust hands each page to JS once with `ArrayBuffer::from_external` (`share()` in `napi/chamdom/src/lib.rs`). JS then reads `parentNode`, `firstChild`, `nextSibling`, `nodeType`, the page count and the tree version from `Uint32Array` views without calling Rust, and bumps the attribute version in the header itself.
-- Under emnapi, `napi_create_external_arraybuffer` returns `napi_ok`, but the `ArrayBuffer` is a copy of the bytes at that moment, not a view of wasm memory. A header view taken before creating a document and 300 elements still read `[0,0,0,0,0,0]` afterwards, while a fresh `header()` read `[2,0,0,0,0,0]`. On the native addon the old view followed the change.
-- `share()` compares `buffer.as_ptr()` with the source pointer to detect a copying runtime, but napi-rs returns the source pointer on the emnapi path. The check passes, JS keeps a page count of 0, and `read()` indexes a page it never loaded.
+- emnapi's `napi_get_value_string_utf8` (`stringToUTF8` in `@emnapi/core`) treats every surrogate as the first half of a pair and combines it with the next code unit. V8 replaces a lone surrogate with U+FFFD.
+- The bytes stay valid UTF-8, so napi-rs's `String::from_utf8_unchecked` is still sound. Rust sees a wrong character and loses the code unit after it.
+- Any string with a lone surrogate that JS passes to Rust is affected. The fix belongs in emnapi.
 
-## Decision
+## Packaging
 
-- Do not add `wasm32-wasip1-threads` to `napi.targets` yet. Publishing it would ship a `chamdom-wasm32-wasi` package that fails in `createWindow()`, and the generated loader would pick it whenever the native binary is missing, so users would see this crash instead of the loader's missing-binding error.
-- Keep the emnapi devDependencies out of the repo until the target is enabled.
+- `napi.targets` lists `wasm32-wasip1-threads`. `napi create-npm-dirs` wrote `napi/chamdom/npm/wasm32-wasi` for the package `chamdom-wasm32-wasi`, which depends on `@napi-rs/wasm-runtime` ~1.2.6 and `@emnapi/core` and `@emnapi/runtime` 2.0.0-beta.2.
+- `napi prepublish` (@napi-rs/cli 3.10.8) adds the WASI package to the root `optionalDependencies` only when WASI is the only target or `napi.wasm.optionalDependency` asks for it. With the 7 native targets it is left out, so npm does not download the `.wasm` for every user. Users who need it install `chamdom-wasm32-wasi` themselves. The loader then falls back to it when no native binary loads.
+- `.github/workflows/release-build.yml` has a `wasm32-wasip1-threads` row on `ubuntu-latest`. Besides `*.wasm`, the upload step takes the loader files that `napi build` writes next to it (`*.wasi*.cjs`, `*.wasi*.d.cts`, `*.wasi*-browser.js`, `wasi-worker*.mjs`), because `napi artifacts` copies them into `npm/wasm32-wasi` and fails without them.
+- Offline rehearsal: built the `.wasm` the way the workflow does (`--no-js`), put it next to stand-in native binaries, and ran `napi artifacts` on a copy of the package. `npm/wasm32-wasi` received all six files its `package.json` lists, and the root `package.json` did not change. The workflow itself has not run on GitHub.
+- The wasm build writes `browser.js`, `chamdom.wasi.cjs`, `chamdom.wasi.d.cts`, `chamdom.wasi-browser.js`, `wasi-worker.mjs`, `wasi-worker-browser.mjs` and the `.wasm` files into `napi/chamdom`. Git and oxfmt ignore them.
 
-## What a fix needs
+## Not supported
 
-- On `target_family = "wasm"`, hand pages to JS as views of wasm linear memory instead of external `ArrayBuffer`s. emnapi exports `emnapi_create_memory_view(env, type, external_data, byte_length, finalize_cb, hint, result)` for this. napi-sys does not bind it, so it needs an `extern "C"` declaration.
-- On `wasm32-wasip1-threads` the memory is a `SharedArrayBuffer`. Growing it does not detach existing views, and pages never move, so the views stay valid. On the threadless `wasm32-wasip1` target growth detaches every view, so JS would have to re-create views after growth.
-- Replace the pointer check in `share()` on wasm, because it cannot see emnapi's copy.
-- napi-rs keeps the threaded heap below 2 GiB.
-- Once JS works, run the CI WPT subset once with `NAPI_RS_FORCE_WASI=error`.
+- The threadless `wasm32-wasip1` target. Its memory is not shared, so growing it detaches every view, and JS would have to re-create the views after each growth.
 
 ## Reproducing
 
-Run the steps above, then run a script with `NAPI_RS_FORCE_WASI=error node <script>` to force the `.wasm`.
+```sh
+rustup target add wasm32-wasip1-threads
+cd napi/chamdom
+pnpm exec napi build --platform --release --target wasm32-wasip1-threads --esm --js binding.js --dts binding.d.ts
+pnpm build:js
+NAPI_RS_FORCE_WASI=error node <script>
+```
