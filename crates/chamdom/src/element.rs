@@ -53,6 +53,7 @@ pub struct ElementRecord {
     pub(crate) dirty_descendants: AtomicBool,
     pub(crate) handled_snapshot: AtomicBool,
     pub(crate) state: AtomicU64,
+    pub(crate) root: AtomicU64,
     pub(crate) inline_style: Option<(String, Arc<Locked<PropertyDeclarationBlock>>)>,
 }
 
@@ -84,6 +85,7 @@ impl ElementRecord {
             dirty_descendants: AtomicBool::new(false),
             handled_snapshot: AtomicBool::new(false),
             state: AtomicU64::new(0),
+            root: AtomicU64::new(0),
             inline_style: None,
         };
         record.refresh_selectors();

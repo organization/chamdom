@@ -351,10 +351,32 @@ impl Store {
             .find_map(|ancestor| self.next_sibling(ancestor))
     }
 
+    #[allow(clippy::cast_possible_truncation)]
     pub fn root(&self, node: NodeId) -> NodeId {
-        self.inclusive_ancestors(node)
-            .last()
-            .expect("a node is its own inclusive ancestor")
+        let version = u64::from(self.header_value(Header::TreeVersion)) << 32;
+        let cached = |node| {
+            let entry = self.element(node)?.root.load(Relaxed);
+            NodeId::new(entry as u32).filter(|_| entry >> 32 << 32 == version)
+        };
+        let mut top = node;
+        let root = loop {
+            if let Some(root) = cached(top) {
+                break root;
+            }
+            match self.parent(top) {
+                Some(parent) => top = parent,
+                None => break top,
+            }
+        };
+        for ancestor in self
+            .inclusive_ancestors(node)
+            .take_while(|&ancestor| ancestor != top)
+        {
+            if let Some(element) = self.element(ancestor) {
+                element.root.store(version | u64::from(root.get()), Relaxed);
+            }
+        }
+        root
     }
 
     pub fn index(&self, node: NodeId) -> usize {
