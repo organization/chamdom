@@ -211,6 +211,7 @@ hooks.isRootOrBody = (id) => {
   return id === documentElementOf(document) || id === bodyOf(document)
 }
 hooks.baseURL = (document) => baseURL(document)
+hooks.setAttributeValue = setAttributeValue
 hooks.creatorBaseURL = () => 'about:blank'
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)

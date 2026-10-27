@@ -4240,10 +4240,6 @@
     "pass": 0,
     "total": 5
   },
-  "dom/nodes/attributes.html": {
-    "pass": 66,
-    "total": 67
-  },
   "dom/nodes/CharacterData-surrogates.html": {
     "pass": 2,
     "total": 8
@@ -4344,10 +4340,6 @@
   "dom/nodes/Document-createEvent.https.html": {
     "pass": 267,
     "total": 279
-  },
-  "dom/nodes/Document-getElementById.html": {
-    "pass": 17,
-    "total": 18
   },
   "dom/nodes/Document-URL.html": {
     "pass": 0,
@@ -4580,10 +4572,6 @@
   "dom/nodes/moveBefore/stylesheet-no-refetch.html": {
     "pass": 0,
     "total": 1
-  },
-  "dom/nodes/MutationObserver-attributes.html": {
-    "pass": 40,
-    "total": 42
   },
   "dom/nodes/MutationObserver-childList.html": {
     "pass": 38,
