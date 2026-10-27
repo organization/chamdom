@@ -1694,6 +1694,9 @@ class FormDataImpl extends StateImpl<{ entries: Entry[] }> {}
 
 const entriesOf = (self: Platform): Entry[] => StateImpl.state(self as FormDataImpl).entries
 
+export const formDataEntries = (value: Platform): Entry[] | null =>
+  Platform.iface(value) === IFACE.FormData ? entriesOf(value) : null
+
 const constructing = new Set<number>()
 
 function entryValue(R: Realm, value: string | object, filename: string | undefined): string | object {

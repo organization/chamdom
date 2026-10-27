@@ -89,6 +89,10 @@ export function load(): Model {
   const require = createRequire(import.meta.url)
   const folder = dirname(require.resolve('@webref/idl/package.json'))
   const roots = SPECS.flatMap((spec) => parse(readFileSync(join(folder, `${spec}.idl`), 'utf8')))
+  const fetchTypedefs = parse(readFileSync(join(folder, 'fetch.idl'), 'utf8')).filter(
+    (root) => root.type === 'typedef' && root.name === 'XMLHttpRequestBodyInit',
+  )
+  roots.push(...fetchTypedefs)
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []

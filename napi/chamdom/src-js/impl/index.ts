@@ -54,6 +54,7 @@ import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
 import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
 import { fileImplementations } from './file.ts'
+import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { matrixImplementations } from './matrix.ts'
@@ -377,6 +378,7 @@ implementations.XPathEvaluator = XPathEvaluator
 implementations.DOMParser = DOMParser
 implementations.XMLSerializer = XMLSerializer
 Object.assign(implementations, fileImplementations)
+Object.assign(implementations, xhrImplementations)
 Object.assign(implementations.Document, XPathEvaluatorBase)
 implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
 implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document)
@@ -590,4 +592,3 @@ onCollected((document) => {
     releaseDocuments([document])
   }
 })
-

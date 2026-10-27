@@ -26,7 +26,7 @@ const TYPES: Record<string, string> = {
   woff2: 'font/woff2',
 }
 
-function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } | null {
+export function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } | null {
   const comma = url.indexOf(',')
   if (comma === -1) {
     return null
@@ -39,6 +39,10 @@ function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } | null 
     bytes: base64 ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1'),
     type,
   }
+}
+
+export function contentTypeOf(url: URL): string | undefined {
+  return TYPES[url.pathname.split('.').pop()?.toLowerCase() ?? '']
 }
 
 interface ResponseInit {
