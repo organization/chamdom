@@ -31,6 +31,16 @@ function bomEncoding(bytes: Uint8Array): string | undefined {
   return undefined
 }
 
+function xmlUTF16(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0x3c && bytes[1] === 0 && bytes[2] === 0x3f && bytes[3] === 0) {
+    return 'UTF-16LE'
+  }
+  if (bytes[0] === 0 && bytes[1] === 0x3c && bytes[2] === 0 && bytes[3] === 0x3f) {
+    return 'UTF-16BE'
+  }
+  return undefined
+}
+
 function prescan(head: string, xml: boolean): string | undefined {
   if (xml) {
     const declared = /^<\?xml[^>]*\sencoding\s*=\s*["']([^"']+)["']/.exec(head)?.[1]
@@ -64,6 +74,7 @@ export function decode(bytes: Uint8Array, contentType: string, xml: boolean): { 
   const encoding =
     bomEncoding(bytes) ??
     (transport === undefined ? undefined : encodingName(transport)) ??
+    (xml ? xmlUTF16(bytes) : undefined) ??
     prescan(new TextDecoder('windows-1252').decode(bytes.subarray(0, 1024)), xml) ??
     (xml ? 'UTF-8' : 'windows-1252')
   return { text: new TextDecoder(encoding).decode(bytes), encoding }

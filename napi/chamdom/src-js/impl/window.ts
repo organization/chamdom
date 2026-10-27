@@ -70,6 +70,9 @@ function timerInitialization(
   args: unknown[],
   repeat: boolean,
 ): number {
+  if (windowState(self).closed) {
+    return 0
+  }
   const state = windowState(self)
   const timers = runtime(state).timers
   const id = ++runtime(state).nextTimer
@@ -426,37 +429,87 @@ const BarProp = {
   get_visible: () => true,
 }
 
-interface StorageState {
+interface StorageArea {
   map: Map<string, string>
+  used: number
+  quota: number
+}
+
+interface StorageState {
+  area: StorageArea
 }
 
 class StorageImpl extends StateImpl<StorageState> {}
 
-const storageMap = (self: Platform): Map<string, string> => StateImpl.state(self as StorageImpl).map
+const storageArea = (self: Platform): StorageArea => StateImpl.state(self as StorageImpl).area
+const storageMap = (self: Platform): Map<string, string> => storageArea(self).map
 
-const localStorages = new Map<string, Map<string, string>>()
+const storageAreas = {
+  local: new WeakMap<Realm, Map<string, StorageArea>>(),
+  session: new WeakMap<Realm, Map<string, StorageArea>>(),
+}
+
+function areaFor(R: Realm, kind: 'local' | 'session', origin: string): StorageArea {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  let areas = storageAreas[kind].get(top)
+  if (areas === undefined) {
+    areas = new Map()
+    storageAreas[kind].set(top, areas)
+  }
+  let area = areas.get(origin)
+  if (area === undefined) {
+    area = { map: new Map(), used: 0, quota: top.storageQuota }
+    areas.set(origin, area)
+  }
+  return area
+}
+
+function storageOrigin(state: WindowState): string {
+  const url = documentURL(state)
+  const frame = state.realm.frame
+  if (frame !== undefined && (url.href === 'about:blank' || url.href === 'about:srcdoc')) {
+    return storageOrigin(windowState(frame.parent.window!))
+  }
+  return url.origin
+}
+
+function setStorageItem(R: Realm, self: Platform, key: string, value: string): void {
+  const area = storageArea(self)
+  const previous = area.map.get(key)
+  const used = area.used - (previous === undefined ? 0 : key.length + previous.length) + key.length + value.length
+  if (used > area.quota) {
+    throw domException(R, 'QuotaExceededError', `Setting the value of '${key}' exceeded the storage quota.`)
+  }
+  area.map.set(key, value)
+  area.used = used
+}
+
+function removeStorageItem(self: Platform, key: string): void {
+  const area = storageArea(self)
+  const previous = area.map.get(key)
+  if (previous !== undefined) {
+    area.map.delete(key)
+    area.used -= key.length + previous.length
+  }
+}
 
 const Storage = {
   get_length: (_: Realm, self: Platform) => storageMap(self).size,
   key: (_: Realm, self: Platform, index: number) => [...storageMap(self).keys()][index] ?? null,
   getItem: (_: Realm, self: Platform, key: string) => storageMap(self).get(key) ?? null,
-  setItem(_: Realm, self: Platform, key: string, value: string): void {
-    storageMap(self).set(key, value)
-  },
-  removeItem(_: Realm, self: Platform, key: string): void {
-    storageMap(self).delete(key)
-  },
+  setItem: setStorageItem,
+  removeItem: (_: Realm, self: Platform, key: string) => removeStorageItem(self, key),
   clear(_: Realm, self: Platform): void {
     storageMap(self).clear()
+    storageArea(self).used = 0
   },
   supportedPropertyNames: (_: Realm, self: Platform) => [...storageMap(self).keys()],
   namedGetter: (_: Realm, self: Platform, key: string) => storageMap(self).get(key) ?? null,
-  namedSetter(_: Realm, self: Platform, key: string, value: string): void {
-    storageMap(self).set(key, value)
-  },
-  namedDeleter(_: Realm, self: Platform, key: string): void {
-    storageMap(self).delete(key)
-  },
+  namedSetter: setStorageItem,
+  namedDeleter: (_: Realm, self: Platform, key: string) => removeStorageItem(self, key),
 }
 
 const cached = <T extends object>(
@@ -603,24 +656,21 @@ const Window = {
   },
   structuredClone: (_: Realm, __: Platform, value: unknown, options: StructuredSerializeOptions) =>
     structuredClone(value, options),
-  requestAnimationFrame: (R: Realm, _: Platform, callback: Function) => requestFrame(R, callback),
+  requestAnimationFrame: (R: Realm, self: Platform, callback: Function) =>
+    windowState(self).closed ? 0 : requestFrame(R, callback),
   cancelAnimationFrame: (R: Realm, _: Platform, id: number) => cancelFrame(R, id),
   get_localStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
-    return cached(runtime(state), 'localStorage', () => {
-      const origin = documentURL(state).origin
-      let map = localStorages.get(origin)
-      if (map === undefined) {
-        map = new Map()
-        localStorages.set(origin, map)
-      }
-      return create(R, IFACE.Storage, StorageImpl, [{ map }])
-    })
+    return cached(runtime(state), 'localStorage', () =>
+      create(R, IFACE.Storage, StorageImpl, [{ area: areaFor(state.realm, 'local', storageOrigin(state)) }]),
+    )
   },
-  get_sessionStorage: (R: Realm, self: Platform) =>
-    cached(runtime(windowState(self)), 'sessionStorage', () =>
-      create(R, IFACE.Storage, StorageImpl, [{ map: new Map() }]),
-    ),
+  get_sessionStorage(R: Realm, self: Platform): object {
+    const state = windowState(self)
+    return cached(runtime(state), 'sessionStorage', () =>
+      create(R, IFACE.Storage, StorageImpl, [{ area: areaFor(state.realm, 'session', storageOrigin(state)) }]),
+    )
+  },
   get_innerWidth: (_: Realm, self: Platform) => runtime(windowState(self)).innerWidth,
   get_innerHeight: (_: Realm, self: Platform) => runtime(windowState(self)).innerHeight,
   get_outerWidth: (_: Realm, self: Platform) => runtime(windowState(self)).innerWidth,

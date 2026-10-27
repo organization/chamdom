@@ -17,6 +17,7 @@ import {
   fetchText,
   loadDocument,
   startParser,
+  syncResources,
   whenLoaded,
   type ResourceFetcher,
   type ResourceLoader,
@@ -39,6 +40,8 @@ export interface WindowOptions {
   loadBinary?: (url: string) => Uint8Array | null
   fetchResource?: ResourceFetcher
   loadSubresources?: boolean
+  storageQuota?: number
+  visual?: boolean
   contentType?: string
   cookies?: CookieStore
   onError?: (error: unknown) => void
@@ -63,6 +66,15 @@ const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36
 
 hooks.registerRealm = (document, R) => {
   documentRealms[document] ??= R
+}
+
+function hideVisualApis(global: Record<PropertyKey, unknown>): void {
+  const document = global.document as object
+  Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })
+  Object.defineProperty(document, 'visibilityState', { get: () => 'prerender', configurable: true })
+  for (const name of ['requestAnimationFrame', 'cancelAnimationFrame']) {
+    Object.defineProperty(global, name, { value: undefined, writable: true, configurable: true, enumerable: false })
+  }
 }
 
 export function defineLazy(target: object, name: string, get: () => unknown): void {
@@ -136,6 +148,8 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.loadBinary = options.loadBinary
   R.fetchResource = options.fetchResource
   R.loadSubresources = options.loadSubresources !== false
+  R.storageQuota = options.storageQuota ?? 5_000_000
+  R.visual = options.visual !== false
   R.cookies = options.cookies
   R.onError = options.onError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
@@ -183,11 +197,15 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
   defineLazy(global, 'Headers', () => Headers)
+  if (!R.visual) {
+    hideVisualApis(global)
+  }
   const window = global as unknown as Window & typeof globalThis
   options.beforeLoad?.(window)
   if (streaming) {
     loadDocument(R)
   } else if (frame === undefined) {
+    syncResources()
     const load = (): void => {
       if (isActive(R, document)) {
         fire(R, R.global, 'load', {}, undefined, true)
@@ -302,6 +320,8 @@ function openFrame(parent: Realm, element: number): Realm {
       loadBinary: parent.loadBinary,
       fetchResource: parent.fetchResource,
       loadSubresources: parent.loadSubresources,
+      storageQuota: parent.storageQuota,
+      visual: parent.visual,
       userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
       onNotImplemented: parent.notImplemented,
       console: Reflect.get(parent.global, 'console') as Console,

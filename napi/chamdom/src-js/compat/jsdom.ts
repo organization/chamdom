@@ -261,6 +261,7 @@ export class JSDOM {
         },
       },
       loadSubresources: options.resources !== undefined,
+      storageQuota: options.storageQuota === undefined ? undefined : Number(options.storageQuota),
       fetchResource:
         options.resources === undefined
           ? undefined
@@ -277,12 +278,8 @@ export class JSDOM {
       onError: (error) => virtualConsole.emit('jsdomError', uncaught(error)),
       onNotImplemented: (message) =>
         virtualConsole.emit('jsdomError', jsdomError('not-implemented', `Not implemented: ${message}`)),
-      beforeLoad: (window) => {
-        if (!pretendToBeVisual) {
-          hideVisualApis(window)
-        }
-        options.beforeParse?.(window)
-      },
+      visual: pretendToBeVisual,
+      beforeLoad: (window) => options.beforeParse?.(window),
     }
     this[kOptions] = { virtualConsole, cookieJar, includeNodeLocations }
     this[kWindow] = createWindow(windowOptions)
@@ -369,42 +366,44 @@ export class JSDOM {
     if (options.contentType !== undefined) {
       throw new TypeError('Cannot supply a contentType option when using fromURL')
     }
+    const requested = new URL(url)
     const normalized: ConstructorOptions = { ...options }
     if (options.referrer !== undefined) {
       normalized.referrer = new URL(options.referrer).href
     }
     normalized.cookieJar ??= new CookieJar()
+    const resources = typeof options.resources === 'object' ? options.resources : {}
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en',
+      'User-Agent': resources.userAgent ?? DEFAULT_USER_AGENT,
     }
     if (normalized.referrer !== undefined) {
       headers.Referer = normalized.referrer
     }
-    const cookie = await normalized.cookieJar.getCookieString(url)
+    const cookie = await normalized.cookieJar.getCookieString(requested.href)
     if (cookie !== '') {
       headers.Cookie = cookie
     }
-    const response = await fetch(url, { headers })
+    const response = await fetch(requested.href, {
+      headers,
+      ...(resources.dispatcher === undefined ? {} : { dispatcher: resources.dispatcher }),
+    } as RequestInit)
     for (const value of response.headers.getSetCookie()) {
       await normalized.cookieJar.setCookie(value, response.url, { ignoreError: true })
     }
     if (!response.ok) {
       throw new Error(`Resource was not loaded. Status: ${response.status}`)
     }
+    const final = new URL(response.url)
+    if (final.hash === '' && requested.hash !== '') {
+      final.hash = requested.hash
+    }
     return new JSDOM(new Uint8Array(await response.arrayBuffer()), {
       ...normalized,
-      url: response.url,
+      url: final.href,
       contentType: response.headers.get('content-type') ?? undefined,
     })
-  }
-}
-
-function hideVisualApis(window: Window & typeof globalThis): void {
-  const document = window.document
-  Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })
-  Object.defineProperty(document, 'visibilityState', { get: () => 'prerender', configurable: true })
-  for (const name of ['requestAnimationFrame', 'cancelAnimationFrame']) {
-    Object.defineProperty(window, name, { value: undefined, writable: true, configurable: true, enumerable: false })
   }
 }
 
