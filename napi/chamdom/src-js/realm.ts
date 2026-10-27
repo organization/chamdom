@@ -28,7 +28,8 @@ export interface Realm {
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
-  fetchResource: ((url: string, element: object | null) => Promise<Uint8Array | null>) | undefined
+  fetchResource: ((url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null>) | undefined
+  requests: AbortController
   loadSubresources: boolean
   storageQuota: number
   visual: boolean
@@ -117,6 +118,7 @@ export function createRealm(isolated: boolean): Realm {
     loadResource: undefined,
     loadBinary: undefined,
     fetchResource: undefined,
+    requests: new AbortController(),
     loadSubresources: true,
     storageQuota: 5_000_000,
     visual: true,

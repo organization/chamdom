@@ -127,7 +127,7 @@ function resourceFetcher(
   cookieJar: CookieJar,
   virtualConsole: VirtualConsole,
   referrer: () => string,
-): (url: string, element: object | null) => Promise<Uint8Array | null> {
+): (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null> {
   const interceptors = resources.interceptors ?? []
   const callbacks = interceptors.filter(
     (interceptor): interceptor is { [kCallback]: InterceptorCallback } =>
@@ -139,7 +139,7 @@ function resourceFetcher(
       ? resources.dispatcher.compose(...transport)
       : resources.dispatcher
   const userAgent = resources.userAgent ?? DEFAULT_USER_AGENT
-  return async (url, element) => {
+  return async (url, element, signal) => {
     try {
       const headers: Record<string, string> = { 'User-Agent': userAgent, Accept: '*/*' }
       if (referrer() !== '') {
@@ -147,7 +147,7 @@ function resourceFetcher(
       }
       let response: Response | undefined
       for (const callback of callbacks) {
-        const result = await callback[kCallback](new Request(url, { headers }), {
+        const result = await callback[kCallback](new Request(url, { headers, signal }), {
           element: element as Element | null,
         })
         if (result instanceof Response) {
@@ -161,7 +161,7 @@ function resourceFetcher(
       if (response === undefined) {
         response = await fetchFollowingRedirects(
           url,
-          { headers, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit,
+          { headers, signal, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit,
           /^https?:/.test(url) ? jarAccess(cookieJar) : undefined,
         )
       }
@@ -171,7 +171,7 @@ function resourceFetcher(
       }
       return new Uint8Array(await response.arrayBuffer())
     } catch (cause) {
-      if (element !== null) {
+      if (element !== null && !signal.aborted) {
         const name = (element as Element).localName
         virtualConsole.emit(
           'jsdomError',

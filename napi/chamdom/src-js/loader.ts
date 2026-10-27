@@ -27,10 +27,10 @@ import type { Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
-export type ResourceFetcher = (url: string, element: object | null) => Promise<Uint8Array | null>
+export type ResourceFetcher = (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null>
 
 export function fetchText(R: Realm, url: string, element: number): Promise<string | null> {
-  return R.fetchResource!(url, element === 0 ? null : wrap(element)).then(
+  return R.fetchResource!(url, element === 0 ? null : wrap(element), R.requests.signal).then(
     (bytes) => (bytes === null ? null : new TextDecoder().decode(bytes)),
     () => null,
   )

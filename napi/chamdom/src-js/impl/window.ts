@@ -174,6 +174,7 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 
 export function closeWindow(state: WindowState): void {
   state.closed = true
+  state.realm.requests.abort()
   const data = runtime(state)
   for (const timer of data.timers.values()) {
     if (timer.repeat) {
@@ -618,7 +619,11 @@ const Window = {
     closeWindow(windowState(self))
   },
   get_closed: (_: Realm, self: Platform) => windowState(self).closed,
-  stop: () => {},
+  stop(_: Realm, self: Platform): void {
+    const realm = windowState(self).realm
+    realm.requests.abort()
+    realm.requests = new AbortController()
+  },
   focus: () => {},
   blur: () => {},
   get_length: (_: Realm, self: Platform) => hooks.frames(windowState(self).realm).length,

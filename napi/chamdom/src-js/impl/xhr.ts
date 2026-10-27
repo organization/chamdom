@@ -453,6 +453,8 @@ function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): v
   const state = stateOf(self)
   const generation = state.generation
   const controller = new AbortController()
+  const windowSignal = R.requests.signal
+  const signal = AbortSignal.any([controller.signal, windowSignal])
   startTimer(R, self, controller)
   readBlobs(body)
     .then(() => {
@@ -461,7 +463,7 @@ function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): v
       }
       const extracted = extractBody(R, body)
       addContentType(request, extracted)
-      return load(R, { ...request, body: extracted?.bytes ?? null }, controller.signal)
+      return load(R, { ...request, body: extracted?.bytes ?? null }, signal)
     })
     .then(
       (response) => {
@@ -481,6 +483,11 @@ function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): v
         )
       },
       () => {
+        if (windowSignal.aborted) {
+          terminate(state)
+          state.send = false
+          return
+        }
         queueTask(
           R,
           () => {
