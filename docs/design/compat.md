@@ -22,7 +22,7 @@ Recorded on 2026-10-27:
 
 | Suite                         | Passed        | Failed         | Notes                     |
 | ----------------------------- | ------------- | -------------- | ------------------------- |
-| jsdom `test/api`              | 563           | 71             |                           |
+| jsdom `test/api`              | 568           | 66             |                           |
 | linkedom                      | 96 assertions | 114 assertions | 19 of 41 files stop early |
 | happy-dom `GlobalRegistrator` | 4             | 5              |                           |
 
