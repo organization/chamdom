@@ -173,7 +173,7 @@ process.on('message', async (message: { paths: string[] }) => {
     } catch (error) {
       result = { path, status: 'CRASH', message: String(error), subtests: [] }
     }
-    process.send!({ result })
+    await new Promise((resolve) => process.send!({ result }, resolve))
   }
   process.send!({ done: true })
 })
