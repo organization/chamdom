@@ -94,6 +94,7 @@ export function load(): Model {
     (root) => root.type === 'typedef' && root.name === 'XMLHttpRequestBodyInit',
   )
   roots.push(...fetchTypedefs)
+  roots.push(...parse('typedef DOMString CSSOMString;'))
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []

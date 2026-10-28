@@ -122,7 +122,7 @@ function convert(
   attributes: W.ExtendedAttribute[] = [],
 ): string {
   const resolved = resolve(type)
-  const all = [...attributes, ...resolved.extAttrs]
+  const all = [...attributes, ...type.extAttrs, ...resolved.extAttrs]
   if (resolved.nullable && !resolved.union) {
     const inner = convert(withNullable(resolved, false), value, context, attributes)
     return `(${value} === null || ${value} === undefined ? null : ${inner})`
