@@ -2197,6 +2197,7 @@ export function cloneControlState(source: number, copy: number): void {
   target.value = state.value
   target.dirtyValue = state.dirtyValue
   target.checked = state.checked
+  target.checkedSet = state.checkedSet
   target.dirtyChecked = state.dirtyChecked
   target.indeterminate = state.indeterminate
 }
