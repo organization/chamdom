@@ -457,6 +457,24 @@ export function loadLink(id: number): void {
   )
 }
 
+function loadStyle(id: number): void {
+  updateStyleBlock(id)
+  const document = ownerDocumentOf(id)
+  const R = documentRealms[document]
+  if (!isActive(R, document) || namespaceOf(id) !== NS_HTML) {
+    return
+  }
+  hooks.setTimeout(
+    R,
+    () => {
+      if ((read(id, KIND) & CONNECTED) !== 0) {
+        fire(R, wrap(id)!, 'load')
+      }
+    },
+    0,
+  )
+}
+
 function startScript(id: number): void {
   const document = ownerDocumentOf(id)
   const R = documentRealms[document]
@@ -501,7 +519,7 @@ export function syncResources(): void {
     } else if (name === 'img') {
       imageInserted(id)
     } else if (name === 'style') {
-      updateStyleBlock(id)
+      loadStyle(id)
     } else {
       startScript(id)
     }
