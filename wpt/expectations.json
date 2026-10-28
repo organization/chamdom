@@ -6861,7 +6861,7 @@
     "status": "TIMEOUT"
   },
   "html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html": {
-    "pass": 6,
+    "pass": 5,
     "total": 16,
     "status": "TIMEOUT"
   },
