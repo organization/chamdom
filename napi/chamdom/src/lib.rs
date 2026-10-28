@@ -955,6 +955,11 @@ pub fn match_media(document: u32, query: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn source_size(document: u32, sizes: String) -> f64 {
+    with(|tree| f64::from(tree.source_size(node(document), &sizes)))
+}
+
+#[napi(catch_unwind)]
 pub fn media_text(document: u32, query: String) -> String {
     with(|tree| tree.media_text(node(document), &query))
 }
