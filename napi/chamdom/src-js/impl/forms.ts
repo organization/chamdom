@@ -26,7 +26,7 @@ import {
   nodeListIds,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { createEvent, dispatch, fire, windowObject } from './events.ts'
+import { createEvent, dispatch, fire, reportException, windowObject } from './events.ts'
 import { documentState, parseURL } from './document.ts'
 import { File as HostFile } from 'node:buffer'
 
@@ -2324,7 +2324,7 @@ export function hasActivationBehavior(id: number): boolean {
 }
 
 export function legacyPreActivation(_R: Realm, id: number): unknown {
-  if (!isHTML(id, 'input') || isDisabled(id)) {
+  if (!isHTML(id, 'input')) {
     return undefined
   }
   const type = inputType(id)
@@ -2401,10 +2401,10 @@ const unchangedRadios = new Set<number>()
 
 export function activationBehavior(R: Realm, id: number, event: Platform): void {
   if (isHTML(id, 'input')) {
-    if (isDisabled(id)) {
+    const type = inputType(id)
+    if (isDisabled(id) && type !== 'checkbox' && type !== 'radio') {
       return
     }
-    const type = inputType(id)
     if (type === 'checkbox' || type === 'radio') {
       if ((read(id, KIND) & CONNECTED) === 0 || unchangedRadios.delete(id)) {
         return
@@ -2487,6 +2487,23 @@ function followHyperlink(R: Realm, id: number): void {
   const location = Reflect.get(windowObject(R.window), 'location') as { href: string }
   try {
     const url = new URL(href, location.href)
+    if (url.protocol === 'javascript:') {
+      if (R.runScripts) {
+        const code = decodeURIComponent(url.href.slice('javascript:'.length))
+        hooks.setTimeout(
+          R,
+          () => {
+            try {
+              R.evaluate(code)
+            } catch (error) {
+              reportException(R, error)
+            }
+          },
+          0,
+        )
+      }
+      return
+    }
     const current = new URL(location.href)
     if (url.href.split('#')[0] === current.href.split('#')[0] && url.hash !== '') {
       location.href = url.href
