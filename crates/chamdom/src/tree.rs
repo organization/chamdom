@@ -574,6 +574,13 @@ impl Store {
         })
     }
 
+    pub(crate) fn is_script(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|element| {
+            element.name.local == local_name!("script")
+                && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
+        })
+    }
+
     pub(crate) fn record_resource(&mut self, node: NodeId) {
         self.resources.push(node.get());
         self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
