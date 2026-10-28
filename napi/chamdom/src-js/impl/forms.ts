@@ -37,7 +37,15 @@ import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseFloatingPoint, reflect } from './reflect.ts'
-import { bumpAttributeVersion, childrenOf, following, isInclusiveAncestor, kindOf, parentOf } from './tree.ts'
+import {
+  bumpAttributeVersion,
+  childrenOf,
+  following,
+  followingSkippingChildren,
+  isInclusiveAncestor,
+  kindOf,
+  parentOf,
+} from './tree.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -60,6 +68,7 @@ interface ControlState {
   files: object | null
   userEdited: boolean
   type: string
+  settled: string
 }
 
 let statesVersion = 0
@@ -88,6 +97,7 @@ function controlState(id: number): ControlState {
     files: null,
     userEdited: false,
     type: isHTML(id, 'input') ? inputType(id) : '',
+    settled: '',
   })
 }
 
@@ -618,31 +628,36 @@ export function textareaValue(id: number): string {
 
 function optionsOf(select: number): number[] {
   const options: number[] = []
-  for (const child of childrenOf(select)) {
-    if (isHTML(child, 'option')) {
-      options.push(child)
-    } else if (isHTML(child, 'optgroup')) {
-      for (const grandchild of childrenOf(child)) {
-        if (isHTML(grandchild, 'option')) {
-          options.push(grandchild)
-        }
-      }
+  let node = following(select, select)
+  while (node !== 0) {
+    if (isHTML(node, 'option')) {
+      options.push(node)
     }
+    const skip =
+      isHTML(node, 'select', 'hr', 'option', 'datalist') || (isHTML(node, 'optgroup') && optgroupBetween(node, select))
+    node = skip ? followingSkippingChildren(node, select) : following(node, select)
   }
   return options
 }
 
-const selectOf = (option: number): number => {
-  const parent = parentOf(option)
-  if (parent === 0) {
-    return 0
+function optgroupBetween(node: number, select: number): boolean {
+  for (let ancestor = parentOf(node); ancestor !== select && ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'optgroup')) {
+      return true
+    }
   }
-  if (isHTML(parent, 'select')) {
-    return parent
-  }
-  if (isHTML(parent, 'optgroup')) {
-    const grandparent = parentOf(parent)
-    return grandparent !== 0 && isHTML(grandparent, 'select') ? grandparent : 0
+  return false
+}
+
+function selectOf(option: number): number {
+  let optgroups = 0
+  for (let ancestor = parentOf(option); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'select')) {
+      return ancestor
+    }
+    if (isHTML(ancestor, 'hr', 'option', 'datalist') || (isHTML(ancestor, 'optgroup') && ++optgroups > 1)) {
+      return 0
+    }
   }
   return 0
 }
@@ -669,11 +684,15 @@ const optionSelected = (option: number): boolean => {
   return state !== undefined && state.selectedSet ? state.selected : getAttributeValue(option, 'selected') !== null
 }
 
+const selectednessKey = (select: number, options: number[]): string =>
+  `${isMultiple(select)} ${displaySize(select)} ${options.map((option) => (isDisabled(option) ? -option : option))}`
+
 export function runSelectedness(select: number): void {
+  const options = optionsOf(select)
+  controlState(select).settled = selectednessKey(select, options)
   if (isMultiple(select)) {
     return
   }
-  const options = optionsOf(select)
   const selected = options.filter(optionSelected)
   if (selected.length === 0 && displaySize(select) === 1) {
     const first = options.find((option) => !isDisabled(option))
@@ -690,15 +709,22 @@ export function runSelectedness(select: number): void {
   }
 }
 
+function settleSelectedness(select: number): void {
+  if (peekState(select)?.settled !== selectednessKey(select, optionsOf(select))) {
+    runSelectedness(select)
+  }
+}
+
 const isOptionSelected = (option: number): boolean => {
   const select = selectOf(option)
   if (select !== 0) {
-    runSelectedness(select)
+    settleSelectedness(select)
   }
   return optionSelected(option)
 }
 
 function selectOption(select: number, target: number): void {
+  settleSelectedness(select)
   for (const option of optionsOf(select)) {
     if (option === target) {
       setSelected(option, true)
@@ -927,7 +953,7 @@ function validityOf(id: number): Validity {
       const options = optionsOf(id)
       const index = selectedIndex(id)
       const placeholder =
-        options[0] !== undefined && optionValue(options[0]) === '' && parentOf(options[0]) === id ? options[0] : 0
+        options[0] !== undefined && optionValue(options[0]) === '' && !optgroupBetween(options[0], id) ? options[0] : 0
       result.valueMissing = index === -1 || (placeholder !== 0 && options[index] === placeholder)
     } else if (required) {
       result.valueMissing = selectedIndex(id) === -1
@@ -1425,8 +1451,8 @@ function selectedOptionsCollection(R: Realm, select: number): object {
 
 function addOption(R: Realm, select: number, element: object, before: object | number | null): void {
   const id = nodeId(element)
-  if (before !== null && typeof before === 'object' && isInclusiveAncestor(id, nodeId(before))) {
-    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the reference element.')
+  if (isInclusiveAncestor(id, select)) {
+    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the select element.')
   }
   let reference = 0
   if (typeof before === 'number') {
@@ -1436,6 +1462,9 @@ function addOption(R: Realm, select: number, element: object, before: object | n
   }
   if (reference !== 0 && !isInclusiveAncestor(select, reference)) {
     throw domException(R, 'NotFoundError', 'The reference element is not a descendant of the select element.')
+  }
+  if (reference === id) {
+    return
   }
   const parent = reference === 0 ? select : parentOf(reference)
   mutations.preInsert(R, id, parent, reference)
@@ -1493,6 +1522,9 @@ const HTMLSelectElement = {
   indexedSetter: (R: Realm, self: Platform, index: number, option: object | null) =>
     setOptionAt(R, idOfSelf(self), index, option),
   namedItem(_: Realm, self: Platform, name: string): object | null {
+    if (name === '') {
+      return null
+    }
     const option = optionsOf(idOfSelf(self)).find(
       (id) => getAttributeValue(id, 'id') === name || getAttributeValue(id, 'name') === name,
     )
@@ -1519,6 +1551,7 @@ const HTMLSelectElement = {
   get_selectedIndex: (_: Realm, self: Platform) => selectedIndex(idOfSelf(self)),
   set_selectedIndex(_: Realm, self: Platform, index: number): void {
     const select = idOfSelf(self)
+    settleSelectedness(select)
     const options = optionsOf(select)
     for (let i = 0; i < options.length; i++) {
       setSelected(options[i], i === index)
@@ -1530,6 +1563,7 @@ const HTMLSelectElement = {
   get_value: (_: Realm, self: Platform) => selectValue(idOfSelf(self)),
   set_value(_: Realm, self: Platform, value: string): void {
     const select = idOfSelf(self)
+    settleSelectedness(select)
     let found = false
     for (const option of optionsOf(select)) {
       const match = !found && optionValue(option) === value
