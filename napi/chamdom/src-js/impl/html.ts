@@ -11,6 +11,7 @@ import { hooks } from './hooks.ts'
 import { parseURL } from './document.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
+import { parseInteger } from './reflect.ts'
 import { syncStates } from './states.ts'
 import { childrenOf, firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
@@ -300,14 +301,9 @@ export const HTMLElement = {
   get_tabIndex(_: Realm, self: Platform): number {
     const id = idOfSelf(self)
     const value = getAttributeValue(id, 'tabindex')
-    if (value !== null) {
-      const match = /^[\t\n\f\r ]*([-+]?\d+)/.exec(value)
-      if (match !== null) {
-        const parsed = Number(match[1])
-        if (parsed >= -2147483648 && parsed <= 2147483647) {
-          return parsed
-        }
-      }
+    const parsed = value === null ? null : parseInteger(value)
+    if (parsed !== null && parsed >= -2147483648 && parsed <= 2147483647) {
+      return parsed
     }
     return isFocusable(id) ||
       isHTMLName(id, 'a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea', 'summary')
