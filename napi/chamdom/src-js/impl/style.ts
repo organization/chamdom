@@ -10,7 +10,7 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
-import { parseURL } from './document.ts'
+import { baseURL, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 
 interface StyleState {
@@ -273,13 +273,40 @@ const importURLs = new Map<number, string>()
 let importsTree = -1
 let importsAttributes = -1
 
+function ownerBase(document: number, owner: number): string {
+  const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
+  return (href === null ? null : parseURL(document, href))?.href ?? baseURL(document)
+}
+
 function importBase(document: number, sheet: number, parent: number): string | undefined {
   if (parent !== 0) {
     return importURLs.get(parent)
   }
-  const owner = binding.sheetOwner(sheet) ?? 0
-  const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
-  return (href === null ? null : parseURL(document, href))?.href ?? parseURL(document, '')?.href
+  return ownerBase(document, binding.sheetOwner(sheet) ?? 0)
+}
+
+function reportSyntaxErrors(R: Realm | undefined, sheetText: string, errors: string[]): void {
+  for (const message of errors) {
+    R?.onCSSError?.({ sheetText, cause: new SyntaxError(message) })
+  }
+}
+
+export function updateStyleBlock(id: number): void {
+  const document = ownerDocumentOf(id)
+  const R = documentRealms[document]
+  if (R?.onCSSError === undefined) {
+    return
+  }
+  const { source, errors, imports } = binding.updateStyleBlock(id)
+  reportSyntaxErrors(R, source, errors)
+  const base = ownerBase(document, id)
+  for (const url of imports) {
+    try {
+      new URL(url, base)
+    } catch (cause) {
+      R.onCSSError?.({ url, base, cause: cause as TypeError })
+    }
+  }
 }
 
 export function loadImports(context: number): void {
@@ -299,7 +326,7 @@ export function loadImports(context: number): void {
         importURLs.set(item.id, url.href)
       }
       const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href)
-      binding.resolveImport(item.id, text ?? undefined)
+      reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
     }
   }
   importsTree = treeVersion()

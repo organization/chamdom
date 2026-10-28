@@ -279,6 +279,17 @@ export class JSDOM {
           ? options.resources.userAgent
           : DEFAULT_USER_AGENT,
       onError: (error) => virtualConsole.emit('jsdomError', uncaught(error)),
+      onCSSError: (error) =>
+        virtualConsole.emit(
+          'jsdomError',
+          'sheetText' in error
+            ? jsdomError('css-parsing', 'Could not parse CSS stylesheet', error)
+            : jsdomError(
+                'resource-loading',
+                `Could not parse CSS @import URL "${error.url}" relative to base URL "${error.base}"`,
+                { url: error.url, cause: error.cause },
+              ),
+        ),
       onNotImplemented: (message) =>
         virtualConsole.emit('jsdomError', jsdomError('not-implemented', `Not implemented: ${message}`)),
       visual: pretendToBeVisual,

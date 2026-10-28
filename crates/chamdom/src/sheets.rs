@@ -3,10 +3,12 @@ use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::ToCss as _;
-use cssparser::{Parser, SourceLocation};
+use cssparser::{BasicParseErrorKind, ParseErrorKind, Parser, SourceLocation, Token};
 use html5ever::{local_name, ns};
 use selectors::matching::QuirksMode as SelectorQuirksMode;
+use selectors::parser::SelectorParseErrorKind;
 use style::custom_properties::AttrTaint;
+use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::media_queries::MediaList;
 use style::parser::Parse;
 use style::parser::ParserContext;
@@ -19,9 +21,9 @@ use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
     DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
 };
-use style::stylesheets::{PageRule, PageSelectors};
+use style::stylesheets::{PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
-use style_traits::{ParsingMode, ToCss};
+use style_traits::{ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
@@ -51,6 +53,115 @@ pub struct PendingImport {
 }
 
 type ImportRequests = Vec<(String, Arc<Locked<ImportRule>>)>;
+
+#[derive(Default)]
+pub struct StyleBlockUpdate {
+    pub source: String,
+    pub errors: Vec<String>,
+    pub imports: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct ErrorCollector(RefCell<Vec<String>>);
+
+impl ParseErrorReporter for ErrorCollector {
+    fn report_error(
+        &self,
+        _url: &UrlExtraData,
+        location: SourceLocation,
+        error: ContextualParseError,
+    ) {
+        if !breaks_syntax(&error) {
+            return;
+        }
+        self.0.borrow_mut().push(format!(
+            "{}:{}: {error}",
+            location.line + 1,
+            location.column
+        ));
+    }
+}
+
+const CSS_AT_RULES: [&str; 45] = [
+    "annotation",
+    "bottom-center",
+    "bottom-left",
+    "bottom-left-corner",
+    "bottom-right",
+    "bottom-right-corner",
+    "character-variant",
+    "charset",
+    "color-profile",
+    "container",
+    "counter-style",
+    "custom-media",
+    "document",
+    "font-face",
+    "font-feature-values",
+    "font-palette-values",
+    "function",
+    "historical-forms",
+    "import",
+    "keyframes",
+    "layer",
+    "left-bottom",
+    "left-middle",
+    "left-top",
+    "media",
+    "namespace",
+    "ornaments",
+    "page",
+    "position-try",
+    "property",
+    "right-bottom",
+    "right-middle",
+    "right-top",
+    "scope",
+    "starting-style",
+    "styleset",
+    "stylistic",
+    "supports",
+    "swash",
+    "top-center",
+    "top-left",
+    "top-left-corner",
+    "top-right",
+    "top-right-corner",
+    "view-transition",
+];
+
+fn breaks_syntax(error: &ContextualParseError) -> bool {
+    let (ContextualParseError::InvalidRule(slice, error)
+    | ContextualParseError::UnsupportedRule(slice, error)) = error
+    else {
+        return false;
+    };
+    match &error.kind {
+        ParseErrorKind::Basic(BasicParseErrorKind::AtRuleInvalid) => {
+            let name = slice
+                .trim_start()
+                .trim_start_matches('@')
+                .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+                .next()
+                .unwrap_or_default();
+            !name.starts_with('-')
+                && !CSS_AT_RULES
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(name))
+        }
+        ParseErrorKind::Custom(StyleParseErrorKind::SelectorError(
+            SelectorParseErrorKind::UnexpectedIdent
+            | SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+        )) => false,
+        ParseErrorKind::Custom(StyleParseErrorKind::SelectorError(
+            SelectorParseErrorKind::EmptySelector,
+        )) => !matches!(
+            Parser::new(slice).next(),
+            Ok(Token::CurlyBracketBlock) | Err(_)
+        ),
+        _ => true,
+    }
+}
 
 fn specified_url(url: &CssUrl) -> String {
     let css = url.to_css_string();
@@ -251,6 +362,7 @@ impl Tree {
         source: &str,
         media: Option<&str>,
         imports: bool,
+        errors: Option<&ErrorCollector>,
     ) -> (DocumentStyleSheet, ImportRequests) {
         let mode = self.document(document).quirks_mode;
         let lock = &self.store.style_lock;
@@ -263,7 +375,7 @@ impl Tree {
             Arc::new(lock.wrap(media)),
             lock.clone(),
             imports.then_some(&collector as &dyn StylesheetLoader),
-            None,
+            errors.map(|errors| errors as &dyn ParseErrorReporter),
             quirks(mode),
             AllowImportRules::Yes,
         )));
@@ -324,28 +436,29 @@ impl Tree {
             .collect()
     }
 
-    pub fn resolve_import(&mut self, id: u32, text: Option<&str>) {
+    pub fn resolve_import(&mut self, id: u32, text: Option<&str>) -> Vec<String> {
         let Some(record) = id
             .checked_sub(1)
             .and_then(|index| self.imports.get(index as usize))
         else {
-            return;
+            return Vec::new();
         };
         let (Some(rule), Some(text)) = (record.rule.clone(), text) else {
-            return;
+            return Vec::new();
         };
         let sheet = record.sheet;
         let child_handle = record.child;
         let Some(document) = self.sheet(sheet).map(|record| record.document) else {
-            return;
+            return Vec::new();
         };
         let mode = self.document(document).quirks_mode;
         let lock = self.store.style_lock.clone();
         let target = match &rule.read_with(&lock.read()).stylesheet {
             ImportSheet::Sheet(child) => child.clone(),
-            _ => return,
+            _ => return Vec::new(),
         };
         let collector = ImportCollector::new(quirks(mode));
+        let errors = ErrorCollector::default();
         let parsed = Stylesheet::from_str(
             text,
             URL_DATA.clone(),
@@ -353,7 +466,7 @@ impl Tree {
             target.media.clone(),
             lock.clone(),
             Some(&collector),
-            None,
+            Some(&errors),
             quirks(mode),
             AllowImportRules::Yes,
         );
@@ -364,6 +477,7 @@ impl Tree {
         }
         self.register_imports(child_handle, id, collector.requests.into_inner());
         self.touch_sheets();
+        errors.0.into_inner()
     }
 
     fn touch_sheets(&mut self) {
@@ -393,35 +507,98 @@ impl Tree {
     fn owners(&self, root: NodeId) -> Vec<(NodeId, String, Option<String>)> {
         self.descendants(root)
             .filter_map(|node| {
-                let element = self.element(node)?;
-                let media = element
-                    .attribute(&ns!(), &local_name!("media"))
-                    .map(str::to_owned);
-                if element.name.local == local_name!("style")
-                    && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
-                {
-                    let kind = element.attribute(&ns!(), &local_name!("type"));
-                    if kind.is_some_and(|kind| {
-                        !kind.is_empty() && !kind.eq_ignore_ascii_case("text/css")
-                    }) {
-                        return None;
-                    }
-                    let source = self
-                        .children(node)
-                        .filter(|&child| self.node_type(child) == NodeType::Text)
-                        .map(|child| self.data(child))
-                        .collect();
-                    return Some((node, source, media));
-                }
-                if element.name.ns == ns!(html) && element.name.local == local_name!("link") {
-                    return self
-                        .link_sources
-                        .get(&node)
-                        .map(|source| (node, source.clone(), media));
-                }
-                None
+                self.owner_source(node)
+                    .map(|(source, media)| (node, source, media))
             })
             .collect()
+    }
+
+    fn owner_source(&self, node: NodeId) -> Option<(String, Option<String>)> {
+        let element = self.element(node)?;
+        let media = element
+            .attribute(&ns!(), &local_name!("media"))
+            .map(str::to_owned);
+        if element.name.local == local_name!("style")
+            && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
+        {
+            let kind = element.attribute(&ns!(), &local_name!("type"));
+            if kind.is_some_and(|kind| !kind.is_empty() && !kind.eq_ignore_ascii_case("text/css")) {
+                return None;
+            }
+            let source = self
+                .children(node)
+                .filter(|&child| self.node_type(child) == NodeType::Text)
+                .map(|child| self.data(child))
+                .collect();
+            return Some((source, media));
+        }
+        if element.name.ns == ns!(html) && element.name.local == local_name!("link") {
+            return self
+                .link_sources
+                .get(&node)
+                .map(|source| (source.clone(), media));
+        }
+        None
+    }
+
+    fn owner_sheet_current(&self, owner: NodeId, source: &str, document: NodeId) -> Option<u32> {
+        self.owner_sheets.get(&owner).copied().filter(|&handle| {
+            self.sheet(handle)
+                .is_some_and(|record| record.source == source && record.document == document)
+        })
+    }
+
+    fn install_owner_sheet(
+        &mut self,
+        document: NodeId,
+        owner: NodeId,
+        source: &str,
+        media: Option<&str>,
+        errors: Option<&ErrorCollector>,
+    ) -> u32 {
+        if let Some(old) = self.owner_sheets.get(&owner).copied() {
+            self.detach_sheet(old);
+        }
+        let (sheet, requests) = self.parse_sheet(document, source, media, true, errors);
+        let handle = self.add_sheet(SheetRecord {
+            document,
+            owner: Some(owner),
+            source: source.to_owned(),
+            sheet,
+        });
+        self.register_imports(handle, 0, requests);
+        self.owner_sheets.insert(owner, handle);
+        handle
+    }
+
+    pub fn update_style_block(&mut self, element: NodeId) -> StyleBlockUpdate {
+        crate::styling::enable_preferences();
+        let mut update = StyleBlockUpdate::default();
+        if !self.is_connected(element) {
+            return update;
+        }
+        let Some((source, media)) = self.owner_source(element) else {
+            return update;
+        };
+        let document = self.owner_document(element);
+        if self
+            .owner_sheet_current(element, &source, document)
+            .is_some()
+        {
+            return update;
+        }
+        let errors = ErrorCollector::default();
+        let handle =
+            self.install_owner_sheet(document, element, &source, media.as_deref(), Some(&errors));
+        update.errors = errors.0.into_inner();
+        update.imports = self
+            .imports
+            .iter()
+            .filter(|import| import.sheet == handle && import.rule.is_some())
+            .map(|import| import.url.clone())
+            .collect();
+        update.source = source;
+        update
     }
 
     fn sheet_list_key(&self) -> [u32; 3] {
@@ -449,28 +626,11 @@ impl Tree {
         let owners = self.owners(root);
         let mut handles = Vec::with_capacity(owners.len());
         for (owner, source, media) in &owners {
-            let current = self.owner_sheets.get(owner).copied();
-            let reusable = current.filter(|&handle| {
-                self.sheet(handle)
-                    .is_some_and(|record| record.source == *source && record.document == document)
-            });
-            let handle = if let Some(handle) = reusable {
-                handle
-            } else {
-                if let Some(old) = current {
-                    self.detach_sheet(old);
-                }
-                let (sheet, requests) = self.parse_sheet(document, source, media.as_deref(), true);
-                let handle = self.add_sheet(SheetRecord {
-                    document,
-                    owner: Some(*owner),
-                    source: source.clone(),
-                    sheet,
+            let handle = self
+                .owner_sheet_current(*owner, source, document)
+                .unwrap_or_else(|| {
+                    self.install_owner_sheet(document, *owner, source, media.as_deref(), None)
                 });
-                self.register_imports(handle, 0, requests);
-                self.owner_sheets.insert(*owner, handle);
-                handle
-            };
             handles.push(handle);
         }
         let stale: Vec<NodeId> = self
@@ -572,7 +732,7 @@ impl Tree {
     }
 
     pub fn create_sheet(&mut self, document: NodeId, media: Option<&str>) -> u32 {
-        let (sheet, _) = self.parse_sheet(document, "", media, false);
+        let (sheet, _) = self.parse_sheet(document, "", media, false, None);
         self.add_sheet(SheetRecord {
             document,
             owner: None,
@@ -585,7 +745,7 @@ impl Tree {
         let Some(record) = self.sheet(handle) else {
             return false;
         };
-        let (replacement, _) = self.parse_sheet(record.document, source, None, false);
+        let (replacement, _) = self.parse_sheet(record.document, source, None, false, None);
         let target = record.sheet.clone();
         let lock = self.store.style_lock.clone();
         let contents = replacement.0.contents.read_with(&lock.read()).clone();

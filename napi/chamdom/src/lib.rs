@@ -846,8 +846,27 @@ pub fn import_info(sheet: u32, key: f64) -> Option<ImportInfo> {
 }
 
 #[napi(catch_unwind)]
-pub fn resolve_import(id: u32, text: Option<String>) {
-    with(|tree| tree.resolve_import(id, text.as_deref()));
+pub fn resolve_import(id: u32, text: Option<String>) -> Vec<String> {
+    with(|tree| tree.resolve_import(id, text.as_deref()))
+}
+
+#[napi(object)]
+pub struct StyleBlock {
+    pub source: String,
+    pub errors: Vec<String>,
+    pub imports: Vec<String>,
+}
+
+#[napi(catch_unwind)]
+pub fn update_style_block(element: u32) -> StyleBlock {
+    with(|tree| {
+        let update = tree.update_style_block(node(element));
+        StyleBlock {
+            source: update.source,
+            errors: update.errors,
+            imports: update.imports,
+        }
+    })
 }
 
 #[napi(catch_unwind)]
