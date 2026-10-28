@@ -8,7 +8,15 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
-import { firstElementChildOf, isInclusiveAncestor, kindOf, nextElementSiblingOf, parentOf } from './tree.ts'
+import {
+  firstElementChildOf,
+  isInclusiveAncestor,
+  isShadowRootId,
+  kindOf,
+  nextElementSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 
 const isDisabled = (id: number): boolean => {
@@ -190,10 +198,34 @@ export function blur(R: Realm, id: number): void {
   }
 }
 
-export function activeElement(document: number): object | null {
+function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
+    if (id === ancestor) {
+      return true
+    }
+  }
+  return false
+}
+
+export function activeElement(root: number): object | null {
+  const document = ownerDocumentOf(root)
   const focused = focusedElement(document)
-  if (focused !== 0 && (read(focused, KIND) & CONNECTED) !== 0 && ownerDocumentOf(focused) === document) {
-    return wrap(focused)
+  let candidate =
+    focused !== 0 && (read(focused, KIND) & CONNECTED) !== 0 && ownerDocumentOf(focused) === document
+      ? focused
+      : document
+  for (
+    let top = rootOf(candidate);
+    isShadowRootId(top) && !isShadowIncludingInclusiveAncestor(top, root);
+    top = rootOf(candidate)
+  ) {
+    candidate = hooks.shadowHost(top)
+  }
+  if (rootOf(candidate) !== root) {
+    return null
+  }
+  if (candidate !== document) {
+    return wrap(candidate)
   }
   const body = bodyOf(document)
   if (body !== 0) {
