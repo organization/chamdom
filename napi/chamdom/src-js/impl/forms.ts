@@ -2285,6 +2285,9 @@ export function legacyPreActivation(_R: Realm, id: number): unknown {
     initializeChecked(id)
     const previouslyChecked = [id, ...radioGroup(id)].find(isChecked) ?? 0
     const old = { checked: isChecked(id), previous: previouslyChecked }
+    if (old.checked) {
+      unchangedRadios.add(id)
+    }
     setChecked(id, true, true)
     return old
   }
@@ -2297,6 +2300,7 @@ export function legacyCanceledActivation(_R: Realm, id: number, saved: unknown):
   }
   const type = inputType(id)
   const state = controlState(id)
+  unchangedRadios.delete(id)
   if (type === 'checkbox') {
     const old = saved as { checked: boolean; indeterminate: boolean }
     state.checked = old.checked
@@ -2338,6 +2342,8 @@ function isInteractive(id: number): boolean {
   }
 }
 
+const unchangedRadios = new Set<number>()
+
 export function activationBehavior(R: Realm, id: number, event: Platform): void {
   if (isHTML(id, 'input')) {
     if (isDisabled(id)) {
@@ -2345,7 +2351,7 @@ export function activationBehavior(R: Realm, id: number, event: Platform): void 
     }
     const type = inputType(id)
     if (type === 'checkbox' || type === 'radio') {
-      if ((read(id, KIND) & CONNECTED) === 0) {
+      if ((read(id, KIND) & CONNECTED) === 0 || unchangedRadios.delete(id)) {
         return
       }
       fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
