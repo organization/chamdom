@@ -83,7 +83,7 @@ import {
   documentClose,
   documentOpen,
   documentWrite,
-  forgetScripts,
+  forgetResources,
   loadLink,
   scriptAsync,
   scriptSourceSet,
@@ -685,7 +685,7 @@ function releaseDocuments(documents: number[]): void {
   forgetShadowNodes(released)
   forgetCanvases(released)
   forgetImages(released)
-  forgetScripts(released)
+  forgetResources(released)
 }
 
 onNodesReleased((ids) => {
@@ -695,7 +695,7 @@ onNodesReleased((ids) => {
   forgetShadowNodes(ids)
   forgetCanvases(ids)
   forgetImages(ids)
-  forgetScripts(ids)
+  forgetResources(ids)
 }, hasShadowRoots)
 
 onCollected((document) => {

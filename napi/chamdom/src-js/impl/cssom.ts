@@ -1,4 +1,5 @@
 import { IFACE } from '../generated/ids.ts'
+import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
@@ -155,7 +156,7 @@ function remove(R: Realm, sheet: number, parent: number, index: number): void {
 
 const StyleSheet = {
   get_type: () => 'text/css',
-  get_href: () => null,
+  get_href: (_: Realm, self: Platform) => linkSheetURL(binding.sheetOwner(sheetState(self).sheet)),
   get_ownerNode: (_: Realm, self: Platform) => wrap(binding.sheetOwner(sheetState(self).sheet)),
   get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
   get_title(_: Realm, self: Platform): string | null {

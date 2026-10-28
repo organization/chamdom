@@ -87,6 +87,7 @@ interface PreparedScript {
 }
 
 const prepared = new Map<number, PreparedScript>()
+const linkURLs = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
 
@@ -325,9 +326,10 @@ export function setScriptAsync(script: number): void {
   asyncCleared.add(script)
 }
 
-export function forgetScripts(ids: Iterable<number>): void {
+export function forgetResources(ids: Iterable<number>): void {
   for (const id of ids) {
     asyncCleared.delete(id)
+    linkURLs.delete(id)
   }
 }
 
@@ -546,26 +548,29 @@ export function loadLink(id: number): void {
     !rel.includes('stylesheet') ||
     (alternate && (getAttributeValue(id, 'title') ?? '') === '') ||
     href === null ||
-    href === ''
+    href === '' ||
+    !R.loadSubresources
   ) {
     binding.setLinkSource(id, null)
-    return
-  }
-  if (!R.loadSubresources) {
-    binding.setLinkSource(id, null)
+    linkURLs.delete(id)
     return
   }
   const url = parseURL(document, href)
+  const current = (): boolean => (read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href
+  const apply = (text: string | null): void => {
+    binding.setLinkSource(id, alternate ? null : text)
+    if (url === null) {
+      linkURLs.delete(id)
+    } else {
+      linkURLs.set(id, url.href)
+    }
+    updateStyleBlock(id)
+  }
   if (R.fetchResource !== undefined && url !== null) {
     const release = delayLoad(document)
     void fetchText(R, url.href, id).then((text) => {
-      if (text === CANCELED) {
-        release()
-        return
-      }
-      if ((read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href) {
-        binding.setLinkSource(id, alternate ? null : text)
-        updateStyleBlock(id)
+      if (text !== CANCELED && current()) {
+        apply(text)
         fire(R, wrap(id)!, text === null ? 'error' : 'load')
       }
       release()
@@ -575,24 +580,23 @@ export function loadLink(id: number): void {
   const text = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
   const deferred = executing > 0
   if (!deferred) {
-    binding.setLinkSource(id, alternate ? null : text)
-    updateStyleBlock(id)
+    apply(text)
   }
-  hooks.setTimeout(
-    R,
-    () => {
-      if ((read(id, KIND) & CONNECTED) === 0 || getAttributeValue(id, 'href') !== href) {
-        return
-      }
-      if (deferred) {
-        binding.setLinkSource(id, alternate ? null : text)
-        updateStyleBlock(id)
-      }
-      fire(R, wrap(id)!, text === null ? 'error' : 'load')
-    },
-    0,
-  )
+  let done = false
+  const finish = (): void => {
+    if (done || !current()) {
+      return
+    }
+    done = true
+    if (deferred) {
+      apply(text)
+    }
+    fire(R, wrap(id)!, text === null ? 'error' : 'load')
+  }
+  hooks.setTimeout(R, finish, 0)
 }
+
+export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null
 
 export function syncResources(): void {
   if (resourceCount() === 0) {
