@@ -410,7 +410,13 @@ export function loadLink(id: number): void {
   }
   const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
   const href = getAttributeValue(id, 'href')
-  if (!rel.includes('stylesheet') || rel.includes('alternate') || href === null || href === '') {
+  const alternate = rel.includes('alternate')
+  if (
+    !rel.includes('stylesheet') ||
+    (alternate && (getAttributeValue(id, 'title') ?? '') === '') ||
+    href === null ||
+    href === ''
+  ) {
     binding.setLinkSource(id, null)
     return
   }
@@ -427,7 +433,7 @@ export function loadLink(id: number): void {
         return
       }
       if ((read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href) {
-        binding.setLinkSource(id, text)
+        binding.setLinkSource(id, alternate ? null : text)
         updateStyleBlock(id)
         fire(R, wrap(id)!, text === null ? 'error' : 'load')
       }
@@ -438,7 +444,7 @@ export function loadLink(id: number): void {
   const text = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
   const deferred = executing > 0
   if (!deferred) {
-    binding.setLinkSource(id, text)
+    binding.setLinkSource(id, alternate ? null : text)
     updateStyleBlock(id)
   }
   hooks.setTimeout(
@@ -448,7 +454,7 @@ export function loadLink(id: number): void {
         return
       }
       if (deferred) {
-        binding.setLinkSource(id, text)
+        binding.setLinkSource(id, alternate ? null : text)
         updateStyleBlock(id)
       }
       fire(R, wrap(id)!, text === null ? 'error' : 'load')
