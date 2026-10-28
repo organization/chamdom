@@ -3828,7 +3828,7 @@
     "status": "TIMEOUT"
   },
   "dom/events/EventTarget-dispatchEvent.html": {
-    "pass": 5,
+    "pass": 23,
     "total": 25
   },
   "dom/events/focus-event-document-move.html": {

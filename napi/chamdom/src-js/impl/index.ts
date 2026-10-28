@@ -34,7 +34,15 @@ import { Attr, createAttr } from './attr.ts'
 import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
 import { DOMImplementation, Document, XMLDocument, baseURL, bodyOf, documentState, documentStates } from './document.ts'
 import { DOMTokenList, Element, NamedNodeMap, getAttributeValue, setAttributeValue } from './element.ts'
-import { attributeHandlerChanged, createEvent, dispatch, eventImplementations, windowObject } from './events.ts'
+import {
+  INITIALIZED,
+  attributeHandlerChanged,
+  createEvent,
+  dispatch,
+  eventImplementations,
+  eventState,
+  windowObject,
+} from './events.ts'
 import { activeElement, focusFixup, focusedDocuments } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
@@ -217,8 +225,11 @@ hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
 hooks.afterCreateElement = (_R, id) => wrap(id)!
 hooks.createUninitializedEvent = (R, iface) => {
-  const event = createEvent(R, iface, '', { bubbles: false, cancelable: false, composed: false })
-  hooks.uninitialize(event)
+  const event =
+    iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
+      ? createEvent(R, iface, '', { bubbles: false, cancelable: false, composed: false })
+      : Reflect.construct(R.classes[iface], [''])
+  eventState(Platform.unwrap(event)!).flags &= ~INITIALIZED
   return event
 }
 hooks.defaultView = (document) => {

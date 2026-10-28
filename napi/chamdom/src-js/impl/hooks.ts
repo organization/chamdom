@@ -35,7 +35,6 @@ export const hooks = {
   isTemplateContents: (_id: number): boolean => false,
   afterAdopt: (_R: Realm, _id: number): void => {},
   createUninitializedEvent: unset('createUninitializedEvent') as (R: Realm, iface: number) => object,
-  uninitialize: (_event: object): void => {},
   documentLocation: (_document: number): unknown => null,
   getCookie: (_document: number): string => '',
   setCookie: (_document: number, _value: string): void => {},
