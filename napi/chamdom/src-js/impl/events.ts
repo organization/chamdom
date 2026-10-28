@@ -28,7 +28,7 @@ const STOP = 1
 const STOP_IMMEDIATE = 2
 const CANCELED = 4
 const PASSIVE = 8
-const INITIALIZED = 16
+export const INITIALIZED = 16
 const DISPATCH = 32
 
 interface PathEntry {
