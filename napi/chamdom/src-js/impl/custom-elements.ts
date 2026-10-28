@@ -16,7 +16,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
+import { elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -262,6 +262,31 @@ export function tryUpgrade(R: Realm, id: number): void {
   }
 }
 
+export function cloned(R: Realm, source: number, copy: number, deep: boolean): void {
+  if (!anyDefinitions) {
+    return
+  }
+  const registry = realmOfDocumentOrDefault(R, ownerDocumentOf(copy))
+  for (
+    let a = source, b = copy;
+    a !== 0 && b !== 0;
+    a = deep ? following(a, source) : 0, b = deep ? following(b, copy) : 0
+  ) {
+    if (kindOf(b) !== ELEMENT_NODE || namespaceOf(b) !== NS_HTML) {
+      continue
+    }
+    const is = elementStates.get(a)?.is ?? elementState(a).is
+    const definition = lookUp(registry, true, elementLocalName(b), is)
+    const state = elementState(b)
+    state.is = is
+    if (definition !== null) {
+      state.state = 'undefined'
+      setDefined(b, false)
+      enqueueUpgrade(b, definition)
+    }
+  }
+}
+
 export function connected(node: number): void {
   if (!anyDefinitions || !isConnected(node)) {
     return
@@ -355,6 +380,7 @@ export function createElement(
       const id = check(R, binding.createElement(document, localName))
       const state = elementState(id)
       state.state = 'failed'
+      elementInterfaces[id] = IFACE.HTMLUnknownElement
       return wrap(id)!
     }
   }

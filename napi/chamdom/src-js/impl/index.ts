@@ -2,6 +2,7 @@ import { IFACE, NAMES } from '../generated/ids.ts'
 import { DOMExceptionImpl } from '../errors.ts'
 import {
   CONNECTED,
+  DOCUMENT_NODE,
   ELEMENT_NODE,
   KIND,
   NS_HTML,
@@ -18,6 +19,7 @@ import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../object
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import {
+  documentInterfaces,
   documentRealms,
   forgetReleased,
   onNodesReleased,
@@ -32,7 +34,16 @@ import {
 } from '../wrap.ts'
 import { Attr, createAttr } from './attr.ts'
 import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
-import { DOMImplementation, Document, XMLDocument, baseURL, bodyOf, documentState, documentStates } from './document.ts'
+import {
+  DOMImplementation,
+  Document,
+  XMLDocument,
+  baseURL,
+  bodyOf,
+  documentState,
+  documentStates,
+  registerDocument,
+} from './document.ts'
 import { DOMTokenList, Element, NamedNodeMap, getAttributeValue, setAttributeValue } from './element.ts'
 import {
   INITIALIZED,
@@ -117,6 +128,7 @@ import {
 import {
   CustomElementRegistry,
   adopted,
+  cloned as clonedCustomElements,
   connected,
   disconnected,
   htmlConstructor,
@@ -349,7 +361,12 @@ setLabelClick((R, control, event) => {
   }
   hooks.click(R, control)
 })
-hooks.afterClone = (_R, source, copy, deep) => {
+hooks.afterClone = (R, source, copy, deep) => {
+  if (kindOf(source) === DOCUMENT_NODE) {
+    const { url, contentType, encoding } = documentState(source)
+    registerDocument(realmOf(source), copy, { url, contentType, encoding }, documentInterfaces[source])
+  }
+  clonedCustomElements(R, source, copy, deep)
   if (!deep) {
     cloneControlState(source, copy)
     return

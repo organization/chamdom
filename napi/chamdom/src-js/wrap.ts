@@ -470,6 +470,7 @@ export function forgetReleased(ids: Uint32Array): void {
       strongLive--
     }
     wrappers[id] = undefined
+    elementInterfaces[id] = undefined
     leave(id)
     if (tokens[id] !== undefined) {
       registry.unregister(tokens[id])
