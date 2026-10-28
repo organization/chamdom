@@ -36,6 +36,7 @@ export const SPECS = [
   'resize-observer',
   'intersection-observer',
   'css-font-loading',
+  'wai-aria',
 ]
 
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
