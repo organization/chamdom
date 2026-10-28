@@ -588,9 +588,9 @@ impl Store {
         })
     }
 
-    pub(crate) fn is_script(&self, node: NodeId) -> bool {
+    pub(crate) fn is_element_named(&self, node: NodeId, local: &LocalName) -> bool {
         self.element(node).is_some_and(|element| {
-            element.name.local == local_name!("script")
+            element.name.local == *local
                 && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
         })
     }
