@@ -162,33 +162,208 @@ const SELECTION_TYPES = new Set(['text', 'search', 'url', 'tel', 'password'])
 const stripNewlines = (value: string): string => value.replace(/[\r\n]/g, '')
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
-const isValidDate = (value: string): boolean => {
-  const match = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(value)
-  if (match === null) {
-    return false
-  }
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  if (year === 0 || month < 1 || month > 12 || day < 1) {
-    return false
-  }
-  const days = [
-    31,
-    year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ]
-  return day <= days[month - 1]
+const DAY = 86400000
+const WEEK = 7 * DAY
+
+function utcDate(year: number, month: number, day: number): number {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month, day)
+  return date.getTime()
 }
 
-const isValidTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?$/.test(value)
+const daysInMonth = (year: number, month: number): number =>
+  month === 2
+    ? year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+      ? 29
+      : 28
+    : [4, 6, 9, 11].includes(month)
+      ? 30
+      : 31
+
+function firstWeek(year: number): number {
+  const january4 = utcDate(year, 0, 4)
+  return january4 - ((new Date(january4).getUTCDay() + 6) % 7) * DAY
+}
+
+const finite = (value: number): number | null => (Number.isFinite(value) ? value : null)
+
+function parseDate(value: string): number | null {
+  const match = /^(\d{4,})-(\d\d)-(\d\d)$/.exec(value)
+  const [year, month, day] = match === null ? [0, 0, 0] : [Number(match[1]), Number(match[2]), Number(match[3])]
+  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)
+    ? finite(utcDate(year, month - 1, day))
+    : null
+}
+
+function parseMonth(value: string): number | null {
+  const match = /^(\d{4,})-(\d\d)$/.exec(value)
+  const [year, month] = match === null ? [0, 0] : [Number(match[1]), Number(match[2])]
+  return year > 0 && month >= 1 && month <= 12 ? (year - 1970) * 12 + month - 1 : null
+}
+
+function parseWeek(value: string): number | null {
+  const match = /^(\d{4,})-W(\d\d)$/.exec(value)
+  const [year, week] = match === null ? [0, 0] : [Number(match[1]), Number(match[2])]
+  return year > 0 && week >= 1 && week <= (firstWeek(year + 1) - firstWeek(year)) / WEEK
+    ? finite(firstWeek(year) + (week - 1) * WEEK)
+    : null
+}
+
+function parseTime(value: string): number | null {
+  const match = /^(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(value)
+  if (match === null) {
+    return null
+  }
+  const [hours, minutes, seconds] = [Number(match[1]), Number(match[2]), Number(match[3] ?? '0')]
+  return hours < 24 && minutes < 60 && seconds < 60
+    ? ((hours * 60 + minutes) * 60 + seconds) * 1000 + Number((match[4] ?? '').padEnd(3, '0'))
+    : null
+}
+
+function parseDateTime(value: string): number | null {
+  const match = /^(\d{4,}-\d\d-\d\d)[T ](.*)$/.exec(value)
+  const date = match === null ? null : parseDate(match[1])
+  const time = match === null ? null : parseTime(match[2])
+  return date === null || time === null ? null : date + time
+}
+
+const pad = (value: number, length = 2): string => `${value}`.padStart(length, '0')
+
+function formatDate(value: number): string {
+  const date = new Date(Math.floor(value))
+  const year = date.getUTCFullYear()
+  return year > 0 ? `${pad(year, 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}` : ''
+}
+
+function formatMonth(value: number): string {
+  const months = Math.floor(value)
+  const year = Math.floor(months / 12) + 1970
+  return year > 0 ? `${pad(year, 4)}-${pad(months - (year - 1970) * 12 + 1)}` : ''
+}
+
+function formatWeek(value: number): string {
+  const day = Math.floor(value / DAY) * DAY
+  const monday = day - ((new Date(day).getUTCDay() + 6) % 7) * DAY
+  const year = new Date(monday + 3 * DAY).getUTCFullYear()
+  return year > 0 ? `${pad(year, 4)}-W${pad((monday - firstWeek(year)) / WEEK + 1)}` : ''
+}
+
+function formatTime(value: number): string {
+  const time = ((Math.floor(value) % DAY) + DAY) % DAY
+  const clock = `${pad(Math.floor(time / 3600000))}:${pad(Math.floor(time / 60000) % 60)}`
+  const seconds = Math.floor(time / 1000) % 60
+  const millis = time % 1000
+  if (seconds === 0 && millis === 0) {
+    return clock
+  }
+  return `${clock}:${pad(seconds)}${millis === 0 ? '' : `.${pad(millis, 3).replace(/0+$/, '')}`}`
+}
+
+function formatDateTime(value: number): string {
+  const date = formatDate(value)
+  return date === '' ? '' : `${date}T${formatTime(value)}`
+}
+
+const formatNumber = (value: number): string => `${value}`
+
+interface NumericInput {
+  parse: (value: string) => number | null
+  format: (value: number) => string
+  step: number
+  scale: number
+  base: number
+}
+
+const NUMERIC_INPUTS: Record<string, NumericInput | undefined> = {
+  date: { parse: parseDate, format: formatDate, step: 1, scale: DAY, base: 0 },
+  month: { parse: parseMonth, format: formatMonth, step: 1, scale: 1, base: 0 },
+  week: { parse: parseWeek, format: formatWeek, step: 1, scale: WEEK, base: -259200000 },
+  time: { parse: parseTime, format: formatTime, step: 60, scale: 1000, base: 0 },
+  'datetime-local': { parse: parseDateTime, format: formatDateTime, step: 60, scale: 1000, base: 0 },
+  number: { parse: parseFloatingPoint, format: formatNumber, step: 1, scale: 1, base: 0 },
+  range: { parse: parseFloatingPoint, format: formatNumber, step: 1, scale: 1, base: 0 },
+}
+
+const DATE_INPUTS = new Set(['date', 'month', 'week', 'time'])
+
+function decimals(...values: number[]): [bigint[], number] {
+  const parts = values.map((value) => {
+    const [mantissa, exponent = '0'] = `${value}`.split('e')
+    const [whole, fraction = ''] = mantissa.split('.')
+    return [BigInt(whole + fraction), Number(exponent) - fraction.length] as const
+  })
+  const scale = Math.min(...parts.map(([, exponent]) => exponent))
+  return [parts.map(([digits, exponent]) => digits * 10n ** BigInt(exponent - scale)), scale]
+}
+
+const fromDecimal = (digits: bigint, scale: number): number => Number(`${digits}e${scale}`)
+
+function isStepAligned(value: number, base: number, step: number): boolean {
+  const [[digits, baseDigits, stepDigits]] = decimals(value, base, step)
+  return (digits - baseDigits) % stepDigits === 0n
+}
+
+function alignToStep(value: number, base: number, step: number, up: boolean): number {
+  const [[digits, baseDigits, stepDigits], scale] = decimals(value, base, step)
+  const offset = digits - baseDigits
+  let steps = offset / stepDigits
+  if (steps * stepDigits !== offset && offset > 0n === up) {
+    steps += up ? 1n : -1n
+  }
+  return fromDecimal(steps * stepDigits + baseDigits, scale)
+}
+
+function addSteps(value: number, step: number, count: number): number {
+  const [[digits, stepDigits], scale] = decimals(value, step)
+  return fromDecimal(digits + stepDigits * BigInt(count), scale)
+}
+
+function numberAttributeOf(id: number, input: NumericInput, name: string): number | null {
+  const value = getAttributeValue(id, name)
+  return value === null ? null : input.parse(value)
+}
+
+function inputLimits(id: number, type: string, input: NumericInput): [number | null, number | null] {
+  const min = numberAttributeOf(id, input, 'min')
+  const max = numberAttributeOf(id, input, 'max')
+  if (type === 'range') {
+    return [min ?? 0, Math.max(max ?? 100, min ?? 0)]
+  }
+  return [min, max]
+}
+
+function allowedStep(id: number, input: NumericInput): number | null {
+  const step = getAttributeValue(id, 'step')
+  if (step !== null && asciiLowercase(step) === 'any') {
+    return null
+  }
+  const parsed = step === null ? null : parseFloatingPoint(step)
+  const [[digits], scale] = decimals(parsed !== null && parsed > 0 ? parsed : input.step)
+  return fromDecimal(digits * BigInt(input.scale), scale)
+}
+
+const stepBase = (id: number, input: NumericInput): number =>
+  numberAttributeOf(id, input, 'min') ?? numberAttributeOf(id, input, 'value') ?? input.base
+
+const VALID_FLOAT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/
+
+function rangeValue(id: number, value: string): string {
+  const input = NUMERIC_INPUTS.range!
+  const [min, max] = inputLimits(id, 'range', input) as [number, number]
+  const parsed = VALID_FLOAT.test(value) ? parseFloatingPoint(value) : null
+  let number = Math.min(Math.max(parsed ?? min + (max - min) / 2, min), max)
+  const step = allowedStep(id, input)
+  const base = stepBase(id, input)
+  if (step !== null && !isStepAligned(number, base, step)) {
+    const target = number
+    const candidates = [alignToStep(target, base, step, true), alignToStep(target, base, step, false)].filter(
+      (candidate) => candidate >= min && candidate <= max,
+    )
+    candidates.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))
+    number = candidates[0] ?? number
+  }
+  return formatNumber(number)
+}
 
 function sanitize(type: string, value: string, id: number): string {
   switch (type) {
@@ -208,32 +383,19 @@ function sanitize(type: string, value: string, id: number): string {
       }
       return stripWhitespace(stripNewlines(value))
     case 'number':
-      return /^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(value) && Number.isFinite(Number(value)) ? value : ''
-    case 'range': {
-      const parsed = /^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(value) ? Number(value) : Number.NaN
-      const min = parseFloatingPoint(getAttributeValue(id, 'min') ?? '') ?? 0
-      let max = parseFloatingPoint(getAttributeValue(id, 'max') ?? '') ?? 100
-      if (max < min) {
-        max = min
-      }
-      if (!Number.isFinite(parsed)) {
-        return `${min + (max - min) / 2}`
-      }
-      return `${Math.min(Math.max(parsed, min), max)}`
-    }
+      return VALID_FLOAT.test(value) && Number.isFinite(Number(value)) ? value : ''
+    case 'range':
+      return rangeValue(id, value)
     case 'color':
       return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : '#000000'
     case 'date':
-      return isValidDate(value) ? value : ''
     case 'month':
-      return /^\d{4,}-(0[1-9]|1[0-2])$/.test(value) ? value : ''
     case 'week':
-      return /^\d{4,}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(value) ? value : ''
     case 'time':
-      return isValidTime(value) ? value : ''
+      return NUMERIC_INPUTS[type]!.parse(value) === null ? '' : value
     case 'datetime-local': {
-      const match = /^(\d{4,}-\d{2}-\d{2})[T ](.+)$/.exec(value)
-      return match !== null && isValidDate(match[1]) && isValidTime(match[2]) ? `${match[1]}T${match[2]}` : ''
+      const parsed = parseDateTime(value)
+      return parsed === null ? '' : formatDateTime(parsed)
     }
     default:
       return value
@@ -662,36 +824,6 @@ interface Validity {
 const EMAIL =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 
-const numericValue = (type: string, value: string): number | null => {
-  if (value === '') {
-    return null
-  }
-  switch (type) {
-    case 'number':
-    case 'range':
-      return Number(value)
-    case 'date':
-      return isValidDate(value) ? Date.parse(`${value}T00:00:00Z`) : null
-    case 'time': {
-      if (!isValidTime(value)) {
-        return null
-      }
-      const [hours, minutes, seconds = '0'] = value.split(':')
-      return (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000
-    }
-    case 'datetime-local': {
-      const parsed = Date.parse(`${value}Z`)
-      return Number.isNaN(parsed) ? null : parsed
-    }
-    case 'month': {
-      const match = /^(\d{4,})-(\d{2})$/.exec(value)
-      return match === null ? null : (Number(match[1]) - 1970) * 12 + Number(match[2]) - 1
-    }
-    default:
-      return null
-  }
-}
-
 const isRequired = (id: number): boolean => getAttributeValue(id, 'required') !== null
 
 const isMutable = (id: number): boolean =>
@@ -764,21 +896,18 @@ function validityOf(id: number): Validity {
         result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
         result.tooShort = Number.isFinite(minLength) && value.length < minLength
       }
-      const number = numericValue(type, value)
-      if (number !== null) {
-        const min = numericValue(type, getAttributeValue(id, 'min') ?? '')
-        const max = numericValue(type, getAttributeValue(id, 'max') ?? '')
-        result.rangeUnderflow = min !== null && number < min
-        result.rangeOverflow = max !== null && number > max
-        const step = getAttributeValue(id, 'step')
-        if (step !== null && asciiLowercase(step) !== 'any' && (type === 'number' || type === 'range')) {
-          const stepValue = Number(step)
-          if (Number.isFinite(stepValue) && stepValue > 0) {
-            const base = min ?? numericValue(type, getAttributeValue(id, 'value') ?? '') ?? 0
-            const steps = (number - base) / stepValue
-            result.stepMismatch = Math.abs(steps - Math.round(steps)) > 1e-9
-          }
+      const input = NUMERIC_INPUTS[type]
+      const number = input?.parse(value) ?? null
+      if (input !== undefined && number !== null) {
+        const [min, max] = inputLimits(id, type, input)
+        if (type === 'time' && min !== null && max !== null && min > max) {
+          result.rangeUnderflow = result.rangeOverflow = number > max && number < min
+        } else {
+          result.rangeUnderflow = min !== null && number < min
+          result.rangeOverflow = max !== null && number > max
         }
+        const step = allowedStep(id, input)
+        result.stepMismatch = step !== null && !isStepAligned(number, stepBase(id, input), step)
       }
     }
   } else if (isHTML(id, 'textarea')) {
@@ -1049,33 +1178,6 @@ const selectionMembers = {
   },
 }
 
-const parseNumber = (type: string, value: string): number => numericValue(type, value) ?? Number.NaN
-
-function serializeNumber(type: string, value: number): string {
-  switch (type) {
-    case 'date':
-      return new Date(value).toISOString().slice(0, 10)
-    case 'time': {
-      const date = new Date(value)
-      const base = date.toISOString().slice(11, 23)
-      return base.endsWith(':00.000') ? base.slice(0, 5) : base.replace(/\.000$/, '')
-    }
-    case 'datetime-local':
-      return new Date(value)
-        .toISOString()
-        .slice(0, 23)
-        .replace(/:00\.000$/, '')
-        .replace(/\.000$/, '')
-    case 'month': {
-      const year = Math.floor(value / 12) + 1970
-      const month = (value % 12) + 1
-      return `${year}-${`${month}`.padStart(2, '0')}`
-    }
-    default:
-      return `${value}`
-  }
-}
-
 const HTMLInputElement = {
   ...validation,
   ...selectionMembers,
@@ -1109,61 +1211,55 @@ const HTMLInputElement = {
   },
   get_valueAsNumber(_: Realm, self: Platform): number {
     const id = idOfSelf(self)
-    return parseNumber(inputType(id), inputValue(id))
+    return NUMERIC_INPUTS[inputType(id)]?.parse(inputValue(id)) ?? Number.NaN
   },
   set_valueAsNumber(R: Realm, self: Platform, value: number): void {
     const id = idOfSelf(self)
-    const type = inputType(id)
-    if (!['number', 'range', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type)) {
-      throw domException(R, 'InvalidStateError', 'This input element does not support valueAsNumber.')
-    }
-    if (!Number.isFinite(value)) {
-      if (Number.isNaN(value)) {
-        setInputValue(R, id, '')
-        return
-      }
+    if (value === Infinity || value === -Infinity) {
       throw typeError(R, 'The value is not finite.')
     }
-    setInputValue(R, id, serializeNumber(type, value))
+    const input = NUMERIC_INPUTS[inputType(id)]
+    if (input === undefined) {
+      throw domException(R, 'InvalidStateError', 'This input element does not support valueAsNumber.')
+    }
+    setInputValue(R, id, Number.isNaN(value) ? '' : input.format(value))
   },
   get_valueAsDate(R: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
     const type = inputType(id)
-    if (!['date', 'time', 'month', 'week'].includes(type)) {
+    const number = DATE_INPUTS.has(type) ? NUMERIC_INPUTS[type]!.parse(inputValue(id)) : null
+    if (number === null) {
       return null
     }
-    const number = numericValue(type, inputValue(id))
     const RealmDate = (R.global.Date as DateConstructor | undefined) ?? Date
-    return number === null
-      ? null
-      : new RealmDate(type === 'month' ? Date.UTC(Math.floor(number / 12) + 1970, number % 12) : number)
+    return new RealmDate(
+      type === 'month' ? utcDate(Math.floor(number / 12) + 1970, ((number % 12) + 12) % 12, 1) : number,
+    )
   },
   set_valueAsDate(R: Realm, self: Platform, value: object | null): void {
     const id = idOfSelf(self)
     const type = inputType(id)
-    if (!['date', 'time', 'month', 'week'].includes(type)) {
+    if (!DATE_INPUTS.has(type)) {
       throw domException(R, 'InvalidStateError', 'This input element does not support valueAsDate.')
     }
-    if (value === null) {
+    let time = Number.NaN
+    if (value !== null) {
+      try {
+        time = Date.prototype.getTime.call(value)
+      } catch {
+        throw typeError(R, 'The value is not a Date object.')
+      }
+    }
+    if (Number.isNaN(time)) {
       setInputValue(R, id, '')
       return
     }
-    const time = (value as Date).getTime()
-    if (!Number.isFinite(time)) {
-      setInputValue(R, id, '')
-      return
-    }
-    setInputValue(
-      R,
-      id,
-      serializeNumber(
-        type,
-        type === 'month' ? (new Date(time).getUTCFullYear() - 1970) * 12 + new Date(time).getUTCMonth() : time,
-      ),
-    )
+    const date = new Date(time)
+    const number = type === 'month' ? (date.getUTCFullYear() - 1970) * 12 + date.getUTCMonth() : time
+    setInputValue(R, id, NUMERIC_INPUTS[type]!.format(number))
   },
-  stepUp: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), n),
-  stepDown: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), -n),
+  stepUp: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), n, true),
+  stepDown: (R: Realm, self: Platform, n: number) => stepBy(R, idOfSelf(self), n, false),
   get_list(_: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
     const list = getAttributeValue(id, 'list')
@@ -1182,27 +1278,35 @@ const HTMLInputElement = {
   get_height: () => 0,
 }
 
-function stepBy(R: Realm, id: number, n: number): void {
+function stepBy(R: Realm, id: number, n: number, up: boolean): void {
   const type = inputType(id)
-  if (!['number', 'range', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type)) {
+  const input = NUMERIC_INPUTS[type]
+  if (input === undefined) {
     throw domException(R, 'InvalidStateError', 'This input element does not support stepping.')
   }
-  const stepAttribute = getAttributeValue(id, 'step')
-  if (stepAttribute !== null && asciiLowercase(stepAttribute) === 'any') {
+  const step = allowedStep(id, input)
+  if (step === null) {
     throw domException(R, 'InvalidStateError', 'The step attribute is "any".')
   }
-  const step = Number(stepAttribute ?? '1') > 0 ? Number(stepAttribute ?? '1') : 1
-  const current = parseNumber(type, inputValue(id))
-  let value = (Number.isNaN(current) ? 0 : current) + step * n
-  const min = numericValue(type, getAttributeValue(id, 'min') ?? '')
-  const max = numericValue(type, getAttributeValue(id, 'max') ?? '')
+  const base = stepBase(id, input)
+  const [min, max] = inputLimits(id, type, input)
+  if (min !== null && max !== null && alignToStep(min, base, step, true) > max) {
+    return
+  }
+  const before = input.parse(inputValue(id)) ?? 0
+  let value = isStepAligned(before, base, step)
+    ? addSteps(before, step, up ? n : -n)
+    : alignToStep(before, base, step, up)
   if (min !== null && value < min) {
-    value = min
+    value = alignToStep(min, base, step, true)
   }
   if (max !== null && value > max) {
-    value = max
+    value = alignToStep(max, base, step, false)
   }
-  setInputValue(R, id, serializeNumber(type, value))
+  if (up ? value < before : value > before) {
+    return
+  }
+  setInputValue(R, id, input.format(value))
 }
 
 const HTMLTextAreaElement = {
@@ -1925,7 +2029,6 @@ const TEXT_ENTRY = new Set([
   'time',
   'datetime-local',
 ])
-const RANGED = new Set(['number', 'range', 'date', 'month', 'week', 'time', 'datetime-local'])
 const REQUIRABLE = new Set([...TEXT_ENTRY, 'checkbox', 'radio', 'file'])
 
 function candidatesValidity(id: number, scope: (candidate: number) => boolean): number {
@@ -1974,7 +2077,12 @@ export function stateBits(id: number): number {
         bits += STATE.placeholderShown
       }
     }
-    if (RANGED.has(type) && (getAttributeValue(id, 'min') !== null || getAttributeValue(id, 'max') !== null)) {
+    const input = NUMERIC_INPUTS[type]
+    if (
+      input !== undefined &&
+      isCandidateForValidation(id) &&
+      inputLimits(id, type, input).some((limit) => limit !== null)
+    ) {
       const validity = validityOf(id)
       bits += validity.rangeUnderflow || validity.rangeOverflow ? STATE.outOfRange : STATE.inRange
     }
