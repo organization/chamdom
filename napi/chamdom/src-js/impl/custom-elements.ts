@@ -16,7 +16,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
+import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -106,11 +106,12 @@ export function registryFor(R: Realm): CustomElementRegistryImpl {
 
 const registryState = (self: Platform): RegistryState => StateImpl.state(self as CustomElementRegistryImpl)
 
-function lookUp(R: Realm, namespaceHTML: boolean, localName: string, is: string | null): Definition | null {
+function lookUp(document: number, namespaceHTML: boolean, localName: string, is: string | null): Definition | null {
   if (!namespaceHTML || !anyDefinitions) {
     return null
   }
-  const registry = registries.get(R)
+  const R = documentRealms[document]
+  const registry = R?.document === document ? registries.get(R) : undefined
   if (registry === undefined) {
     return null
   }
@@ -251,22 +252,22 @@ function upgrade(definition: Definition, id: number): void {
   setDefined(id, true)
 }
 
-export function tryUpgrade(R: Realm, id: number): void {
+export function tryUpgrade(id: number): void {
   if (kindOf(id) !== ELEMENT_NODE) {
     return
   }
   const state = elementState(id)
-  const definition = lookUp(R, namespaceOf(id) === NS_HTML, elementLocalName(id), state.is)
+  const definition = lookUp(ownerDocumentOf(id), namespaceOf(id) === NS_HTML, elementLocalName(id), state.is)
   if (definition !== null) {
     enqueueUpgrade(id, definition)
   }
 }
 
-export function cloned(R: Realm, source: number, copy: number, deep: boolean): void {
+export function cloned(_R: Realm, source: number, copy: number, deep: boolean): void {
   if (!anyDefinitions) {
     return
   }
-  const registry = realmOfDocumentOrDefault(R, ownerDocumentOf(copy))
+  const document = ownerDocumentOf(copy)
   for (
     let a = source, b = copy;
     a !== 0 && b !== 0;
@@ -276,7 +277,7 @@ export function cloned(R: Realm, source: number, copy: number, deep: boolean): v
       continue
     }
     const is = elementStates.get(a)?.is ?? elementState(a).is
-    const definition = lookUp(registry, true, elementLocalName(b), is)
+    const definition = lookUp(document, true, elementLocalName(b), is)
     const state = elementState(b)
     state.is = is
     if (definition !== null) {
@@ -291,7 +292,6 @@ export function connected(node: number): void {
   if (!anyDefinitions || !isConnected(node)) {
     return
   }
-  const R = realmOfNode(node)
   for (let id = node; id !== 0; id = following(id, node)) {
     if (kindOf(id) !== ELEMENT_NODE) {
       continue
@@ -299,7 +299,7 @@ export function connected(node: number): void {
     if (isCustom(id)) {
       enqueueCallback(id, 'connectedCallback', [])
     } else {
-      tryUpgrade(R, id)
+      tryUpgrade(id)
     }
   }
 }
@@ -357,7 +357,7 @@ export function createElement(
   is: string | null,
   synchronous: boolean,
 ): object {
-  const definition = anyDefinitions ? lookUp(realmOfDocumentOrDefault(R, document), true, localName, is) : null
+  const definition = lookUp(document, true, localName, is)
   if (definition !== null && definition.name === definition.localName && synchronous) {
     try {
       const result = Reflect.construct(definition.constructor, []) as object
@@ -403,14 +403,6 @@ export function createElement(
     }
   }
   return wrap(id)!
-}
-
-const realmOfDocumentOrDefault = (R: Realm, document: number): Realm => {
-  try {
-    return realmOfNode(document)
-  } catch {
-    return R
-  }
 }
 
 const nodeIdOf = (value: object): number => {
@@ -647,10 +639,10 @@ export const CustomElementRegistry = {
     }
     return pending.promise
   },
-  upgrade(R: Realm, _: Platform, root: object): void {
+  upgrade(_: Realm, __: Platform, root: object): void {
     const id = nodeIdOf(root)
     for (let node = id; node !== 0; node = following(node, id)) {
-      tryUpgrade(R, node)
+      tryUpgrade(node)
     }
   },
 }
@@ -673,7 +665,7 @@ export function internalsError(id: number): string | null {
   if (state.is !== null) {
     return 'Customized built-in elements cannot attach internals.'
   }
-  const definition = lookUp(realmOfNode(id), namespaceOf(id) === NS_HTML, elementLocalName(id), null)
+  const definition = lookUp(ownerDocumentOf(id), namespaceOf(id) === NS_HTML, elementLocalName(id), null)
   if (definition === null) {
     return 'The element is not a custom element.'
   }
