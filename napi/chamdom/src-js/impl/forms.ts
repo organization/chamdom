@@ -787,9 +787,11 @@ export function resetControl(R: Realm, id: number): void {
     runSelectedness(id)
   } else if (isHTML(id, 'output')) {
     const state = controlState(id)
-    state.dirtyValue = false
+    if (state.dirtyValue) {
+      state.dirtyValue = false
+      mutations.replaceAllWithText(R, id, state.value)
+    }
   }
-  void R
 }
 
 function submittableElements(form: number): number[] {
