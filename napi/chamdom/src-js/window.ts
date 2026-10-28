@@ -325,19 +325,44 @@ function navigateFrame(R: Realm, url: string, html: string): void {
   if (windowOf(R).closed) {
     return
   }
-  const document = binding.createDocument(false)
-  registerDocument(R, document, {
-    url,
-    contentType: 'text/html',
-    readyState: 'loading',
-    browsingContext: true,
-    referrer: '',
-  })
+  const contentType = frameContentType(url)
+  const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
+  const xml = typeof parsed === 'number'
+  const document = xml ? parsed : binding.createDocument(false)
+  registerDocument(
+    R,
+    document,
+    {
+      url,
+      contentType: xml ? contentType : 'text/html',
+      readyState: 'loading',
+      browsingContext: true,
+      referrer: '',
+    },
+    xml ? IFACE.XMLDocument : undefined,
+  )
   R.document = document
   windowOf(R).document = document
   resizeFrame(R)
-  startParser(document, html, R.runScripts)
+  if (!xml) {
+    startParser(document, html, R.runScripts)
+  }
   loadDocument(R)
+}
+
+const FRAME_TYPES: Record<string, string> = {
+  xml: 'application/xml',
+  xhtml: 'application/xhtml+xml',
+  xht: 'application/xhtml+xml',
+  svg: 'image/svg+xml',
+}
+
+function frameContentType(url: string): string {
+  if (url.startsWith('about:')) {
+    return 'text/html'
+  }
+  const path = new URL(url).pathname
+  return FRAME_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'text/html'
 }
 
 function resizeFrame(R: Realm): void {
