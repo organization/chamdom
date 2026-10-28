@@ -252,8 +252,8 @@ const isHTML = (id: number, name: string): boolean => namespaceOf(id) === NS_HTM
 
 class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
-export function createHTMLDocument(R: Realm, title: string | undefined, origin: number): number {
-  const document = newDocument(R, false, { contentType: 'text/html', url: documentState(origin).url })
+function createHTMLDocument(R: Realm, title: string | undefined): number {
+  const document = newDocument(R, false, { contentType: 'text/html' })
   mutations.append(R, binding.createDoctype(document, 'html', '', ''), document)
   const html = check(R, binding.createElement(document, 'html'))
   mutations.append(R, html, document)
@@ -275,16 +275,15 @@ export const DOMImplementation = {
   },
   createDocument(
     R: Realm,
-    self: Platform,
+    _: Platform,
     namespace: string | null,
     qualifiedName: string,
     doctype: object | null,
   ): object {
-    const origin = StateImpl.state(self as DOMImplementationImpl).document
     const ns = namespace === '' ? null : namespace
     const contentType =
       ns === HTML_NAMESPACE ? 'application/xhtml+xml' : ns === SVG_NAMESPACE ? 'image/svg+xml' : 'application/xml'
-    const document = newDocument(R, true, { contentType, url: documentState(origin).url }, IFACE.XMLDocument)
+    const document = newDocument(R, true, { contentType }, IFACE.XMLDocument)
     let element = 0
     if (qualifiedName !== '') {
       element = check(R, binding.createElementNs(document, ns, qualifiedName))
@@ -297,8 +296,8 @@ export const DOMImplementation = {
     }
     return wrap(document)!
   },
-  createHTMLDocument(R: Realm, self: Platform, title: string | undefined): object {
-    return wrap(createHTMLDocument(R, title, StateImpl.state(self as DOMImplementationImpl).document))!
+  createHTMLDocument(R: Realm, _: Platform, title: string | undefined): object {
+    return wrap(createHTMLDocument(R, title))!
   },
   hasFeature: () => true,
 }
@@ -307,7 +306,7 @@ const eventImpls = eventImplementations()
 
 export const Document = {
   construct(R: Realm, newTarget: Function): object {
-    const document = newDocument(R, true, { contentType: 'application/xml', url: documentState(R.document).url })
+    const document = newDocument(R, true, { contentType: 'application/xml' })
     const object = create(R, IFACE.Document, NodeImpl, [document], newTarget)
     registerWrapper(document, object)
     return object
