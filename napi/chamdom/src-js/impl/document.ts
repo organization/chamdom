@@ -39,6 +39,7 @@ import { childrenOf, firstChildOf, forEachDescendant, isShadowRootId, kindOf, ne
 
 export interface DocumentState {
   url: string
+  origin?: string
   contentType: string
   encoding: string
   readyState: 'loading' | 'interactive' | 'complete'
@@ -252,8 +253,10 @@ const isHTML = (id: number, name: string): boolean => namespaceOf(id) === NS_HTM
 
 class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
-function createHTMLDocument(R: Realm, title: string | undefined): number {
-  const document = newDocument(R, false, { contentType: 'text/html' })
+export const originOf = (document: number): string => documentState(document).origin ?? documentState(document).url
+
+function createHTMLDocument(R: Realm, title: string | undefined, creator: number): number {
+  const document = newDocument(R, false, { contentType: 'text/html', origin: originOf(creator) })
   mutations.append(R, binding.createDoctype(document, 'html', '', ''), document)
   const html = check(R, binding.createElement(document, 'html'))
   mutations.append(R, html, document)
@@ -275,7 +278,7 @@ export const DOMImplementation = {
   },
   createDocument(
     R: Realm,
-    _: Platform,
+    self: Platform,
     namespace: string | null,
     qualifiedName: string,
     doctype: object | null,
@@ -283,7 +286,8 @@ export const DOMImplementation = {
     const ns = namespace === '' ? null : namespace
     const contentType =
       ns === HTML_NAMESPACE ? 'application/xhtml+xml' : ns === SVG_NAMESPACE ? 'image/svg+xml' : 'application/xml'
-    const document = newDocument(R, true, { contentType }, IFACE.XMLDocument)
+    const origin = originOf(StateImpl.state(self as DOMImplementationImpl).document)
+    const document = newDocument(R, true, { contentType, origin }, IFACE.XMLDocument)
     let element = 0
     if (qualifiedName !== '') {
       element = check(R, binding.createElementNs(document, ns, qualifiedName))
@@ -296,8 +300,8 @@ export const DOMImplementation = {
     }
     return wrap(document)!
   },
-  createHTMLDocument(R: Realm, _: Platform, title: string | undefined): object {
-    return wrap(createHTMLDocument(R, title))!
+  createHTMLDocument(R: Realm, self: Platform, title: string | undefined): object {
+    return wrap(createHTMLDocument(R, title, StateImpl.state(self as DOMImplementationImpl).document))!
   },
   hasFeature: () => true,
 }
@@ -306,7 +310,7 @@ const eventImpls = eventImplementations()
 
 export const Document = {
   construct(R: Realm, newTarget: Function): object {
-    const document = newDocument(R, true, { contentType: 'application/xml' })
+    const document = newDocument(R, true, { contentType: 'application/xml', origin: originOf(R.document) })
     const object = create(R, IFACE.Document, NodeImpl, [document], newTarget)
     registerWrapper(document, object)
     return object
@@ -431,7 +435,7 @@ export const Document = {
   get_location: (_: Realm, self: Platform) => hooks.documentLocation(docOf(self)),
   get_domain: (_: Realm, self: Platform) => {
     try {
-      return new URL(documentState(docOf(self)).url).hostname
+      return new URL(originOf(docOf(self))).hostname
     } catch {
       return ''
     }
