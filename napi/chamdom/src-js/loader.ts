@@ -117,6 +117,7 @@ interface ParserSession {
   scriptCreated: boolean
   ignoreDestructiveWrites: number
   fetching: boolean
+  writes: string
 }
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
@@ -336,6 +337,13 @@ export function scriptSourceSet(script: number): void {
   }
 }
 
+function flushWrites(document: number, session: ParserSession): void {
+  if (session.writes !== '') {
+    binding.parserWrite(document, session.writes)
+    session.writes = ''
+  }
+}
+
 function runParser(R: Realm, document: number, session: ParserSession, writtenOnly: boolean): number {
   for (;;) {
     if (session.pending !== 0) {
@@ -359,6 +367,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
         return 0
       }
       session.pending = 0
+      flushWrites(document, session)
       session.nesting++
       executeScript(R, script, session)
       session.nesting--
@@ -450,6 +459,7 @@ export function loadDocument(R: Realm): void {
     scriptCreated: false,
     ignoreDestructiveWrites: 0,
     fetching: false,
+    writes: '',
   }
   sessions.set(state, session)
   if (runParser(R, document, session, false) === -1) {
@@ -481,6 +491,7 @@ export function documentOpen(R: Realm, document: number): void {
     scriptCreated: true,
     ignoreDestructiveWrites: 0,
     fetching: false,
+    writes: '',
   })
   state.readyState = 'loading'
 }
@@ -498,8 +509,9 @@ export function documentWrite(R: Realm, document: number, text: string): void {
     documentOpen(R, document)
     session = sessions.get(state)!
   }
-  binding.parserWrite(document, text)
+  session!.writes += text
   if (session!.pending === 0) {
+    flushWrites(document, session!)
     runParser(R, document, session!, true)
   }
 }
