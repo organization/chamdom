@@ -279,7 +279,7 @@ impl Tree {
         }
         let node_type = self.node_type(node);
         if matches!(node_type, Document)
-            || (node_type == Text && parent_type == Document)
+            || (matches!(node_type, Text | NodeType::CDataSection) && parent_type == Document)
             || (node_type == DocumentType && parent_type != Document)
         {
             return Err(DomError::HierarchyRequest);
@@ -375,7 +375,7 @@ impl Tree {
         }
         let node_type = self.node_type(node);
         if node_type == Document
-            || (node_type == Text && parent_type == Document)
+            || (matches!(node_type, Text | NodeType::CDataSection) && parent_type == Document)
             || (node_type == DocumentType && parent_type != Document)
         {
             return Err(DomError::HierarchyRequest);
@@ -418,7 +418,7 @@ impl Tree {
         let node_type = self.node_type(node);
         let parent_type = self.node_type(parent);
         if !(node_type == Element || node_type.is_character_data())
-            || (node_type == Text && parent_type == Document)
+            || (matches!(node_type, Text | NodeType::CDataSection) && parent_type == Document)
         {
             return Err(DomError::HierarchyRequest);
         }
