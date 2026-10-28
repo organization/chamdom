@@ -10,6 +10,8 @@ import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
 import { realmsByPrototype } from './platform.ts'
 
+export type CSSError = { sheetText: string; cause: SyntaxError } | { url: string; base: string; cause: TypeError }
+
 export interface Realm {
   classes: Function[]
   exposed: Record<string, Function>
@@ -37,6 +39,7 @@ export interface Realm {
     | { get(url: string, http?: boolean): string; set(url: string, value: string, http?: boolean): void }
     | undefined
   onError: ((error: unknown) => void) | undefined
+  onCSSError: ((error: CSSError) => void) | undefined
   top: { value: unknown } | undefined
   urlOnlyNavigation: boolean
   evaluate: (code: string) => unknown
@@ -124,6 +127,7 @@ export function createRealm(isolated: boolean): Realm {
     visual: true,
     cookies: undefined,
     onError: undefined,
+    onCSSError: undefined,
     top: undefined,
     urlOnlyNavigation: false,
     evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),

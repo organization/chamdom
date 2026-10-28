@@ -562,8 +562,11 @@ impl Store {
             (element.name.ns == ns!(html)
                 && (element.name.local == local_name!("link")
                     || element.name.local == local_name!("script")
+                    || element.name.local == local_name!("style")
                     || element.name.local == local_name!("img")))
-                || (element.name.ns == ns!(svg) && element.name.local == local_name!("script"))
+                || (element.name.ns == ns!(svg)
+                    && (element.name.local == local_name!("script")
+                        || element.name.local == local_name!("style")))
         })
     }
 

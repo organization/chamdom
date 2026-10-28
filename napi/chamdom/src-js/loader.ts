@@ -10,6 +10,7 @@ import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { imageInserted } from './impl/image.ts'
+import { updateStyleBlock } from './impl/style.ts'
 import {
   CONNECTED,
   KIND,
@@ -425,6 +426,7 @@ export function loadLink(id: number): void {
       }
       if ((read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href) {
         binding.setLinkSource(id, text)
+        updateStyleBlock(id)
         fire(R, wrap(id)!, text === null ? 'error' : 'load')
       }
       release()
@@ -435,6 +437,7 @@ export function loadLink(id: number): void {
   const deferred = executing > 0
   if (!deferred) {
     binding.setLinkSource(id, text)
+    updateStyleBlock(id)
   }
   hooks.setTimeout(
     R,
@@ -444,6 +447,7 @@ export function loadLink(id: number): void {
       }
       if (deferred) {
         binding.setLinkSource(id, text)
+        updateStyleBlock(id)
       }
       fire(R, wrap(id)!, text === null ? 'error' : 'load')
     },
@@ -494,6 +498,8 @@ export function syncResources(): void {
       loadLink(id)
     } else if (name === 'img') {
       imageInserted(id)
+    } else if (name === 'style') {
+      updateStyleBlock(id)
     } else {
       startScript(id)
     }

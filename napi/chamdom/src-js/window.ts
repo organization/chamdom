@@ -10,7 +10,7 @@ import { closeWindow, installNamedProperties, newRuntime } from './impl/window.t
 import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
-import { createRealm, type Realm } from './realm.ts'
+import { type CSSError, createRealm, type Realm } from './realm.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   CANCELED,
@@ -46,6 +46,7 @@ export interface WindowOptions {
   contentType?: string
   cookies?: CookieStore
   onError?: (error: unknown) => void
+  onCSSError?: (error: CSSError) => void
   urlOnlyNavigation?: boolean
   beforeLoad?: (window: Window & typeof globalThis) => void
 }
@@ -222,6 +223,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.visual = options.visual !== false
   R.cookies = options.cookies
   R.onError = options.onError
+  R.onCSSError = options.onCSSError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
   R.frame = frame
   frame?.parent.children.push(R)
@@ -411,6 +413,7 @@ function openFrame(parent: Realm, element: number): Realm {
       storageQuota: parent.storageQuota,
       cookies: parent.cookies,
       onError: parent.onError,
+      onCSSError: parent.onCSSError,
       visual: parent.visual,
       userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
       onNotImplemented: parent.notImplemented,
