@@ -280,8 +280,14 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   if (hasShadowRoots() && (localName === 'slot' || localName === 'name')) {
     refreshSlots()
   }
-  if (localName === 'checked' || localName === 'selected') {
-    controlAttributeChanged(id, localName, value)
+  if (
+    localName === 'checked' ||
+    localName === 'selected' ||
+    localName === 'type' ||
+    localName === 'name' ||
+    localName === 'form'
+  ) {
+    controlAttributeChanged(R, id, localName, value)
   }
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)

@@ -5,7 +5,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
-import { formOwner, labelsOf } from './forms.ts'
+import { formOwner, labelsList } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { shadowHost } from './shadow.ts'
@@ -120,7 +120,7 @@ const ElementInternals = {
     return root !== 0 && extraOf(root).availableToInternals === true ? wrap(root) : null
   },
   get_form: (R: Realm, self: Platform) => wrap(formOwner(formAssociatedTarget(R, self))),
-  get_labels: (R: Realm, self: Platform) => labelsOf(R, formAssociatedTarget(R, self)),
+  get_labels: (R: Realm, self: Platform) => labelsList(R, formAssociatedTarget(R, self)),
 }
 
 const HTMLElement = {
