@@ -288,11 +288,22 @@ export function cloned(_R: Realm, source: number, copy: number, deep: boolean): 
   }
 }
 
+function* shadowIncludingInclusiveDescendants(node: number): Generator<number> {
+  const shadows = hooks.anyShadowRoots()
+  for (let id = node; id !== 0; id = following(id, node)) {
+    yield id
+    const shadow = shadows && kindOf(id) === ELEMENT_NODE ? hooks.shadowRootOf(id) : 0
+    if (shadow !== 0) {
+      yield* shadowIncludingInclusiveDescendants(shadow)
+    }
+  }
+}
+
 export function connected(node: number): void {
   if (!anyDefinitions || !isConnected(node)) {
     return
   }
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) !== ELEMENT_NODE) {
       continue
     }
@@ -308,7 +319,7 @@ export function disconnected(node: number): void {
   if (!anyDefinitions) {
     return
   }
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'disconnectedCallback', [])
     }
@@ -319,7 +330,7 @@ export function moved(node: number): void {
   if (!anyDefinitions) {
     return
   }
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'connectedMoveCallback', [])
     }
@@ -331,7 +342,7 @@ export function adopted(node: number, oldDocument: number): void {
     return
   }
   const newDocument = ownerDocumentOf(node)
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'adoptedCallback', [wrap(oldDocument), wrap(newDocument)])
     }
@@ -596,7 +607,7 @@ export const CustomElementRegistry = {
     anyDefinitions = true
     enableMutationLog()
     const document = registry.realm.document
-    for (let id = document; id !== 0; id = following(id, document)) {
+    for (const id of shadowIncludingInclusiveDescendants(document)) {
       if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML || elementLocalName(id) !== localName) {
         continue
       }
@@ -640,9 +651,8 @@ export const CustomElementRegistry = {
     return pending.promise
   },
   upgrade(_: Realm, __: Platform, root: object): void {
-    const id = nodeIdOf(root)
-    for (let node = id; node !== 0; node = following(node, id)) {
-      tryUpgrade(node)
+    for (const id of shadowIncludingInclusiveDescendants(nodeIdOf(root))) {
+      tryUpgrade(id)
     }
   },
 }
