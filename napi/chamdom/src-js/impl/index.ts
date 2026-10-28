@@ -80,6 +80,7 @@ import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
+import { embeddedImplementations } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
@@ -521,6 +522,7 @@ for (const group of [
   matrixImplementations(),
   { HTMLImageElement, Window: { createImageBitmap } },
   tableImplementations,
+  embeddedImplementations,
   fontImplementations(),
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {
