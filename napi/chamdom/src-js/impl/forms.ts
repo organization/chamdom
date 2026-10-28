@@ -36,7 +36,7 @@ import { closeDialog } from './dialog.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
-import { parseFloatingPoint, reflect } from './reflect.ts'
+import { parseFloatingPoint, parseNonNegativeInteger, reflect } from './reflect.ts'
 import {
   bumpAttributeVersion,
   childrenOf,
@@ -1979,6 +1979,26 @@ function entryValue(R: Realm, value: string | object, filename: string | undefin
   return createBlob(R, new HostFile([blob], name, { type: blob.type }), name)
 }
 
+function wrappedTextareaValue(id: number): string {
+  const value = textareaValue(id)
+  if (asciiLowercase(getAttributeValue(id, 'wrap') ?? '') !== 'hard') {
+    return value
+  }
+  const width = parseNonNegativeInteger(getAttributeValue(id, 'cols') ?? '') || 20
+  return value
+    .split('\n')
+    .map((line) => {
+      const wrapped: string[] = []
+      while (line.length > width) {
+        const space = line.lastIndexOf(' ', width)
+        wrapped.push(line.slice(0, space > 0 ? space : width))
+        line = line.slice(space > 0 ? space + 1 : width)
+      }
+      return [...wrapped, line].join('\n')
+    })
+    .join('\n')
+}
+
 function constructEntryList(R: Realm, form: number, submitter: number): Entry[] | null {
   if (constructing.has(form)) {
     return null
@@ -2031,7 +2051,7 @@ function constructEntryList(R: Realm, form: number, submitter: number): Entry[] 
     } else if (type === 'hidden' && asciiLowercase(name) === '_charset_') {
       entries.push([name, 'UTF-8'])
     } else if (isHTML(field, 'textarea')) {
-      entries.push([name, textareaValue(field)])
+      entries.push([name, wrappedTextareaValue(field)])
     } else if (isHTML(field, 'button')) {
       entries.push([name, getAttributeValue(field, 'value') ?? ''])
     } else {
