@@ -34,6 +34,11 @@ const BEFORE = -1
 const EQUAL = 0
 const AFTER = 1
 
+const isText = (id: number): boolean => {
+  const kind = kindOf(id)
+  return kind === TEXT_NODE || kind === CDATA_SECTION_NODE
+}
+
 const isCharacterData = (kind: number): boolean =>
   kind === TEXT_NODE || kind === CDATA_SECTION_NODE || kind === COMMENT_NODE || kind === PROCESSING_INSTRUCTION_NODE
 
@@ -371,15 +376,15 @@ function insertNode(R: Realm, state: LiveRange, node: number): void {
   if (
     startKind === PROCESSING_INSTRUCTION_NODE ||
     startKind === COMMENT_NODE ||
-    (startKind === TEXT_NODE && parentOf(start) === 0) ||
+    (isText(start) && parentOf(start) === 0) ||
     start === node
   ) {
     throw domException(R, 'HierarchyRequestError', 'The node cannot be inserted at the range start.')
   }
-  let reference = startKind === TEXT_NODE ? start : childAt(start, state.startOffset)
+  let reference = isText(start) ? start : childAt(start, state.startOffset)
   const parent = reference === 0 ? start : parentOf(reference)
   mutations.ensurePreInsertValidity(R, node, parent, reference)
-  if (startKind === TEXT_NODE) {
+  if (isText(start)) {
     reference = mutations.splitText(R, start, state.startOffset)
   }
   if (node === reference) {
@@ -415,20 +420,20 @@ const parentForBoundary = (R: Realm, id: number): number => {
 
 function stringify(state: LiveRange): string {
   const { start, startOffset, end, endOffset } = state
-  if (start === end && kindOf(start) === TEXT_NODE) {
+  if (start === end && isText(start)) {
     return binding.data(start).substring(startOffset, endOffset)
   }
   let result = ''
-  if (kindOf(start) === TEXT_NODE) {
+  if (isText(start)) {
     result += binding.data(start).substring(startOffset)
   }
   const root = rootOfRange(state)
   for (let node = following(root, root); node !== 0; node = following(node, root)) {
-    if (kindOf(node) === TEXT_NODE && isContained(state, node)) {
+    if (isText(node) && isContained(state, node)) {
       result += binding.data(node)
     }
   }
-  if (kindOf(end) === TEXT_NODE) {
+  if (isText(end)) {
     result += binding.data(end).substring(0, endOffset)
   }
   return result
@@ -555,7 +560,7 @@ export const Range = {
     const state = rangeState(self)
     const root = rootOfRange(state)
     for (let node = following(root, root); node !== 0; node = following(node, root)) {
-      if (kindOf(node) !== TEXT_NODE && isPartiallyContained(state, node)) {
+      if (!isText(node) && isPartiallyContained(state, node)) {
         throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.')
       }
     }
