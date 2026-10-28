@@ -1048,6 +1048,9 @@ function autofillValue(id: number): string {
   if (tokens.length === 1 && (tokens[0] === 'on' || tokens[0] === 'off')) {
     return isHTML(id, 'input') && inputType(id) === 'hidden' ? '' : tokens[0]
   }
+  if (tokens.length === 1 && tokens[0] === 'webauthn') {
+    return 'webauthn'
+  }
   let index = tokens.length - (tokens.at(-1) === 'webauthn' ? 2 : 1)
   const field = tokens[index--] ?? ''
   if (!AUTOFILL_FIELDS.has(field) && !CONTACT_FIELDS.has(field)) {
