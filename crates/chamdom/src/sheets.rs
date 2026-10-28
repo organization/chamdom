@@ -12,16 +12,17 @@ use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::media_queries::MediaList;
 use style::parser::Parse;
 use style::parser::ParserContext;
-use style::properties::parse_style_attribute;
+use style::properties::{PropertyDeclarationBlock, parse_style_attribute};
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
+use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
     DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
 };
-use style::stylesheets::{PageRule, PageSelectors, UrlExtraData};
+use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
 use style_traits::{ParsingMode, StyleParseErrorKind, ToCss};
 
@@ -304,6 +305,32 @@ fn find_rule(
         }
         if let Some(children) = child_rules(rule, guard)
             && let Some(found) = find_rule(&children, guard, key)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+const KEYFRAME_RULE: u32 = 8;
+
+fn find_keyframe(
+    rules: &Locked<CssRules>,
+    guard: &SharedRwLockReadGuard,
+    key: usize,
+) -> Option<Arc<Locked<Keyframe>>> {
+    for rule in &rules.read_with(guard).0 {
+        if let CssRule::Keyframes(keyframes) = rule
+            && let Some(found) = keyframes
+                .read_with(guard)
+                .keyframes
+                .iter()
+                .find(|keyframe| keyframe.heap_ptr() as usize == key)
+        {
+            return Some(found.clone());
+        }
+        if let Some(children) = child_rules(rule, guard)
+            && let Some(found) = find_keyframe(&children, guard, key)
         {
             return Some(found);
         }
@@ -824,6 +851,60 @@ impl Tree {
         child_rules(&rule, &guard)
     }
 
+    fn keyframe(&self, handle: u32, key: usize) -> Option<Arc<Locked<Keyframe>>> {
+        let record = self.sheet(handle)?;
+        let guard = self.store.style_lock.read();
+        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
+        find_keyframe(&root, &guard, key)
+    }
+
+    fn keyframes(&self, handle: u32, key: usize) -> Option<Arc<Locked<KeyframesRule>>> {
+        match self.rule(handle, key)? {
+            CssRule::Keyframes(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
+    pub fn append_keyframe(&mut self, handle: u32, key: usize, text: &str) {
+        let (Some(record), Some(rule)) = (self.sheet(handle), self.keyframes(handle, key)) else {
+            return;
+        };
+        let lock = self.store.style_lock.clone();
+        let parsed = {
+            let guard = lock.read();
+            let contents = record.sheet.0.contents.read_with(&guard).clone();
+            Keyframe::parse(text, &contents, &lock)
+        };
+        if let Ok(keyframe) = parsed {
+            rule.write_with(&mut lock.write()).keyframes.push(keyframe);
+            self.touch_sheets();
+        }
+    }
+
+    pub fn delete_keyframe(&mut self, handle: u32, key: usize, selector: &str) {
+        let Some(rule) = self.keyframes(handle, key) else {
+            return;
+        };
+        let lock = self.store.style_lock.clone();
+        let index = rule
+            .read_with(&lock.read())
+            .find_rule(&lock.read(), selector);
+        if let Some(index) = index {
+            rule.write_with(&mut lock.write()).keyframes.remove(index);
+            self.touch_sheets();
+        }
+    }
+
+    pub fn find_keyframe(&self, handle: u32, key: usize, selector: &str) -> usize {
+        let Some(rule) = self.keyframes(handle, key) else {
+            return 0;
+        };
+        let guard = self.store.style_lock.read();
+        let rule = rule.read_with(&guard);
+        rule.find_rule(&guard, selector)
+            .map_or(0, |index| rule.keyframes[index].heap_ptr() as usize)
+    }
+
     fn rule(&self, handle: u32, key: usize) -> Option<CssRule> {
         let record = self.sheet(handle)?;
         let guard = self.store.style_lock.read();
@@ -832,6 +913,17 @@ impl Tree {
     }
 
     pub fn sheet_rules(&self, handle: u32, parent: usize) -> Vec<(usize, u32)> {
+        if parent != 0
+            && let Some(rule) = self.keyframes(handle, parent)
+        {
+            let guard = self.store.style_lock.read();
+            return rule
+                .read_with(&guard)
+                .keyframes
+                .iter()
+                .map(|keyframe| (keyframe.heap_ptr() as usize, KEYFRAME_RULE))
+                .collect();
+        }
         let Some(rules) = self.rule_list(handle, parent) else {
             return Vec::new();
         };
@@ -872,11 +964,13 @@ impl Tree {
     }
 
     pub fn rule_text(&self, handle: u32, key: usize) -> String {
-        let Some(rule) = self.rule(handle, key) else {
-            return String::new();
-        };
         let guard = self.store.style_lock.read();
-        rule.to_css_string(&guard)
+        if let Some(rule) = self.rule(handle, key) {
+            return rule.to_css_string(&guard);
+        }
+        self.keyframe(handle, key)
+            .map(|keyframe| keyframe.read_with(&guard).to_css_string(&guard))
+            .unwrap_or_default()
     }
 
     pub fn insert_rule(
@@ -948,7 +1042,11 @@ impl Tree {
         match self.rule(handle, key) {
             Some(CssRule::Style(rule)) => rule.read_with(&guard).selectors.to_css_string(),
             Some(CssRule::Page(rule)) => rule.read_with(&guard).selectors.to_css_string(),
-            _ => String::new(),
+            Some(_) => String::new(),
+            None => self
+                .keyframe(handle, key)
+                .map(|keyframe| keyframe.read_with(&guard).selector.to_css_string())
+                .unwrap_or_default(),
         }
     }
 
@@ -956,7 +1054,8 @@ impl Tree {
         let rule = match self.rule(handle, key) {
             Some(CssRule::Style(rule)) => rule,
             Some(CssRule::Page(rule)) => return self.set_page_selector(&rule, text),
-            _ => return false,
+            Some(_) => return false,
+            None => return self.set_keyframe_selector(handle, key, text),
         };
         let Ok(selectors) = SelectorParser::parse_author_origin_no_namespace(text, &URL_DATA)
         else {
@@ -965,6 +1064,19 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
+        self.touch_sheets();
+        true
+    }
+
+    fn set_keyframe_selector(&mut self, handle: u32, key: usize, text: &str) -> bool {
+        let Some(keyframe) = self.keyframe(handle, key) else {
+            return false;
+        };
+        let Ok(selector) = Parser::new(text).parse_entirely(KeyframeSelectors::parse) else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        keyframe.write_with(&mut lock.write()).selector = selector;
         self.touch_sheets();
         true
     }
@@ -993,14 +1105,26 @@ impl Tree {
         true
     }
 
-    pub fn rule_declarations(&self, handle: u32, key: usize) -> Option<String> {
+    fn declaration_block(
+        &self,
+        handle: u32,
+        key: usize,
+    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         let guard = self.store.style_lock.read();
-        let block = match self.rule(handle, key)? {
-            CssRule::Style(rule) => rule.read_with(&guard).block.clone(),
-            CssRule::NestedDeclarations(rule) => rule.read_with(&guard).block.clone(),
-            CssRule::Page(rule) => rule.read_with(&guard).block.clone(),
-            _ => return None,
-        };
+        match self.rule(handle, key) {
+            Some(CssRule::Style(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::NestedDeclarations(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::Page(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(_) => None,
+            None => self
+                .keyframe(handle, key)
+                .map(|keyframe| keyframe.read_with(&guard).block.clone()),
+        }
+    }
+
+    pub fn rule_declarations(&self, handle: u32, key: usize) -> Option<String> {
+        let block = self.declaration_block(handle, key)?;
+        let guard = self.store.style_lock.read();
         let mut text = String::new();
         block
             .read_with(&guard)
@@ -1014,19 +1138,12 @@ impl Tree {
             return false;
         };
         let mode = self.document(record.document).quirks_mode;
-        let lock = self.store.style_lock.clone();
-        let block = {
-            let guard = lock.read();
-            match self.rule(handle, key) {
-                Some(CssRule::Style(rule)) => rule.read_with(&guard).block.clone(),
-                Some(CssRule::NestedDeclarations(rule)) => rule.read_with(&guard).block.clone(),
-                Some(CssRule::Page(rule)) => rule.read_with(&guard).block.clone(),
-                _ => return false,
-            }
+        let Some(block) = self.declaration_block(handle, key) else {
+            return false;
         };
         let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), CssRuleType::Style);
-        let mut guard = lock.write();
-        *block.write_with(&mut guard) = parsed;
+        let lock = self.store.style_lock.clone();
+        *block.write_with(&mut lock.write()) = parsed;
         self.touch_sheets();
         true
     }

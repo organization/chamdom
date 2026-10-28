@@ -439,8 +439,36 @@ export const cssomImplementations = {
   },
   CSSKeyframesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_cssRules: childRules,
+    get_length: (_: Realm, self: Platform) => entries(ruleState(self).sheet, ruleState(self).key).length / 2,
+    indexedGetter(R: Realm, self: Platform, index: number): object | undefined {
+      const state = ruleState(self)
+      const list = entries(state.sheet, state.key)
+      return index * 2 < list.length
+        ? ruleObject(R, state.sheet, list[index * 2], list[index * 2 + 1], wrapRule(self), state.parentSheet)
+        : undefined
+    },
+    appendRule(_: Realm, self: Platform, rule: string): void {
+      binding.appendKeyframe(ruleState(self).sheet, ruleState(self).key, rule)
+    },
+    deleteRule(_: Realm, self: Platform, select: string): void {
+      binding.deleteKeyframe(ruleState(self).sheet, ruleState(self).key, select)
+    },
+    findRule(R: Realm, self: Platform, select: string): object | null {
+      const state = ruleState(self)
+      const key = binding.findKeyframe(state.sheet, state.key, select)
+      return key === 0 ? null : ruleObject(R, state.sheet, key, 8, wrapRule(self), state.parentSheet)
+    },
   },
-  CSSKeyframeRule: {},
+  CSSKeyframeRule: {
+    get_keyText: (_: Realm, self: Platform) => binding.ruleSelector(ruleState(self).sheet, ruleState(self).key),
+    set_keyText(R: Realm, self: Platform, value: string): void {
+      if (!binding.setRuleSelector(ruleState(self).sheet, ruleState(self).key, value)) {
+        throw domException(R, 'SyntaxError', `'${value}' is not a valid keyframe selector.`)
+      }
+    },
+    get_style: CSSStyleRule.get_style,
+  },
   CSSMarginRule: {},
   CSSPropertyRule: {},
   CSSNestedDeclarations: {},
