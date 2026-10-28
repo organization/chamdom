@@ -586,6 +586,7 @@ export function syncResources(): void {
   if (resourceCount() === 0) {
     return
   }
+  const styles = new Set<number>()
   for (const id of binding.takeResources()) {
     if ((read(id, KIND) & CONNECTED) === 0) {
       continue
@@ -596,7 +597,16 @@ export function syncResources(): void {
     } else if (name === 'img') {
       imageInserted(id)
     } else if (name === 'style') {
+      if (styles.has(id)) {
+        continue
+      }
+      styles.add(id)
       updateStyleBlock(id)
+      const document = ownerDocumentOf(id)
+      const R = documentRealms[document]
+      if (isActive(R, document) && namespaceOf(id) === NS_HTML) {
+        hooks.setTimeout(R, () => fire(R, wrap(id)!, 'load'), 0)
+      }
     } else {
       prepareScript(id)
     }

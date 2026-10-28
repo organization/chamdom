@@ -568,15 +568,26 @@ impl Tree {
         self.remove_node(node, false);
     }
 
-    fn script_children_changed(&mut self, parent: NodeId) {
-        if self.is_connected(parent) && self.store.is_script(parent) {
+    fn children_changed(&mut self, parent: NodeId, inserted: bool) {
+        if inserted
+            && self.is_connected(parent)
+            && self.store.is_element_named(parent, &local_name!("script"))
+        {
             self.store.record_resource(parent);
+        }
+        if self.store.is_element_named(parent, &local_name!("style")) {
+            if let Some(handle) = self.owner_sheets.remove(&parent) {
+                self.detach_sheet(handle);
+            }
+            if self.is_connected(parent) {
+                self.store.record_resource(parent);
+            }
         }
     }
 
     fn insert_node(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>, suppress: bool) {
         if self.node_type(node) != NodeType::DocumentFragment {
-            self.script_children_changed(parent);
+            self.children_changed(parent, true);
             if let Some(child) = child {
                 self.log_range_insert(parent, child, 1);
             }
@@ -594,7 +605,7 @@ impl Tree {
         if nodes.is_empty() {
             return;
         }
-        self.script_children_changed(parent);
+        self.children_changed(parent, true);
         for &child_node in &nodes {
             self.remove_node(child_node, true);
         }
@@ -680,6 +691,7 @@ impl Tree {
         if self.is_connected(node) {
             self.set_connected(node, false);
         }
+        self.children_changed(parent, false);
         if !suppress {
             self.log_record(parent, &[], &[node], previous, next);
         }
@@ -1027,6 +1039,9 @@ impl Tree {
 
     pub fn set_data(&mut self, node: NodeId, value: &str) {
         value.clone_into(self.store.data_mut(node));
+        if let Some(parent) = self.parent(node) {
+            self.children_changed(parent, false);
+        }
     }
 
     pub fn clone_node(&mut self, node: NodeId, document: NodeId, deep: bool) -> NodeId {
