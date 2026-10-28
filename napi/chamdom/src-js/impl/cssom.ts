@@ -40,6 +40,7 @@ interface ListState {
 
 interface MediaState {
   read: () => string
+  write: (text: string) => void
 }
 
 class StyleSheetImpl extends StateImpl<SheetState> {}
@@ -126,8 +127,16 @@ function ruleList(R: Realm, sheet: number, parent: number, parentRule: object | 
 
 const entries = (sheet: number, parent: number): number[] => binding.sheetRules(sheet, parent)
 
-function mediaList(R: Realm, read: () => string, owner: object): object {
-  return tie(create(R, IFACE.MediaList, MediaListImpl, [{ read }]), owner)
+function mediaList(R: Realm, sheet: number, key: number, read: () => string, owner: object): object {
+  const write = (text: string): void => {
+    binding.setMedia(sheet, key, text)
+  }
+  return tie(create(R, IFACE.MediaList, MediaListImpl, [{ read, write }]), owner)
+}
+
+function parseMedium(R: Realm, medium: string): string | null {
+  const parsed = binding.mediaText(R.document, medium)
+  return parsed === '' || parsed.includes(',') ? null : parsed
 }
 
 const mediaItems = (self: Platform): string[] =>
@@ -166,7 +175,7 @@ const StyleSheet = {
   },
   get_media(R: Realm, self: Platform): object {
     const state = sheetState(self)
-    return (state.media ??= mediaList(R, () => binding.sheetMedia(state.sheet), self))
+    return (state.media ??= mediaList(R, state.sheet, 0, () => binding.sheetMedia(state.sheet), self))
   },
   get_disabled: (_: Realm, self: Platform) => binding.sheetDisabled(sheetState(self).sheet),
   set_disabled(_: Realm, self: Platform, value: boolean): void {
@@ -293,7 +302,13 @@ const CSSConditionRule = {
 const CSSMediaRule = {
   get_media(R: Realm, self: Platform): object {
     const state = ruleState(self)
-    return (state.media ??= mediaList(R, () => binding.ruleCondition(state.sheet, state.key), self))
+    return (state.media ??= mediaList(
+      R,
+      state.sheet,
+      state.key,
+      () => binding.ruleCondition(state.sheet, state.key),
+      self,
+    ))
   },
   get_matches: () => false,
 }
@@ -306,7 +321,7 @@ const CSSImportRule = {
   get_href: (_: Realm, self: Platform) => importInfo(self)?.href ?? '',
   get_media(R: Realm, self: Platform): object {
     const state = ruleState(self)
-    return (state.media ??= mediaList(R, () => importInfo(self)?.media ?? '', self))
+    return (state.media ??= mediaList(R, state.sheet, state.key, () => importInfo(self)?.media ?? '', self))
   },
   get_styleSheet(R: Realm, self: Platform): object | null {
     const info = importInfo(self)
@@ -325,12 +340,26 @@ const CSSImportRule = {
 
 const MediaList = {
   get_mediaText: (_: Realm, self: Platform) => StateImpl.state(self as MediaListImpl).read(),
-  set_mediaText: () => {},
+  set_mediaText: (_: Realm, self: Platform, value: string) => StateImpl.state(self as MediaListImpl).write(value),
   get_length: (_: Realm, self: Platform) => mediaItems(self).length,
   item: (_: Realm, self: Platform, index: number) => mediaItems(self)[index] ?? null,
   indexedGetter: (_: Realm, self: Platform, index: number) => mediaItems(self)[index] ?? null,
-  appendMedium: () => {},
-  deleteMedium: () => {},
+  appendMedium(R: Realm, self: Platform, medium: string): void {
+    const parsed = parseMedium(R, medium)
+    const items = mediaItems(self)
+    if (parsed !== null && !items.includes(parsed)) {
+      StateImpl.state(self as MediaListImpl).write([...items, parsed].join(', '))
+    }
+  },
+  deleteMedium(R: Realm, self: Platform, medium: string): void {
+    const parsed = parseMedium(R, medium)
+    const items = mediaItems(self)
+    const kept = items.filter((item) => item !== parsed)
+    if (parsed === null || kept.length === items.length) {
+      throw domException(R, 'NotFoundError', 'The medium is not in the list.')
+    }
+    StateImpl.state(self as MediaListImpl).write(kept.join(', '))
+  },
 }
 
 const StyleSheetList = {

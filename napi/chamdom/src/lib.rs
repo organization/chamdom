@@ -1077,6 +1077,11 @@ pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn set_media(sheet: u32, key: f64, text: String) -> bool {
+    with(|tree| tree.set_media(sheet, rule_key(key), &text))
+}
+
+#[napi(catch_unwind)]
 pub fn rule_names(sheet: u32, key: f64) -> Vec<String> {
     with(|tree| tree.rule_names(sheet, rule_key(key)))
 }
