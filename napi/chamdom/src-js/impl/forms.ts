@@ -1134,7 +1134,11 @@ function selectionInfo(id: number): ControlState | null {
   if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
     return null
   }
-  return controlState(id)
+  const state = controlState(id)
+  const length = controlValue(id).length
+  state.selectionStart = Math.min(state.selectionStart, length)
+  state.selectionEnd = Math.min(state.selectionEnd, length)
+  return state
 }
 
 const controlValue = (id: number): string => (isHTML(id, 'textarea') ? textareaValue(id) : inputValue(id))
