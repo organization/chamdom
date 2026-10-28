@@ -1642,6 +1642,58 @@ const HTMLOutputElement = {
   },
 }
 
+const numberAttribute = (id: number, name: string): number | null => {
+  const value = getAttributeValue(id, name)
+  return value === null ? null : parseFloatingPoint(value)
+}
+
+function meterValues(id: number): Record<'min' | 'max' | 'value' | 'low' | 'high' | 'optimum', number> {
+  const min = numberAttribute(id, 'min') ?? 0
+  const max = Math.max(numberAttribute(id, 'max') ?? 1, min)
+  const clamp = (value: number): number => Math.min(Math.max(value, min), max)
+  const low = clamp(numberAttribute(id, 'low') ?? min)
+  return {
+    min,
+    max,
+    value: clamp(numberAttribute(id, 'value') ?? 0),
+    low,
+    high: Math.max(clamp(numberAttribute(id, 'high') ?? max), low),
+    optimum: clamp(numberAttribute(id, 'optimum') ?? (min + max) / 2),
+  }
+}
+
+const meterGetter = (key: keyof ReturnType<typeof meterValues>) => (_: Realm, self: Platform) =>
+  meterValues(idOfSelf(self))[key]
+
+const HTMLMeterElement = {
+  get_value: meterGetter('value'),
+  get_min: meterGetter('min'),
+  get_max: meterGetter('max'),
+  get_low: meterGetter('low'),
+  get_high: meterGetter('high'),
+  get_optimum: meterGetter('optimum'),
+  get_labels: validation.get_labels,
+}
+
+const progressMax = (id: number): number => {
+  const max = numberAttribute(id, 'max')
+  return max !== null && max > 0 ? max : 1
+}
+
+const progressValue = (id: number): number => {
+  const value = numberAttribute(id, 'value')
+  return Math.min(value !== null && value > 0 ? value : 0, progressMax(id))
+}
+
+const HTMLProgressElement = {
+  get_value: (_: Realm, self: Platform) => progressValue(idOfSelf(self)),
+  get_position(_: Realm, self: Platform): number {
+    const id = idOfSelf(self)
+    return getAttributeValue(id, 'value') === null ? -1 : progressValue(id) / progressMax(id)
+  },
+  get_labels: validation.get_labels,
+}
+
 const HTMLLegendElement = {
   get_form(_: Realm, self: Platform): object | null {
     const parent = parentOf(idOfSelf(self))
@@ -1975,6 +2027,8 @@ export const formImplementations = {
   HTMLLabelElement,
   HTMLFieldSetElement,
   HTMLOutputElement,
+  HTMLMeterElement,
+  HTMLProgressElement,
   HTMLLegendElement,
   ValidityState,
 }
