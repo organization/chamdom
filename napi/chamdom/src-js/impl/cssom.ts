@@ -1,10 +1,11 @@
 import { IFACE } from '../generated/ids.ts'
 import { check, domException } from '../errors.ts'
-import { binding } from '../native.ts'
+import { binding, elementLocalName } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
+import { baseURL, parseURL } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { idOfSelf } from './node.ts'
 import { ruleStyle } from './style.ts'
@@ -25,6 +26,7 @@ interface RuleState {
   type: number
   parentRule: object | null
   parentSheet: object
+  detached?: boolean
   rules: object | null
   style: object | null
   media: object | null
@@ -163,9 +165,28 @@ function remove(R: Realm, sheet: number, parent: number, index: number): void {
   }
 }
 
+function sheetHref(self: Platform): string | null {
+  const state = sheetState(self)
+  const owner = binding.sheetOwner(state.sheet)
+  if (owner !== 0) {
+    const href = elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
+    return href === null ? null : (parseURL(ownerDocumentOf(owner), href)?.href ?? null)
+  }
+  const href = state.ownerRule === undefined ? undefined : importInfo(Platform.unwrap(state.ownerRule)!)?.href
+  if (href === undefined) {
+    return null
+  }
+  const parent = state.parent === undefined ? null : sheetHref(Platform.unwrap(state.parent)!)
+  try {
+    return new URL(href, parent ?? baseURL(state.document)).href
+  } catch {
+    return null
+  }
+}
+
 const StyleSheet = {
   get_type: () => 'text/css',
-  get_href: () => null,
+  get_href: (_: Realm, self: Platform) => sheetHref(self),
   get_ownerNode: (_: Realm, self: Platform) => wrap(binding.sheetOwner(sheetState(self).sheet)),
   get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
   get_title(_: Realm, self: Platform): string | null {
@@ -224,6 +245,12 @@ const CSSStyleSheet = {
     if (!state.constructed) {
       throw domException(R, 'NotAllowedError', 'Only constructed stylesheets can be replaced.')
     }
+    for (const [key, rule] of rules) {
+      if (key.startsWith(`${state.sheet}:`)) {
+        ruleState(Platform.unwrap(rule)!).detached = true
+        rules.delete(key)
+      }
+    }
     binding.replaceSheet(state.sheet, text.replace(/@import[^;]*;/gi, ''))
   },
   replace(R: Realm, self: Platform, text: string): Promise<object> {
@@ -252,8 +279,8 @@ const CSSRuleList = {
 const CSSRule = {
   get_cssText: (_: Realm, self: Platform) => binding.ruleText(ruleState(self).sheet, ruleState(self).key),
   set_cssText: () => {},
-  get_parentRule: (_: Realm, self: Platform) => ruleState(self).parentRule,
-  get_parentStyleSheet: (_: Realm, self: Platform) => ruleState(self).parentSheet,
+  get_parentRule: (_: Realm, self: Platform) => (ruleState(self).detached ? null : ruleState(self).parentRule),
+  get_parentStyleSheet: (_: Realm, self: Platform) => (ruleState(self).detached ? null : ruleState(self).parentSheet),
   get_type(_: Realm, self: Platform): number {
     const type = ruleState(self).type
     return LEGACY_TYPES.has(type) ? type : 0
@@ -471,7 +498,7 @@ export const cssomImplementations = {
   },
   CSSMarginRule: {},
   CSSPropertyRule: {},
-  CSSNestedDeclarations: {},
+  CSSNestedDeclarations: { get_style: CSSStyleRule.get_style },
   MediaList,
   StyleSheetList,
 }
