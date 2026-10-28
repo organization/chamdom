@@ -571,7 +571,7 @@ export const ParentNode = {
   replaceChildren(R: Realm, self: Platform, ...nodes: unknown[]): void {
     const id = idOfSelf(self)
     const node = convertNodesIntoNode(R, ownerDocumentOf(id), nodes)
-    mutations.ensurePreInsertValidity(R, node, id, 0)
+    mutations.ensureReplaceAllValidity(R, node, id)
     mutations.replaceAll(R, node, id)
   },
   moveBefore(R: Realm, self: Platform, node: object, child: object | null): void {

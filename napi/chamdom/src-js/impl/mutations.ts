@@ -29,6 +29,9 @@ export const mutations = {
   ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
     check(R, binding.ensurePreInsertValidity(node, parent, child))
   },
+  ensureReplaceAllValidity(R: Realm, node: number, parent: number): void {
+    check(R, binding.ensureReplaceAllValidity(node, parent))
+  },
   replaceAll(R: Realm, node: number, parent: number): void {
     noteRemoval(parent, node === 0 ? 0 : parentOf(node))
     binding.replaceAll(parent, node)

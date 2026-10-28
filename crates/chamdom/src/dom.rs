@@ -267,6 +267,24 @@ impl Tree {
         parent: NodeId,
         child: Option<NodeId>,
     ) -> Result<(), DomError> {
+        self.insertion_validity(node, parent, child, |_| false)
+    }
+
+    pub fn ensure_replace_all_validity(
+        &self,
+        node: NodeId,
+        parent: NodeId,
+    ) -> Result<(), DomError> {
+        self.insertion_validity(node, parent, None, |_| true)
+    }
+
+    fn insertion_validity(
+        &self,
+        node: NodeId,
+        parent: NodeId,
+        child: Option<NodeId>,
+        ignored: impl Fn(NodeId) -> bool + Copy,
+    ) -> Result<(), DomError> {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
@@ -284,7 +302,7 @@ impl Tree {
         {
             return Err(DomError::HierarchyRequest);
         }
-        if parent_type == Document && !self.document_accepts(parent, node, child, None) {
+        if parent_type == Document && !self.document_accepts(parent, node, child, ignored) {
             return Err(DomError::HierarchyRequest);
         }
         Ok(())
@@ -295,13 +313,13 @@ impl Tree {
         document: NodeId,
         node: NodeId,
         child: Option<NodeId>,
-        replaced: Option<NodeId>,
+        ignored: impl Fn(NodeId) -> bool + Copy,
     ) -> bool {
         let is_element = |node: NodeId| self.node_type(node) == NodeType::Element;
         let is_doctype = |node: NodeId| self.node_type(node) == NodeType::DocumentType;
         let others = || {
             self.children(document)
-                .filter(move |&other| Some(other) != replaced)
+                .filter(move |&other| !ignored(other))
         };
         let doctype_follows = child.is_some_and(|child| {
             std::iter::successors(self.next_sibling(child), |&next| self.next_sibling(next))
@@ -311,7 +329,7 @@ impl Tree {
             std::iter::successors(self.previous_sibling(child), |&previous| {
                 self.previous_sibling(previous)
             })
-            .filter(|&previous| Some(previous) != replaced)
+            .filter(|&previous| !ignored(previous))
             .any(is_element)
         });
         let element_slot_free =
@@ -322,9 +340,12 @@ impl Tree {
                     .children(node)
                     .filter(|&child| is_element(child))
                     .count();
-                let has_text = self
-                    .children(node)
-                    .any(|child| self.node_type(child) == NodeType::Text);
+                let has_text = self.children(node).any(|child| {
+                    matches!(
+                        self.node_type(child),
+                        NodeType::Text | NodeType::CDataSection
+                    )
+                });
                 !has_text && (elements == 0 || (elements == 1 && element_slot_free()))
             }
             NodeType::Element => element_slot_free(),
@@ -380,7 +401,8 @@ impl Tree {
         {
             return Err(DomError::HierarchyRequest);
         }
-        if parent_type == Document && !self.document_accepts(parent, node, Some(child), Some(child))
+        if parent_type == Document
+            && !self.document_accepts(parent, node, Some(child), |other| other == child)
         {
             return Err(DomError::HierarchyRequest);
         }
