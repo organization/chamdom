@@ -1123,8 +1123,16 @@ const validation = {
 }
 
 function selectionTarget(R: Realm, id: number): ControlState {
-  if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
+  const state = selectionInfo(id)
+  if (state === null) {
     throw domException(R, 'InvalidStateError', 'The input element does not support selection.')
+  }
+  return state
+}
+
+function selectionInfo(id: number): ControlState | null {
+  if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
+    return null
   }
   return controlState(id)
 }
@@ -1137,15 +1145,28 @@ function setSelectionRange(R: Realm, id: number, start: number, end: number, dir
   const length = controlValue(id).length
   const clampedEnd = Math.min(end, length)
   const clampedStart = Math.min(start, clampedEnd)
-  const nextDirection = direction === 'forward' || direction === 'backward' ? direction : 'none'
-  const changed =
-    state.selectionStart !== clampedStart ||
-    state.selectionEnd !== clampedEnd ||
-    state.selectionDirection !== nextDirection
-  state.selectionStart = clampedStart
-  state.selectionEnd = clampedEnd
-  state.selectionDirection = nextDirection
-  if (changed) {
+  updateSelection(
+    R,
+    id,
+    state,
+    clampedStart,
+    clampedEnd,
+    direction === 'forward' || direction === 'backward' ? direction : 'none',
+  )
+}
+
+function updateSelection(
+  R: Realm,
+  id: number,
+  state: ControlState,
+  start: number,
+  end: number,
+  direction: ControlState['selectionDirection'],
+): void {
+  if (state.selectionStart !== start || state.selectionEnd !== end || state.selectionDirection !== direction) {
+    state.selectionStart = start
+    state.selectionEnd = end
+    state.selectionDirection = direction
     queueSelectEvent(R, id)
   }
 }
@@ -1153,14 +1174,6 @@ function setSelectionRange(R: Realm, id: number, start: number, end: number, dir
 function queueSelectEvent(R: Realm, id: number): void {
   const element = wrap(id)!
   hooks.setTimeout(R, () => fire(R, element, 'select', { bubbles: true }), 0)
-}
-
-const selectionInfo = (R: Realm, id: number): ControlState | null => {
-  if (isHTML(id, 'input') && !SELECTION_TYPES.has(inputType(id))) {
-    return null
-  }
-  void R
-  return controlState(id)
 }
 
 function setRangeText(
@@ -1218,9 +1231,7 @@ function setRangeText(
       }
     }
   }
-  state.selectionStart = selectionStart
-  state.selectionEnd = selectionEnd
-  queueSelectEvent(R, id)
+  updateSelection(R, id, state, selectionStart, selectionEnd, 'none')
 }
 
 const selectionMembers = {
@@ -1235,37 +1246,31 @@ const selectionMembers = {
       return
     }
     const state = controlState(id)
-    state.selectionStart = 0
-    state.selectionEnd = controlValue(id).length
-    state.selectionDirection = 'none'
-    controlState(id).selectionSet = true
-    queueSelectEvent(R, id)
+    state.selectionSet = true
+    updateSelection(R, id, state, 0, controlValue(id).length, 'none')
   },
-  get_selectionStart(R: Realm, self: Platform): number | null {
-    return selectionInfo(R, idOfSelf(self))?.selectionStart ?? null
+  get_selectionStart(_: Realm, self: Platform): number | null {
+    return selectionInfo(idOfSelf(self))?.selectionStart ?? null
   },
   set_selectionStart(R: Realm, self: Platform, value: number | null): void {
     const id = idOfSelf(self)
-    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     const start = value ?? 0
     setSelectionRange(R, id, start, Math.max(start, state.selectionEnd), state.selectionDirection)
   },
-  get_selectionEnd(R: Realm, self: Platform): number | null {
-    return selectionInfo(R, idOfSelf(self))?.selectionEnd ?? null
+  get_selectionEnd(_: Realm, self: Platform): number | null {
+    return selectionInfo(idOfSelf(self))?.selectionEnd ?? null
   },
   set_selectionEnd(R: Realm, self: Platform, value: number | null): void {
     const id = idOfSelf(self)
-    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     setSelectionRange(R, id, state.selectionStart, value ?? 0, state.selectionDirection)
   },
-  get_selectionDirection(R: Realm, self: Platform): string | null {
-    return selectionInfo(R, idOfSelf(self))?.selectionDirection ?? null
+  get_selectionDirection(_: Realm, self: Platform): string | null {
+    return selectionInfo(idOfSelf(self))?.selectionDirection ?? null
   },
   set_selectionDirection(R: Realm, self: Platform, value: string | null): void {
     const id = idOfSelf(self)
-    selectionInfo(R, id)
     const state = selectionTarget(R, id)
     setSelectionRange(R, id, state.selectionStart, state.selectionEnd, value ?? undefined)
   },
