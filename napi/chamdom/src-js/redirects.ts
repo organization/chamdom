@@ -3,6 +3,20 @@ export interface CookieAccess {
   set(url: string, value: string): void
 }
 
+export interface NetworkResponse {
+  status: number
+  statusText: string
+  url: string
+  headers: Iterable<[string, string]>
+  body: ReadableStream<Uint8Array> | null
+}
+
+export type NetworkFetcher = (
+  url: string,
+  init: RequestInit,
+  cookies: CookieAccess | undefined,
+) => Promise<NetworkResponse>
+
 const MAX_REDIRECTS = 20
 
 export async function fetchFollowingRedirects(
