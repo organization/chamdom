@@ -24,7 +24,6 @@ import {
   liveNodeList,
   namedMatch,
   nodeListIds,
-  staticNodeList,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { createEvent, dispatch, fire, windowObject } from './events.ts'
@@ -580,7 +579,10 @@ const isLabelable = (id: number): boolean =>
   (isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')) ||
   isFormAssociatedCustomElement(id)
 
-function labelsOf(R: Realm, id: number): object {
+function labelsOf(id: number): number[] {
+  if (!isLabelable(id)) {
+    return []
+  }
   let root = id
   for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
     root = parent
@@ -591,7 +593,7 @@ function labelsOf(R: Realm, id: number): object {
       labels.push(node)
     }
   }
-  return staticNodeList(R, labels)
+  return labels
 }
 
 function textareaDefault(id: number): string {
@@ -1081,7 +1083,11 @@ const validation = {
   get_form: (_: Realm, self: Platform) => wrap(formOwner(idOfSelf(self))),
   get_labels(R: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
-    return isLabelable(id) ? labelsOf(R, id) : null
+    if (!isLabelable(id)) {
+      return null
+    }
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.labels ??= liveNodeList(R, IFACE.NodeList, () => labelsOf(id))) as object
   },
 }
 
