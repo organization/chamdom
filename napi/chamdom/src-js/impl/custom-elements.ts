@@ -299,6 +299,17 @@ function* shadowIncludingInclusiveDescendants(node: number): Generator<number> {
   }
 }
 
+export function parsed(root: number): void {
+  if (!anyDefinitions) {
+    return
+  }
+  for (const id of shadowIncludingInclusiveDescendants(root)) {
+    if (id !== root) {
+      tryUpgrade(id)
+    }
+  }
+}
+
 export function connected(node: number): void {
   if (!anyDefinitions || !isConnected(node)) {
     return
