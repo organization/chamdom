@@ -417,6 +417,7 @@ export function createElement(
     state.is = is
     state.state = 'undefined'
     setDefined(id, false)
+    binding.setIsValue(id, is)
   }
   if (definition !== null) {
     if (synchronous) {
@@ -487,6 +488,9 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     state.definition = definition
     state.is = isValue
     setDefined(id, true)
+    if (isValue !== null) {
+      binding.setIsValue(id, isValue)
+    }
     return object
   }
   const entry = definition.constructionStack[definition.constructionStack.length - 1]

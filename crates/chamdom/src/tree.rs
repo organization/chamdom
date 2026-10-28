@@ -196,6 +196,7 @@ pub struct Tree {
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, (f32, f32)>,
+    pub(crate) is_values: HashMap<NodeId, String>,
 }
 
 impl Default for Tree {
@@ -241,6 +242,7 @@ impl Default for Tree {
             pending_imports: Vec::new(),
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
+            is_values: HashMap::new(),
         }
     }
 }
@@ -702,6 +704,8 @@ impl Tree {
         self.locations
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
+            .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.is_values
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.sheet_lists.retain(|&root, _| live(store, root));
         self.adopted_sheets.retain(|&root, _| live(store, root));
