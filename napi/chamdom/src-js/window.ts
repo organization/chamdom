@@ -24,7 +24,7 @@ import {
   type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
-import { fetchGlobals } from './impl/fetch.ts'
+import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
 import { deferUntilVisible } from './impl/image.ts'
 
 export interface WindowOptions {
@@ -424,6 +424,11 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     return
   }
   const load = (): void => {
+    if (url.protocol === 'data:') {
+      const decoded = decodeDataUrl(url.href)
+      navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type)
+      return
+    }
     if (R.fetchResource === undefined) {
       navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
       return
