@@ -744,8 +744,7 @@ impl Tree {
         if !self.is_connected(element) {
             return 0;
         }
-        let document = self.owner_document(element);
-        self.collect_sheets(document);
+        self.collect_sheets(self.root(element));
         self.owner_sheets.get(&element).copied().unwrap_or(0)
     }
 
