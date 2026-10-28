@@ -60,6 +60,7 @@ interface ControlState {
   selectionSet: boolean
   files: object | null
   userEdited: boolean
+  type: string
 }
 
 let statesVersion = 0
@@ -87,6 +88,7 @@ function controlState(id: number): ControlState {
     selectionSet: false,
     files: null,
     userEdited: false,
+    type: isHTML(id, 'input') ? inputType(id) : '',
   })
 }
 
@@ -128,10 +130,12 @@ const INPUT_TYPES = new Set([
   'button',
 ])
 
-export function inputType(id: number): string {
-  const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
-  return INPUT_TYPES.has(value) ? value : 'text'
+const typeState = (value: string | null): string => {
+  const lowered = asciiLowercase(value ?? '')
+  return INPUT_TYPES.has(lowered) ? lowered : 'text'
 }
+
+export const inputType = (id: number): string => typeState(getAttributeValue(id, 'type'))
 
 type ValueMode = 'value' | 'default' | 'default/on' | 'filename'
 
@@ -1076,20 +1080,7 @@ const HTMLInputElement = {
   ...validation,
   ...selectionMembers,
   get_type: (_: Realm, self: Platform) => inputType(idOfSelf(self)),
-  set_type: (R: Realm, self: Platform, value: string) => {
-    const id = idOfSelf(self)
-    const before = valueMode(inputType(id))
-    const oldValue = inputValue(id)
-    setAttributeValue(R, id, 'type', value)
-    const after = valueMode(inputType(id))
-    if (before === 'value' && (after === 'default' || after === 'default/on') && oldValue !== '') {
-      setAttributeValue(R, id, 'value', oldValue)
-    } else if (before !== 'value' && after === 'value') {
-      const state = controlState(id)
-      state.value = sanitize(inputType(id), getAttributeValue(id, 'value') ?? '', id)
-      state.dirtyValue = false
-    }
-  },
+  set_type: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'type', value),
   get_value: (_: Realm, self: Platform) => inputValue(idOfSelf(self)),
   set_value: (R: Realm, self: Platform, value: string) => setInputValue(R, idOfSelf(self), value),
   get_checked: (_: Realm, self: Platform) => isChecked(idOfSelf(self)),
@@ -2216,8 +2207,42 @@ export function cloneControlState(source: number, copy: number): void {
 
 export const isFormControlDisabled = isDisabled
 
-export function controlAttributeChanged(id: number, localName: string, value: string | null): void {
-  if (localName === 'checked' && isHTML(id, 'input')) {
+function inputTypeChanged(R: Realm, id: number): void {
+  const after = inputType(id)
+  const state = peekState(id)
+  const before = state?.type ?? after
+  if (after === 'radio' && isChecked(id)) {
+    setChecked(id, true, state?.dirtyChecked ?? false)
+  }
+  if (state === undefined || before === after) {
+    return
+  }
+  state.type = after
+  const value =
+    before === 'file' ? '' : state.dirtyValue ? state.value : sanitize(before, getAttributeValue(id, 'value') ?? '', id)
+  if (valueMode(before) === 'value' && valueMode(after).startsWith('default')) {
+    if (value !== '') {
+      setAttributeValue(R, id, 'value', value)
+    }
+  } else if (valueMode(before) !== 'value' && valueMode(after) === 'value') {
+    state.dirtyValue = false
+  } else if (valueMode(after) === 'filename') {
+    state.files = null
+  }
+  if (state.dirtyValue) {
+    state.value = sanitize(after, state.value, id)
+  }
+  if (!SELECTION_TYPES.has(before) && SELECTION_TYPES.has(after)) {
+    state.selectionStart = 0
+    state.selectionEnd = 0
+    state.selectionDirection = 'none'
+  }
+}
+
+export function controlAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
+  if (localName === 'type' && isHTML(id, 'input')) {
+    inputTypeChanged(R, id)
+  } else if (localName === 'checked' && isHTML(id, 'input')) {
     const state = peekState(id)
     if (state === undefined || !state.dirtyChecked) {
       setChecked(id, value !== null, false)
