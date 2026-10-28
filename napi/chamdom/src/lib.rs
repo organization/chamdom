@@ -1098,6 +1098,11 @@ pub fn set_media(sheet: u32, key: f64, text: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_scope(sheet: u32, key: f64) -> Vec<Option<String>> {
+    with(|tree| tree.rule_scope(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
 pub fn rule_names(sheet: u32, key: f64) -> Vec<String> {
     with(|tree| tree.rule_names(sheet, rule_key(key)))
 }
