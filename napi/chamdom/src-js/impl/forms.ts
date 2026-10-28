@@ -365,7 +365,10 @@ export function formOwner(id: number): number {
 }
 
 export function isDisabled(id: number): boolean {
-  if (!isHTML(id, 'button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option')) {
+  if (
+    !isHTML(id, 'button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option') &&
+    !isFormAssociatedCustomElement(id)
+  ) {
     return false
   }
   if (getAttributeValue(id, 'disabled') !== null) {
@@ -414,7 +417,7 @@ const isLabelable = (id: number): boolean =>
   (isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')) ||
   isFormAssociatedCustomElement(id)
 
-function labelsOf(R: Realm, id: number): object {
+export function labelsOf(R: Realm, id: number): object {
   let root = id
   for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
     root = parent
@@ -1892,7 +1895,10 @@ function descendantsOf(root: number): number[] {
 
 export function stateBits(id: number): number {
   let bits = 0
-  if (isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option')) {
+  if (
+    isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
+    isFormAssociatedCustomElement(id)
+  ) {
     bits += isDisabled(id) ? STATE.disabled : STATE.enabled
   }
   let mutable = false
