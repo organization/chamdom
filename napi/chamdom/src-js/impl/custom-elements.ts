@@ -668,6 +668,37 @@ export function forgetNodes(ids: Uint32Array): void {
   }
 }
 
+export function internalsError(id: number): string | null {
+  const state = elementState(id)
+  if (state.is !== null) {
+    return 'Customized built-in elements cannot attach internals.'
+  }
+  const definition = lookUp(realmOfNode(id), namespaceOf(id) === NS_HTML, elementLocalName(id), null)
+  if (definition === null) {
+    return 'The element is not a custom element.'
+  }
+  if (definition.disableInternals) {
+    return 'The custom element definition disables internals.'
+  }
+  if (state.state !== 'precustomized' && state.state !== 'custom') {
+    return 'The custom element has not been constructed yet.'
+  }
+  return null
+}
+
+export const isPrecustomizedOrCustom = (id: number): boolean => {
+  const state = elementStates.get(id)?.state
+  return state === 'precustomized' || state === 'custom'
+}
+
+export function* formAssociatedCustomElements(): Generator<number> {
+  for (const [id, state] of elementStates) {
+    if (state.state === 'custom' && state.definition?.formAssociated === true) {
+      yield id
+    }
+  }
+}
+
 export const isFormAssociatedCustomElement = (id: number): boolean => {
   const state = elementStates.get(id)
   return state !== undefined && state.state === 'custom' && state.definition?.formAssociated === true
