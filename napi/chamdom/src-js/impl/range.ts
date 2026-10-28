@@ -655,7 +655,7 @@ export const Range = {
     ) {
       element = check(R, binding.createElement(ownerDocumentOf(state.start), 'body'))
     }
-    return wrap(binding.parseFragment(element, html))!
+    return wrap(mutations.parseFragment(element, html))!
   },
 }
 
