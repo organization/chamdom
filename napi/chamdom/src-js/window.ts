@@ -47,6 +47,7 @@ export interface WindowOptions {
   cookies?: CookieStore
   onError?: (error: unknown) => void
   onCSSError?: (error: CSSError) => void
+  locations?: boolean
   urlOnlyNavigation?: boolean
   beforeLoad?: (window: Window & typeof globalThis) => void
 }
@@ -175,7 +176,8 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
   const runScripts = options.runScripts === true
-  const streaming = runScripts && frame === undefined
+  const locations = options.locations === true && frame === undefined
+  const streaming = (runScripts || locations) && frame === undefined
   const contentType = (options.contentType ?? 'text/html').split(';')[0].trim().toLowerCase()
   const xml = XML_TYPES.test(contentType)
   const bytes = toBytes(options.html)
@@ -194,7 +196,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
   }
   if (streaming && !xml) {
-    startParser(document, html, true)
+    startParser(document, html, runScripts, locations)
   } else if (!xml) {
     hooks.registerParsedShadowRoots(document)
   }

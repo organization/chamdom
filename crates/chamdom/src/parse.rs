@@ -4,8 +4,9 @@ use std::collections::HashSet;
 use std::ptr::NonNull;
 
 use html5ever::TokenizerResult;
+use html5ever::interface::Tracer;
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::tokenizer::{BufferQueue, Tokenizer};
+use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer};
 use html5ever::tree_builder::{
     ElemName, ElementFlags, NodeOrText, QuirksMode as ParserQuirksMode, TreeBuilder, TreeSink,
 };
@@ -23,6 +24,315 @@ struct Sink {
     annotation_xml_integration_points: RefCell<HashSet<NodeId>>,
     allow_shadow_roots: bool,
     line: Cell<u64>,
+    locator: Option<Locator>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub offset: u32,
+    pub line: u32,
+    pub column: u32,
+    byte: usize,
+}
+
+impl Position {
+    const START: Self = Self {
+        offset: 0,
+        line: 1,
+        column: 1,
+        byte: 0,
+    };
+
+    fn advance(mut self, character: char) -> Self {
+        let units = u32::try_from(character.len_utf16()).unwrap_or(1);
+        self.offset += units;
+        self.byte += character.len_utf8();
+        if character == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += units;
+        }
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: Position,
+    pub end: Position,
+}
+
+pub struct NodeLocation {
+    pub span: Span,
+    pub start_tag: Option<Span>,
+    pub end_tag: Option<Span>,
+    pub attributes: Vec<(String, Span)>,
+}
+
+#[derive(Clone, PartialEq)]
+enum TokenKind {
+    StartTag(LocalName),
+    EndTag(LocalName),
+    Characters,
+    Comment,
+    EndOfFile,
+    Other,
+}
+
+struct Locator {
+    source: RefCell<String>,
+    queue: BufferQueue,
+    before: Cell<Position>,
+    position: Cell<Position>,
+    previous: Cell<Position>,
+    token: RefCell<(TokenKind, Span)>,
+    created: Cell<Option<NodeId>>,
+    text: Cell<Option<NodeId>>,
+    run: Cell<Option<Span>>,
+    tracking: Cell<bool>,
+}
+
+impl Locator {
+    fn new() -> Self {
+        let empty = Span {
+            start: Position::START,
+            end: Position::START,
+        };
+        Self {
+            source: RefCell::default(),
+            queue: BufferQueue::default(),
+            before: Cell::new(Position::START),
+            position: Cell::new(Position::START),
+            previous: Cell::new(Position::START),
+            token: RefCell::new((TokenKind::Other, empty)),
+            created: Cell::new(None),
+            text: Cell::new(None),
+            run: Cell::new(None),
+            tracking: Cell::new(false),
+        }
+    }
+
+    fn advance(&self, character: char) {
+        self.source.borrow_mut().push(character);
+        self.before.set(self.position.get());
+        self.position.set(self.position.get().advance(character));
+        self.queue.push_back(StrTendril::from_char(character));
+    }
+
+    fn consumed(&self) -> Position {
+        if self.queue.is_empty() {
+            self.position.get()
+        } else {
+            self.before.get()
+        }
+    }
+
+    fn retreat(&self, unread: &str) {
+        let mut source = self.source.borrow_mut();
+        let kept = source.len() - unread.len();
+        source.truncate(kept);
+        let mut position = self.position.get();
+        let units = u32::try_from(unread.encode_utf16().count()).unwrap_or(0);
+        position.offset -= units;
+        position.byte -= unread.len();
+        let lines = u32::try_from(unread.matches('\n').count()).unwrap_or(0);
+        if lines == 0 {
+            position.column -= units;
+        } else {
+            position.line -= lines;
+            let line = source.rsplit('\n').next().unwrap_or_default();
+            position.column = 1 + u32::try_from(line.encode_utf16().count()).unwrap_or(0);
+        }
+        self.position.set(position);
+        if self.previous.get().offset > position.offset {
+            self.previous.set(position);
+        }
+    }
+
+    fn begin(&self, kind: TokenKind) {
+        let span = Span {
+            start: self.previous.get(),
+            end: self.consumed(),
+        };
+        if kind == TokenKind::Characters {
+            let run = self
+                .run
+                .get()
+                .filter(|run| run.end.offset == span.start.offset)
+                .map_or(span, |run| Span {
+                    start: run.start,
+                    end: span.end,
+                });
+            self.run.set(Some(run));
+        }
+        *self.token.borrow_mut() = (kind, span);
+        self.created.set(None);
+    }
+
+    fn current(&self, kind: &TokenKind) -> Option<Span> {
+        let token = self.token.borrow();
+        (token.0 == *kind).then_some(token.1)
+    }
+
+    fn start_tag(&self, local: &LocalName) -> Option<Span> {
+        let token = self.token.borrow();
+        match &token.0 {
+            TokenKind::StartTag(name)
+                if self.created.get().is_none() && name.eq_ignore_ascii_case(local) =>
+            {
+                Some(token.1)
+            }
+            _ => None,
+        }
+    }
+
+    fn attributes(&self, tag: Span) -> Vec<(String, Span)> {
+        let source = self.source.borrow();
+        let text = &source[tag.start.byte..tag.end.byte];
+        let bytes = text.as_bytes();
+        let at = |index: usize| text[..index].chars().fold(tag.start, Position::advance);
+        let byte = |index: usize| bytes.get(index).copied().unwrap_or(b'>');
+        let mut index = 1;
+        while !matches!(
+            byte(index),
+            b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>'
+        ) {
+            index += 1;
+        }
+        let mut attributes: Vec<(String, Span)> = Vec::new();
+        loop {
+            while matches!(byte(index), b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/') {
+                index += 1;
+            }
+            if index >= bytes.len() || byte(index) == b'>' {
+                break;
+            }
+            let start = index;
+            index += 1;
+            while !matches!(
+                byte(index),
+                b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>' | b'='
+            ) {
+                index += 1;
+            }
+            let name = text[start..index].to_ascii_lowercase();
+            let mut next = index;
+            while byte(next).is_ascii_whitespace() && next < bytes.len() {
+                next += 1;
+            }
+            if byte(next) == b'=' {
+                next += 1;
+                while byte(next).is_ascii_whitespace() && next < bytes.len() {
+                    next += 1;
+                }
+                let quote = byte(next);
+                if quote == b'"' || quote == b'\'' {
+                    next += 1;
+                    while next < bytes.len() && byte(next) != quote {
+                        next += 1;
+                    }
+                    next = (next + 1).min(bytes.len());
+                } else {
+                    while !byte(next).is_ascii_whitespace() && byte(next) != b'>' {
+                        next += 1;
+                    }
+                }
+                index = next;
+            }
+            if !attributes.iter().any(|(existing, _)| *existing == name) {
+                attributes.push((
+                    name,
+                    Span {
+                        start: at(start),
+                        end: at(index),
+                    },
+                ));
+            }
+        }
+        attributes
+    }
+}
+
+struct HandleList(RefCell<Vec<NodeId>>);
+
+impl Tracer for HandleList {
+    type Handle = NodeId;
+
+    fn trace_handle(&self, node: &NodeId) {
+        self.0.borrow_mut().push(*node);
+    }
+}
+
+struct Recorder {
+    builder: TreeBuilder<NodeId, Sink>,
+}
+
+impl Recorder {
+    fn tracking(&self) -> Option<&Locator> {
+        self.builder
+            .sink
+            .locator
+            .as_ref()
+            .filter(|locator| locator.tracking.get())
+    }
+
+    fn held(&self) -> Vec<NodeId> {
+        let list = HandleList(RefCell::default());
+        self.builder.trace_handles(&list);
+        list.0.into_inner()
+    }
+
+    fn close_released(&self, before: &[NodeId]) {
+        let after = self.held();
+        let count = |list: &[NodeId], node: NodeId| list.iter().filter(|&&n| n == node).count();
+        for (index, &node) in before.iter().enumerate() {
+            if !before[..index].contains(&node) && count(&after, node) < count(before, node) {
+                self.builder.sink.close_located(node);
+            }
+        }
+    }
+}
+
+impl TokenSink for Recorder {
+    type Handle = NodeId;
+
+    fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        let Some(locator) = self.tracking() else {
+            return self.builder.process_token(token, line_number);
+        };
+        let kind = match &token {
+            Token::ParseError(_) => return self.builder.process_token(token, line_number),
+            Token::TagToken(tag) if tag.kind == TagKind::StartTag => {
+                TokenKind::StartTag(tag.name.clone())
+            }
+            Token::TagToken(tag) => TokenKind::EndTag(tag.name.clone()),
+            Token::CharacterTokens(_) => TokenKind::Characters,
+            Token::CommentToken(_) => TokenKind::Comment,
+            Token::EOFToken => TokenKind::EndOfFile,
+            _ => TokenKind::Other,
+        };
+        let closes_root = matches!(&kind, TokenKind::EndTag(name)
+            if *name == local_name!("body") || *name == local_name!("html"));
+        locator.begin(kind);
+        let before = self.held();
+        let result = self.builder.process_token(token, line_number);
+        self.close_released(&before);
+        if closes_root {
+            self.builder.sink.close_root(&before);
+        }
+        locator.previous.set(locator.consumed());
+        result
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
 }
 
 #[derive(Debug)]
@@ -49,7 +359,81 @@ impl Sink {
             annotation_xml_integration_points: RefCell::default(),
             allow_shadow_roots,
             line: Cell::new(1),
+            locator: None,
         }
+    }
+
+    fn tracking(&self) -> Option<&Locator> {
+        self.locator
+            .as_ref()
+            .filter(|locator| locator.tracking.get())
+    }
+
+    fn close_located(&self, node: NodeId) {
+        let Some(locator) = self.tracking() else {
+            return;
+        };
+        let mut tree = self.tree();
+        let local = tree.element(node).map(|element| element.name.local.clone());
+        let Some(location) = tree.locations.get_mut(&node) else {
+            return;
+        };
+        let (kind, span) = locator.token.borrow().clone();
+        match kind {
+            TokenKind::EndTag(name)
+                if local.is_some_and(|local| name.eq_ignore_ascii_case(&local)) =>
+            {
+                location.end_tag = Some(span);
+                location.span.end = span.end;
+            }
+            TokenKind::EndOfFile => {}
+            _ if locator.created.get() == Some(node) => {}
+            _ => location.span.end = span.start,
+        }
+    }
+
+    fn close_root(&self, held: &[NodeId]) {
+        let Some(locator) = self.tracking() else {
+            return;
+        };
+        let (kind, span) = locator.token.borrow().clone();
+        let mut tree = self.tree();
+        let named = |tree: &Tree, local: LocalName| {
+            held.iter().copied().find(|&node| {
+                tree.element(node).is_some_and(|element| {
+                    element.name.local == local && element.name.ns == ns!(html)
+                })
+            })
+        };
+        let html = named(&tree, local_name!("html"));
+        let body = named(&tree, local_name!("body"));
+        let (closing, other) = if kind == TokenKind::EndTag(local_name!("html")) {
+            (html, body)
+        } else {
+            (body, None)
+        };
+        if let Some(location) = closing.and_then(|node| tree.locations.get_mut(&node))
+            && location.end_tag.is_none()
+        {
+            location.end_tag = Some(span);
+            location.span.end = span.end;
+        }
+        if let Some(location) = other.and_then(|node| tree.locations.get_mut(&node))
+            && location.end_tag.is_none()
+        {
+            location.span.end = span.start;
+        }
+    }
+
+    fn text_span(&self) -> Option<Span> {
+        let locator = self.tracking()?;
+        locator.current(&TokenKind::Characters).or_else(|| {
+            let start = locator.token.borrow().1.start;
+            locator
+                .run
+                .get()
+                .filter(|run| run.end.offset == start.offset)
+        })
     }
 
     fn tree(&self) -> RefMut<'_, Tree> {
@@ -68,15 +452,46 @@ impl Sink {
         previous: Option<NodeId>,
         text: &str,
         before: Option<NodeId>,
-    ) {
+        span: Option<Span>,
+    ) -> NodeId {
         if let Some(previous) =
             previous.filter(|&previous| tree.node_type(previous) == NodeType::Text)
         {
             tree.store.data_mut(previous).push_str(text);
+            if let Some(span) = span
+                && let Some(location) = tree.locations.get_mut(&previous)
+            {
+                location.span.end = span.end;
+            }
+            previous
         } else {
             let document = tree.owner_document(parent);
             let node = tree.create_text(document, text);
             tree.insert(node, parent, before);
+            if let Some(span) = span {
+                tree.locations.insert(node, NodeLocation::new(span));
+            }
+            node
+        }
+    }
+
+    fn note_text(&self, node: NodeId) {
+        if let Some(locator) = self.tracking() {
+            locator.text.set(Some(node));
+        }
+    }
+
+    fn unread(&self, unread: &str) {
+        let Some(locator) = self.locator.as_ref() else {
+            return;
+        };
+        locator.retreat(unread);
+        let end = locator.position.get();
+        if let Some(node) = locator.text.get()
+            && let Some(location) = self.tree().locations.get_mut(&node)
+            && location.span.end.offset > end.offset
+        {
+            location.span.end = end;
         }
     }
 }
@@ -121,6 +536,7 @@ impl TreeSink for Sink {
             .collect();
         let script =
             name.local == local_name!("script") && (name.ns == ns!(html) || name.ns == ns!(svg));
+        let local = name.local.clone();
         let element = self.tree().create_element(self.document, name, attributes);
         if script {
             self.tree()
@@ -132,11 +548,31 @@ impl TreeSink for Sink {
                 .borrow_mut()
                 .insert(element);
         }
+        if let Some(locator) = self.tracking()
+            && let Some(span) = locator.start_tag(&local)
+        {
+            let location = NodeLocation {
+                start_tag: Some(span),
+                attributes: locator.attributes(span),
+                ..NodeLocation::new(span)
+            };
+            self.tree().locations.insert(element, location);
+            locator.created.set(Some(element));
+        }
         element
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
-        self.tree().create_comment(self.document, &text)
+        let comment = self.tree().create_comment(self.document, &text);
+        if let Some(span) = self
+            .tracking()
+            .and_then(|locator| locator.current(&TokenKind::Comment))
+        {
+            self.tree()
+                .locations
+                .insert(comment, NodeLocation::new(span));
+        }
+        comment
     }
 
     fn create_pi(&self, target: StrTendril, data: StrTendril) -> NodeId {
@@ -164,7 +600,10 @@ impl TreeSink for Sink {
                     tree.script_lines
                         .insert(*parent, u32::try_from(line).unwrap_or(u32::MAX));
                 }
-                Self::append_text_after(&mut tree, *parent, last, &text, None);
+                let span = self.text_span();
+                let node = Self::append_text_after(&mut tree, *parent, last, &text, None, span);
+                drop(tree);
+                self.note_text(node);
             }
         }
     }
@@ -228,7 +667,17 @@ impl TreeSink for Sink {
             }
             NodeOrText::AppendText(text) => {
                 let previous = tree.previous_sibling(*sibling);
-                Self::append_text_after(&mut tree, parent, previous, &text, Some(*sibling));
+                let span = self.text_span();
+                let node = Self::append_text_after(
+                    &mut tree,
+                    parent,
+                    previous,
+                    &text,
+                    Some(*sibling),
+                    span,
+                );
+                drop(tree);
+                self.note_text(node);
             }
         }
     }
@@ -325,25 +774,77 @@ pub enum ParserStep {
     Finished,
 }
 
+impl NodeLocation {
+    const fn new(span: Span) -> Self {
+        Self {
+            span,
+            start_tag: None,
+            end_tag: None,
+            attributes: Vec::new(),
+        }
+    }
+}
+
 pub struct DocumentParser {
-    tokenizer: Tokenizer<TreeBuilder<NodeId, Sink>>,
+    tokenizer: Tokenizer<Recorder>,
     input: BufferQueue,
     written: BufferQueue,
     closed: bool,
 }
 
 impl DocumentParser {
-    fn feed(&self, tree: &mut Tree, input: &BufferQueue) -> Option<NodeId> {
-        *self.tokenizer.sink.sink.tree.borrow_mut() = Some(NonNull::from(tree));
+    fn sink(&self) -> &Sink {
+        &self.tokenizer.sink.builder.sink
+    }
+
+    fn attach(&self, tree: Option<&mut Tree>) {
+        *self.sink().tree.borrow_mut() = tree.map(NonNull::from);
+    }
+
+    fn feed(&self, tree: &mut Tree, input: &BufferQueue, located: bool) -> Option<NodeId> {
+        self.attach(Some(tree));
         let mut script = None;
-        while !input.is_empty() {
-            if let TokenizerResult::Script(node) = self.tokenizer.feed(input) {
-                script = Some(node);
-                break;
+        match self.sink().locator.as_ref().filter(|_| located) {
+            Some(locator) => {
+                locator.tracking.set(true);
+                while let Some(character) = input.next() {
+                    locator.advance(character);
+                    let result = self.tokenizer.feed(&locator.queue);
+                    let mut unread = String::new();
+                    while let Some(rest) = locator.queue.pop_front() {
+                        unread.push_str(&rest);
+                    }
+                    if !unread.is_empty() {
+                        self.sink().unread(&unread);
+                        input.push_front(StrTendril::from(unread));
+                    }
+                    if let TokenizerResult::Script(node) = result {
+                        script = Some(node);
+                        break;
+                    }
+                }
+                locator.tracking.set(false);
+            }
+            None => {
+                while !input.is_empty() {
+                    if let TokenizerResult::Script(node) = self.tokenizer.feed(input) {
+                        script = Some(node);
+                        break;
+                    }
+                }
             }
         }
-        *self.tokenizer.sink.sink.tree.borrow_mut() = None;
+        self.attach(None);
         script
+    }
+
+    fn end(&self, tree: &mut Tree) {
+        self.attach(Some(tree));
+        if let Some(locator) = &self.sink().locator {
+            locator.tracking.set(true);
+        }
+        self.tokenizer.end();
+        self.attach(None);
     }
 }
 
@@ -398,13 +899,16 @@ impl Tree {
         fragment
     }
 
-    pub fn open_parser(&mut self, document: NodeId, scripting: bool) {
+    pub fn open_parser(&mut self, document: NodeId, scripting: bool, locations: bool) {
         let options = options(scripting);
-        let sink = Sink::new(self, document, true);
+        let mut sink = Sink::new(self, document, true);
         *sink.tree.borrow_mut() = None;
+        sink.locator = locations.then(Locator::new);
         let parser = DocumentParser {
             tokenizer: Tokenizer::new(
-                TreeBuilder::new(sink, options.tree_builder),
+                Recorder {
+                    builder: TreeBuilder::new(sink, options.tree_builder),
+                },
                 options.tokenizer,
             ),
             input: BufferQueue::default(),
@@ -412,6 +916,10 @@ impl Tree {
             closed: false,
         };
         self.parsers.insert(document, Box::new(parser));
+    }
+
+    pub fn node_location(&self, node: NodeId) -> Option<&NodeLocation> {
+        self.locations.get(&node)
     }
 
     pub fn has_parser(&self, document: NodeId) -> bool {
@@ -446,9 +954,9 @@ impl Tree {
         let Some(parser) = self.parsers.remove(&document) else {
             return ParserStep::Finished;
         };
-        let mut script = parser.feed(self, &parser.written);
+        let mut script = parser.feed(self, &parser.written, false);
         if script.is_none() && !written_only {
-            script = parser.feed(self, &parser.input);
+            script = parser.feed(self, &parser.input, true);
         }
         if let Some(node) = script {
             self.parsers.insert(document, parser);
@@ -458,9 +966,7 @@ impl Tree {
             self.parsers.insert(document, parser);
             return ParserStep::Waiting;
         }
-        *parser.tokenizer.sink.sink.tree.borrow_mut() = Some(NonNull::from(&mut *self));
-        parser.tokenizer.end();
-        *parser.tokenizer.sink.sink.tree.borrow_mut() = None;
+        parser.end(self);
         ParserStep::Finished
     }
 
