@@ -567,8 +567,15 @@ impl Tree {
         self.remove_node(node, false);
     }
 
+    fn script_children_changed(&mut self, parent: NodeId) {
+        if self.is_connected(parent) && self.store.is_script(parent) {
+            self.store.record_resource(parent);
+        }
+    }
+
     fn insert_node(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>, suppress: bool) {
         if self.node_type(node) != NodeType::DocumentFragment {
+            self.script_children_changed(parent);
             if let Some(child) = child {
                 self.log_range_insert(parent, child, 1);
             }
@@ -586,6 +593,7 @@ impl Tree {
         if nodes.is_empty() {
             return;
         }
+        self.script_children_changed(parent);
         for &child_node in &nodes {
             self.remove_node(child_node, true);
         }

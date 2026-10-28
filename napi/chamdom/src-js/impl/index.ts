@@ -46,7 +46,14 @@ import {
   documentStates,
   registerDocument,
 } from './document.ts'
-import { DOMTokenList, Element, NamedNodeMap, getAttributeValue, setAttributeValue } from './element.ts'
+import {
+  DOMTokenList,
+  Element,
+  NamedNodeMap,
+  getAttributeValue,
+  removeAttributeValue,
+  setAttributeValue,
+} from './element.ts'
 import {
   INITIALIZED,
   attributeHandlerChanged,
@@ -71,7 +78,17 @@ import {
   Text,
 } from './node.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
-import { documentClose, documentOpen, documentWrite, loadLink, syncResources } from '../loader.ts'
+import {
+  documentClose,
+  documentOpen,
+  documentWrite,
+  forgetScripts,
+  loadLink,
+  scriptAsync,
+  scriptSourceSet,
+  setScriptAsync,
+  syncResources,
+} from '../loader.ts'
 import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
@@ -281,6 +298,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   if (localName === 'checked' || localName === 'selected') {
     controlAttributeChanged(id, localName, value)
   }
+  if (localName === 'src' && namespace === null && value !== null && elementLocalName(id) === 'script') {
+    scriptSourceSet(id)
+  }
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)
   } else if (localName === 'width' || localName === 'height') {
@@ -456,6 +476,16 @@ implementations.HTMLScriptElement = {
     return text
   },
   set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+  get_async: (_: Realm, self: Platform) => scriptAsync(idOfSelf(self)),
+  set_async(R: Realm, self: Platform, value: boolean): void {
+    const id = idOfSelf(self)
+    setScriptAsync(id)
+    if (value) {
+      setAttributeValue(R, id, 'async', '')
+    } else {
+      removeAttributeValue(R, id, 'async')
+    }
+  },
 }
 const frameElement = {
   ...loadingAttribute,
@@ -632,6 +662,7 @@ function releaseDocuments(documents: number[]): void {
   forgetShadowNodes(released)
   forgetCanvases(released)
   forgetImages(released)
+  forgetScripts(released)
 }
 
 onNodesReleased((ids) => {
@@ -641,6 +672,7 @@ onNodesReleased((ids) => {
   forgetShadowNodes(ids)
   forgetCanvases(ids)
   forgetImages(ids)
+  forgetScripts(ids)
 }, hasShadowRoots)
 
 onCollected((document) => {
