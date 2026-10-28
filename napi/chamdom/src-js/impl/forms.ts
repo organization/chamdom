@@ -2062,6 +2062,12 @@ function constructEntryList(R: Realm, form: number, submitter: number): Entry[] 
       entries.push([dirname, 'ltr'])
     }
   }
+  for (const entry of entries) {
+    entry[0] = entry[0].toWellFormed()
+    if (typeof entry[1] === 'string') {
+      entry[1] = entry[1].toWellFormed()
+    }
+  }
   const formData = create(R, IFACE.FormData, FormDataImpl, [{ entries }])
   const event = createEvent(R, IFACE.FormDataEvent, 'formdata', { bubbles: true, formData }, undefined, true)
   dispatch(R, Platform.unwrap(event)!, wrap(form)!)
