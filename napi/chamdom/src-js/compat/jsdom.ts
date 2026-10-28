@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
 import vm from 'node:vm'
 
@@ -9,8 +9,19 @@ import * as toughCookie from 'tough-cookie'
 
 import { documentState } from '../impl/document.ts'
 import { toBytes } from '../encoding.ts'
-import { type CookieAccess, fetchFollowingRedirects } from '../redirects.ts'
+import type { CookieAccess, NetworkFetcher } from '../redirects.ts'
 import { binding, isXMLDocument } from '../native.ts'
+import {
+  createDispatch,
+  type Dispatch,
+  type Dispatcher,
+  first,
+  headerPairs,
+  type Interceptor,
+  readAll,
+  requestInterceptor,
+  send,
+} from './jsdom-resources.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId } from '../wrap.ts'
 import { createWindow, type WindowOptions } from '../window.ts'
@@ -110,66 +121,42 @@ const jarAccess = (jar: CookieJar): CookieAccess => ({
   },
 })
 
-const kCallback = Symbol('requestInterceptor')
-
-type InterceptorCallback = (request: Request, context: { element: Element | null }) => unknown
-
 interface ResourceOptions {
   userAgent?: string
-  dispatcher?: { compose?: (...interceptors: unknown[]) => unknown }
-  interceptors?: unknown[]
+  dispatcher?: Dispatcher
+  interceptors?: Interceptor[]
 }
 
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`
 
+function resourceDispatch(resources: ConstructorOptions['resources'], cookieJar: CookieJar): Dispatch {
+  const options = resources === undefined || resources === 'usable' ? {} : resources
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError('resources must be undefined, "usable", or an object')
+  }
+  return createDispatch(
+    options.dispatcher,
+    jarAccess(cookieJar),
+    options.userAgent ?? DEFAULT_USER_AGENT,
+    options.interceptors ?? [],
+  )
+}
+
 function resourceFetcher(
-  resources: ResourceOptions,
-  cookieJar: CookieJar,
+  dispatch: Dispatch,
   virtualConsole: VirtualConsole,
   referrer: () => string,
 ): (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null> {
-  const interceptors = resources.interceptors ?? []
-  const callbacks = interceptors.filter(
-    (interceptor): interceptor is { [kCallback]: InterceptorCallback } =>
-      typeof interceptor === 'function' && kCallback in interceptor,
-  )
-  const transport = interceptors.filter((interceptor) => !callbacks.includes(interceptor as never))
-  const dispatcher =
-    transport.length > 0 && resources.dispatcher?.compose !== undefined
-      ? resources.dispatcher.compose(...transport)
-      : resources.dispatcher
-  const userAgent = resources.userAgent ?? DEFAULT_USER_AGENT
   return async (url, element, signal) => {
     try {
-      const headers: Record<string, string> = { 'User-Agent': userAgent, Accept: '*/*' }
-      if (referrer() !== '') {
-        headers.Referer = referrer()
-      }
-      let response: Response | undefined
-      for (const callback of callbacks) {
-        const result = await callback[kCallback](new Request(url, { headers, signal }), {
-          element: element as Element | null,
-        })
-        if (result instanceof Response) {
-          response = result
-          break
-        }
-      }
-      if (response === undefined && url.startsWith('file:')) {
-        return new Uint8Array(await readFile(fileURLToPath(url)))
-      }
-      if (response === undefined) {
-        response = await fetchFollowingRedirects(
-          url,
-          { headers, signal, ...(dispatcher === undefined ? {} : { dispatcher }) } as RequestInit,
-          /^https?:/.test(url) ? jarAccess(cookieJar) : undefined,
-        )
-      }
+      const headers: Record<string, string> = referrer() === '' ? {} : { Referer: referrer() }
+      const response = await send(dispatch, url, { headers, element, signal })
+      const body = await readAll(response.body)
       const frame = element !== null && /^i?frame$/.test((element as Element).localName)
-      if (!response.ok && response.type !== 'opaque' && !frame) {
+      if ((response.status < 200 || response.status > 299) && !frame) {
         throw new Error(`Resource was not loaded. Status: ${response.status}`)
       }
-      return new Uint8Array(await response.arrayBuffer())
+      return body
     } catch (cause) {
       if (element !== null && !signal.aborted) {
         const name = (element as Element).localName
@@ -182,6 +169,19 @@ function resourceFetcher(
     }
   }
 }
+
+const networkFetcher =
+  (dispatch: Dispatch): NetworkFetcher =>
+  async (url, init, cookies) => {
+    const response = await send(dispatch, url, {
+      method: init.method,
+      headers: Object.fromEntries(new Headers(init.headers)),
+      body: init.body,
+      signal: init.signal,
+      credentials: cookies !== undefined,
+    })
+    return { ...response, headers: headerPairs(response.headers) }
+  }
 
 export interface ConstructorOptions {
   url?: string
@@ -235,13 +235,7 @@ export class JSDOM {
     if (!(virtualConsole instanceof VirtualConsole)) {
       throw new TypeError('virtualConsole must be an instance of VirtualConsole')
     }
-    if (
-      options.resources !== undefined &&
-      options.resources !== 'usable' &&
-      (typeof options.resources !== 'object' || options.resources === null)
-    ) {
-      throw new TypeError('resources must be undefined, "usable", or an object')
-    }
+    const dispatch = resourceDispatch(options.resources, cookieJar)
     const runScripts = options.runScripts === undefined ? undefined : String(options.runScripts)
     if (runScripts !== undefined && runScripts !== 'dangerously' && runScripts !== 'outside-only') {
       throw new RangeError('runScripts must be undefined, "dangerously", or "outside-only"')
@@ -268,12 +262,8 @@ export class JSDOM {
       fetchResource:
         options.resources === undefined
           ? undefined
-          : resourceFetcher(
-              options.resources === 'usable' ? {} : options.resources,
-              cookieJar,
-              virtualConsole,
-              () => this[kWindow]?.document.URL ?? '',
-            ),
+          : resourceFetcher(dispatch, virtualConsole, () => this[kWindow]?.document.URL ?? ''),
+      fetchNetwork: networkFetcher(dispatch),
       userAgent:
         typeof options.resources === 'object' && options.resources.userAgent !== undefined
           ? options.resources.userAgent
@@ -386,37 +376,24 @@ export class JSDOM {
       normalized.referrer = new URL(options.referrer).href
     }
     normalized.cookieJar ??= new CookieJar()
-    const resources = typeof options.resources === 'object' ? options.resources : {}
+    const dispatch = resourceDispatch(options.resources ?? 'usable', normalized.cookieJar)
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en',
-      'User-Agent': resources.userAgent ?? DEFAULT_USER_AGENT,
     }
     if (normalized.referrer !== undefined) {
       headers.Referer = normalized.referrer
     }
-    const response = await fetchFollowingRedirects(
-      requested.href,
-      { headers, ...(resources.dispatcher === undefined ? {} : { dispatcher: resources.dispatcher }) } as RequestInit,
-      jarAccess(normalized.cookieJar),
-    )
-    if (!response.ok) {
+    const response = await send(dispatch, requested.href, { headers })
+    const body = await readAll(response.body)
+    if (response.status < 200 || response.status > 299) {
       throw new Error(`Resource was not loaded. Status: ${response.status}`)
     }
-    const final = new URL(response.url)
-    if (final.hash === '' && requested.hash !== '') {
-      final.hash = requested.hash
-    }
-    return new JSDOM(new Uint8Array(await response.arrayBuffer()), {
+    return new JSDOM(body, {
       ...normalized,
-      url: final.href,
-      contentType: response.headers.get('content-type') ?? undefined,
+      url: response.url,
+      contentType: first(response.headers['content-type']),
     })
   }
 }
 
-export function requestInterceptor(callback: InterceptorCallback): (dispatch: unknown) => unknown {
-  return Object.assign((dispatch: unknown) => dispatch, { [kCallback]: callback })
-}
-
-export { toughCookie }
+export { requestInterceptor, toughCookie }

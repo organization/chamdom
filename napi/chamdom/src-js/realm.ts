@@ -9,6 +9,7 @@ import { H } from './host.ts'
 import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
 import { realmsByPrototype } from './platform.ts'
+import type { NetworkFetcher } from './redirects.ts'
 
 export type CSSError = { sheetText: string; cause: SyntaxError } | { url: string; base: string; cause: TypeError }
 
@@ -31,6 +32,7 @@ export interface Realm {
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
   fetchResource: ((url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null>) | undefined
+  fetchNetwork: NetworkFetcher | undefined
   requests: AbortController
   loadSubresources: boolean
   storageQuota: number
@@ -121,6 +123,7 @@ export function createRealm(isolated: boolean): Realm {
     loadResource: undefined,
     loadBinary: undefined,
     fetchResource: undefined,
+    fetchNetwork: undefined,
     requests: new AbortController(),
     loadSubresources: true,
     storageQuota: 5_000_000,
