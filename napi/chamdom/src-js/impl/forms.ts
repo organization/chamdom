@@ -513,7 +513,7 @@ const isListed = (id: number): boolean => isHTML(id, ...LISTED)
 
 export function formOwner(id: number): number {
   const formId = getAttributeValue(id, 'form')
-  if (formId !== null && isListed(id)) {
+  if (formId !== null && isListed(id) && (read(id, KIND) & CONNECTED) !== 0) {
     let root = id
     for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
       root = parent
@@ -1871,6 +1871,8 @@ const HTMLProgressElement = {
   get_labels: validation.get_labels,
 }
 
+const HTMLObjectElement = { ...validation }
+
 const HTMLLegendElement = {
   get_form(_: Realm, self: Platform): object | null {
     const parent = parentOf(idOfSelf(self))
@@ -2214,6 +2216,7 @@ export const formImplementations = {
   HTMLOutputElement,
   HTMLMeterElement,
   HTMLProgressElement,
+  HTMLObjectElement,
   HTMLLegendElement,
   ValidityState,
 }
