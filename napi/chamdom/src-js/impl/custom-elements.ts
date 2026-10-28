@@ -16,7 +16,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
+import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -106,11 +106,12 @@ export function registryFor(R: Realm): CustomElementRegistryImpl {
 
 const registryState = (self: Platform): RegistryState => StateImpl.state(self as CustomElementRegistryImpl)
 
-function lookUp(R: Realm, namespaceHTML: boolean, localName: string, is: string | null): Definition | null {
+function lookUp(document: number, namespaceHTML: boolean, localName: string, is: string | null): Definition | null {
   if (!namespaceHTML || !anyDefinitions) {
     return null
   }
-  const registry = registries.get(R)
+  const R = documentRealms[document]
+  const registry = R?.document === document ? registries.get(R) : undefined
   if (registry === undefined) {
     return null
   }
@@ -251,22 +252,22 @@ function upgrade(definition: Definition, id: number): void {
   setDefined(id, true)
 }
 
-export function tryUpgrade(R: Realm, id: number): void {
+export function tryUpgrade(id: number): void {
   if (kindOf(id) !== ELEMENT_NODE) {
     return
   }
   const state = elementState(id)
-  const definition = lookUp(R, namespaceOf(id) === NS_HTML, elementLocalName(id), state.is)
+  const definition = lookUp(ownerDocumentOf(id), namespaceOf(id) === NS_HTML, elementLocalName(id), state.is)
   if (definition !== null) {
     enqueueUpgrade(id, definition)
   }
 }
 
-export function cloned(R: Realm, source: number, copy: number, deep: boolean): void {
+export function cloned(_R: Realm, source: number, copy: number, deep: boolean): void {
   if (!anyDefinitions) {
     return
   }
-  const registry = realmOfDocumentOrDefault(R, ownerDocumentOf(copy))
+  const document = ownerDocumentOf(copy)
   for (
     let a = source, b = copy;
     a !== 0 && b !== 0;
@@ -276,7 +277,7 @@ export function cloned(R: Realm, source: number, copy: number, deep: boolean): v
       continue
     }
     const is = elementStates.get(a)?.is ?? elementState(a).is
-    const definition = lookUp(registry, true, elementLocalName(b), is)
+    const definition = lookUp(document, true, elementLocalName(b), is)
     const state = elementState(b)
     state.is = is
     if (definition !== null) {
@@ -287,19 +288,40 @@ export function cloned(R: Realm, source: number, copy: number, deep: boolean): v
   }
 }
 
+function* shadowIncludingInclusiveDescendants(node: number): Generator<number> {
+  const shadows = hooks.anyShadowRoots()
+  for (let id = node; id !== 0; id = following(id, node)) {
+    yield id
+    const shadow = shadows && kindOf(id) === ELEMENT_NODE ? hooks.shadowRootOf(id) : 0
+    if (shadow !== 0) {
+      yield* shadowIncludingInclusiveDescendants(shadow)
+    }
+  }
+}
+
+export function parsed(root: number): void {
+  if (!anyDefinitions) {
+    return
+  }
+  for (const id of shadowIncludingInclusiveDescendants(root)) {
+    if (id !== root) {
+      tryUpgrade(id)
+    }
+  }
+}
+
 export function connected(node: number): void {
   if (!anyDefinitions || !isConnected(node)) {
     return
   }
-  const R = realmOfNode(node)
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) !== ELEMENT_NODE) {
       continue
     }
     if (isCustom(id)) {
       enqueueCallback(id, 'connectedCallback', [])
     } else {
-      tryUpgrade(R, id)
+      tryUpgrade(id)
     }
   }
 }
@@ -308,7 +330,7 @@ export function disconnected(node: number): void {
   if (!anyDefinitions) {
     return
   }
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'disconnectedCallback', [])
     }
@@ -319,7 +341,7 @@ export function moved(node: number): void {
   if (!anyDefinitions) {
     return
   }
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'connectedMoveCallback', [])
     }
@@ -331,7 +353,7 @@ export function adopted(node: number, oldDocument: number): void {
     return
   }
   const newDocument = ownerDocumentOf(node)
-  for (let id = node; id !== 0; id = following(id, node)) {
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
     if (kindOf(id) === ELEMENT_NODE && isCustom(id)) {
       enqueueCallback(id, 'adoptedCallback', [wrap(oldDocument), wrap(newDocument)])
     }
@@ -356,9 +378,11 @@ export function createElement(
   localName: string,
   is: string | null,
   synchronous: boolean,
+  created = 0,
 ): object {
-  const definition = anyDefinitions ? lookUp(realmOfDocumentOrDefault(R, document), true, localName, is) : null
+  const definition = lookUp(document, true, localName, is)
   if (definition !== null && definition.name === definition.localName && synchronous) {
+    const prefix = created === 0 ? null : binding.prefix(created)
     try {
       const result = Reflect.construct(definition.constructor, []) as object
       const id = nodeIdOf(result)
@@ -374,22 +398,26 @@ export function createElement(
       ) {
         throw domException(R, 'NotSupportedError', 'The custom element constructor produced an invalid element.')
       }
+      if (prefix !== null) {
+        binding.setPrefix(id, prefix)
+      }
       return result
     } catch (error) {
       reportException(R, error)
-      const id = check(R, binding.createElement(document, localName))
+      const id = created || check(R, binding.createElement(document, localName))
       const state = elementState(id)
       state.state = 'failed'
       elementInterfaces[id] = IFACE.HTMLUnknownElement
       return wrap(id)!
     }
   }
-  const id = check(R, binding.createElement(document, localName))
+  const id = created || check(R, binding.createElement(document, localName))
   if (is !== null) {
     const state = elementState(id)
     state.is = is
     state.state = 'undefined'
     setDefined(id, false)
+    binding.setIsValue(id, is)
   }
   if (definition !== null) {
     if (synchronous) {
@@ -405,13 +433,8 @@ export function createElement(
   return wrap(id)!
 }
 
-const realmOfDocumentOrDefault = (R: Realm, document: number): Realm => {
-  try {
-    return realmOfNode(document)
-  } catch {
-    return R
-  }
-}
+export const elementCreated = (R: Realm, id: number, is: string | null): object =>
+  namespaceOf(id) === NS_HTML ? createElement(R, ownerDocumentOf(id), elementLocalName(id), is, true, id) : wrap(id)!
 
 const nodeIdOf = (value: object): number => {
   const target = Platform.unwrap(value)
@@ -465,6 +488,9 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     state.definition = definition
     state.is = isValue
     setDefined(id, true)
+    if (isValue !== null) {
+      binding.setIsValue(id, isValue)
+    }
     return object
   }
   const entry = definition.constructionStack[definition.constructionStack.length - 1]
@@ -604,7 +630,7 @@ export const CustomElementRegistry = {
     anyDefinitions = true
     enableMutationLog()
     const document = registry.realm.document
-    for (let id = document; id !== 0; id = following(id, document)) {
+    for (const id of shadowIncludingInclusiveDescendants(document)) {
       if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML || elementLocalName(id) !== localName) {
         continue
       }
@@ -647,10 +673,9 @@ export const CustomElementRegistry = {
     }
     return pending.promise
   },
-  upgrade(R: Realm, _: Platform, root: object): void {
-    const id = nodeIdOf(root)
-    for (let node = id; node !== 0; node = following(node, id)) {
-      tryUpgrade(R, node)
+  upgrade(_: Realm, __: Platform, root: object): void {
+    for (const id of shadowIncludingInclusiveDescendants(nodeIdOf(root))) {
+      tryUpgrade(id)
     }
   },
 }
@@ -665,6 +690,37 @@ export function forgetNodes(ids: Uint32Array): void {
   }
   for (const id of ids) {
     elementStates.delete(id)
+  }
+}
+
+export function internalsError(id: number): string | null {
+  const state = elementState(id)
+  if (state.is !== null) {
+    return 'Customized built-in elements cannot attach internals.'
+  }
+  const definition = lookUp(ownerDocumentOf(id), namespaceOf(id) === NS_HTML, elementLocalName(id), null)
+  if (definition === null) {
+    return 'The element is not a custom element.'
+  }
+  if (definition.disableInternals) {
+    return 'The custom element definition disables internals.'
+  }
+  if (state.state !== 'precustomized' && state.state !== 'custom') {
+    return 'The custom element has not been constructed yet.'
+  }
+  return null
+}
+
+export const isPrecustomizedOrCustom = (id: number): boolean => {
+  const state = elementStates.get(id)?.state
+  return state === 'precustomized' || state === 'custom'
+}
+
+export function* formAssociatedCustomElements(): Generator<number> {
+  for (const [id, state] of elementStates) {
+    if (state.state === 'custom' && state.definition?.formAssociated === true) {
+      yield id
+    }
   }
 }
 

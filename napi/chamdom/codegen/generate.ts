@@ -717,6 +717,10 @@ function legacyHandler(iface: Interface): string {
   const entries: string[] = []
   const implName = (operation: W.OperationMemberType, fallback: string): string =>
     `I.${ownerOf(iface, operation)}[${json(operation.name || fallback)}]`
+  const reactions = (operation: W.OperationMemberType, call: string): string =>
+    extAttr(operation, 'CEReactions') === undefined
+      ? call
+      : `{\n      H.cePush()\n      try {\n        return ${call}\n      } finally {\n        H.cePop()\n      }\n    }`
   if (indexed !== undefined) {
     entries.push(`length: (t) => I.${ownerOf(iface, indexed)}.get_length(R, t)`)
     entries.push(`item: (t, i) => ${implName(indexed, 'indexedGetter')}(R, t, i)`)
@@ -727,16 +731,16 @@ function legacyHandler(iface: Interface): string {
   }
   if (indexedSetter !== undefined) {
     entries.push(
-      `setItem: (t, i, v) => ${implName(indexedSetter, 'indexedSetter')}(R, t, i, ${convert(indexedSetter.arguments[1].idlType, 'v', "'value'")})`,
+      `setItem: (t, i, v) => ${reactions(indexedSetter, `${implName(indexedSetter, 'indexedSetter')}(R, t, i, ${convert(indexedSetter.arguments[1].idlType, 'v', "'value'")})`)}`,
     )
   }
   if (namedSetter !== undefined) {
     entries.push(
-      `setNamed: (t, k, v) => ${implName(namedSetter, 'namedSetter')}(R, t, k, ${convert(namedSetter.arguments[1].idlType, 'v', "'value'")})`,
+      `setNamed: (t, k, v) => ${reactions(namedSetter, `${implName(namedSetter, 'namedSetter')}(R, t, k, ${convert(namedSetter.arguments[1].idlType, 'v', "'value'")})`)}`,
     )
   }
   if (namedDeleter !== undefined) {
-    entries.push(`deleteNamed: (t, k) => ${implName(namedDeleter, 'namedDeleter')}(R, t, k)`)
+    entries.push(`deleteNamed: (t, k) => ${reactions(namedDeleter, `${implName(namedDeleter, 'namedDeleter')}(R, t, k)`)}`)
   }
   if (extAttr(iface, 'LegacyOverrideBuiltIns') !== undefined) {
     entries.push('overrideBuiltins: true')

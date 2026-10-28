@@ -80,6 +80,7 @@ import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
+import { elementInternalsImplementations } from './element-internals.ts'
 import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
@@ -132,6 +133,7 @@ import {
   cloned as clonedCustomElements,
   connected,
   disconnected,
+  elementCreated,
   htmlConstructor,
   forgetNodes,
   moved,
@@ -237,7 +239,7 @@ hooks.setAttributeValue = setAttributeValue
 hooks.creatorBaseURL = () => 'about:blank'
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
-hooks.afterCreateElement = (_R, id) => wrap(id)!
+hooks.afterCreateElement = elementCreated
 hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
@@ -526,6 +528,7 @@ for (const group of [
   matrixImplementations(),
   { HTMLImageElement, Window: { createImageBitmap } },
   tableImplementations,
+  elementInternalsImplementations,
   fontImplementations(),
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {

@@ -6,6 +6,7 @@ import { isModal, modalVersion } from './dialog.ts'
 import { focusVersion, focusedElement } from './focus.ts'
 import { formStatesVersion, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
+import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -114,6 +115,11 @@ function stateTargets(root: number, designMode: boolean): Set<number> {
   }
   for (const id of binding.querySelectorAll(root, SELECTOR) ?? []) {
     targets.add(id)
+  }
+  for (const id of formAssociatedCustomElements()) {
+    if (rootOf(id) === root) {
+      targets.add(id)
+    }
   }
   return targets
 }
