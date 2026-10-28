@@ -15,7 +15,7 @@ import { createBlob, hostBlobOf } from './file.ts'
 import { fire, objectOf } from './events.ts'
 import { formDataEntries } from './forms.ts'
 import { queueTask } from './window.ts'
-import { type CookieAccess, fetchFollowingRedirects } from '../redirects.ts'
+import { type CookieAccess, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 
 const UNSENT = 0
 const OPENED = 1
@@ -161,7 +161,8 @@ async function load(R: Realm, request: Request, signal: AbortSignal): Promise<Ra
       }
     })
   }
-  const response = await fetchFollowingRedirects(
+  const fetchNetwork: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
+  const response = await fetchNetwork(
     url.href,
     {
       method: request.method,
