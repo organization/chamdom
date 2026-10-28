@@ -3,16 +3,18 @@ use std::cell::RefCell;
 use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::ToCss as _;
-use cssparser::{BasicParseErrorKind, ParseErrorKind, Parser, SourceLocation, Token};
+use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
 use html5ever::{local_name, ns};
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use selectors::parser::SelectorParseErrorKind;
 use style::custom_properties::AttrTaint;
+use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::media_queries::MediaList;
 use style::parser::Parse;
 use style::parser::ParserContext;
 use style::properties::parse_style_attribute;
+use style::queries::{FeatureType, QueryCondition};
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
@@ -23,7 +25,9 @@ use style::stylesheets::{
 };
 use style::stylesheets::{PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
-use style_traits::{ParsingMode, StyleParseErrorKind, ToCss};
+use style::values::computed::{Context, ToComputedValue};
+use style::values::specified::Length;
+use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
@@ -340,6 +344,60 @@ impl Tree {
     pub fn media_text(&self, document: NodeId, query: &str) -> String {
         crate::styling::enable_preferences();
         parse_media(query, self.document(document).quirks_mode).to_css_string()
+    }
+
+    pub fn source_size(&self, document: NodeId, sizes: &str) -> f32 {
+        crate::styling::enable_preferences();
+        let record = self.document(document);
+        let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
+        let mode = quirks(record.quirks_mode);
+        let device = make_device(viewport, record.quirks_mode);
+        let context = ParserContext::new(
+            Origin::Author,
+            &URL_DATA,
+            Some(CssRuleType::Style),
+            ParsingMode::DEFAULT,
+            mode,
+            Cow::default(),
+            None,
+            None,
+            AttrTaint::default(),
+        );
+        let mut input = Parser::new(sizes);
+        Context::for_media_query_evaluation(&device, mode, |computed| {
+            loop {
+                let size = input.parse_until_before(Delimiter::Comma, |input| {
+                    let conditional = input.try_parse(|input| {
+                        let condition = QueryCondition::parse(&context, input, FeatureType::Media)?;
+                        Ok((
+                            Some(condition),
+                            Length::parse_non_negative(&context, input)?,
+                        ))
+                    });
+                    conditional.or_else(|_: ParseError| {
+                        Ok((None, Length::parse_non_negative(&context, input)?))
+                    })
+                });
+                if let Ok((condition, length)) = size {
+                    let px = length.to_computed_value(computed).px();
+                    let matches = condition.is_none_or(|condition| {
+                        condition
+                            .matches(
+                                computed,
+                                &mut CustomMediaEvaluator::none(),
+                                &mut AttributeTracker::new_dummy(),
+                            )
+                            .to_bool(false)
+                    });
+                    if matches && px >= 0.0 {
+                        return px;
+                    }
+                }
+                if input.next().is_err() {
+                    return viewport.0;
+                }
+            }
+        })
     }
 
     pub fn match_media(&self, document: NodeId, query: &str) -> bool {
