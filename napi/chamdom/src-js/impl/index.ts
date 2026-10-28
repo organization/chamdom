@@ -407,6 +407,8 @@ implementations.CSS = CSS
 for (const name of ['HTMLAnchorElement', 'HTMLAreaElement']) {
   implementations[name] = { ...implementations[name], ...HyperlinkElementUtils }
 }
+implementations.HTMLAnchorElement.get_text = Node.get_textContent
+implementations.HTMLAnchorElement.set_text = Node.set_textContent
 implementations.XPathResult = XPathResult
 implementations.XPathExpression = XPathExpression
 implementations.XPathEvaluator = XPathEvaluator
