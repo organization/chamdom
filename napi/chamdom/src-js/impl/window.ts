@@ -16,6 +16,7 @@ import { addEventListener, callUserObject, fire, removeEventListener, reportExce
 import { metrics } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
+import { runScript } from '../loader.ts'
 
 const windowState = (self: Platform): WindowState => EventTargetStateImpl.state(self as WindowImpl)
 
@@ -212,7 +213,27 @@ function setDocumentURL(state: WindowState, url: URL): void {
   noteStateChange()
 }
 
+function percentDecode(value: string): string {
+  const input = Buffer.from(value)
+  const bytes: number[] = []
+  for (let index = 0; index < input.length; index++) {
+    const hex = input[index] === 0x25 ? input.subarray(index + 1, index + 3).toString() : ''
+    if (/^[\da-f]{2}$/i.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16))
+      index += 2
+    } else {
+      bytes.push(input[index])
+    }
+  }
+  return Buffer.from(bytes).toString()
+}
+
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
+  if (url.protocol === 'javascript:') {
+    const source = percentDecode(url.href.slice('javascript:'.length))
+    queueTask(state.realm, () => runScript(state.realm, source, url.href), 0)
+    return
+  }
   const current = documentURL(state)
   const sameDocument =
     url.hash !== '' &&
