@@ -1,6 +1,6 @@
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
-import { parseURL, registerDocument } from './impl/document.ts'
+import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
 import { hostBlobOf } from './impl/file.ts'
@@ -321,10 +321,26 @@ const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!
 const isActive = (R: Realm | undefined, document: number): R is Realm =>
   R !== undefined && R.window !== undefined && R.document === document && !windowOf(R).closed
 
+function referrerFor(source: number, target: string): string {
+  const referrer = new URL(documentState(source).url)
+  if (referrer.protocol === 'about:' || referrer.protocol === 'blob:' || referrer.protocol === 'data:') {
+    return ''
+  }
+  referrer.username = ''
+  referrer.password = ''
+  referrer.hash = ''
+  const url = new URL(target)
+  if (url.protocol === 'about:' || url.origin === referrer.origin) {
+    return referrer.href
+  }
+  return referrer.protocol === 'https:' && url.protocol !== 'https:' ? '' : `${referrer.origin}/`
+}
+
 function navigateFrame(R: Realm, url: string, html: string): void {
   if (windowOf(R).closed) {
     return
   }
+  const source = ownerDocumentOf(R.frame!.element)
   const contentType = frameContentType(url)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = typeof parsed === 'number'
@@ -337,7 +353,8 @@ function navigateFrame(R: Realm, url: string, html: string): void {
       contentType: xml ? contentType : 'text/html',
       readyState: 'loading',
       browsingContext: true,
-      referrer: '',
+      referrer: referrerFor(source, url),
+      aboutBaseURL: baseURL(source),
     },
     xml ? IFACE.XMLDocument : undefined,
   )
@@ -454,6 +471,8 @@ function openFrame(parent: Realm, element: number): Realm {
   )
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
   windowOf(R).name = getAttributeValue(element, 'name') ?? ''
+  const creator = ownerDocumentOf(element)
+  Object.assign(documentState(R.document), { referrer: documentState(creator).url, aboutBaseURL: baseURL(creator) })
   return R
 }
 
