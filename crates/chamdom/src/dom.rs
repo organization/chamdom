@@ -232,6 +232,10 @@ impl Tree {
         self.store.element_mut(element).name.prefix = prefix.map(Prefix::from);
     }
 
+    pub fn set_is_value(&mut self, element: NodeId, value: String) {
+        self.is_values.insert(element, value);
+    }
+
     fn element_has_html_names(&self, element: NodeId) -> bool {
         self.qualified_name(element).ns == ns!(html)
             && !self.is_xml_document(self.owner_document(element))
@@ -1032,6 +1036,9 @@ impl Tree {
                 let (name, attributes) = (record.name.clone(), record.attributes.clone());
                 let template_contents = record.template_contents;
                 let copy = self.create_element(document, name, attributes);
+                if let Some(is) = self.is_values.get(&node).cloned() {
+                    self.is_values.insert(copy, is);
+                }
                 if self.flags(node) & Flags::SCRIPT_STARTED != 0 {
                     self.set_flag(copy, Flags::SCRIPT_STARTED, true);
                 }

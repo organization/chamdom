@@ -382,6 +382,11 @@ pub fn set_prefix(element: u32, prefix: Option<String>) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_is_value(element: u32, value: String) {
+    with(|tree| tree.set_is_value(node(element), value));
+}
+
+#[napi(catch_unwind)]
 pub fn namespace_uri(element: u32) -> Option<String> {
     with(|tree| {
         let namespace = &tree.qualified_name(node(element)).ns;
