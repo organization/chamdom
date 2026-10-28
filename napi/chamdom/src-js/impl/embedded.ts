@@ -226,6 +226,14 @@ export const embeddedImplementations = {
     set_kind: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'kind', value),
     get_readyState: () => 0,
   },
+  HTMLObjectElement: {
+    get_contentDocument: () => null,
+    get_contentWindow: () => null,
+    getSVGDocument: () => null,
+  },
+  HTMLEmbedElement: {
+    getSVGDocument: () => null,
+  },
   TimeRanges: {
     get_length: () => 0,
     start: outOfRange,
