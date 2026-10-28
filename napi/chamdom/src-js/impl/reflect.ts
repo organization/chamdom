@@ -37,15 +37,11 @@ export function parseNonNegativeInteger(input: string): number | null {
 }
 
 export function parseFloatingPoint(input: string): number | null {
-  const match = /^[\t\n\f\r ]*(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)/.exec(input)
+  const match = /^[\t\n\f\r ]*([-+]?)(\d+(?:\.\d*)?|\.\d+)([eE][-+]?\d+)?/.exec(input)
   if (match === null) {
-    const loose = /^[\t\n\f\r ]*(-?\d+)\.(?!\d)/.exec(input)
-    if (loose === null) {
-      return null
-    }
-    return Number(loose[1])
+    return null
   }
-  const value = Number(match[1])
+  const value = Number(`${match[1] === '-' ? '-' : ''}${match[2]}${match[3] ?? ''}`)
   if (!Number.isFinite(value)) {
     return null
   }
