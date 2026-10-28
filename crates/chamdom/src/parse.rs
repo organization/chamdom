@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::HashSet;
 use std::ptr::NonNull;
 
@@ -22,6 +22,7 @@ struct Sink {
     document: NodeId,
     annotation_xml_integration_points: RefCell<HashSet<NodeId>>,
     allow_shadow_roots: bool,
+    line: Cell<u64>,
 }
 
 #[derive(Debug)]
@@ -47,6 +48,7 @@ impl Sink {
             document,
             annotation_xml_integration_points: RefCell::default(),
             allow_shadow_roots,
+            line: Cell::new(1),
         }
     }
 
@@ -152,9 +154,23 @@ impl TreeSink for Sink {
             }
             NodeOrText::AppendText(text) => {
                 let last = tree.last_child(*parent);
+                if last.is_none()
+                    && tree
+                        .element(*parent)
+                        .is_some_and(|element| element.name.local == local_name!("script"))
+                {
+                    let newlines = text.bytes().filter(|&byte| byte == b'\n').count() as u64;
+                    let line = self.line.get().saturating_sub(newlines).max(1);
+                    tree.script_lines
+                        .insert(*parent, u32::try_from(line).unwrap_or(u32::MAX));
+                }
                 Self::append_text_after(&mut tree, *parent, last, &text, None);
             }
         }
+    }
+
+    fn set_current_line(&self, line: u64) {
+        self.line.set(line);
     }
 
     fn append_based_on_parent_node(
