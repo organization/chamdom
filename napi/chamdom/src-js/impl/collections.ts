@@ -73,6 +73,7 @@ interface CollectionState {
   treeVersion: number
   attributeVersion: number
   ids: number[] | null
+  source?: () => number[]
 }
 
 export class HTMLCollectionImpl extends StateImpl<CollectionState> {}
@@ -82,7 +83,9 @@ export function collectionIds(state: CollectionState): number[] {
   const attribute = state.attributeSensitive ? currentAttributeVersion() : 0
   if (state.ids === null || state.treeVersion !== tree || state.attributeVersion !== attribute) {
     const ids: number[] = []
-    if (state.childrenOnly) {
+    if (state.source !== undefined) {
+      ids.push(...state.source())
+    } else if (state.childrenOnly) {
       for (let child = firstChildOf(state.root); child !== 0; child = nextSiblingOf(child)) {
         if (isElementId(child) && state.filter(child)) {
           ids.push(child)
@@ -112,7 +115,13 @@ export function createCollection(
   R: Realm,
   root: number,
   filter: (id: number) => boolean,
-  options: { childrenOnly?: boolean; attributeSensitive?: boolean; iface?: number; treeRoot?: boolean } = {},
+  options: {
+    childrenOnly?: boolean
+    attributeSensitive?: boolean
+    iface?: number
+    treeRoot?: boolean
+    source?: () => number[]
+  } = {},
 ): object {
   return tie(
     create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [
@@ -125,6 +134,7 @@ export function createCollection(
         treeVersion: -1,
         attributeVersion: -1,
         ids: null,
+        source: options.source,
       },
     ]),
     root,
