@@ -6,7 +6,9 @@ use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
-use style::properties::declaration_block::{AppendableValue, append_serialization};
+use style::properties::declaration_block::{
+    AppendableValue, SourcePropertyDeclarationUpdate, append_serialization,
+};
 use style::properties::{
     AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock,
     PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration,
@@ -120,7 +122,10 @@ fn declaration_set(
     } else {
         Importance::Normal
     };
-    block.extend(declarations.drain(), importance);
+    let mut updates = SourcePropertyDeclarationUpdate::default();
+    if block.prepare_for_update(&declarations, importance, &mut updates) {
+        block.update(declarations.drain(), importance, &mut updates);
+    }
     Some(serialize(&block))
 }
 
