@@ -1,5 +1,5 @@
 use std::cell::UnsafeCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
@@ -9,23 +9,26 @@ use std::sync::{LazyLock, Once};
 use app_units::Au;
 use euclid::{Scale, Size2D};
 use html5ever::{LocalName, Namespace, local_name, ns};
-use selectors::OpaqueElement;
 use selectors::matching::{
-    ElementSelectorFlags, QuirksMode as SelectorQuirksMode, VisitedHandlingMode,
+    ElementSelectorFlags, MatchingContext, MatchingForInvalidation, MatchingMode,
+    NeedsSelectorFlags, QuirksMode as SelectorQuirksMode, SelectorCaches, VisitedHandlingMode,
 };
 use selectors::sink::Push;
+use selectors::{Element, OpaqueElement};
 use style::Atom;
 use style::animation::DocumentAnimationSet;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::author_styles::AuthorStyles;
+use style::computed_value_flags::ComputedValueFlags;
 use style::context::{
     RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
     ThreadLocalStyleContext,
 };
-use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper, ElementStyles};
+use style::data::{ElementData, ElementDataMut, ElementDataRef, ElementDataWrapper, ElementStyles};
 use style::device::Device;
 use style::device::servo::FontMetricsProvider;
 use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::driver::traverse_dom;
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::media_queries::{MediaList, MediaType};
@@ -36,7 +39,7 @@ use style::properties::{
     parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
-use style::selector_parser::{AttrValue, Lang, PseudoElement, SnapshotMap};
+use style::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
@@ -47,7 +50,7 @@ use style::stylesheets::{
 };
 use style::stylist::{CascadeData, RuleInclusion, Stylist};
 use style::thread_state::{self, ThreadState};
-use style::traversal::UndisplayedStyleCache;
+use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
@@ -286,6 +289,10 @@ impl<'a> TElement for ElementRef<'a> {
         })
     }
 
+    fn inheritance_parent(&self) -> Option<Self> {
+        self.traversal_parent()
+    }
+
     fn is_html_element(&self) -> bool {
         self.0.name.ns == ns!(html)
     }
@@ -320,7 +327,50 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn state(&self) -> ElementState {
-        ElementState::from_bits_truncate(self.0.state.load(Relaxed))
+        let mut state = ElementState::from_bits_truncate(self.0.state.load(Relaxed));
+        state.set(
+            ElementState::DEFINED,
+            self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
+        );
+        if self.0.name.ns != ns!(html)
+            || !matches!(
+                self.0.name.local,
+                local_name!("button")
+                    | local_name!("details")
+                    | local_name!("dialog")
+                    | local_name!("fieldset")
+                    | local_name!("input")
+                    | local_name!("optgroup")
+                    | local_name!("option")
+                    | local_name!("select")
+                    | local_name!("textarea")
+            )
+        {
+            return state;
+        }
+        let mut caches = SelectorCaches::default();
+        let mut context = MatchingContext::new(
+            MatchingMode::Normal,
+            None,
+            &mut caches,
+            SelectorQuirksMode::NoQuirks,
+            NeedsSelectorFlags::No,
+            MatchingForInvalidation::No,
+        );
+        for pseudo_class in [
+            NonTSPseudoClass::Checked,
+            NonTSPseudoClass::Disabled,
+            NonTSPseudoClass::Enabled,
+            NonTSPseudoClass::Open,
+            NonTSPseudoClass::Optional,
+            NonTSPseudoClass::Required,
+        ] {
+            state.set(
+                pseudo_class.state_flag(),
+                self.match_non_ts_pseudo_class(&pseudo_class, &mut context),
+            );
+        }
+        state
     }
 
     fn has_part_attr(&self) -> bool {
@@ -390,11 +440,11 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn store_children_to_process(&self, _: isize) {
-        unreachable!("styles are computed without the parallel traversal")
+        unreachable!("the style traversal has no postorder step")
     }
 
     fn did_process_child(&self) -> isize {
-        unreachable!("styles are computed without the parallel traversal")
+        unreachable!("the style traversal has no postorder step")
     }
 
     unsafe fn ensure_data(&self) -> ElementDataMut<'_> {
@@ -448,6 +498,9 @@ impl<'a> TElement for ElementRef<'a> {
 
     fn containing_shadow(&self) -> Option<NodeRef<'a>> {
         let store = self.0.store();
+        if store.shadow_roots.is_empty() {
+            return None;
+        }
         let root = store.root(self.0.node());
         store
             .is_shadow_root(root)
@@ -652,6 +705,7 @@ pub(crate) struct DocumentStyle {
     sheets_version: u32,
     cache: UndisplayedStyleCache,
     pseudos: HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    traversed: bool,
     key: Option<StyleKey>,
     prepared: Option<[u32; 4]>,
 }
@@ -688,6 +742,94 @@ fn layout_parent_style(
     None
 }
 
+fn note_root_style(device: &Device, style: &Arc<ComputedValues>) {
+    let font = style.get_font();
+    let zoom = style.effective_zoom;
+    device.set_root_style(style);
+    device.set_root_font_size(zoom.unzoom(font.clone_font_size().computed_size().px()));
+    device.set_root_line_height(
+        zoom.unzoom(
+            device
+                .calc_line_height(font, style.writing_mode, None)
+                .0
+                .px(),
+        ),
+    );
+    if device.used_root_font_metrics() {
+        device.update_root_font_metrics();
+    }
+}
+
+struct Restyle<'a> {
+    shared: SharedStyleContext<'a>,
+}
+
+impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
+    fn process_preorder<F: FnMut(NodeRef<'a>)>(
+        &self,
+        context: &mut StyleContext<ElementRef<'a>>,
+        node: NodeRef<'a>,
+        note_child: F,
+    ) {
+        if let Some(element) = node.as_element() {
+            // SAFETY: the traversal owns this element while it processes it.
+            let mut data = unsafe { element.ensure_data() };
+            *data = ElementData::default();
+            recalc_style_at(self, context, element, &mut data, note_child);
+        }
+    }
+
+    fn process_postorder(&self, _: &mut StyleContext<ElementRef<'a>>, _: NodeRef<'a>) {
+        unreachable!("the style traversal has no postorder step")
+    }
+
+    fn needs_postorder_traversal() -> bool {
+        false
+    }
+
+    fn shared_context(&self) -> &SharedStyleContext<'_> {
+        &self.shared
+    }
+}
+
+fn collect_traversed(
+    cache: &mut UndisplayedStyleCache,
+    pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    root: ElementRef<'_>,
+    animated: &HashSet<OpaqueNode>,
+) {
+    let mut stack = vec![root];
+    while let Some(element) = stack.pop() {
+        if animated.contains(&element.as_node_ref().opaque()) {
+            continue;
+        }
+        let Some(data) = element.borrow_data() else {
+            continue;
+        };
+        let styles = &data.styles;
+        let Some(primary) = styles.primary.as_ref() else {
+            continue;
+        };
+        if !primary.is_display_contents() {
+            cache.insert(opaque_element(element.0.node()), primary.clone());
+            pseudos.insert(
+                element.0.node(),
+                [
+                    styles.pseudos.get(&PseudoElement::Before).cloned(),
+                    styles.pseudos.get(&PseudoElement::After).cloned(),
+                ],
+            );
+        }
+        if !primary.get_box().display.is_none() {
+            stack.extend(
+                element
+                    .traversal_children()
+                    .filter_map(|child| child.as_element()),
+            );
+        }
+    }
+}
+
 fn resolve_element<'a>(
     context: &mut StyleContext<'_, ElementRef<'a>>,
     cache: &mut UndisplayedStyleCache,
@@ -717,6 +859,13 @@ fn resolve_element<'a>(
         )
         .resolve_style(parent_style.as_deref(), layout_parent_style.as_deref())
         .into();
+        if styles
+            .primary()
+            .flags
+            .contains(ComputedValueFlags::IS_ROOT_ELEMENT_STYLE)
+        {
+            note_root_style(context.shared.stylist.device(), styles.primary());
+        }
         cache.insert(opaque_element(element.0.node()), styles.primary().clone());
         pseudos.insert(
             element.0.node(),
@@ -784,6 +933,7 @@ impl Tree {
                 sheets_version: sheets_version.wrapping_sub(1),
                 cache: UndisplayedStyleCache::default(),
                 pseudos: HashMap::new(),
+                traversed: false,
                 key: None,
                 prepared: None,
             })
@@ -822,6 +972,7 @@ impl Tree {
         if sheets_changed || shadows_changed || style.key != Some(key) {
             style.cache.clear();
             style.pseudos.clear();
+            style.traversed = false;
             style.key = Some(key);
         }
         let prepared = self.prepared_key();
@@ -936,6 +1087,7 @@ impl Tree {
                 .set_device(make_device((width, height), quirks), &guards);
             style.cache.clear();
             style.pseudos.clear();
+            style.traversed = false;
         }
     }
 
@@ -1021,9 +1173,11 @@ impl Tree {
         let quirks = self.document(document).quirks_mode;
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
-            if self.element(node).is_some() {
+            if let Some(element) = self.element(node) {
+                let shadow = element.shadow_root;
                 self.refresh_inline_style(node, quirks);
-                stack.extend(children(self, node));
+                stack.extend(self.children(node));
+                stack.extend(shadow.into_iter().flat_map(|root| self.children(root)));
             }
         }
         let Some(mut style) = self.styles.remove(&document) else {
@@ -1033,45 +1187,64 @@ impl Tree {
             stylist,
             cache,
             pseudos,
+            traversed,
             ..
         } = &mut *style;
         let author = self.store.style_lock.read();
         let ua = USER_AGENT.lock.read();
-        let shared = SharedStyleContext {
-            stylist,
-            visited_styles_enabled: false,
-            options: GLOBAL_STYLE_DATA.options.clone(),
-            guards: StylesheetGuards {
-                author: &author,
-                ua_or_user: &ua,
+        let traversal = Restyle {
+            shared: SharedStyleContext {
+                stylist,
+                visited_styles_enabled: false,
+                options: GLOBAL_STYLE_DATA.options.clone(),
+                guards: StylesheetGuards {
+                    author: &author,
+                    ua_or_user: &ua,
+                },
+                current_time_for_animations: 0.0,
+                traversal_flags: TraversalFlags::empty(),
+                snapshot_map: &SnapshotMap::new(),
+                animations: DocumentAnimationSet::default(),
+                registered_speculative_painters: &NoPainters,
             },
-            current_time_for_animations: 0.0,
-            traversal_flags: TraversalFlags::empty(),
-            snapshot_map: &SnapshotMap::new(),
-            animations: DocumentAnimationSet::default(),
-            registered_speculative_painters: &NoPainters,
         };
         thread_state::enter(ThreadState::LAYOUT);
+        if !*traversed
+            && let Some(element) = ElementRef::new(&self.store, root)
+            && element.as_node_ref().traversal_parent().is_none()
+        {
+            // SAFETY: no other code reads or writes style data while the traversal runs.
+            unsafe { element.clear_data() };
+            let token = Restyle::pre_traverse(element, &traversal.shared);
+            if token.should_traverse() {
+                traverse_dom(&traversal, token, None);
+            }
+            let animated: HashSet<OpaqueNode> = traversal
+                .shared
+                .animations
+                .sets
+                .read()
+                .keys()
+                .map(|key| key.node)
+                .collect();
+            collect_traversed(cache, pseudos, element, &animated);
+            *traversed = true;
+        }
         let mut thread_local = ThreadLocalStyleContext::new();
         let mut context = StyleContext {
-            shared: &shared,
+            shared: &traversal.shared,
             thread_local: &mut thread_local,
         };
         let mut resolved = Vec::new();
-        let mut depths = HashMap::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             let Some(element) = ElementRef::new(&self.store, node) else {
                 continue;
             };
-            let parent = element.as_node_ref().traversal_parent();
-            let depth = parent
-                .and_then(|parent| depths.get(&parent.0.node()))
-                .map_or_else(|| element.as_node_ref().depth(), |depth| depth + 1);
-            depths.insert(node, depth);
             let primary = if let Some(cached) = cache.get(&opaque_element(node)) {
                 cached.clone()
             } else {
+                let depth = element.as_node_ref().depth();
                 resolve_element(&mut context, cache, pseudos, element, depth)
             };
             if primary.get_box().display.is_none() {
