@@ -227,7 +227,7 @@ const SUPPORTED_IMAGE_TYPES = new Set([
 const AUTO_SIZES = /^[\t\n\f\r ]*auto[\t\n\f\r ]*(?:,|$)/i
 
 function sourceSize(id: number, sizes: string): number {
-  if (isLazy(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
+  if (lazyAttribute(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
     const state = imageState(id)
     const box = metrics(id)
     if (box !== null) {
@@ -408,7 +408,28 @@ const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.
 
 const deferred = new Map<number, () => void>()
 
-const isLazy = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'
+function scriptingEnabled(id: number): boolean {
+  const R = realmOfNode(id)
+  if (!R.runScripts) {
+    return false
+  }
+  if (R.frame === undefined) {
+    return true
+  }
+  const sandbox = getAttributeValue(R.frame.element, 'sandbox')
+  return (
+    (sandbox === null ||
+      sandbox
+        .toLowerCase()
+        .split(/[\t\n\f\r ]+/)
+        .includes('allow-scripts')) &&
+    scriptingEnabled(R.frame.element)
+  )
+}
+
+export const lazyAttribute = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'
+
+const isLazy = (id: number): boolean => lazyAttribute(id) && scriptingEnabled(id)
 
 function nearViewport(id: number): boolean {
   const box = metrics(id)
@@ -426,7 +447,14 @@ function nearViewport(id: number): boolean {
   }
   const left = box.x - view.scrollX
   const top = box.y - view.scrollY
-  return left <= view.innerWidth && top <= view.innerHeight && left + box.width >= 0 && top + box.height >= 0
+  const frame = realmOfNode(id).frame
+  return (
+    left <= view.innerWidth &&
+    top <= view.innerHeight &&
+    left + box.width >= 0 &&
+    top + box.height >= 0 &&
+    (frame === undefined || nearViewport(frame.element))
+  )
 }
 
 export function deferUntilVisible(R: Realm, id: number, load: () => void): boolean {
