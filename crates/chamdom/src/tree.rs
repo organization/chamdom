@@ -336,6 +336,20 @@ impl Store {
                     .any(|ancestor| ancestor == node))
     }
 
+    pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        let mut current = of;
+        loop {
+            if self.is_inclusive_ancestor(node, current) {
+                return true;
+            }
+            let root = self.root(current);
+            match NodeId::new(self.get(root, Field::Name)) {
+                Some(host) if self.node_type(root) == NodeType::DocumentFragment => current = host,
+                _ => return false,
+            }
+        }
+    }
+
     pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         iter::successors(self.first_child(root), move |&node| {
             self.following(node, root)
@@ -573,6 +587,13 @@ impl Store {
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
                         || element.name.local == local_name!("style")))
+        })
+    }
+
+    pub(crate) fn is_element_named(&self, node: NodeId, local: &LocalName) -> bool {
+        self.element(node).is_some_and(|element| {
+            element.name.local == *local
+                && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
         })
     }
 

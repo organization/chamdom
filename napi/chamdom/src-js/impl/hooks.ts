@@ -22,7 +22,6 @@ export const hooks = {
     setTimeout(callback, milliseconds)
   },
   baseURL: unset('baseURL') as (document: number) => string,
-  creatorBaseURL: (_document: number): string => 'about:blank',
   createAttr: unset('createAttr') as (
     R: Realm,
     document: number,

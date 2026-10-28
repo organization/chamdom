@@ -37,6 +37,8 @@ import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
 import {
   DOMImplementation,
   Document,
+  HTMLBaseElement,
+  HTMLTitleElement,
   XMLDocument,
   baseURL,
   bodyOf,
@@ -44,7 +46,15 @@ import {
   documentStates,
   registerDocument,
 } from './document.ts'
-import { DOMTokenList, Element, NamedNodeMap, getAttributeValue, setAttributeValue } from './element.ts'
+import {
+  DOMTokenList,
+  Element,
+  NamedNodeMap,
+  getAttributeValue,
+  removeAttributeValue,
+  setAttributeValue,
+  tokenList,
+} from './element.ts'
 import {
   INITIALIZED,
   attributeHandlerChanged,
@@ -69,7 +79,17 @@ import {
   Text,
 } from './node.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
-import { documentClose, documentOpen, documentWrite, loadLink, syncResources } from '../loader.ts'
+import {
+  documentClose,
+  documentOpen,
+  documentWrite,
+  forgetResources,
+  loadLink,
+  scriptAsync,
+  scriptSourceSet,
+  setScriptAsync,
+  syncResources,
+} from '../loader.ts'
 import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
@@ -215,6 +235,8 @@ export const implementations: Record<string, Record<string, unknown>> = {
   HTMLUnknownElement: {},
   DOMStringMap,
   HTMLTemplateElement,
+  HTMLBaseElement,
+  HTMLTitleElement,
   ...windowImplementations,
   NodeIterator,
   TreeWalker,
@@ -237,7 +259,6 @@ hooks.isRootOrBody = (id) => {
 }
 hooks.baseURL = (document) => baseURL(document)
 hooks.setAttributeValue = setAttributeValue
-hooks.creatorBaseURL = () => 'about:blank'
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
 hooks.afterCreateElement = elementCreated
@@ -290,6 +311,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
+  if (localName === 'src' && namespace === null && value !== null && elementLocalName(id) === 'script') {
+    scriptSourceSet(id)
+  }
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)
   } else if (localName === 'width' || localName === 'height') {
@@ -341,20 +365,38 @@ hooks.nodeListOf = (R, self, key, filter) => {
   }
   return list
 }
+const isCookieAverse = (document: number): boolean => {
+  const { browsingContext, url } = documentState(document)
+  return !browsingContext || !/^https?:/i.test(url)
+}
 hooks.getCookie = (document) => {
+  if (isCookieAverse(document)) {
+    return ''
+  }
   const store = documentRealms[document]?.cookies
   return store === undefined ? documentState(document).cookie.join('; ') : store.get(documentState(document).url)
 }
 hooks.setCookie = (document, value) => {
+  if (isCookieAverse(document)) {
+    return
+  }
   const store = documentRealms[document]?.cookies
   if (store !== undefined) {
     store.set(documentState(document).url, value)
     return
   }
-  const pair = value.split(';')[0].trim()
-  const name = pair.split('=')[0]
+  const pair = value.split(';')[0].replace(/^[\t ]+|[\t ]+$/g, '')
+  const separator = pair.indexOf('=')
+  const name = separator === -1 ? '' : pair.slice(0, separator).replace(/[\t ]+$/, '')
+  const control = (character: string): boolean => {
+    const code = character.charCodeAt(0)
+    return code === 0x7f || (code < 0x20 && code !== 0x09)
+  }
+  if (pair === '' || [...pair].some(control)) {
+    return
+  }
   const state = documentState(document)
-  state.cookie = state.cookie.filter((cookie) => cookie.split('=')[0] !== name)
+  state.cookie = state.cookie.filter((cookie) => (cookie.includes('=') ? cookie.split('=')[0] : '') !== name)
   if (!/;\s*max-age=0\b/i.test(value) && !/;\s*expires=Thu, 01 Jan 1970/i.test(value)) {
     state.cookie.push(pair)
   }
@@ -467,6 +509,16 @@ implementations.HTMLScriptElement = {
     return text
   },
   set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+  get_async: (_: Realm, self: Platform) => scriptAsync(idOfSelf(self)),
+  set_async(R: Realm, self: Platform, value: boolean): void {
+    const id = idOfSelf(self)
+    setScriptAsync(id)
+    if (value) {
+      setAttributeValue(R, id, 'async', '')
+    } else {
+      removeAttributeValue(R, id, 'async')
+    }
+  },
 }
 const frameElement = {
   ...loadingAttribute,
@@ -522,7 +574,11 @@ implementations.ShadowRoot = {
   set_adoptedStyleSheets: setAdoptedSheets,
 }
 implementations.HTMLStyleElement = { ...implementations.HTMLStyleElement, get_sheet: ownerSheet }
-implementations.HTMLLinkElement = { ...implementations.HTMLLinkElement, get_sheet: ownerSheet }
+implementations.HTMLLinkElement = {
+  ...implementations.HTMLLinkElement,
+  get_sheet: ownerSheet,
+  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['alternate', 'stylesheet']),
+}
 
 for (const [name, entry] of Object.entries(formImplementations)) {
   implementations[name] = { ...implementations[name], ...entry }
@@ -645,6 +701,7 @@ function releaseDocuments(documents: number[]): void {
   forgetShadowNodes(released)
   forgetCanvases(released)
   forgetImages(released)
+  forgetResources(released)
 }
 
 onNodesReleased((ids) => {
@@ -654,6 +711,7 @@ onNodesReleased((ids) => {
   forgetShadowNodes(ids)
   forgetCanvases(ids)
   forgetImages(ids)
+  forgetResources(ids)
 }, hasShadowRoots)
 
 onCollected((document) => {

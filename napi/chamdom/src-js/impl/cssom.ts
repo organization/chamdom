@@ -1,4 +1,5 @@
 import { IFACE } from '../generated/ids.ts'
+import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
@@ -169,8 +170,11 @@ function sheetHref(self: Platform): string | null {
   const state = sheetState(self)
   const owner = binding.sheetOwner(state.sheet)
   if (owner !== 0) {
-    const href = elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
-    return href === null ? null : (parseURL(ownerDocumentOf(owner), href)?.href ?? null)
+    if (elementLocalName(owner) !== 'link') {
+      return null
+    }
+    const href = getAttributeValue(owner, 'href')
+    return linkSheetURL(owner) ?? (href === null ? null : (parseURL(ownerDocumentOf(owner), href)?.href ?? null))
   }
   const href = state.ownerRule === undefined ? undefined : importInfo(Platform.unwrap(state.ownerRule)!)?.href
   if (href === undefined) {

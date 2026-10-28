@@ -17,6 +17,7 @@ import {
   documentInterfaces,
   documentRealms,
   nodeId,
+  ownerDocumentOf,
   pinDocument,
   realmOfNode,
   registerWrapper,
@@ -24,7 +25,7 @@ import {
   wrap,
 } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
-import { createCollection } from './collections.ts'
+import { collectionIds, collectionState, createCollection } from './collections.ts'
 import { GetElements, getAttributeValue, setAttributeValue } from './element.ts'
 import { eventImplementations } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -35,15 +36,25 @@ import { noteStateChange } from './states.ts'
 import { createRange } from './range.ts'
 import { createNodeIterator, createTreeWalker } from './traversal.ts'
 import { HTML_NAMESPACE, ParentNode, asciiLowercase, documentElementOf, idOfSelf } from './node.ts'
-import { childrenOf, firstChildOf, forEachDescendant, isShadowRootId, kindOf, nextSiblingOf } from './tree.ts'
+import {
+  childrenOf,
+  currentAttributeVersion,
+  firstChildOf,
+  forEachDescendant,
+  isShadowRootId,
+  kindOf,
+  nextSiblingOf,
+  treeVersion,
+} from './tree.ts'
 
 export interface DocumentState {
   url: string
-  origin?: string
   contentType: string
   encoding: string
   readyState: 'loading' | 'interactive' | 'complete'
   referrer: string
+  aboutBaseURL?: string
+  origin?: string
   lastModified: Date
   cookie: string[]
   implementation?: object
@@ -102,25 +113,29 @@ export function newDocument(R: Realm, xml: boolean, state: Partial<DocumentState
 
 const docOf = (self: Platform): number => idOfSelf(self)
 
+export function fallbackBaseURL(document: number): string {
+  const { url, aboutBaseURL } = documentState(document)
+  return aboutBaseURL !== undefined && (url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url))
+    ? aboutBaseURL
+    : url
+}
+
 export function baseURL(document: number): string {
-  const state = documentState(document)
   let base: string | null = null
   forEachDescendant(document, (id) => {
     if (kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'base') {
-      const href = getAttributeValue(id, 'href')
-      if (href !== null) {
-        base = href
-        return true
-      }
+      base = getAttributeValue(id, 'href')
+      return base !== null
     }
     return false
   })
-  const fallback = state.url === 'about:blank' ? hooks.creatorBaseURL(document) : state.url
+  const fallback = fallbackBaseURL(document)
   if (base === null) {
     return fallback
   }
   try {
-    return new URL(base, fallback).href
+    const url = new URL(base, fallback)
+    return url.protocol === 'data:' || url.protocol === 'javascript:' ? fallback : url.href
   } catch {
     return fallback
   }
@@ -250,6 +265,47 @@ function namedElements(R: Realm, self: Platform, key: string, filter: (id: numbe
 }
 
 const isHTML = (id: number, name: string): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === name
+
+const NAMED_ITEMS = new Set(['embed', 'form', 'iframe', 'img', 'object'])
+
+function namedItemNames(id: number): string[] {
+  if (namespaceOf(id) !== NS_HTML) {
+    return []
+  }
+  const localName = elementLocalName(id)
+  if (!NAMED_ITEMS.has(localName)) {
+    return []
+  }
+  const name = getAttributeValue(id, 'name') ?? ''
+  const own = localName === 'object' || (localName === 'img' && name !== '') ? (getAttributeValue(id, 'id') ?? '') : ''
+  return [own, name].filter((value) => value !== '')
+}
+
+interface NamedItemCache {
+  tree: number
+  attributes: number
+  names: string[]
+}
+
+function supportedNames(self: Platform): string[] {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  const tree = treeVersion()
+  const attributes = currentAttributeVersion()
+  const cache = extra.namedItems as NamedItemCache | undefined
+  if (cache !== undefined && cache.tree === tree && cache.attributes === attributes) {
+    return cache.names
+  }
+  const names = new Set<string>()
+  forEachDescendant(docOf(self), (id) => {
+    if (kindOf(id) === ELEMENT_NODE) {
+      for (const name of namedItemNames(id)) {
+        names.add(name)
+      }
+    }
+  })
+  extra.namedItems = { tree, attributes, names: [...names] }
+  return [...names]
+}
 
 class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
@@ -562,9 +618,37 @@ export const Document = {
   releaseEvents: () => {},
   get_all: (R: Realm, self: Platform) => hooks.allCollection(R, self),
   close: () => {},
+  supportedPropertyNames: (_: Realm, self: Platform) => supportedNames(self),
+  namedGetter(R: Realm, self: Platform, name: string): object | undefined {
+    const filter = (id: number): boolean => namedItemNames(id).includes(name)
+    const collection = namedElements(R, self, `named:${name}`, filter)
+    const ids = collectionIds(collectionState(Platform.unwrap(collection)!))
+    if (ids.length === 1) {
+      return (isHTML(ids[0], 'iframe') ? hooks.contentWindow(ids[0]) : null) ?? wrap(ids[0])!
+    }
+    return ids.length === 0 ? undefined : collection
+  },
 }
 
 export const XMLDocument = {}
+
+export const HTMLTitleElement = {
+  get_text: (_: Realm, self: Platform) => childText(idOfSelf(self)),
+  set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+}
+
+export const HTMLBaseElement = {
+  get_href(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    const href = getAttributeValue(id, 'href') ?? ''
+    try {
+      return new URL(href, fallbackBaseURL(ownerDocumentOf(id))).href
+    } catch {
+      return href
+    }
+  },
+  set_href: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'href', value),
+}
 
 export const isDocumentRealm = (R: Realm, document: number): boolean => realmOfNode(document) === R
 
