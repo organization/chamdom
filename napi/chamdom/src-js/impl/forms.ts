@@ -37,7 +37,7 @@ import { closeDialog } from './dialog.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
-import { parseFloatingPoint } from './reflect.ts'
+import { parseFloatingPoint, reflect } from './reflect.ts'
 import { bumpAttributeVersion, childrenOf, following, isInclusiveAncestor, kindOf, parentOf } from './tree.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
@@ -999,6 +999,70 @@ const ValidityState = {
   get_valid: (_: Realm, self: Platform) => isValid(validityOf(validityElement(self))),
 }
 
+const AUTOFILL_FIELDS = new Set(
+  'name honorific-prefix given-name additional-name family-name honorific-suffix nickname username new-password current-password one-time-code organization-title organization street-address address-line1 address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo'.split(
+    ' ',
+  ),
+)
+const CONTACT_FIELDS = new Set(
+  'tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp'.split(
+    ' ',
+  ),
+)
+const CONTACT_HINTS = new Set(['home', 'work', 'mobile', 'fax', 'pager'])
+
+function autofillValue(id: number): string {
+  const tokens = asciiLowercase(getAttributeValue(id, 'autocomplete') ?? '')
+    .split(/[\t\n\f\r ]+/)
+    .filter((token) => token !== '')
+  if (tokens.length === 1 && (tokens[0] === 'on' || tokens[0] === 'off')) {
+    return isHTML(id, 'input') && inputType(id) === 'hidden' ? '' : tokens[0]
+  }
+  let index = tokens.length - (tokens.at(-1) === 'webauthn' ? 2 : 1)
+  const field = tokens[index--] ?? ''
+  if (!AUTOFILL_FIELDS.has(field) && !CONTACT_FIELDS.has(field)) {
+    return ''
+  }
+  if (CONTACT_FIELDS.has(field) && CONTACT_HINTS.has(tokens[index])) {
+    index--
+  }
+  if (tokens[index] === 'shipping' || tokens[index] === 'billing') {
+    index--
+  }
+  if (index === 0 && tokens[0].startsWith('section-')) {
+    index--
+  }
+  return index === -1 ? tokens.join(' ') : ''
+}
+
+function actionURL(id: number, name: string): string {
+  const action = getAttributeValue(id, name)
+  const document = ownerDocumentOf(id)
+  if (action === null || action === '') {
+    return documentState(document).url
+  }
+  return parseURL(document, action)?.href ?? action
+}
+
+const submitterAttributes = {
+  get_formAction: (_: Realm, self: Platform) => actionURL(idOfSelf(self), 'formaction'),
+  get_formEnctype(_: Realm, self: Platform): string {
+    const value = getAttributeValue(idOfSelf(self), 'formenctype')
+    return value === null ? '' : formEnctype(value)
+  },
+  set_formEnctype: (R: Realm, self: Platform, value: string) =>
+    setAttributeValue(R, idOfSelf(self), 'formenctype', value),
+  get_formMethod(_: Realm, self: Platform): string {
+    const value = getAttributeValue(idOfSelf(self), 'formmethod')
+    return value === null ? '' : formMethod(value)
+  },
+  set_formMethod: (R: Realm, self: Platform, value: string) =>
+    setAttributeValue(R, idOfSelf(self), 'formmethod', value),
+}
+
+const imageDimension = (self: Platform, name: string): number =>
+  inputType(idOfSelf(self)) === 'image' ? reflect.unsignedLong(self, name, 0, false, undefined) : 0
+
 const validation = {
   get_willValidate: (_: Realm, self: Platform) => isCandidateForValidation(idOfSelf(self)),
   get_validity(R: Realm, self: Platform): object {
@@ -1274,8 +1338,13 @@ const HTMLInputElement = {
     return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(candidate) : null
   },
   showPicker: () => {},
-  get_width: () => 0,
-  get_height: () => 0,
+  get_width: (_: Realm, self: Platform) => imageDimension(self, 'width'),
+  get_height: (_: Realm, self: Platform) => imageDimension(self, 'height'),
+  get_size: (_: Realm, self: Platform) => reflect.unsignedLong(self, 'size', 20, true, undefined),
+  set_size: (R: Realm, self: Platform, value: number) =>
+    reflect.setUnsignedLong(R, self, 'size', value, 20, true, false),
+  get_autocomplete: (_: Realm, self: Platform) => autofillValue(idOfSelf(self)),
+  ...submitterAttributes,
 }
 
 function stepBy(R: Realm, id: number, n: number, up: boolean): void {
@@ -1312,6 +1381,7 @@ function stepBy(R: Realm, id: number, n: number, up: boolean): void {
 const HTMLTextAreaElement = {
   ...validation,
   ...selectionMembers,
+  get_autocomplete: (_: Realm, self: Platform) => autofillValue(idOfSelf(self)),
   get_type: () => 'textarea',
   get_defaultValue: (_: Realm, self: Platform) => textareaDefault(idOfSelf(self)),
   set_defaultValue: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
@@ -1404,6 +1474,7 @@ function setOptionAt(R: Realm, select: number, index: number, option: object | n
 
 const HTMLSelectElement = {
   ...validation,
+  get_autocomplete: (_: Realm, self: Platform) => autofillValue(idOfSelf(self)),
   get_type: (_: Realm, self: Platform) => (isMultiple(idOfSelf(self)) ? 'select-multiple' : 'select-one'),
   get_options(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
@@ -1552,6 +1623,7 @@ const buttonType = (id: number): string => {
 
 const HTMLButtonElement = {
   ...validation,
+  ...submitterAttributes,
   get_type: (_: Realm, self: Platform) => buttonType(idOfSelf(self)),
 }
 
@@ -1691,15 +1763,7 @@ const HTMLFormElement = {
   },
   set_autocomplete: (R: Realm, self: Platform, value: string) =>
     setAttributeValue(R, idOfSelf(self), 'autocomplete', value),
-  get_action(_: Realm, self: Platform): string {
-    const id = idOfSelf(self)
-    const action = getAttributeValue(id, 'action')
-    const document = ownerDocumentOf(id)
-    if (action === null || action === '') {
-      return documentState(document).url
-    }
-    return parseURL(document, action)?.href ?? action
-  },
+  get_action: (_: Realm, self: Platform) => actionURL(idOfSelf(self), 'action'),
 }
 
 const HTMLLabelElement = {
