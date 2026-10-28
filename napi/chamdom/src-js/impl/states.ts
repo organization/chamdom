@@ -16,7 +16,7 @@ const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
 const READ_WRITE = 16777216
-const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog'
+const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress'
 
 const STATE_ATTRIBUTES = new Set([
   'checked',
@@ -111,6 +111,9 @@ function stateTargets(root: number, designMode: boolean): Set<number> {
         addDescendants(host)
       }
     }
+  }
+  if (kindOf(root) === ELEMENT_NODE) {
+    targets.add(root)
   }
   for (const id of binding.querySelectorAll(root, SELECTOR) ?? []) {
     targets.add(id)

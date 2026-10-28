@@ -1989,6 +1989,10 @@ export function stateBits(id: number): number {
     }
   } else if (isHTML(id, 'select')) {
     bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
+  } else if (isHTML(id, 'progress')) {
+    if (getAttributeValue(id, 'value') === null) {
+      bits += STATE.indeterminate
+    }
   } else if (isHTML(id, 'option')) {
     if (isOptionSelected(id)) {
       bits += STATE.checked
