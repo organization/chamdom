@@ -128,6 +128,7 @@ impl Tree {
         if is_template {
             let owner = self.template_owner(document);
             let contents = self.create_document_fragment(owner);
+            self.store.set(contents, Field::Name, element.get());
             self.store.element_mut(element).template_contents = Some(contents);
         }
         element
@@ -270,7 +271,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self.is_inclusive_ancestor(node, parent)
+            || self.is_host_including_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -366,7 +367,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self.is_inclusive_ancestor(node, parent)
+            || self.is_host_including_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -815,6 +816,7 @@ impl Tree {
                 .element(node)
                 .and_then(|element| element.template_contents)
             {
+                self.store.set(contents, Field::Name, 0);
                 ensure_sufficient_stack(|| self.release_unreachable_into(contents, released));
             }
             self.forget_owner(node);

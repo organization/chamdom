@@ -334,6 +334,20 @@ impl Store {
                     .any(|ancestor| ancestor == node))
     }
 
+    pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        let mut current = of;
+        loop {
+            if self.is_inclusive_ancestor(node, current) {
+                return true;
+            }
+            let root = self.root(current);
+            match NodeId::new(self.get(root, Field::Name)) {
+                Some(host) if self.node_type(root) == NodeType::DocumentFragment => current = host,
+                _ => return false,
+            }
+        }
+    }
+
     pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         iter::successors(self.first_child(root), move |&node| {
             self.following(node, root)
