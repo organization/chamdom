@@ -1909,6 +1909,13 @@ const HTMLProgressElement = {
 
 const HTMLObjectElement = { ...validation }
 
+const HTMLDataListElement = {
+  get_options(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    return (extra.options ??= createCollection(R, idOfSelf(self), (id) => isHTML(id, 'option'))) as object
+  },
+}
+
 const HTMLLegendElement = {
   get_form(_: Realm, self: Platform): object | null {
     const parent = parentOf(idOfSelf(self))
@@ -2279,6 +2286,7 @@ export const formImplementations = {
   HTMLMeterElement,
   HTMLProgressElement,
   HTMLObjectElement,
+  HTMLDataListElement,
   HTMLLegendElement,
   ValidityState,
 }
