@@ -187,7 +187,11 @@ function sheetHref(self: Platform): string | null {
 const StyleSheet = {
   get_type: () => 'text/css',
   get_href: (_: Realm, self: Platform) => sheetHref(self),
-  get_ownerNode: (_: Realm, self: Platform) => wrap(binding.sheetOwner(sheetState(self).sheet)),
+  get_ownerNode(_: Realm, self: Platform): object | null {
+    const sheet = sheetState(self).sheet
+    const owner = binding.sheetOwner(sheet)
+    return owner !== 0 && binding.sheetForOwner(owner) === sheet ? wrap(owner) : null
+  },
   get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
   get_title(_: Realm, self: Platform): string | null {
     const owner = binding.sheetOwner(sheetState(self).sheet)
