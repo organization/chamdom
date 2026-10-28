@@ -136,6 +136,12 @@ function lookupNamespace(id: number, prefix: string | null): string | null {
   }
   switch (kindOf(id)) {
     case ELEMENT_NODE: {
+      if (prefix === 'xml') {
+        return 'http://www.w3.org/XML/1998/namespace'
+      }
+      if (prefix === 'xmlns') {
+        return XMLNS_NAMESPACE
+      }
       const namespace = binding.namespaceUri(id)
       if (namespace !== null && binding.prefix(id) === prefix) {
         return namespace
