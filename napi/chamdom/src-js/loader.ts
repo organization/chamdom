@@ -113,12 +113,12 @@ const isClassicScript = (id: number): boolean => {
   return JAVASCRIPT_TYPES.has(asciiLowercase(essence)) && getAttributeValue(id, 'nomodule') === null
 }
 
-export function runScript(R: Realm, code: string, filename: string): void {
+export function runScript(R: Realm, code: string, filename: string, lineOffset = 0): void {
   if (R.context === undefined) {
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    vm.runInContext(code, R.context, { filename })
+    vm.runInContext(code, R.context, { filename, lineOffset })
   } catch (error) {
     reportException(R, error)
   }
@@ -142,6 +142,7 @@ function executeScript(
   preparedSources.delete(script)
   let code: string | null
   let filename: string
+  let lineOffset = 0
   if (source !== null) {
     const url = parseURL(document, source)
     code =
@@ -152,8 +153,9 @@ function executeScript(
     }
     filename = url!.href
   } else {
-    filename = `${state.url}#script`
+    filename = state.url
     code = binding.textContent(script) ?? ''
+    lineOffset = Math.max(0, binding.scriptLine(script) - 1)
   }
   const previous = state.currentScript
   state.currentScript = script
@@ -162,7 +164,7 @@ function executeScript(
   }
   executing++
   try {
-    runScript(R, code, filename)
+    runScript(R, code, filename, lineOffset)
   } finally {
     executing--
   }

@@ -896,6 +896,11 @@ pub fn set_viewport(document: u32, width: f64, height: f64) {
 }
 
 #[napi(catch_unwind)]
+pub fn script_line(script: u32) -> u32 {
+    with(|tree| tree.script_line(node(script)))
+}
+
+#[napi(catch_unwind)]
 pub fn take_resources() -> Uint32Array {
     Uint32Array::new(with(Tree::take_resources))
 }

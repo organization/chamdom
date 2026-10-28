@@ -188,6 +188,7 @@ pub struct Tree {
     pub(crate) sheets_version: u32,
     pub(crate) owner_sheets: HashMap<NodeId, u32>,
     pub(crate) link_sources: HashMap<NodeId, String>,
+    pub(crate) script_lines: HashMap<NodeId, u32>,
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
     pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
     pub(crate) imports: Vec<ImportRecord>,
@@ -231,6 +232,7 @@ impl Default for Tree {
             sheets_version: 0,
             owner_sheets: HashMap::new(),
             link_sources: HashMap::new(),
+            script_lines: HashMap::new(),
             adopted_sheets: HashMap::new(),
             sheet_lists: HashMap::new(),
             imports: Vec::new(),
@@ -659,6 +661,10 @@ impl Tree {
         self.store.take_adopted()
     }
 
+    pub fn script_line(&self, script: NodeId) -> u32 {
+        self.script_lines.get(&script).copied().unwrap_or(0)
+    }
+
     pub fn take_resources(&mut self) -> Vec<u32> {
         self.store.take_resources()
     }
@@ -688,6 +694,8 @@ impl Tree {
         };
         let store = &*self.store;
         self.link_sources
+            .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.script_lines
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);

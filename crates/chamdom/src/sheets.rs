@@ -698,6 +698,7 @@ impl Tree {
 
     pub(crate) fn forget_owner(&mut self, node: NodeId) {
         self.link_sources.remove(&node);
+        self.script_lines.remove(&node);
         self.image_sizes.remove(&node);
         if let Some(handle) = self.owner_sheets.remove(&node) {
             self.detach_sheet(handle);
