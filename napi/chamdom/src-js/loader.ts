@@ -12,7 +12,7 @@ import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { imageInserted } from './impl/image.ts'
 import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, rootOf } from './impl/tree.ts'
-import { updateStyleBlock } from './impl/style.ts'
+import { styleBlockFailed, updateStyleBlock } from './impl/style.ts'
 import {
   CDATA_SECTION_NODE,
   CONNECTED,
@@ -631,9 +631,12 @@ export function syncResources(): void {
       updateStyleBlock(id)
       const document = ownerDocumentOf(id)
       const R = documentRealms[document]
-      // HACK: @import completion is not tracked, so blocks with imports never fire load or error.
-      if (isActive(R, document) && namespaceOf(id) === NS_HTML && !/@import/i.test(childText(id))) {
-        hooks.setTimeout(R, () => (read(id, KIND) & CONNECTED) !== 0 && fire(R, wrap(id)!, 'load'), 0)
+      if (isActive(R, document) && namespaceOf(id) === NS_HTML) {
+        hooks.setTimeout(
+          R,
+          () => (read(id, KIND) & CONNECTED) !== 0 && fire(R, wrap(id)!, styleBlockFailed(id) ? 'error' : 'load'),
+          0,
+        )
       }
     } else {
       prepareScript(id)
