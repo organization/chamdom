@@ -7,6 +7,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
+import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
@@ -228,7 +229,13 @@ function installPropertyAccessors(R: Realm): void {
           if (target === null) {
             throw new R.intrinsics.TypeError('Illegal invocation')
           }
-          setValue(R, styleState(target), name, value === null ? '' : `${value as string}`, '')
+          const text = value === null ? '' : `${value as string}`
+          cePush()
+          try {
+            setValue(R, styleState(target), name, text, '')
+          } finally {
+            cePop()
+          }
         },
         enumerable: true,
         configurable: true,
