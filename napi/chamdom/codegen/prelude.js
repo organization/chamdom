@@ -324,7 +324,7 @@ function $legacyHandler(spec) {
           spec.setItem(target, Number(key), value)
           return true
         }
-        if (spec.setNamed !== undefined && typeof key === 'string' && !$isArrayIndex(key)) {
+        if (spec.setNamed !== undefined && typeof key === 'string') {
           spec.setNamed(target, key, value)
           return true
         }
