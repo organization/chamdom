@@ -53,6 +53,7 @@ import {
   getAttributeValue,
   removeAttributeValue,
   setAttributeValue,
+  tokenList,
 } from './element.ts'
 import {
   INITIALIZED,
@@ -559,7 +560,11 @@ implementations.ShadowRoot = {
   set_adoptedStyleSheets: setAdoptedSheets,
 }
 implementations.HTMLStyleElement = { ...implementations.HTMLStyleElement, get_sheet: ownerSheet }
-implementations.HTMLLinkElement = { ...implementations.HTMLLinkElement, get_sheet: ownerSheet }
+implementations.HTMLLinkElement = {
+  ...implementations.HTMLLinkElement,
+  get_sheet: ownerSheet,
+  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['alternate', 'stylesheet']),
+}
 
 for (const [name, entry] of Object.entries(formImplementations)) {
   implementations[name] = { ...implementations[name], ...entry }
