@@ -16,7 +16,7 @@ import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   CANCELED,
   delayLoad,
-  fetchText,
+  fetchBytes,
   loadDocument,
   startParser,
   syncResources,
@@ -336,12 +336,22 @@ function referrerFor(source: number, target: string): string {
   return referrer.protocol === 'https:' && url.protocol !== 'https:' ? '' : `${referrer.origin}/`
 }
 
-function navigateFrame(R: Realm, url: string, html: string): void {
+function navigateFrame(R: Realm, url: string, body: string | Uint8Array, contentType = frameContentType(url)): void {
   if (windowOf(R).closed) {
     return
   }
   const source = ownerDocumentOf(R.frame!.element)
-  const contentType = frameContentType(url)
+  const parent = documentState(source)
+  const origin = new URL(url).origin
+  const { text: html, encoding } =
+    typeof body === 'string'
+      ? { text: body, encoding: 'UTF-8' }
+      : decode(
+          body,
+          contentType,
+          XML_TYPES.test(contentType),
+          origin !== 'null' && origin === new URL(parent.url).origin ? parent.encoding : undefined,
+        )
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = typeof parsed === 'number'
   const document = xml ? parsed : binding.createDocument(false)
@@ -351,6 +361,7 @@ function navigateFrame(R: Realm, url: string, html: string): void {
     {
       url,
       contentType: xml ? contentType : 'text/html',
+      encoding,
       readyState: 'loading',
       browsingContext: true,
       referrer: referrerFor(source, url),
@@ -414,19 +425,19 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   }
   const load = (): void => {
     if (R.fetchResource === undefined) {
-      navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
+      navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
       return
     }
     const release = delayLoad(ownerDocumentOf(element))
-    void fetchText(R, url.href, element).then((html) => {
-      if (html === CANCELED) {
+    void fetchBytes(R, url.href, element).then((bytes) => {
+      if (bytes === CANCELED) {
         release()
         return
       }
-      if (html === null) {
+      if (bytes === null) {
         fire(parent, wrap(element)!, 'error')
       } else {
-        navigateFrame(R, url.href, html)
+        navigateFrame(R, url.href, bytes)
       }
       release()
     })
