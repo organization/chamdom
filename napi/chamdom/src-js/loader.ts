@@ -34,13 +34,18 @@ export const CANCELED = Symbol('canceled')
 
 type Fetched = string | null | typeof CANCELED
 
-export function fetchText(R: Realm, url: string, element: number): Promise<Fetched> {
+export function fetchBytes(R: Realm, url: string, element: number): Promise<Uint8Array | null | typeof CANCELED> {
   const signal = R.requests.signal
   return R.fetchResource!(url, element === 0 ? null : wrap(element), signal).then(
-    (bytes) => (signal.aborted ? CANCELED : bytes === null ? null : new TextDecoder().decode(bytes)),
+    (bytes) => (signal.aborted ? CANCELED : bytes),
     () => (signal.aborted ? CANCELED : null),
   )
 }
+
+export const fetchText = (R: Realm, url: string, element: number): Promise<Fetched> =>
+  fetchBytes(R, url, element).then((bytes) =>
+    bytes === CANCELED || bytes === null ? bytes : new TextDecoder().decode(bytes),
+  )
 
 export function delayLoad(document: number): () => void {
   const state = documentState(document)
