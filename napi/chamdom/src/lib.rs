@@ -1077,6 +1077,22 @@ pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn append_keyframe(sheet: u32, key: f64, text: String) {
+    with(|tree| tree.append_keyframe(sheet, rule_key(key), &text));
+}
+
+#[napi(catch_unwind)]
+pub fn delete_keyframe(sheet: u32, key: f64, selector: String) {
+    with(|tree| tree.delete_keyframe(sheet, rule_key(key), &selector));
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_precision_loss)]
+pub fn find_keyframe(sheet: u32, key: f64, selector: String) -> f64 {
+    with(|tree| tree.find_keyframe(sheet, rule_key(key), &selector) as f64)
+}
+
+#[napi(catch_unwind)]
 pub fn set_media(sheet: u32, key: f64, text: String) -> bool {
     with(|tree| tree.set_media(sheet, rule_key(key), &text))
 }
