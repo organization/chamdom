@@ -54,6 +54,8 @@ export interface Realm {
     RangeError: RangeErrorConstructor
     Reflect: typeof Reflect
     Uint8ClampedArray: Uint8ClampedArrayConstructor
+    Uint8Array: Uint8ArrayConstructor
+    ArrayBuffer: ArrayBufferConstructor
     Float32Array: Float32ArrayConstructor
     Float64Array: Float64ArrayConstructor
   }
@@ -99,9 +101,22 @@ export function createRealm(isolated: boolean): Realm {
   const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
   const intrinsics =
     context === undefined
-      ? { Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Float32Array, Float64Array }
+      ? {
+          Array,
+          Promise,
+          Object,
+          Error,
+          TypeError,
+          RangeError,
+          Reflect,
+          Uint8ClampedArray,
+          Uint8Array,
+          ArrayBuffer,
+          Float32Array,
+          Float64Array,
+        }
       : (vm.runInContext(
-          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Float32Array, Float64Array })',
+          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Uint8Array, ArrayBuffer, Float32Array, Float64Array })',
           context,
         ) as Realm['intrinsics'])
   const realm: Realm = {
