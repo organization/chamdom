@@ -785,6 +785,34 @@ impl Tree {
         record.sheet.0.media.read_with(&guard).to_css_string()
     }
 
+    pub fn set_media(&mut self, handle: u32, key: usize, text: &str) -> bool {
+        let Some(record) = self.sheet(handle) else {
+            return false;
+        };
+        let list = parse_media(text, self.document(record.document).quirks_mode);
+        let target = if key == 0 {
+            Some(record.sheet.0.media.clone())
+        } else {
+            let guard = self.store.style_lock.read();
+            match self.rule(handle, key) {
+                Some(CssRule::Media(rule)) => Some(rule.media_queries.clone()),
+                Some(CssRule::Import(rule)) => match &rule.read_with(&guard).stylesheet {
+                    ImportSheet::Sheet(child) => Some(child.media.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        let mut guard = self.store.style_lock.write();
+        *target.write_with(&mut guard) = list;
+        drop(guard);
+        self.touch_sheets();
+        true
+    }
+
     fn rule_list(&self, handle: u32, parent: usize) -> Option<Arc<Locked<CssRules>>> {
         let record = self.sheet(handle)?;
         let guard = self.store.style_lock.read();
