@@ -114,14 +114,23 @@ impl<'a> ElementRef<'a> {
 
     fn language_matches(self, range: &str) -> bool {
         let store = self.store();
-        let language = store
-            .inclusive_ancestors(self.node())
-            .filter_map(|node| store.element(node))
-            .find_map(|element| {
-                element
+        let mut node = Some(self.node());
+        let mut language = None;
+        while let Some(current) = node {
+            if let Some(element) = store.element(current) {
+                language = element
                     .attribute(&ns!(xml), &local_name!("lang"))
-                    .or_else(|| element.attribute(&ns!(), &local_name!("lang")))
-            });
+                    .or_else(|| element.attribute(&ns!(), &local_name!("lang")));
+                if language.is_some() {
+                    break;
+                }
+            }
+            node = if store.is_shadow_root(current) {
+                NodeId::new(store.get(current, Field::Name))
+            } else {
+                store.parent(current)
+            };
+        }
         language.is_some_and(|language| {
             language.len() >= range.len()
                 && language[..range.len()].eq_ignore_ascii_case(range)

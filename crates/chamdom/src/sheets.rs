@@ -746,7 +746,7 @@ impl Tree {
         handles
     }
 
-    fn detach_sheet(&mut self, handle: u32) {
+    pub(crate) fn detach_sheet(&mut self, handle: u32) {
         if let Some(record) = self.sheets[handle as usize - 1].as_mut() {
             record.owner = None;
         }

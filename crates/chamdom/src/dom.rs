@@ -128,6 +128,7 @@ impl Tree {
         if is_template {
             let owner = self.template_owner(document);
             let contents = self.create_document_fragment(owner);
+            self.store.set(contents, Field::Name, element.get());
             self.store.element_mut(element).template_contents = Some(contents);
         }
         element
@@ -298,7 +299,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self.is_inclusive_ancestor(node, parent)
+            || self.is_host_including_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -397,7 +398,7 @@ impl Tree {
         use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
         let parent_type = self.node_type(parent);
         if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self.is_inclusive_ancestor(node, parent)
+            || self.is_host_including_inclusive_ancestor(node, parent)
         {
             return Err(DomError::HierarchyRequest);
         }
@@ -599,8 +600,26 @@ impl Tree {
         self.remove_node(node, false);
     }
 
+    fn children_changed(&mut self, parent: NodeId, inserted: bool) {
+        if inserted
+            && self.is_connected(parent)
+            && self.store.is_element_named(parent, &local_name!("script"))
+        {
+            self.store.record_resource(parent);
+        }
+        if self.store.is_element_named(parent, &local_name!("style")) {
+            if let Some(handle) = self.owner_sheets.remove(&parent) {
+                self.detach_sheet(handle);
+            }
+            if self.is_connected(parent) {
+                self.store.record_resource(parent);
+            }
+        }
+    }
+
     fn insert_node(&mut self, node: NodeId, parent: NodeId, child: Option<NodeId>, suppress: bool) {
         if self.node_type(node) != NodeType::DocumentFragment {
+            self.children_changed(parent, true);
             if let Some(child) = child {
                 self.log_range_insert(parent, child, 1);
             }
@@ -618,6 +637,7 @@ impl Tree {
         if nodes.is_empty() {
             return;
         }
+        self.children_changed(parent, true);
         for &child_node in &nodes {
             self.remove_node(child_node, true);
         }
@@ -703,6 +723,7 @@ impl Tree {
         if self.is_connected(node) {
             self.set_connected(node, false);
         }
+        self.children_changed(parent, false);
         if !suppress {
             self.log_record(parent, &[], &[node], previous, next);
         }
@@ -839,6 +860,7 @@ impl Tree {
                 .element(node)
                 .and_then(|element| element.template_contents)
             {
+                self.store.set(contents, Field::Name, 0);
                 ensure_sufficient_stack(|| self.release_unreachable_into(contents, released));
             }
             self.forget_owner(node);
@@ -1049,6 +1071,9 @@ impl Tree {
 
     pub fn set_data(&mut self, node: NodeId, value: &str) {
         value.clone_into(self.store.data_mut(node));
+        if let Some(parent) = self.parent(node) {
+            self.children_changed(parent, false);
+        }
     }
 
     pub fn clone_node(&mut self, node: NodeId, document: NodeId, deep: bool) -> NodeId {

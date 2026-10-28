@@ -1,6 +1,6 @@
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
-import { parseURL, registerDocument } from './impl/document.ts'
+import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
 import { hostBlobOf } from './impl/file.ts'
@@ -16,7 +16,7 @@ import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   CANCELED,
   delayLoad,
-  fetchText,
+  fetchBytes,
   loadDocument,
   startParser,
   syncResources,
@@ -24,7 +24,7 @@ import {
   type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
-import { fetchGlobals } from './impl/fetch.ts'
+import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
 import { deferUntilVisible } from './impl/image.ts'
 
 export interface WindowOptions {
@@ -321,11 +321,37 @@ const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!
 const isActive = (R: Realm | undefined, document: number): R is Realm =>
   R !== undefined && R.window !== undefined && R.document === document && !windowOf(R).closed
 
-function navigateFrame(R: Realm, url: string, html: string): void {
+function referrerFor(source: number, target: string): string {
+  const referrer = new URL(documentState(source).url)
+  if (referrer.protocol === 'about:' || referrer.protocol === 'blob:' || referrer.protocol === 'data:') {
+    return ''
+  }
+  referrer.username = ''
+  referrer.password = ''
+  referrer.hash = ''
+  const url = new URL(target)
+  if (url.protocol === 'about:' || url.origin === referrer.origin) {
+    return referrer.href
+  }
+  return referrer.protocol === 'https:' && url.protocol !== 'https:' ? '' : `${referrer.origin}/`
+}
+
+function navigateFrame(R: Realm, url: string, body: string | Uint8Array, contentType = frameContentType(url)): void {
   if (windowOf(R).closed) {
     return
   }
-  const contentType = frameContentType(url)
+  const source = ownerDocumentOf(R.frame!.element)
+  const parent = documentState(source)
+  const origin = new URL(url).origin
+  const { text: html, encoding } =
+    typeof body === 'string'
+      ? { text: body, encoding: 'UTF-8' }
+      : decode(
+          body,
+          contentType,
+          XML_TYPES.test(contentType),
+          origin !== 'null' && origin === new URL(parent.url).origin ? parent.encoding : undefined,
+        )
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = typeof parsed === 'number'
   const document = xml ? parsed : binding.createDocument(false)
@@ -335,9 +361,11 @@ function navigateFrame(R: Realm, url: string, html: string): void {
     {
       url,
       contentType: xml ? contentType : 'text/html',
+      encoding,
       readyState: 'loading',
       browsingContext: true,
-      referrer: '',
+      referrer: referrerFor(source, url),
+      aboutBaseURL: baseURL(source),
     },
     xml ? IFACE.XMLDocument : undefined,
   )
@@ -396,20 +424,25 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     return
   }
   const load = (): void => {
+    if (url.protocol === 'data:') {
+      const decoded = decodeDataUrl(url.href)
+      navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type)
+      return
+    }
     if (R.fetchResource === undefined) {
-      navigateFrame(R, url.href, R.loadResource?.(url.href) ?? '')
+      navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
       return
     }
     const release = delayLoad(ownerDocumentOf(element))
-    void fetchText(R, url.href, element).then((html) => {
-      if (html === CANCELED) {
+    void fetchBytes(R, url.href, element).then((bytes) => {
+      if (bytes === CANCELED) {
         release()
         return
       }
-      if (html === null) {
+      if (bytes === null) {
         fire(parent, wrap(element)!, 'error')
       } else {
-        navigateFrame(R, url.href, html)
+        navigateFrame(R, url.href, bytes)
       }
       release()
     })
@@ -454,6 +487,8 @@ function openFrame(parent: Realm, element: number): Realm {
   )
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
   windowOf(R).name = getAttributeValue(element, 'name') ?? ''
+  const creator = ownerDocumentOf(element)
+  Object.assign(documentState(R.document), { referrer: documentState(creator).url, aboutBaseURL: baseURL(creator) })
   return R
 }
 

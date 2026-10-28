@@ -25,12 +25,13 @@ export function parseXMLDocument(R: Realm, markup: string, contentType: string, 
   return document
 }
 
-class DOMParserImpl extends StateImpl<object> {}
+class DOMParserImpl extends StateImpl<{ document: object }> {}
 
 export const DOMParser = {
-  construct: (R: Realm, newTarget: Function) => create(R, IFACE.DOMParser, DOMParserImpl, [{}], newTarget),
-  parseFromString(R: Realm, _: Platform, markup: string, type: string): object {
-    const url = documentState(R.document).url
+  construct: (R: Realm, newTarget: Function) =>
+    create(R, IFACE.DOMParser, DOMParserImpl, [{ document: wrap(R.document)! }], newTarget),
+  parseFromString(R: Realm, self: Platform, markup: string, type: string): object {
+    const url = documentState(nodeId(StateImpl.state(self as DOMParserImpl).document)).url
     if (type === 'text/html') {
       const document = binding.parseHtml(markup, false)
       registerDocument(R, document, { contentType: 'text/html', url })
