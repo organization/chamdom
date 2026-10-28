@@ -68,7 +68,7 @@ console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
 
 ## Status
 
-As of 2026-10-27, 147,150 of 174,132 web platform test subtests pass in 7,919 test files. The test suites of these libraries run against chamdom:
+As of 2026-10-28, 147,159 of 174,132 web platform test subtests pass in 7,919 test files. The test suites of these libraries run against chamdom:
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
@@ -82,7 +82,8 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 ## Limitations
 
 - Only the Ahem test font is bundled and system fonts are off, so every glyph is 1em wide. Text sizes are the same on every machine but differ from browsers.
-- Bun has not been tested yet, and there is no WebAssembly build.
+- Bun has not been tested. A WebAssembly fallback build for `wasm32-wasi` exists and is described in [docs/design/wasm.md](docs/design/wasm.md).
+- Running scripts is not a security boundary. Page scripts run in a `node:vm` context, and a script can reach Node.js from there, for example through a function constructor. XMLHttpRequest in a page can read `file:` URLs. Only run pages you trust.
 - `:hover`, `:active` and `:dir()` are not tracked.
 - `position: sticky` is laid out as static, and vertical writing modes are missing.
 - Restyle and relayout redo the whole document instead of the changed parts.
