@@ -28,6 +28,7 @@ interface RuleState {
   rules: object | null
   style: object | null
   media: object | null
+  names?: readonly string[]
 }
 
 interface ListState {
@@ -297,6 +298,8 @@ const CSSMediaRule = {
   get_matches: () => false,
 }
 
+const ruleNames = (self: Platform): string[] => binding.ruleNames(ruleState(self).sheet, ruleState(self).key)
+
 const importInfo = (self: Platform) => binding.importInfo(ruleState(self).sheet, ruleState(self).key)
 
 const CSSImportRule = {
@@ -385,8 +388,15 @@ export const cssomImplementations = {
   CSSMediaRule,
   CSSSupportsRule: {},
   CSSContainerRule: {},
-  CSSLayerBlockRule: {},
-  CSSLayerStatementRule: {},
+  CSSLayerBlockRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+  },
+  CSSLayerStatementRule: {
+    get_nameList(_: Realm, self: Platform): readonly string[] {
+      const state = ruleState(self)
+      return (state.names ??= Object.freeze(ruleNames(self)))
+    },
+  },
   CSSScopeRule: {},
   CSSImportRule,
   CSSNamespaceRule: {},
@@ -398,7 +408,9 @@ export const cssomImplementations = {
     insertRule: CSSGroupingRule.insertRule,
     deleteRule: CSSGroupingRule.deleteRule,
   },
-  CSSKeyframesRule: {},
+  CSSKeyframesRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+  },
   CSSKeyframeRule: {},
   CSSMarginRule: {},
   CSSPropertyRule: {},

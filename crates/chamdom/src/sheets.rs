@@ -1040,6 +1040,26 @@ impl Tree {
         })
     }
 
+    pub fn rule_names(&self, handle: u32, key: usize) -> Vec<String> {
+        let Some(rule) = self.rule(handle, key) else {
+            return Vec::new();
+        };
+        let guard = self.store.style_lock.read();
+        match rule {
+            CssRule::LayerBlock(rule) => {
+                vec![
+                    rule.name
+                        .as_ref()
+                        .map(ToCss::to_css_string)
+                        .unwrap_or_default(),
+                ]
+            }
+            CssRule::LayerStatement(rule) => rule.names.iter().map(ToCss::to_css_string).collect(),
+            CssRule::Keyframes(rule) => vec![rule.read_with(&guard).name.as_atom().to_string()],
+            _ => Vec::new(),
+        }
+    }
+
     pub fn rule_condition(&self, handle: u32, key: usize) -> String {
         let Some(rule) = self.rule(handle, key) else {
             return String::new();
