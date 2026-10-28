@@ -287,6 +287,7 @@ export class MutationObserverImpl extends StateImpl<ObserverState> {}
 
 const registrations = new Map<number, Registration[]>()
 const observers = new Set<MutationObserverImpl>()
+const pending = new Set<MutationObserverImpl>()
 let observedTargets = 0
 let microtaskQueued = false
 
@@ -392,6 +393,7 @@ function queueRecord(init: RecordInit): void {
       },
     ])
     state.queue.push(record)
+    pending.add(observer)
   }
   if (interested.size > 0) {
     queueObserverMicrotask()
@@ -421,7 +423,7 @@ export function queueCharacterDataRecord(target: number, oldValue: string): void
 
 export const hasObservers = (): boolean => observedTargets > 0
 
-function queueObserverMicrotask(): void {
+export function queueObserverMicrotask(): void {
   if (microtaskQueued) {
     return
   }
@@ -431,7 +433,10 @@ function queueObserverMicrotask(): void {
 
 function notifyObservers(): void {
   microtaskQueued = false
-  for (const observer of Array.from(observers)) {
+  const notifySet = [...observers].filter((observer) => pending.has(observer))
+  pending.clear()
+  const signalSet = hooks.takeSignalSlots()
+  for (const observer of notifySet) {
     const state = observerState(observer)
     const records = state.queue.splice(0)
     for (const node of state.nodes) {
@@ -457,7 +462,7 @@ function notifyObservers(): void {
       }
     }
   }
-  hooks.afterObservers()
+  hooks.fireSlotChanges(signalSet)
 }
 
 export const MutationObserver = {

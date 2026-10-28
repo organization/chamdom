@@ -19,7 +19,7 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
-import { enableMutationLog } from './observers.ts'
+import { enableMutationLog, queueObserverMicrotask } from './observers.ts'
 import { idOfSelf } from './node.ts'
 import { childrenOf, following, kindOf, parentOf } from './tree.ts'
 
@@ -163,7 +163,7 @@ function signal(slot: number): void {
   if (!signalSlots.includes(slot)) {
     signalSlots.push(slot)
   }
-  queueMicrotask(() => hooks.afterObservers())
+  queueObserverMicrotask()
 }
 
 function assignSlottables(slot: number): void {
@@ -212,8 +212,10 @@ export function refreshSlots(): void {
 
 export const assignedSlot = (id: number): number => (shadowRoots.size === 0 ? 0 : (assignedSlots.get(id) ?? 0))
 
-export function fireSlotChanges(): void {
-  for (const slot of signalSlots.splice(0)) {
+export const takeSignalSlots = (): number[] => signalSlots.splice(0)
+
+export function fireSlotChanges(slots: number[]): void {
+  for (const slot of slots) {
     fire(realmOfNode(slot), wrap(slot)!, 'slotchange', { bubbles: true })
   }
 }

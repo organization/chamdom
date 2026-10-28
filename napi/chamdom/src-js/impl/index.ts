@@ -117,6 +117,7 @@ import {
   Text as ShadowText,
   assignedSlot,
   fireSlotChanges,
+  takeSignalSlots,
   forgetShadowNodes,
   hasShadowRoots,
   refreshSlots,
@@ -267,7 +268,8 @@ hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
 hooks.assignedSlot = assignedSlot
 hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
-hooks.afterObservers = fireSlotChanges
+hooks.takeSignalSlots = takeSignalSlots
+hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   noteAttribute(localName)
   if (namespace === null && localName.startsWith('on')) {
