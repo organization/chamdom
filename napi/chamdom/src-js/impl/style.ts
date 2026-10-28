@@ -316,6 +316,21 @@ export function updateStyleBlock(id: number): void {
   }
 }
 
+export function styleBlockFailed(id: number): boolean {
+  loadImports(id)
+  const sheet = binding.sheetForOwner(id)
+  if (sheet === 0) {
+    return false
+  }
+  const rules = binding.sheetRules(sheet, 0)
+  for (let index = 0; index < rules.length; index += 2) {
+    if (rules[index + 1] === 3 && (binding.importInfo(sheet, rules[index])?.sheet ?? 0) === 0) {
+      return true
+    }
+  }
+  return false
+}
+
 export function loadImports(context: number): void {
   if (importsTree === treeVersion() && importsAttributes === attributeVersion()) {
     return

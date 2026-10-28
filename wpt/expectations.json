@@ -30,14 +30,12 @@
     "total": 1
   },
   "css/css-cascade/import-conditions.html": {
-    "pass": 0,
-    "total": 29,
-    "status": "TIMEOUT"
+    "pass": 11,
+    "total": 29
   },
   "css/css-cascade/import-mime-type-quirks.html": {
-    "pass": 0,
-    "total": 7,
-    "status": "TIMEOUT"
+    "pass": 6,
+    "total": 7
   },
   "css/css-cascade/layer-counter-style-override.html": {
     "pass": 0,
@@ -56,9 +54,8 @@
     "total": 4
   },
   "css/css-cascade/layer-import.html": {
-    "pass": 0,
-    "total": 24,
-    "status": "TIMEOUT"
+    "pass": 10,
+    "total": 24
   },
   "css/css-cascade/layer-keyframes-override.html": {
     "pass": 0,
@@ -67,16 +64,6 @@
   "css/css-cascade/layer-media-query.html": {
     "pass": 0,
     "total": 8
-  },
-  "css/css-cascade/layer-rules-cssom.html": {
-    "pass": 6,
-    "total": 9,
-    "status": "TIMEOUT"
-  },
-  "css/css-cascade/layer-statement-before-import.html": {
-    "pass": 0,
-    "total": 7,
-    "status": "TIMEOUT"
   },
   "css/css-cascade/presentational-hints-rollback.html": {
     "pass": 8,
@@ -136,8 +123,7 @@
   },
   "css/css-cascade/scope-implicit-external.html": {
     "pass": 0,
-    "total": 2,
-    "status": "TIMEOUT"
+    "total": 2
   },
   "css/css-cascade/scope-implicit-sibling-mutations.html": {
     "pass": 0,
@@ -2149,16 +2135,6 @@
     "pass": 1,
     "total": 8
   },
-  "css/cssom/CSSImportRule-layer-false-positive.html": {
-    "pass": 0,
-    "total": 11,
-    "status": "TIMEOUT"
-  },
-  "css/cssom/CSSImportRule-layer-media.html": {
-    "pass": 0,
-    "total": 6,
-    "status": "TIMEOUT"
-  },
   "css/cssom/CSSImportRule-media-identity.html": {
     "pass": 0,
     "total": 1
@@ -2398,11 +2374,6 @@
     "pass": 0,
     "total": 2
   },
-  "css/cssom/medialist-mutation-after-owner-gc.html": {
-    "pass": 3,
-    "total": 9,
-    "status": "TIMEOUT"
-  },
   "css/cssom/MutationObserver-style.html": {
     "pass": 1,
     "total": 2
@@ -2454,10 +2425,6 @@
   "css/cssom/style-sheet-interfaces-001.html": {
     "pass": 6,
     "total": 7
-  },
-  "css/cssom/StyleSheet-properties.html": {
-    "pass": 34,
-    "total": 35
   },
   "css/cssom/stylesheet-same-origin.sub.html": {
     "pass": 1,
