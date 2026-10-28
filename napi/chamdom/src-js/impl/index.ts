@@ -257,6 +257,7 @@ hooks.documentLocation = (document) => {
   return Reflect.get(windowObject(R.window), 'location')
 }
 hooks.activeElement = (document) => activeElement(document)
+hooks.shadowActiveElement = (root) => activeElement(root)
 hooks.hasFocus = () => true
 hooks.designMode = (document) => documentStates[document]?.designMode === true
 hooks.setTimeout = queueTask

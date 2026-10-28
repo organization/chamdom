@@ -147,6 +147,8 @@ function flatParent(id: number): number {
   return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
 }
 
+let focusTargets = new Set<number>()
+
 export function syncStates(context: number): void {
   const root = rootOf(context)
   const previous = synced.get(root)
@@ -157,15 +159,22 @@ export function syncStates(context: number): void {
   const designMode = hooks.designMode(document)
   const url = documentState(document).url
   const active = focusedElement(ownerDocumentOf(root))
+  const focusHosts = new Set<number>()
+  for (let top = active === 0 ? 0 : rootOf(active); top !== 0 && isShadowRootId(top);) {
+    const host = hooks.shadowHost(top)
+    focusHosts.add(host)
+    top = rootOf(host)
+  }
   const chain = new Set<number>()
   for (let node = active; node !== 0; node = flatParent(node)) {
     chain.add(node)
   }
   const targets = stateTargets(root, designMode)
   const isEditingHost = editability()
-  for (const id of chain) {
+  for (const id of [...focusTargets, ...chain, ...focusHosts]) {
     targets.add(id)
   }
+  focusTargets = new Set([...chain, ...focusHosts])
   const target = targetElement(document, url)
   if (target !== 0) {
     targets.add(target)
@@ -193,11 +202,11 @@ export function syncStates(context: number): void {
     if (isModal(id)) {
       bits += MODAL
     }
-    if (id === active) {
+    if (id === active || focusHosts.has(id)) {
       bits += FOCUS
-      if (readWrite || isEditingHost(id) || elementLocalName(id) === 'select') {
-        bits += FOCUS_RING
-      }
+    }
+    if (id === active && (readWrite || isEditingHost(id) || elementLocalName(id) === 'select')) {
+      bits += FOCUS_RING
     }
     binding.setElementState(id, bits)
   }
