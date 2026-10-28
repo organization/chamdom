@@ -352,20 +352,38 @@ hooks.nodeListOf = (R, self, key, filter) => {
   }
   return list
 }
+const isCookieAverse = (document: number): boolean => {
+  const { browsingContext, url } = documentState(document)
+  return !browsingContext || !/^https?:/i.test(url)
+}
 hooks.getCookie = (document) => {
+  if (isCookieAverse(document)) {
+    return ''
+  }
   const store = documentRealms[document]?.cookies
   return store === undefined ? documentState(document).cookie.join('; ') : store.get(documentState(document).url)
 }
 hooks.setCookie = (document, value) => {
+  if (isCookieAverse(document)) {
+    return
+  }
   const store = documentRealms[document]?.cookies
   if (store !== undefined) {
     store.set(documentState(document).url, value)
     return
   }
-  const pair = value.split(';')[0].trim()
-  const name = pair.split('=')[0]
+  const pair = value.split(';')[0].replace(/^[\t ]+|[\t ]+$/g, '')
+  const separator = pair.indexOf('=')
+  const name = separator === -1 ? '' : pair.slice(0, separator).replace(/[\t ]+$/, '')
+  const control = (character: string): boolean => {
+    const code = character.charCodeAt(0)
+    return code === 0x7f || (code < 0x20 && code !== 0x09)
+  }
+  if (pair === '' || [...pair].some(control)) {
+    return
+  }
   const state = documentState(document)
-  state.cookie = state.cookie.filter((cookie) => cookie.split('=')[0] !== name)
+  state.cookie = state.cookie.filter((cookie) => (cookie.includes('=') ? cookie.split('=')[0] : '') !== name)
   if (!/;\s*max-age=0\b/i.test(value) && !/;\s*expires=Thu, 01 Jan 1970/i.test(value)) {
     state.cookie.push(pair)
   }
