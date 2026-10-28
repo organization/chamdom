@@ -1072,6 +1072,11 @@ pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_names(sheet: u32, key: f64) -> Vec<String> {
+    with(|tree| tree.rule_names(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
 pub fn rule_condition(sheet: u32, key: f64) -> String {
     with(|tree| tree.rule_condition(sheet, rule_key(key)))
 }
