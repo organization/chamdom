@@ -11,6 +11,7 @@ import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
+import type { NetworkFetcher } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   CANCELED,
@@ -40,6 +41,7 @@ export interface WindowOptions {
   loadResource?: ResourceLoader
   loadBinary?: (url: string) => Uint8Array | null
   fetchResource?: ResourceFetcher
+  fetchNetwork?: NetworkFetcher
   loadSubresources?: boolean
   storageQuota?: number
   visual?: boolean
@@ -220,6 +222,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
   R.fetchResource = options.fetchResource
+  R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
   R.visual = options.visual !== false
@@ -411,6 +414,7 @@ function openFrame(parent: Realm, element: number): Realm {
       loadResource: parent.loadResource,
       loadBinary: parent.loadBinary,
       fetchResource: parent.fetchResource,
+      fetchNetwork: parent.fetchNetwork,
       loadSubresources: parent.loadSubresources,
       storageQuota: parent.storageQuota,
       cookies: parent.cookies,
