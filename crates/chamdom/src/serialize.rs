@@ -108,6 +108,15 @@ impl Tree {
             NodeType::Element => {
                 out.push('<');
                 out.push_str(&self.tag_name(node));
+                if let Some(is) = self.is_values.get(&node)
+                    && !self.attributes(node).iter().any(|attribute| {
+                        attribute.name.ns == ns!() && &*attribute.name.local == "is"
+                    })
+                {
+                    out.push_str(" is=\"");
+                    escape_attribute(out, is);
+                    out.push('"');
+                }
                 for attribute in self.attributes(node) {
                     out.push(' ');
                     push_attribute_name(attribute, out);

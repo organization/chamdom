@@ -704,7 +704,7 @@ export const Element = {
     if (kindOf(parent) === DOCUMENT_FRAGMENT_NODE) {
       parent = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    const fragment = binding.parseFragment(parent, html)
+    const fragment = mutations.parseFragment(parent, html)
     mutations.replace(R, id, fragment, parentOf(id))
   },
   insertAdjacentHTML(R: Realm, self: Platform, position: string, html: string): void {
@@ -729,7 +729,7 @@ export const Element = {
     ) {
       context = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    insertAdjacent(R, id, where, binding.parseFragment(context, html))
+    insertAdjacent(R, id, where, mutations.parseFragment(context, html))
   },
   getHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   setHTMLUnsafe(R: Realm, self: Platform, html: string): void {

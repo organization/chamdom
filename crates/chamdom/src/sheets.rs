@@ -727,6 +727,7 @@ impl Tree {
         self.link_sources.remove(&node);
         self.script_lines.remove(&node);
         self.image_sizes.remove(&node);
+        self.is_values.remove(&node);
         if let Some(handle) = self.owner_sheets.remove(&node) {
             self.detach_sheet(handle);
         }
