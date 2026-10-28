@@ -6,6 +6,7 @@ import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { fire, objectOf } from './events.ts'
+import { hooks } from './hooks.ts'
 
 interface BlobState {
   blob: HostBlob
@@ -72,9 +73,30 @@ const Blob = {
     return createBlob(R, blobState(self).blob.slice(start, end, contentType))
   },
   stream: (_: Realm, self: Platform) => blobState(self).blob.stream(),
-  text: (_: Realm, self: Platform) => blobState(self).blob.text(),
-  arrayBuffer: (_: Realm, self: Platform) => blobState(self).blob.arrayBuffer(),
-  bytes: (_: Realm, self: Platform) => blobState(self).blob.bytes(),
+  text: (R: Realm, self: Platform) => inRealm(R, blobState(self).blob.text()),
+  arrayBuffer: (R: Realm, self: Platform) =>
+    inRealm(
+      R,
+      blobState(self)
+        .blob.arrayBuffer()
+        .then((buffer) => realmBuffer(R, buffer)),
+    ),
+  bytes: (R: Realm, self: Platform) =>
+    inRealm(
+      R,
+      blobState(self)
+        .blob.arrayBuffer()
+        .then((buffer) => new R.intrinsics.Uint8Array(realmBuffer(R, buffer))),
+    ),
+}
+
+const inRealm = <T>(R: Realm, promise: Promise<T>): Promise<T> =>
+  new R.intrinsics.Promise<T>((resolve, reject) => promise.then(resolve, reject))
+
+function realmBuffer(R: Realm, buffer: ArrayBuffer): ArrayBuffer {
+  const copy = new R.intrinsics.ArrayBuffer(buffer.byteLength)
+  new R.intrinsics.Uint8Array(copy).set(new Uint8Array(buffer))
+  return copy
 }
 
 const File = {
@@ -141,64 +163,59 @@ function read(
   const generation = ++state.generation
   const target = objectOf(self as FileReaderImpl)
   const host = hostBlobOf(blob)
-  queueMicrotask(() => {
-    if (state.generation === generation) {
-      fire(R, target, 'loadstart', {}, IFACE.ProgressEvent)
+  hooks.setTimeout(
+    R,
+    () => {
+      if (state.generation === generation) {
+        fire(R, target, 'loadstart', {}, IFACE.ProgressEvent)
+      }
+    },
+    0,
+  )
+  const settle = (buffer: ArrayBuffer): void => {
+    if (state.generation !== generation) {
+      return
     }
-  })
+    const bytes = Buffer.from(buffer)
+    const progress = { lengthComputable: true, loaded: bytes.length, total: bytes.length }
+    fire(R, target, 'progress', progress, IFACE.ProgressEvent)
+    hooks.setTimeout(R, () => finish(buffer, bytes, progress), 0)
+  }
+  const finish = (buffer: ArrayBuffer, bytes: Buffer, progress: Record<string, unknown>): void => {
+    if (state.generation !== generation) {
+      return
+    }
+    switch (kind) {
+      case 'buffer':
+        state.result = realmBuffer(R, buffer)
+        break
+      case 'binary':
+        state.result = bytes.toString('latin1')
+        break
+      case 'text':
+        state.result = new TextDecoder(encoding ?? 'utf-8').decode(bytes)
+        break
+      default:
+        state.result = `data:${host.type === '' ? 'application/octet-stream' : host.type};base64,${bytes.toString('base64')}`
+    }
+    state.readyState = 2
+    fire(R, target, 'load', progress, IFACE.ProgressEvent)
+    if (state.readyState !== 1) {
+      fire(R, target, 'loadend', progress, IFACE.ProgressEvent)
+    }
+  }
+  const fail = (error: unknown): void => {
+    if (state.generation !== generation) {
+      return
+    }
+    state.readyState = 2
+    state.error = domException(R, 'NotReadableError', String(error))
+    fire(R, target, 'error', {}, IFACE.ProgressEvent)
+    fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
+  }
   host.arrayBuffer().then(
-    (buffer) => {
-      if (state.generation !== generation) {
-        return
-      }
-      const bytes = Buffer.from(buffer)
-      switch (kind) {
-        case 'buffer':
-          state.result = buffer
-          break
-        case 'binary':
-          state.result = bytes.toString('latin1')
-          break
-        case 'text':
-          state.result = new TextDecoder(encoding ?? 'utf-8').decode(bytes)
-          break
-        default:
-          state.result = `data:${host.type === '' ? 'application/octet-stream' : host.type};base64,${bytes.toString('base64')}`
-      }
-      state.readyState = 2
-      fire(
-        R,
-        target,
-        'progress',
-        { lengthComputable: true, loaded: bytes.length, total: bytes.length },
-        IFACE.ProgressEvent,
-      )
-      fire(
-        R,
-        target,
-        'load',
-        { lengthComputable: true, loaded: bytes.length, total: bytes.length },
-        IFACE.ProgressEvent,
-      )
-      if (state.readyState !== 1) {
-        fire(
-          R,
-          target,
-          'loadend',
-          { lengthComputable: true, loaded: bytes.length, total: bytes.length },
-          IFACE.ProgressEvent,
-        )
-      }
-    },
-    (error: unknown) => {
-      if (state.generation !== generation) {
-        return
-      }
-      state.readyState = 2
-      state.error = domException(R, 'NotReadableError', String(error))
-      fire(R, target, 'error', {}, IFACE.ProgressEvent)
-      fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
-    },
+    (buffer) => hooks.setTimeout(R, () => settle(buffer), 0),
+    (error: unknown) => hooks.setTimeout(R, () => fail(error), 0),
   )
 }
 
