@@ -37,6 +37,8 @@ import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
 import {
   DOMImplementation,
   Document,
+  HTMLBaseElement,
+  HTMLTitleElement,
   XMLDocument,
   baseURL,
   bodyOf,
@@ -211,6 +213,8 @@ export const implementations: Record<string, Record<string, unknown>> = {
   HTMLUnknownElement: {},
   DOMStringMap,
   HTMLTemplateElement,
+  HTMLBaseElement,
+  HTMLTitleElement,
   ...windowImplementations,
   NodeIterator,
   TreeWalker,
@@ -233,7 +237,6 @@ hooks.isRootOrBody = (id) => {
 }
 hooks.baseURL = (document) => baseURL(document)
 hooks.setAttributeValue = setAttributeValue
-hooks.creatorBaseURL = () => 'about:blank'
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
 hooks.afterCreateElement = (_R, id) => wrap(id)!

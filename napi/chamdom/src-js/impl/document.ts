@@ -17,6 +17,7 @@ import {
   documentInterfaces,
   documentRealms,
   nodeId,
+  ownerDocumentOf,
   pinDocument,
   realmOfNode,
   registerWrapper,
@@ -52,6 +53,7 @@ export interface DocumentState {
   encoding: string
   readyState: 'loading' | 'interactive' | 'complete'
   referrer: string
+  aboutBaseURL?: string
   lastModified: Date
   cookie: string[]
   implementation?: object
@@ -110,25 +112,29 @@ export function newDocument(R: Realm, xml: boolean, state: Partial<DocumentState
 
 const docOf = (self: Platform): number => idOfSelf(self)
 
+export function fallbackBaseURL(document: number): string {
+  const { url, aboutBaseURL } = documentState(document)
+  return aboutBaseURL !== undefined && (url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url))
+    ? aboutBaseURL
+    : url
+}
+
 export function baseURL(document: number): string {
-  const state = documentState(document)
   let base: string | null = null
   forEachDescendant(document, (id) => {
     if (kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'base') {
-      const href = getAttributeValue(id, 'href')
-      if (href !== null) {
-        base = href
-        return true
-      }
+      base = getAttributeValue(id, 'href')
+      return base !== null
     }
     return false
   })
-  const fallback = state.url === 'about:blank' ? hooks.creatorBaseURL(document) : state.url
+  const fallback = fallbackBaseURL(document)
   if (base === null) {
     return fallback
   }
   try {
-    return new URL(base, fallback).href
+    const url = new URL(base, fallback)
+    return url.protocol === 'data:' || url.protocol === 'javascript:' ? fallback : url.href
   } catch {
     return fallback
   }
@@ -621,6 +627,24 @@ export const Document = {
 }
 
 export const XMLDocument = {}
+
+export const HTMLTitleElement = {
+  get_text: (_: Realm, self: Platform) => childText(idOfSelf(self)),
+  set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+}
+
+export const HTMLBaseElement = {
+  get_href(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    const href = getAttributeValue(id, 'href') ?? ''
+    try {
+      return new URL(href, fallbackBaseURL(ownerDocumentOf(id))).href
+    } catch {
+      return href
+    }
+  },
+  set_href: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'href', value),
+}
 
 export const isDocumentRealm = (R: Realm, document: number): boolean => realmOfNode(document) === R
 
