@@ -2311,6 +2311,33 @@ export function legacyCanceledActivation(_R: Realm, id: number, saved: unknown):
   }
 }
 
+function isInteractive(id: number): boolean {
+  if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML) {
+    return false
+  }
+  switch (elementLocalName(id)) {
+    case 'a':
+      return getAttributeValue(id, 'href') !== null
+    case 'audio':
+    case 'video':
+      return getAttributeValue(id, 'controls') !== null
+    case 'img':
+      return getAttributeValue(id, 'usemap') !== null
+    case 'input':
+      return inputType(id) !== 'hidden'
+    case 'button':
+    case 'details':
+    case 'embed':
+    case 'iframe':
+    case 'label':
+    case 'select':
+    case 'textarea':
+      return true
+    default:
+      return false
+  }
+}
+
 export function activationBehavior(R: Realm, id: number, event: Platform): void {
   if (isHTML(id, 'input')) {
     if (isDisabled(id)) {
@@ -2359,7 +2386,11 @@ export function activationBehavior(R: Realm, id: number, event: Platform): void 
   if (isHTML(id, 'label')) {
     const control = labeledControl(id)
     const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
-    void target
+    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
+      if (isInteractive(node)) {
+        return
+      }
+    }
     if (control !== 0 && !isDisabled(control)) {
       clickControl(R, control, event)
     }
