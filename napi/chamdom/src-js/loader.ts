@@ -87,6 +87,7 @@ interface PreparedScript {
 }
 
 const prepared = new Map<number, PreparedScript>()
+const blockingSheets = new Map<number, (() => void)[]>()
 const linkURLs = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
@@ -180,6 +181,11 @@ function evaluate(
   session: ParserSession | undefined,
   external: boolean,
 ): void {
+  if (session !== undefined) {
+    const blocking = blockingSheets.get(document)
+    blockingSheets.delete(document)
+    blocking?.forEach((finish) => finish())
+  }
   const state = documentState(document)
   const previous = state.currentScript
   state.currentScript = isShadowRootId(rootOf(script)) ? 0 : script
@@ -592,6 +598,11 @@ export function loadLink(id: number): void {
       apply(text)
     }
     fire(R, wrap(id)!, text === null ? 'error' : 'load')
+  }
+  if (!deferred && sessions.has(documentState(document))) {
+    const blocking = blockingSheets.get(document) ?? []
+    blocking.push(finish)
+    blockingSheets.set(document, blocking)
   }
   hooks.setTimeout(R, finish, 0)
 }
