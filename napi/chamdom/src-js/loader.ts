@@ -604,8 +604,9 @@ export function syncResources(): void {
       updateStyleBlock(id)
       const document = ownerDocumentOf(id)
       const R = documentRealms[document]
-      if (isActive(R, document) && namespaceOf(id) === NS_HTML) {
-        hooks.setTimeout(R, () => fire(R, wrap(id)!, 'load'), 0)
+      // HACK: @import completion is not tracked, so blocks with imports never fire load or error.
+      if (isActive(R, document) && namespaceOf(id) === NS_HTML && !/@import/i.test(childText(id))) {
+        hooks.setTimeout(R, () => (read(id, KIND) & CONNECTED) !== 0 && fire(R, wrap(id)!, 'load'), 0)
       }
     } else {
       prepareScript(id)
