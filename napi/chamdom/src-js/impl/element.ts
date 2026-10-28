@@ -242,30 +242,25 @@ export const DOMTokenList = {
     return false
   },
   replace(R: Realm, self: Platform, token: string, newToken: string): boolean {
+    if (token === '' || newToken === '') {
+      throw domException(R, 'SyntaxError', 'The token must not be empty.')
+    }
     validateToken(R, token)
     validateToken(R, newToken)
     const state = tokenState(self)
     const set = tokensOf(state)
-    const index = set.indexOf(token)
-    if (index === -1) {
+    if (!set.includes(token)) {
       return false
     }
-    if (set.includes(newToken)) {
-      set.splice(index, 1)
-      if (!set.includes(newToken)) {
-        set.splice(index, 0, newToken)
+    const result: string[] = []
+    for (const item of set) {
+      if (item !== token && item !== newToken) {
+        result.push(item)
+      } else if (!result.includes(newToken)) {
+        result.push(newToken)
       }
-      const result: string[] = []
-      for (const item of set) {
-        if (!result.includes(item)) {
-          result.push(item)
-        }
-      }
-      updateTokens(R, state, result)
-    } else {
-      set[index] = newToken
-      updateTokens(R, state, set)
     }
+    updateTokens(R, state, result)
     return true
   },
   supports(R: Realm, self: Platform, token: string): boolean {
