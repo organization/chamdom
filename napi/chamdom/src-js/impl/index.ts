@@ -132,6 +132,7 @@ import {
   cloned as clonedCustomElements,
   connected,
   disconnected,
+  elementCreated,
   htmlConstructor,
   forgetNodes,
   moved,
@@ -237,7 +238,7 @@ hooks.setAttributeValue = setAttributeValue
 hooks.creatorBaseURL = () => 'about:blank'
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
-hooks.afterCreateElement = (_R, id) => wrap(id)!
+hooks.afterCreateElement = elementCreated
 hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent

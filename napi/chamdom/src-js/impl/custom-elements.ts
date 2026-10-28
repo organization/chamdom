@@ -378,9 +378,11 @@ export function createElement(
   localName: string,
   is: string | null,
   synchronous: boolean,
+  created = 0,
 ): object {
   const definition = lookUp(document, true, localName, is)
   if (definition !== null && definition.name === definition.localName && synchronous) {
+    const prefix = created === 0 ? null : binding.prefix(created)
     try {
       const result = Reflect.construct(definition.constructor, []) as object
       const id = nodeIdOf(result)
@@ -396,17 +398,20 @@ export function createElement(
       ) {
         throw domException(R, 'NotSupportedError', 'The custom element constructor produced an invalid element.')
       }
+      if (prefix !== null) {
+        binding.setPrefix(id, prefix)
+      }
       return result
     } catch (error) {
       reportException(R, error)
-      const id = check(R, binding.createElement(document, localName))
+      const id = created || check(R, binding.createElement(document, localName))
       const state = elementState(id)
       state.state = 'failed'
       elementInterfaces[id] = IFACE.HTMLUnknownElement
       return wrap(id)!
     }
   }
-  const id = check(R, binding.createElement(document, localName))
+  const id = created || check(R, binding.createElement(document, localName))
   if (is !== null) {
     const state = elementState(id)
     state.is = is
@@ -426,6 +431,9 @@ export function createElement(
   }
   return wrap(id)!
 }
+
+export const elementCreated = (R: Realm, id: number, is: string | null): object =>
+  namespaceOf(id) === NS_HTML ? createElement(R, ownerDocumentOf(id), elementLocalName(id), is, true, id) : wrap(id)!
 
 const nodeIdOf = (value: object): number => {
   const target = Platform.unwrap(value)

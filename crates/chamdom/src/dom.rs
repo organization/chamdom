@@ -1,4 +1,4 @@
-use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 
 use crate::element::Attribute;
 use crate::ensure_sufficient_stack;
@@ -224,6 +224,12 @@ impl Tree {
             QualName::new(prefix, namespace, local),
             Vec::new(),
         ))
+    }
+
+    pub fn set_prefix(&mut self, element: NodeId, prefix: Option<&str>) {
+        self.store
+            .set_flag(element, Flags::PREFIXED, prefix.is_some());
+        self.store.element_mut(element).name.prefix = prefix.map(Prefix::from);
     }
 
     fn element_has_html_names(&self, element: NodeId) -> bool {
