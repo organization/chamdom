@@ -688,6 +688,25 @@ const numericValue = (type: string, value: string): number | null => {
   }
 }
 
+const isRequired = (id: number): boolean => getAttributeValue(id, 'required') !== null
+
+const isMutable = (id: number): boolean =>
+  !isDisabled(id) &&
+  (getAttributeValue(id, 'readonly') === null || (isHTML(id, 'input') && !TEXT_ENTRY.has(inputType(id))))
+
+function patternRegExp(id: number): RegExp | null {
+  const pattern = getAttributeValue(id, 'pattern')
+  if (pattern === null) {
+    return null
+  }
+  try {
+    new RegExp(pattern, 'v')
+    return new RegExp(`^(?:${pattern})$`, 'v')
+  } catch {
+    return null
+  }
+}
+
 function validityOf(id: number): Validity {
   const result: Validity = {
     valueMissing: false,
@@ -701,23 +720,21 @@ function validityOf(id: number): Validity {
     badInput: false,
     customError: (peekState(id)?.customValidity ?? '') !== '',
   }
-  if (!isCandidateForValidation(id)) {
-    return result
-  }
   const required = getAttributeValue(id, 'required') !== null
   if (isHTML(id, 'input')) {
     const type = inputType(id)
     const value = inputValue(id)
-    if (required) {
+    if (type === 'radio') {
+      const group = [id, ...radioGroup(id)]
+      result.valueMissing = group.some(isRequired) && !group.some(isChecked)
+    } else if (required) {
       if (type === 'checkbox') {
         result.valueMissing = !isChecked(id)
-      } else if (type === 'radio') {
-        result.valueMissing = !isChecked(id) && !radioGroup(id).some(isChecked)
       } else if (type === 'file') {
         const files = peekState(id)?.files as { length: number } | null | undefined
         result.valueMissing = files === null || files === undefined || files.length === 0
       } else if (valueMode(type) === 'value') {
-        result.valueMissing = value === ''
+        result.valueMissing = isMutable(id) && value === ''
       }
     }
     if (value !== '') {
@@ -731,15 +748,10 @@ function validityOf(id: number): Validity {
           result.typeMismatch = true
         }
       }
-      const pattern = getAttributeValue(id, 'pattern')
-      if (pattern !== null && ['text', 'search', 'url', 'tel', 'email', 'password'].includes(type)) {
-        try {
-          const regex = new RegExp(`^(?:${pattern})$`, 'v')
-          const values = type === 'email' && getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
-          result.patternMismatch = values.some((item) => !regex.test(item))
-        } catch {
-          result.patternMismatch = false
-        }
+      const regex = patternRegExp(id)
+      if (regex !== null && ['text', 'search', 'url', 'tel', 'email', 'password'].includes(type)) {
+        const values = type === 'email' && getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
+        result.patternMismatch = values.some((item) => !regex.test(item))
       }
       const state = peekState(id)
       if (state !== undefined && state.dirtyValue && state.userEdited) {
@@ -767,7 +779,7 @@ function validityOf(id: number): Validity {
     }
   } else if (isHTML(id, 'textarea')) {
     const value = textareaValue(id)
-    result.valueMissing = required && value === ''
+    result.valueMissing = required && isMutable(id) && value === ''
     const state = peekState(id)
     if (state !== undefined && state.dirtyValue && state.userEdited) {
       const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
