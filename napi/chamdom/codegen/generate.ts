@@ -277,7 +277,8 @@ function dictionaryHelper(name: string): string {
 }
 
 function unionHelper(type: W.IDLTypeDescription): string {
-  return helper(`union:${typeName(type)}`, (helperName) => {
+  const attributes = flatten(type).map((member) => member.extAttrs.map((attribute) => attribute.name).join())
+  return helper(`union:${typeName(type)}:${attributes.join('|')}`, (helperName) => {
     const members = flatten(type)
     const names = members.map((member) => (member.generic === '' ? (member.idlType as string) : member.generic))
     const lines = [`function ${helperName}(v, c) {`]
