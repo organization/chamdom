@@ -249,21 +249,17 @@ function $isArrayIndex(key) {
 
 function $legacyHandler(spec) {
   const visible = (target, key) => {
-    if (typeof key !== 'string' || spec.names === undefined || !spec.names(target).includes(key)) {
+    if (typeof key !== 'string' || spec.names === undefined || $hasOwn(target, key)) {
       return false
     }
-    if ($hasOwn(target, key)) {
-      return false
-    }
-    if (spec.overrideBuiltins) {
-      return true
-    }
-    for (let proto = $getPrototypeOf(target); proto !== null; proto = $getPrototypeOf(proto)) {
-      if ($hasOwn(proto, key)) {
-        return false
+    if (!spec.overrideBuiltins) {
+      for (let proto = $getPrototypeOf(target); proto !== null; proto = $getPrototypeOf(proto)) {
+        if ($hasOwn(proto, key)) {
+          return false
+        }
       }
     }
-    return true
+    return spec.names(target).includes(key)
   }
   const own = (target, key, ignoreNamed) => {
     if (spec.length !== undefined && $isArrayIndex(key)) {
