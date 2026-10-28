@@ -293,6 +293,7 @@ export class JSDOM {
       onNotImplemented: (message) =>
         virtualConsole.emit('jsdomError', jsdomError('not-implemented', `Not implemented: ${message}`)),
       visual: pretendToBeVisual,
+      locations: includeNodeLocations,
       beforeLoad: (window) => options.beforeParse?.(window),
     }
     this[kOptions] = { virtualConsole, cookieJar, includeNodeLocations }
@@ -320,11 +321,24 @@ export class JSDOM {
     return binding.innerHtml(document)
   }
 
-  nodeLocation(_node: Node): unknown {
+  nodeLocation(node: Node): unknown {
     if (!this[kOptions].includeNodeLocations) {
       throw new Error('Location information was not saved for this jsdom. Use includeNodeLocations during creation.')
     }
-    return undefined
+    const location = binding.nodeLocation(nodeId(node))
+    if (location == null) {
+      return undefined
+    }
+    const attrs =
+      location.attributes.length === 0
+        ? undefined
+        : Object.assign(Object.create(null), ...location.attributes.map(({ name, span }) => ({ [name]: span })))
+    return {
+      ...location.span,
+      ...(attrs && { attrs }),
+      ...(location.startTag && { startTag: { ...location.startTag, ...(attrs && { attrs }) } }),
+      ...(location.endTag && { endTag: location.endTag }),
+    }
   }
 
   getInternalVMContext(): vm.Context {

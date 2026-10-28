@@ -181,8 +181,63 @@ pub fn parse_html(html: String, scripting: bool) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn open_parser(document: u32, scripting: bool) {
-    with(|tree| tree.open_parser(node(document), scripting));
+pub fn open_parser(document: u32, scripting: bool, locations: Option<bool>) {
+    with(|tree| tree.open_parser(node(document), scripting, locations == Some(true)));
+}
+
+#[napi(object)]
+pub struct SourceSpan {
+    pub start_line: u32,
+    pub start_col: u32,
+    pub start_offset: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+    pub end_offset: u32,
+}
+
+#[napi(object)]
+pub struct AttributeSpan {
+    pub name: String,
+    pub span: SourceSpan,
+}
+
+#[napi(object)]
+pub struct NodeSourceLocation {
+    pub span: SourceSpan,
+    pub start_tag: Option<SourceSpan>,
+    pub end_tag: Option<SourceSpan>,
+    pub attributes: Vec<AttributeSpan>,
+}
+
+const fn source_span(span: chamdom::Span) -> SourceSpan {
+    SourceSpan {
+        start_line: span.start.line,
+        start_col: span.start.column,
+        start_offset: span.start.offset,
+        end_line: span.end.line,
+        end_col: span.end.column,
+        end_offset: span.end.offset,
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn node_location(id: u32) -> Option<NodeSourceLocation> {
+    with(|tree| {
+        tree.node_location(node(id))
+            .map(|location| NodeSourceLocation {
+                span: source_span(location.span),
+                start_tag: location.start_tag.map(source_span),
+                end_tag: location.end_tag.map(source_span),
+                attributes: location
+                    .attributes
+                    .iter()
+                    .map(|(name, span)| AttributeSpan {
+                        name: name.clone(),
+                        span: source_span(*span),
+                    })
+                    .collect(),
+            })
+    })
 }
 
 #[napi(catch_unwind)]

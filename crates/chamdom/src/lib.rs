@@ -28,7 +28,7 @@ pub use names::{
     NameContext, Names, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
     is_valid_element_local_name, validate_and_extract,
 };
-pub use parse::{DocumentParser, ParserStep};
+pub use parse::{DocumentParser, NodeLocation, ParserStep, Position, Span};
 pub use select::{ElementRef, Selectors};
 pub use shadow::{ShadowRootInit, ShadowRootMode, ShadowRootRecord, SlotAssignment};
 pub use sheets::{ImportInfo, PendingImport};
