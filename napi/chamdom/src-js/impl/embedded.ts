@@ -7,6 +7,7 @@ import type { Realm } from '../realm.ts'
 import { wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
+import { lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { queueTask } from './window.ts'
 
@@ -197,8 +198,7 @@ const HTMLMediaElement = {
       queueEvent(R, self, 'volumechange')
     }
   },
-  get_loading: (_: Realm, self: Platform) =>
-    getAttributeValue(idOfSelf(self), 'loading')?.toLowerCase() === 'lazy' ? 'lazy' : 'eager',
+  get_loading: (_: Realm, self: Platform) => (lazyAttribute(idOfSelf(self)) ? 'lazy' : 'eager'),
   set_loading: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'loading', value),
   get_audioTracks: (R: Realm, self: Platform) => trackList(R, self, IFACE.AudioTrackList),
   get_videoTracks: (R: Realm, self: Platform) => trackList(R, self, IFACE.VideoTrackList),
