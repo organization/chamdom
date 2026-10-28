@@ -85,7 +85,7 @@ const NO_VIEWPORT: Viewport = { innerWidth: 0, innerHeight: 0, scrollX: 0, scrol
 
 const viewport = (document: number): Viewport => (hooks.defaultView(document) as Viewport | null) ?? NO_VIEWPORT
 
-interface Metrics {
+export interface Metrics {
   x: number
   y: number
   width: number

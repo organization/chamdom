@@ -1,18 +1,19 @@
 import { Buffer } from 'node:buffer'
 
 import { domException } from '../errors.ts'
-import { NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { NS_HTML, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState } from './document.ts'
+import { documentState, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { metrics } from './geometry.ts'
+import { type Metrics, metrics } from './geometry.ts'
 import { idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
 import { delayLoad } from '../loader.ts'
 import { scheduleRendering } from './rendering.ts'
+import { firstElementChildOf, nextElementSiblingOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
 interface ImageState {
@@ -25,6 +26,7 @@ interface ImageState {
   source: string | null
   generation: number
   pending: boolean
+  autoWidth?: number
   decodes: { resolve: () => void; reject: (error: unknown) => void }[]
 }
 
@@ -97,20 +99,205 @@ function readBytes(R: Realm, url: string): Uint8Array | null {
   return R.loadBinary?.(url) ?? null
 }
 
-function selectSource(id: number): string | null {
-  const source = getAttributeValue(id, 'src')
-  if (source !== null) {
-    return source
+interface ImageSource {
+  url: string
+  width?: number
+  density?: number
+}
+
+const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
+
+function tokenizeDescriptors(input: string, start: number, descriptors: string[]): number {
+  let position = start
+  while (isSpace(input[position])) {
+    position++
   }
-  const srcset = getAttributeValue(id, 'srcset')
-  if (srcset === null) {
+  let current = ''
+  let state: 'descriptor' | 'parens' | 'after' = 'descriptor'
+  for (; ; position++) {
+    const c = input[position] as string | undefined
+    if (state === 'descriptor') {
+      if (isSpace(c)) {
+        if (current !== '') {
+          descriptors.push(current)
+          current = ''
+        }
+        state = 'after'
+      } else if (c === ',' || c === undefined) {
+        if (current !== '') {
+          descriptors.push(current)
+        }
+        return c === undefined ? position : position + 1
+      } else {
+        current += c
+        if (c === '(') {
+          state = 'parens'
+        }
+      }
+    } else if (state === 'parens') {
+      if (c === undefined) {
+        descriptors.push(current)
+        return position
+      }
+      current += c
+      if (c === ')') {
+        state = 'descriptor'
+      }
+    } else if (c === undefined) {
+      return position
+    } else if (!isSpace(c)) {
+      state = 'descriptor'
+      position--
+    }
+  }
+}
+
+const VALID_INTEGER = /^\d+$/
+const VALID_FLOAT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/
+
+function parseDescriptors(url: string, descriptors: string[]): ImageSource | null {
+  let width: number | undefined
+  let density: number | undefined
+  let height: number | undefined
+  let error = false
+  for (const descriptor of descriptors) {
+    const value = descriptor.slice(0, -1)
+    const suffix = descriptor.at(-1)
+    if (suffix === 'w' && VALID_INTEGER.test(value)) {
+      error ||= width !== undefined || density !== undefined
+      width = Number(value)
+      error ||= width === 0
+    } else if (suffix === 'x' && VALID_FLOAT.test(value)) {
+      error ||= width !== undefined || density !== undefined || height !== undefined
+      density = Number(value)
+      error ||= density < 0
+    } else if (suffix === 'h' && VALID_INTEGER.test(value)) {
+      error ||= height !== undefined || density !== undefined
+      height = Number(value)
+      error ||= height === 0
+    } else {
+      error = true
+    }
+  }
+  if (error || (height !== undefined && width === undefined)) {
     return null
   }
-  const first = srcset
-    .trim()
-    .split(/\s*,\s*/)[0]
-    ?.split(/\s+/)[0]
-  return first === undefined || first === '' ? null : first
+  return { url, width, density }
+}
+
+function parseSrcset(input: string): ImageSource[] {
+  const candidates: ImageSource[] = []
+  let position = 0
+  for (;;) {
+    while (isSpace(input[position]) || input[position] === ',') {
+      position++
+    }
+    if (position >= input.length) {
+      return candidates
+    }
+    const start = position
+    while (position < input.length && !isSpace(input[position])) {
+      position++
+    }
+    let url = input.slice(start, position)
+    const descriptors: string[] = []
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '')
+    } else {
+      position = tokenizeDescriptors(input, position, descriptors)
+    }
+    const candidate = parseDescriptors(url, descriptors)
+    if (candidate !== null) {
+      candidates.push(candidate)
+    }
+  }
+}
+
+const SUPPORTED_IMAGE_TYPES = new Set([
+  'image/apng',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/svg+xml',
+  'image/vnd.microsoft.icon',
+  'image/webp',
+  'image/x-icon',
+])
+
+const AUTO_SIZES = /^[\t\n\f\r ]*auto[\t\n\f\r ]*(?:,|$)/i
+
+function sourceSize(id: number, sizes: string): number {
+  if (isLazy(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
+    const state = imageState(id)
+    const box = metrics(id)
+    if (box !== null) {
+      state.autoWidth = contentSize(box, 'width')
+      return state.autoWidth
+    }
+    if (isConnected(id) && state.autoWidth !== undefined) {
+      return state.autoWidth
+    }
+  }
+  return binding.sourceSize(ownerDocumentOf(id), sizes)
+}
+
+function sourceSet(id: number): { url: string; density: number }[] {
+  const document = ownerDocumentOf(id)
+  const parent = parentOf(id)
+  const inPicture = isHTMLElement(parent) && elementLocalName(parent) === 'picture'
+  for (let child = inPicture ? firstElementChildOf(parent) : id; child !== 0; child = nextElementSiblingOf(child)) {
+    let candidates: ImageSource[]
+    if (child === id) {
+      const srcset = getAttributeValue(id, 'srcset')
+      candidates = srcset === null ? [] : parseSrcset(srcset)
+      const source = getAttributeValue(id, 'src')
+      if (
+        source !== null &&
+        source !== '' &&
+        !candidates.some((candidate) => candidate.density === 1 || candidate.width !== undefined)
+      ) {
+        candidates.push({ url: source })
+      }
+    } else {
+      const srcset = getAttributeValue(child, 'srcset')
+      if (!isHTMLElement(child) || elementLocalName(child) !== 'source' || srcset === null) {
+        continue
+      }
+      candidates = parseSrcset(srcset)
+      const media = getAttributeValue(child, 'media')
+      const type = getAttributeValue(child, 'type')?.split(';')[0].trim().toLowerCase()
+      if (
+        candidates.length === 0 ||
+        (media !== null && !binding.matchMedia(document, media)) ||
+        (type !== undefined && type !== '' && !SUPPORTED_IMAGE_TYPES.has(type))
+      ) {
+        continue
+      }
+    }
+    const size = candidates.some((candidate) => candidate.width !== undefined)
+      ? sourceSize(id, getAttributeValue(child, 'sizes') ?? '')
+      : 0
+    return candidates.map(({ url, width, density }) => ({
+      url,
+      density: density ?? (width === undefined ? 1 : width / size),
+    }))
+  }
+  return []
+}
+
+function selectSource(id: number): string | null {
+  let selected: { url: string; density: number } | null = null
+  for (const candidate of sourceSet(id)) {
+    if (
+      selected === null ||
+      (candidate.density >= 1
+        ? selected.density < 1 || candidate.density < selected.density
+        : selected.density < 1 && candidate.density > selected.density)
+    ) {
+      selected = candidate
+    }
+  }
+  return selected?.url ?? null
 }
 
 export function updateImageData(id: number): void {
@@ -129,21 +316,14 @@ export function updateImageData(id: number): void {
     settleDecodes(R, state, false)
     return
   }
-  if (source === null) {
-    clearImage(state)
-    state.state = 'unavailable'
-    state.url = ''
-    settleDecodes(R, state, false)
-    return
-  }
   const fail = (): void => {
     clearImage(state)
     state.state = 'broken'
     settleDecodes(R, state, false)
     queueTask(R, () => fire(R, wrap(id)!, 'error'), 0)
   }
-  const failSoon = (): void => {
-    state.url = ''
+  const failSoon = (current: string): void => {
+    state.url = current
     clearImage(state)
     state.state = 'unavailable'
     queueMicrotask(() => {
@@ -152,15 +332,20 @@ export function updateImageData(id: number): void {
       }
     })
   }
-  let url: URL
-  try {
-    url = new URL(source, documentState(ownerDocumentOf(id)).url)
-  } catch {
-    failSoon()
+  if (source === null) {
+    if (getAttributeValue(id, 'src') !== null) {
+      failSoon('')
+      return
+    }
+    clearImage(state)
+    state.state = 'unavailable'
+    state.url = ''
+    settleDecodes(R, state, false)
     return
   }
-  if (source === '') {
-    failSoon()
+  const url = parseURL(ownerDocumentOf(id), source)
+  if (url === null) {
+    failSoon(source)
     return
   }
   state.url = url.href
@@ -271,9 +456,22 @@ export function loadVisibleImages(R: Realm): void {
   }
 }
 
+const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height'])
+
 export function imageAttributeChanged(id: number, localName: string): void {
   if (localName === 'src' || localName === 'srcset' || localName === 'crossorigin' || localName === 'sizes') {
     updateImageData(id)
+  }
+  if (
+    SOURCE_ATTRIBUTES.has(localName) &&
+    isHTMLElement(id) &&
+    elementLocalName(id) === 'source' &&
+    isHTMLElement(parentOf(id)) &&
+    elementLocalName(parentOf(id)) === 'picture'
+  ) {
+    for (let next = nextElementSiblingOf(id); next !== 0; next = nextElementSiblingOf(next)) {
+      updateImageData(next)
+    }
   } else if (localName === 'loading' && !isLazy(id)) {
     const load = deferred.get(id)
     if (load !== undefined) {
@@ -310,15 +508,16 @@ export function forgetImages(ids: Uint32Array): void {
   }
 }
 
+const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
+  name === 'width'
+    ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
+    : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
+
 function dimension(self: Platform, name: 'width' | 'height'): number {
   const id = idOfSelf(self)
   const box = metrics(id)
   if (box !== null) {
-    const inner =
-      name === 'width'
-        ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
-        : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
-    return Math.max(0, Math.round(inner))
+    return Math.max(0, Math.round(contentSize(box, name)))
   }
   const state = images.get(id)
   if (state?.state === 'available') {
