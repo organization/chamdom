@@ -1184,6 +1184,22 @@ impl Tree {
         })
     }
 
+    pub fn rule_scope(&self, handle: u32, key: usize) -> Vec<Option<String>> {
+        match self.rule(handle, key) {
+            Some(CssRule::Scope(rule)) => vec![
+                rule.bounds
+                    .start
+                    .as_ref()
+                    .map(cssparser::ToCss::to_css_string),
+                rule.bounds
+                    .end
+                    .as_ref()
+                    .map(cssparser::ToCss::to_css_string),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
     pub fn rule_names(&self, handle: u32, key: usize) -> Vec<String> {
         let Some(rule) = self.rule(handle, key) else {
             return Vec::new();

@@ -453,7 +453,10 @@ export const cssomImplementations = {
       return (state.names ??= Object.freeze(ruleNames(self)))
     },
   },
-  CSSScopeRule: {},
+  CSSScopeRule: {
+    get_start: (_: Realm, self: Platform) => binding.ruleScope(ruleState(self).sheet, ruleState(self).key)[0] ?? null,
+    get_end: (_: Realm, self: Platform) => binding.ruleScope(ruleState(self).sheet, ruleState(self).key)[1] ?? null,
+  },
   CSSImportRule,
   CSSNamespaceRule: {},
   CSSPageRule: {
