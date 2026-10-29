@@ -421,10 +421,9 @@ hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
 hooks.hasActivationBehavior = hasActivationBehavior
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
-hooks.activationBehavior = (R, id, event) => {
+hooks.activationBehavior = (R, id, event, target) => {
   activationBehavior(R, id, event)
-  const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
-  invokerActivation(R, id, target === null ? 0 : nodeIdOf(target))
+  invokerActivation(R, id, nodeIdOf(target))
 }
 setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {
