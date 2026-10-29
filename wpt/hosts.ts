@@ -11,6 +11,12 @@ Object.defineProperty(dns, 'lookup', {
       return Reflect.apply(lookup, dns, [hostname, options, callback])
     }
     const done = (typeof options === 'function' ? options : callback)!
+    if (hostname.startsWith('nonexistent.')) {
+      const error: NodeJS.ErrnoException = new Error(`getaddrinfo ENOTFOUND ${hostname}`)
+      error.code = 'ENOTFOUND'
+      process.nextTick(() => done(error, ''))
+      return
+    }
     const all = typeof options === 'object' && options.all === true
     process.nextTick(() => (all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4)))
   },
