@@ -4,6 +4,7 @@ import { domException } from '../errors.ts'
 import { NS_HTML, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
+import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
@@ -363,8 +364,12 @@ export function updateImageData(id: number): void {
       settleDecodes(R, state, false)
       return
     }
-    const available = documentState(ownerDocumentOf(id)).availableImages
-    if (isLazy(id) && available?.has(url.href) !== true && !nearViewport(id)) {
+    const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
+    if (available !== undefined) {
+      decode(available)
+      return
+    }
+    if (isLazy(id) && !nearViewport(id)) {
       deferred.set(id, load)
       scheduleRendering(R)
       return
@@ -374,7 +379,7 @@ export function updateImageData(id: number): void {
       const signal = R.requests.signal
       void R.fetchResource(url.href, wrap(id), signal)
         .then(
-          (bytes) => signal.aborted || decode(bytes),
+          (result) => signal.aborted || decode(resourceBody(result)),
           () => signal.aborted || decode(null),
         )
         .finally(release)
@@ -395,7 +400,7 @@ export function updateImageData(id: number): void {
     state.width = decoded[1]
     state.height = decoded[2]
     state.state = 'available'
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Set()).add(url.href)
+    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, bytes!)
     binding.setImageSize(id, state.width, state.height)
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')

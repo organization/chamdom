@@ -7,6 +7,7 @@ const unset = (name: string) => (): never => {
 
 export const hooks = {
   isRootOrBody: (_id: number): boolean => false,
+  renderBlocked: (_document: number): boolean => false,
   assignedSlot: (_id: number): number => 0,
   shadowHost: (_id: number): number => 0,
   shadowMode: (_id: number): string => 'open',
