@@ -340,7 +340,7 @@ impl Tree {
     }
 
     pub(crate) fn settle_containers(&mut self, document: NodeId) -> bool {
-        if self.laying_out || self.layout_fresh(document) {
+        if self.layout_fresh(document) {
             return false;
         }
         self.document_layout(document);
@@ -350,7 +350,6 @@ impl Tree {
     fn document_layout(&mut self, document: NodeId) -> Option<&DocumentLayout> {
         if !self.layout_fresh(document) {
             let root = self.document_element(document)?;
-            self.laying_out = true;
             for _ in 0..4 {
                 let (layout, sizes) = self.build_layout(document, root);
                 self.layouts.insert(document, Box::new(layout));
@@ -367,7 +366,6 @@ impl Tree {
                     style.invalidate();
                 }
             }
-            self.laying_out = false;
         }
         self.layouts.get(&document).map(|layout| &**layout)
     }

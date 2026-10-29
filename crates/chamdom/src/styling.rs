@@ -924,7 +924,6 @@ impl Tree {
         {
             return;
         }
-        enable_preferences();
         let quirks = self.document(document).quirks_mode;
         let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
         let html = !self.is_xml_document(document);
@@ -1298,10 +1297,12 @@ impl Tree {
         {
             return found.clone();
         }
-        let found = [
-            self.computed_pseudo_style(element, &PseudoElement::Before),
-            self.computed_pseudo_style(element, &PseudoElement::After),
-        ];
+        let found = self.resolve(element, true).map_or([None, None], |primary| {
+            [
+                self.pseudo_style(element, PseudoElement::Before, &primary),
+                self.pseudo_style(element, PseudoElement::After, &primary),
+            ]
+        });
         if let Some(style) = self.styles.get_mut(&document) {
             style.pseudos.insert(element, found.clone());
         }
@@ -1377,6 +1378,15 @@ impl Tree {
         pseudo: &PseudoElement,
     ) -> Option<Arc<ComputedValues>> {
         let primary = self.computed_style(element)?;
+        self.pseudo_style(element, *pseudo, &primary)
+    }
+
+    fn pseudo_style(
+        &self,
+        element: NodeId,
+        pseudo: PseudoElement,
+        primary: &ComputedValues,
+    ) -> Option<Arc<ComputedValues>> {
         let document = self.owner_document(element);
         let style = self.styles.get(&document)?;
         let eager = match pseudo {
@@ -1398,9 +1408,9 @@ impl Tree {
         let result = style.stylist.lazily_compute_pseudo_element_style(
             &guards,
             target,
-            pseudo,
+            &pseudo,
             RuleInclusion::All,
-            &primary,
+            primary,
             false,
             None,
         );

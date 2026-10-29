@@ -369,12 +369,10 @@ fn parse_media(text: &str, mode: QuirksMode) -> MediaList {
 
 impl Tree {
     pub fn media_text(&self, document: NodeId, query: &str) -> String {
-        crate::styling::enable_preferences();
         parse_media(query, self.document(document).quirks_mode).to_css_string()
     }
 
     pub fn source_size(&self, document: NodeId, sizes: &str) -> f32 {
-        crate::styling::enable_preferences();
         let record = self.document(document);
         let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let mode = quirks(record.quirks_mode);
@@ -428,7 +426,6 @@ impl Tree {
     }
 
     pub fn match_media(&self, document: NodeId, query: &str) -> bool {
-        crate::styling::enable_preferences();
         let record = self.document(document);
         let device = make_device(
             record.viewport.unwrap_or(DEFAULT_VIEWPORT),
@@ -657,7 +654,6 @@ impl Tree {
     }
 
     pub fn update_style_block(&mut self, element: NodeId) -> StyleBlockUpdate {
-        crate::styling::enable_preferences();
         let mut update = StyleBlockUpdate::default();
         if !self.is_connected(element) {
             return update;
