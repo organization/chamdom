@@ -115,7 +115,13 @@ export function renderingWanted(R: Realm): boolean {
 
 const now = (R: Realm): number => performance.now() + performance.timeOrigin - R.timeOrigin
 
+const closed = (R: Realm): boolean =>
+  R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
+
 function updateRendering(R: Realm): void {
+  if (closed(R)) {
+    return
+  }
   const rendering = renderingOf(R)
   const frames = [...rendering.frames.values()]
   rendering.frames.clear()
@@ -127,7 +133,7 @@ function updateRendering(R: Realm): void {
       reportException(R, error)
     }
   }
-  if (R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true) {
+  if (closed(R)) {
     return
   }
   const document = R.document
@@ -139,8 +145,14 @@ function updateRendering(R: Realm): void {
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
+  if (closed(R)) {
+    return
+  }
   if (rendering.intersection.size > 0) {
     updateIntersections(R, rendering, time)
+  }
+  if (closed(R)) {
+    return
   }
   loadVisibleImages(R)
 }
@@ -220,6 +232,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
     }
     let next = Number.POSITIVE_INFINITY
     for (const observer of observers) {
+      if (closed(R)) {
+        return
+      }
       const state = resizeState(observer)
       const entries = state.active.map((observation) => {
         const measured = boxes(observation.target)
@@ -250,6 +265,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
       } catch (error) {
         reportException(R, error)
       }
+    }
+    if (closed(R)) {
+      return
     }
     shallowest = next
     gather(rendering, shallowest)

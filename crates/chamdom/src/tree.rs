@@ -199,11 +199,11 @@ pub struct Tree {
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, (f32, f32)>,
     pub(crate) is_values: HashMap<NodeId, String>,
-    pub(crate) laying_out: bool,
 }
 
 impl Default for Tree {
     fn default() -> Self {
+        crate::styling::enable_preferences();
         let store = Box::new(Store {
             header: zeroed_page(Header::COUNT),
             pages: Vec::new(),
@@ -248,7 +248,6 @@ impl Default for Tree {
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
             is_values: HashMap::new(),
-            laying_out: false,
         }
     }
 }
