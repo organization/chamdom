@@ -10,6 +10,7 @@ import { fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
+import { hidePopoversForTopLayer, isShowing } from './popover.ts'
 import { forEachDescendant } from './tree.ts'
 
 interface DialogState {
@@ -83,17 +84,21 @@ function open(R: Realm, self: Platform, asModal: boolean): void {
   if (asModal && (read(id, KIND) & CONNECTED) === 0) {
     throw domException(R, 'InvalidStateError', 'The dialog is not connected.')
   }
+  if (asModal && isShowing(id)) {
+    throw domException(R, 'InvalidStateError', 'The dialog is already showing as a popover.')
+  }
   if (
     !fire(R, wrap(id)!, 'beforetoggle', { cancelable: true, oldState: 'closed', newState: 'open' }, IFACE.ToggleEvent)
   ) {
     return
   }
-  if (isOpen(id)) {
+  if (isOpen(id) || (asModal && ((read(id, KIND) & CONNECTED) === 0 || isShowing(id)))) {
     return
   }
   setAttributeValue(R, id, 'open', '')
   setModal(id, asModal)
   state(self).previous = focusedElement(ownerDocumentOf(id))
+  hidePopoversForTopLayer(R, id)
   toggle(R, id, 'closed', 'open')
   const delegate = focusDelegate(id)
   if (delegate !== 0) {
