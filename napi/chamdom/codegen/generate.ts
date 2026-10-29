@@ -741,7 +741,9 @@ function legacyHandler(iface: Interface): string {
     )
   }
   if (namedDeleter !== undefined) {
-    entries.push(`deleteNamed: (t, k) => ${reactions(namedDeleter, `${implName(namedDeleter, 'namedDeleter')}(R, t, k)`)}`)
+    entries.push(
+      `deleteNamed: (t, k) => ${reactions(namedDeleter, `${implName(namedDeleter, 'namedDeleter')}(R, t, k)`)}`,
+    )
   }
   if (extAttr(iface, 'LegacyOverrideBuiltIns') !== undefined) {
     entries.push('overrideBuiltins: true')
