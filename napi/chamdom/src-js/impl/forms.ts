@@ -2342,7 +2342,10 @@ export function hasActivationBehavior(id: number): boolean {
   if (isHTML(id, 'button')) {
     return !isDisabled(id)
   }
-  if (isHTML(id, 'label', 'summary')) {
+  if (isHTML(id, 'label')) {
+    return labeledControl(id) !== 0
+  }
+  if (isHTML(id, 'summary')) {
     return true
   }
   return isHTML(id, 'a', 'area') && getAttributeValue(id, 'href') !== null
@@ -2483,6 +2486,12 @@ export function activationBehavior(R: Realm, id: number, event: Platform): void 
     return
   }
   if (isHTML(id, 'summary')) {
+    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
+    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
+      if (isInteractive(node)) {
+        return
+      }
+    }
     const details = parentOf(id)
     if (details !== 0 && isHTML(details, 'details')) {
       if (getAttributeValue(details, 'open') === null) {

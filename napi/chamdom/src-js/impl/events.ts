@@ -427,7 +427,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     if (activationTarget !== null) {
       const activationId = nodeIdOfObject(activationTarget)
       if ((state.flags & CANCELED) === 0) {
-        hooks.activationBehavior(R, activationId, event)
+        hooks.activationBehavior(R, activationId, event, target)
       } else {
         hooks.legacyCanceledActivation(R, activationId, event, preActivation)
       }
