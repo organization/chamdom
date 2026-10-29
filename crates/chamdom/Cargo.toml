@@ -11,6 +11,7 @@ app_units.workspace = true
 cssparser.workspace = true
 euclid.workspace = true
 html5ever.workspace = true
+icu_properties.workspace = true
 memchr-n.workspace = true
 parley.workspace = true
 quick-xml.workspace = true

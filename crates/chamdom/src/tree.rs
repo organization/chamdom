@@ -176,6 +176,8 @@ pub struct Store {
     pub(crate) data_version: u32,
     pub(crate) owner_version: AtomicU32,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
+    pub(crate) control_values: HashMap<NodeId, String>,
+    pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
 }
 
 pub struct Tree {
@@ -197,6 +199,7 @@ pub struct Tree {
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, (f32, f32)>,
     pub(crate) is_values: HashMap<NodeId, String>,
+    pub(crate) laying_out: bool,
 }
 
 impl Default for Tree {
@@ -221,6 +224,8 @@ impl Default for Tree {
             data_version: 0,
             owner_version: AtomicU32::new(0),
             shadow_styles: HashMap::new(),
+            control_values: HashMap::new(),
+            container_sizes: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
@@ -243,6 +248,7 @@ impl Default for Tree {
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
             is_values: HashMap::new(),
+            laying_out: false,
         }
     }
 }
@@ -658,10 +664,12 @@ impl Store {
             NodeType::Element => {
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
+                self.control_values.remove(&node);
             }
             NodeType::Document => {
                 self.documents[data as usize] = DocumentRecord::default();
                 self.free_documents.push(data);
+                self.container_sizes.remove(&node);
             }
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();
@@ -674,6 +682,21 @@ impl Store {
         }
         self.set(node, Field::Kind, 0);
         self.free_slots.push(node);
+    }
+}
+
+impl Tree {
+    pub fn set_control_value(&mut self, element: NodeId, value: String) {
+        let automatic = self.store.element(element).is_some_and(|record| {
+            record
+                .attribute(&ns!(), &local_name!("dir"))
+                .is_some_and(|dir| dir.eq_ignore_ascii_case("auto"))
+        });
+        let changed = self.store.control_values.get(&element) != Some(&value);
+        self.store.control_values.insert(element, value);
+        if automatic && changed {
+            self.store.bump_attribute_version();
+        }
     }
 }
 

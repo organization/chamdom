@@ -17,6 +17,7 @@ use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
+use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
@@ -332,65 +333,124 @@ impl Tree {
         }
     }
 
-    fn document_layout(&mut self, document: NodeId) -> Option<&DocumentLayout> {
-        let fresh = self
-            .layouts
+    fn layout_fresh(&self, document: NodeId) -> bool {
+        self.layouts
             .get(&document)
-            .is_some_and(|layout| layout.key == self.layout_key(document));
-        if !fresh {
+            .is_some_and(|layout| layout.key == self.layout_key(document))
+    }
+
+    pub(crate) fn settle_containers(&mut self, document: NodeId) -> bool {
+        if self.laying_out || self.layout_fresh(document) {
+            return false;
+        }
+        self.document_layout(document);
+        true
+    }
+
+    fn document_layout(&mut self, document: NodeId) -> Option<&DocumentLayout> {
+        if !self.layout_fresh(document) {
             let root = self.document_element(document)?;
-            let (mut styles, generated) = self.collect_styles(root);
-            self.emulate_tables(document, &mut styles);
-            let key = self.layout_key(document);
-            let mut builder = Builder {
-                tree: self,
-                document,
-                styles: &styles,
-                generated: &generated,
-                boxes: Vec::new(),
-                principal: HashMap::new(),
-                inline_roots: HashMap::new(),
-                blocks: HashMap::new(),
-                queue: Vec::new(),
-                texts: Vec::new(),
-            };
-            let root_box = builder.element_box(root);
-            builder.drain();
-            let mut layout = DocumentLayout {
-                boxes: builder.boxes,
-                principal: builder.principal,
-                inline_roots: builder.inline_roots,
-                key,
-                extent: Size::ZERO,
-            };
-            if let Some(root_box) = root_box {
-                let (width, height) = key.viewport;
-                let mut pass = Pass {
-                    boxes: &mut layout.boxes,
-                };
-                compute_root_layout(
-                    &mut pass,
-                    taffy_id(root_box),
-                    Size {
-                        width: AvailableSpace::Definite(width),
-                        height: AvailableSpace::Definite(height),
-                    },
-                );
-                place(&mut layout.boxes, root_box, Point::ZERO);
-                for item in &layout.boxes {
-                    layout.extent.width = layout
-                        .extent
-                        .width
-                        .max(item.origin.x + item.layout.size.width);
-                    layout.extent.height = layout
-                        .extent
-                        .height
-                        .max(item.origin.y + item.layout.size.height);
+            self.laying_out = true;
+            for _ in 0..4 {
+                let (layout, sizes) = self.build_layout(document, root);
+                self.layouts.insert(document, Box::new(layout));
+                if self
+                    .store
+                    .container_sizes
+                    .get(&document)
+                    .map_or(sizes.is_empty(), |old| *old == sizes)
+                {
+                    break;
+                }
+                self.store.container_sizes.insert(document, sizes);
+                if let Some(style) = self.styles.get_mut(&document) {
+                    style.invalidate();
                 }
             }
-            self.layouts.insert(document, Box::new(layout));
+            self.laying_out = false;
         }
         self.layouts.get(&document).map(|layout| &**layout)
+    }
+
+    fn build_layout(
+        &mut self,
+        document: NodeId,
+        root: NodeId,
+    ) -> (DocumentLayout, HashMap<NodeId, [f32; 2]>) {
+        let (mut styles, generated) = self.collect_styles(root);
+        self.emulate_tables(document, &mut styles);
+        let key = self.layout_key(document);
+        let mut builder = Builder {
+            tree: self,
+            document,
+            styles: &styles,
+            generated: &generated,
+            boxes: Vec::new(),
+            principal: HashMap::new(),
+            inline_roots: HashMap::new(),
+            blocks: HashMap::new(),
+            queue: Vec::new(),
+            texts: Vec::new(),
+        };
+        let root_box = builder.element_box(root);
+        builder.drain();
+        let mut layout = DocumentLayout {
+            boxes: builder.boxes,
+            principal: builder.principal,
+            inline_roots: builder.inline_roots,
+            key,
+            extent: Size::ZERO,
+        };
+        if let Some(root_box) = root_box {
+            let (width, height) = key.viewport;
+            let mut pass = Pass {
+                boxes: &mut layout.boxes,
+            };
+            compute_root_layout(
+                &mut pass,
+                taffy_id(root_box),
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(height),
+                },
+            );
+            place(&mut layout.boxes, root_box, Point::ZERO);
+            for item in &layout.boxes {
+                layout.extent.width = layout
+                    .extent
+                    .width
+                    .max(item.origin.x + item.layout.size.width);
+                layout.extent.height = layout
+                    .extent
+                    .height
+                    .max(item.origin.y + item.layout.size.height);
+            }
+        }
+        let sizes = styles
+            .iter()
+            .filter(|(_, style)| {
+                style
+                    .get_box()
+                    .container_type
+                    .intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE)
+            })
+            .filter_map(|(node, _)| {
+                let item = &layout.boxes[*layout.principal.get(node)?];
+                let size = item.layout.size;
+                let border = item.layout.border;
+                let padding = item.layout.padding;
+                Some((
+                    *node,
+                    [
+                        (size.width - border.left - border.right - padding.left - padding.right)
+                            .max(0.0),
+                        (size.height - border.top - border.bottom - padding.top - padding.bottom)
+                            .max(0.0),
+                    ],
+                ))
+            })
+            .collect();
+        (layout, sizes)
     }
 
     pub fn layout_metrics(&mut self, element: NodeId) -> Option<Metrics> {

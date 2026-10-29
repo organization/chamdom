@@ -161,7 +161,9 @@ function remove(R: Realm, sheet: number, parent: number, index: number): void {
   const list = entries(sheet, parent)
   const key = list[index * 2]
   check(R, binding.deleteRule(sheet, parent, index))
-  if (key !== undefined) {
+  const rule = key === undefined ? undefined : rules.get(`${sheet}:${key}`)
+  if (rule !== undefined) {
+    ruleState(Platform.unwrap(rule)!).detached = true
     rules.delete(`${sheet}:${key}`)
   }
 }

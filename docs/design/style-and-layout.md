@@ -8,10 +8,12 @@ chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The
 
 Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `chamdom` branch of [organization/stylo](https://github.com/organization/stylo), a fork of `servo/stylo` that starts from its `main` branch. The workspace `Cargo.toml` patches every Stylo crate to that branch, and `Cargo.lock` pins the commit. `stylo_taffy` is copied into `vendor/stylo_taffy` from its 0.3.0-beta.4 release, with Blitz's changes for that Stylo applied. Each document gets one `Stylist`, created on its first style query.
 
+The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on.
+
 ### Stylesheets and CSSOM
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
-- Preferences that Servo leaves off, such as `:has()` and `:nth-child(of)`, are turned on at start.
+- Preferences that Servo leaves off, such as `:has()`, `:nth-child(of)`, container queries, `@page` and `writing-mode`, are turned on at start.
 - Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
 - `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
 - The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.
@@ -21,6 +23,8 @@ Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `ch
 
 - Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. The cache is cleared when the tree version, the attribute version or the set of sheets changes, and style preparation is skipped when none of them changed since the last call.
 - Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
+- Rust adds two kinds of state itself. `:dir()` uses the `LTR` and `RTL` bits, worked out from the `dir` attribute, the parent's direction and, for `dir=auto` and `<bdi>`, the first strong character of the text. For text inputs and `<textarea>`, JavaScript mirrors the current value to Rust so that `dir=auto` can read it. `:heading` uses the heading level bits, which are set for `h1` to `h6`.
+- Size container queries read each container's content box size from the last layout. When a layout finds that a `container-type: size` or `inline-size` element changed size, the document's styles are computed again and laid out again, at most four times in a row. `getComputedStyle` on an element inside a size container lays out the document first when the layout is out of date.
 - JavaScript computes the state again only after a tree change, a change to an attribute that can affect state (`disabled`, `checked`, `value`, `open` and others), a form state change, a focus change, a modal dialog opening or closing, a `designMode` change or a document URL change.
 
 ### Shadow DOM
@@ -114,6 +118,7 @@ happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zer
 
 ## Not done yet
 
-- `:dir()`, `:hover` and `:active` are not tracked.
+- `:hover` and `:active` are not tracked.
 - Restyle and relayout are not incremental.
-- Vertical writing modes and `position: sticky` are missing; sticky boxes are laid out as static.
+- Layout does not support vertical writing modes, although `writing-mode` is computed. `position: sticky` is missing too; sticky boxes are laid out as static.
+- Size containment from `container-type` is not applied in layout, so a container's size still depends on its content.

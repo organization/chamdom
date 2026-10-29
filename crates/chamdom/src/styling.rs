@@ -332,6 +332,8 @@ impl<'a> TElement for ElementRef<'a> {
             ElementState::DEFINED,
             self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
         );
+        state.remove(ElementState::LTR | ElementState::RTL | ElementState::HEADING_LEVEL_BITS);
+        state.insert(self.direction_state() | self.heading_state());
         if self.0.name.ns != ns!(html)
             || !matches!(
                 self.0.name.local,
@@ -547,9 +549,22 @@ impl<'a> TElement for ElementRef<'a> {
 
     fn query_container_size(
         &self,
-        _: &style::values::computed::Display,
+        display: &style::values::computed::Display,
     ) -> euclid::default::Size2D<Option<Au>> {
-        euclid::default::Size2D::new(None, None)
+        let store = self.0.store();
+        let node = self.0.node();
+        let size = (!display.is_contents())
+            .then(|| {
+                store
+                    .container_sizes
+                    .get(&store.owner_document(node))?
+                    .get(&node)
+            })
+            .flatten();
+        euclid::default::Size2D::new(
+            size.map(|size| Au::from_f32_px(size[0])),
+            size.map(|size| Au::from_f32_px(size[1])),
+        )
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
@@ -656,6 +671,9 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.revert-rule.enabled", true);
         style_config::set_pref!("layout.css.stretch-size-keyword.enabled", true);
         style_config::set_pref!("layout.css.fit-content-function.enabled", true);
+        style_config::set_pref!("layout.css.container-queries.enabled", true);
+        style_config::set_pref!("layout.css.page-rule.enabled", true);
+        style_config::set_pref!("layout.css.writing-mode.enabled", true);
     });
 }
 
@@ -709,6 +727,14 @@ pub(crate) struct DocumentStyle {
     traversed: bool,
     key: Option<StyleKey>,
     prepared: Option<[u32; 4]>,
+}
+
+impl DocumentStyle {
+    pub(crate) fn invalidate(&mut self) {
+        self.cache.clear();
+        self.pseudos.clear();
+        self.traversed = false;
+    }
 }
 
 pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
@@ -972,9 +998,7 @@ impl Tree {
             .get_mut(&document)
             .expect("the document style was just created");
         if sheets_changed || shadows_changed || style.key != Some(key) {
-            style.cache.clear();
-            style.pseudos.clear();
-            style.traversed = false;
+            style.invalidate();
             style.key = Some(key);
         }
         let prepared = self.prepared_key();
@@ -1085,14 +1109,20 @@ impl Tree {
             style
                 .stylist
                 .set_device(make_device((width, height), quirks), &guards);
-            style.cache.clear();
-            style.pseudos.clear();
-            style.traversed = false;
+            style.invalidate();
         }
     }
 
     pub fn computed_style(&mut self, element: NodeId) -> Option<Arc<ComputedValues>> {
-        self.resolve(element, true)
+        let style = self.resolve(element, true)?;
+        if style
+            .flags
+            .contains(ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE)
+            && self.settle_containers(self.owner_document(element))
+        {
+            return self.resolve(element, true);
+        }
+        Some(style)
     }
 
     pub(crate) fn resolve(

@@ -79,7 +79,11 @@ function controlState(id: number): ControlState {
   statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
-  return ((extra.control as ControlState | undefined) ??= {
+  let state = extra.control as ControlState | undefined
+  if (state !== undefined) {
+    return state
+  }
+  state = {
     value: '',
     dirtyValue: false,
     checked: false,
@@ -98,7 +102,20 @@ function controlState(id: number): ControlState {
     userEdited: false,
     type: isHTML(id, 'input') ? inputType(id) : '',
     settled: '',
-  })
+  }
+  if (isHTML(id, 'input', 'textarea')) {
+    let value = ''
+    Object.defineProperty(state, 'value', {
+      enumerable: true,
+      get: () => value,
+      set(next: string) {
+        value = next
+        binding.setControlValue(id, next)
+      },
+    })
+  }
+  extra.control = state
+  return state
 }
 
 const peekState = (id: number): ControlState | undefined => {
