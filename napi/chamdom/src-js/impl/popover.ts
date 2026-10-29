@@ -35,6 +35,7 @@ interface Manager {
 }
 
 interface PopoverState {
+  document: number
   showing: boolean
   hiding: boolean
   mode: 'auto' | 'hint' | null
@@ -63,6 +64,7 @@ function popoverState(id: number): PopoverState {
   let state = popovers.get(id)
   if (state === undefined) {
     state = {
+      document: 0,
       showing: false,
       hiding: false,
       mode: null,
@@ -195,15 +197,15 @@ function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boo
 function topmostPopoverAncestor(node: number, source: number): number {
   const document = ownerDocumentOf(node)
   const combined = [...showingList(document, 'auto'), ...showingList(document, 'hint')]
-  const lastAncestor = (descendant: number): number => {
+  const lastAncestor = (descendant: number, inclusive: boolean): number => {
     for (let index = combined.length - 1; index >= 0; index--) {
-      if (isFlatDescendant(descendant, combined[index])) {
+      if ((inclusive && descendant === combined[index]) || isFlatDescendant(descendant, combined[index])) {
         return index
       }
     }
     return -1
   }
-  const index = Math.max(lastAncestor(node), source === 0 ? -1 : lastAncestor(source))
+  const index = Math.max(lastAncestor(node, false), source === 0 ? -1 : lastAncestor(source, true))
   return index === -1 ? 0 : combined[index]
 }
 
@@ -392,6 +394,7 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
     if (effectiveType === 'hint' && ancestor !== 0 && popovers.get(ancestor)?.mode === 'auto') {
       shared.hintParent = ancestor
     }
+    state.document = document
     state.showing = true
     state.type = originalType
     state.trigger = source
@@ -417,9 +420,10 @@ export function hidePopover(
   if (invalid(R, validity(id, true, 0), throwExceptions)) {
     return
   }
-  const document = ownerDocumentOf(id)
-  const shared = documentPopovers(document)
   const state = popoverState(id)
+  const document = state.document
+  const nodeDocument = ownerDocumentOf(id)
+  const shared = documentPopovers(document)
   const nested = state.hiding
   state.hiding = true
   if (nested) {
@@ -439,7 +443,7 @@ export function hidePopover(
       if (inAutoList) {
         hideStackUntil(R, document, id, 'auto', focusPreviousElement, fireEvents)
       }
-      if (invalid(R, validity(id, true, document), throwExceptions)) {
+      if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
         return
       }
     }
@@ -451,7 +455,7 @@ export function hidePopover(
         { oldState: 'open', newState: 'closed', source: wrapOrNull(source) },
         IFACE.ToggleEvent,
       )
-      if (invalid(R, validity(id, true, document), throwExceptions)) {
+      if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
         return
       }
     }
@@ -539,12 +543,15 @@ export function popoverAttributeChanged(R: Realm, id: number): void {
   } finally {
     changingTypes.delete(id)
   }
+  if (attributeType(id) === null) {
+    state.toggle = null
+  }
 }
 
 export function hideRemovedPopovers(R: Realm): void {
-  for (const state of documents.values()) {
+  for (const [document, state] of documents) {
     for (const id of state.topLayer) {
-      if (!connected(id)) {
+      if (!connected(id) || ownerDocumentOf(id) !== document) {
         hidePopover(R, id, false, false, false, 0)
       }
     }
@@ -765,16 +772,17 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     lightDismiss(R, node, state.type)
   }
   const notCanceled = dispatch(R, impl, target)
+  const global = node === 0 ? R : realmOfNode(node)
   if (
     ACTIVATION_TYPES.has(state.type) &&
     !(state.type === 'keydown' && init.key === 'Escape') &&
     !(state.type === 'pointerdown' && init.pointerType !== 'mouse') &&
     !(state.type === 'pointerup' && init.pointerType === 'mouse')
   ) {
-    notifyUserActivation(R)
+    notifyUserActivation(global)
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled) {
-    processCloseWatchers(R)
+    processCloseWatchers(global)
   }
   return notCanceled
 }
