@@ -334,8 +334,8 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   } else if (localName === 'width' || localName === 'height') {
     hooks.frameResized(id)
   }
-  if ((localName === 'href' || localName === 'rel') && elementLocalName(id) === 'link') {
-    loadLink(id)
+  if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
+    loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
   imageAttributeChanged(id, localName)

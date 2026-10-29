@@ -232,6 +232,7 @@ function sheetSettled(document: number, link: number): void {
   waiters.forEach((callback) => callback())
 }
 const linkURLs = new Map<number, string>()
+const requestedLinks = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
 
@@ -495,6 +496,7 @@ export function forgetResources(ids: Iterable<number>): void {
   for (const id of ids) {
     asyncCleared.delete(id)
     linkURLs.delete(id)
+    requestedLinks.delete(id)
   }
 }
 
@@ -616,6 +618,7 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
       fire(R, R.global, 'load', {}, undefined, true)
       if (R.frame !== undefined) {
         fire(R.frame.parent, wrap(R.frame.element)!, 'load')
+        R.frame.release?.()
       }
     }
   }
@@ -727,7 +730,7 @@ export function documentClose(R: Realm, document: number): void {
 const isActive = (R: Realm | undefined, document: number): R is Realm =>
   R !== undefined && R.window !== undefined && R.document === document
 
-export function loadLink(id: number): void {
+export function loadLink(id: number, changed = false): void {
   const document = ownerDocumentOf(id)
   const R = documentRealms[document]
   if (!isActive(R, document) || namespaceOf(id) !== NS_HTML || (read(id, KIND) & CONNECTED) === 0) {
@@ -739,8 +742,11 @@ export function loadLink(id: number): void {
   if (rel.includes('expect')) {
     expectLink(document, id)
   }
+  const type = getAttributeValue(id, 'type')
   if (
     !rel.includes('stylesheet') ||
+    getAttributeValue(id, 'disabled') !== null ||
+    (type !== null && type !== '' && asciiLowercase(stripWhitespace(type)) !== 'text/css') ||
     (alternate && (getAttributeValue(id, 'title') ?? '') === '') ||
     href === null ||
     href === '' ||
@@ -748,9 +754,16 @@ export function loadLink(id: number): void {
   ) {
     binding.setLinkSource(id, null)
     linkURLs.delete(id)
+    requestedLinks.delete(id)
     return
   }
   const url = parseURL(document, href)
+  if (changed && url !== null && requestedLinks.get(id) === url.href) {
+    return
+  }
+  if (url !== null) {
+    requestedLinks.set(id, url.href)
+  }
   const current = (): boolean => (read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href
   const apply = (text: string | null): void => {
     binding.setLinkSource(id, alternate ? null : text)
@@ -862,7 +875,7 @@ export function syncResources(): void {
           continue
         }
         const parserCreated = executing === 0 && sessions.has(documentState(document))
-        if (parserCreated) {
+        if (parserCreated && mediaMatches(document, id)) {
           const loading = loadingSheets.get(document) ?? new Set<number>()
           loading.add(id)
           loadingSheets.set(document, loading)

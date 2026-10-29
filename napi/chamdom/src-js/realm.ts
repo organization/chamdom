@@ -27,7 +27,7 @@ export interface Realm {
   timeOrigin: number
   notImplemented: ((message: string) => void) | undefined
   runScripts: boolean
-  frame: { element: number; parent: Realm } | undefined
+  frame: { element: number; parent: Realm; release?: () => void } | undefined
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
