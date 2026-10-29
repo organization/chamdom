@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { closeWindow, createWindow } from 'chamdom'
+import { closeWindow, createWindow, dispatchTrustedEvent } from 'chamdom'
 import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
@@ -158,6 +158,9 @@ export function runTest(path: string): Promise<TestResult> {
           },
         })
         Object.defineProperty(created, 'step_timeout_multiplier', { value: 1, writable: true })
+        if (process.argv[2] !== 'jsdom') {
+          Object.defineProperty(created, '__chamdomDispatchTrusted', { value: dispatchTrustedEvent })
+        }
       })
     } catch (error) {
       finish({ path, status: 'CRASH', message: String(error), subtests: [] })

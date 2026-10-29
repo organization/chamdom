@@ -4,6 +4,8 @@
 
   const flatParent = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null
 
+  const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
+
   function focusFrom(target) {
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
@@ -18,8 +20,9 @@
   }
 
   const pointer = (type, target, init) =>
-    target.dispatchEvent(
-      new PointerEvent(type, { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1 }),
+    send(
+      target,
+      new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', ...init, isPrimary: true, width: 1, height: 1 }),
     )
 
   internal.click = async (element, coords) => {
@@ -34,14 +37,14 @@
       button: 0,
     }
     pointer('pointerover', target, init)
-    target.dispatchEvent(new MouseEvent('mouseover', init))
+    send(target, new MouseEvent('mouseover', init))
     pointer('pointerdown', target, { ...init, buttons: 1 })
-    if (target.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1, detail: 1 }))) {
+    if (send(target, new MouseEvent('mousedown', { ...init, buttons: 1, detail: 1 }))) {
       focusFrom(target)
     }
     pointer('pointerup', target, init)
-    target.dispatchEvent(new MouseEvent('mouseup', { ...init, detail: 1 }))
-    target.dispatchEvent(new PointerEvent('click', { ...init, detail: 1, pointerId: 1, pointerType: 'mouse' }))
+    send(target, new MouseEvent('mouseup', { ...init, detail: 1 }))
+    send(target, new PointerEvent('click', { ...init, detail: 1, pointerId: 1, pointerType: 'mouse' }))
   }
 
   const KEYS = {
@@ -63,7 +66,7 @@
       return
     }
     const init = { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: text }
-    if (!target.dispatchEvent(new InputEvent('beforeinput', init))) {
+    if (!send(target, new InputEvent('beforeinput', init))) {
       return
     }
     try {
@@ -71,7 +74,38 @@
     } catch {
       target.value += text
     }
-    target.dispatchEvent(new InputEvent('input', { ...init, cancelable: false }))
+    send(target, new InputEvent('input', { ...init, cancelable: false }))
+  }
+
+  const MODIFIERS = { '\uE008': 'shiftKey', '\uE009': 'ctrlKey', '\uE00A': 'altKey', '\uE03D': 'metaKey' }
+  const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' }
+  const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
+
+  function keyDown(char) {
+    const modifier = MODIFIERS[char]
+    if (modifier !== undefined) {
+      modifiers[modifier] = true
+    }
+    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
+    const target = document.activeElement ?? document.body
+    const init = { key, bubbles: true, cancelable: true, composed: true, view: window, ...modifiers }
+    const proceed = send(target, new KeyboardEvent('keydown', init))
+    if (proceed && key.length === 1 && send(target, new KeyboardEvent('keypress', init))) {
+      insert(target, key)
+    }
+  }
+
+  function keyUp(char) {
+    const modifier = MODIFIERS[char]
+    if (modifier !== undefined) {
+      modifiers[modifier] = false
+    }
+    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
+    const target = document.activeElement ?? document.body
+    send(
+      target,
+      new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true, composed: true, view: window, ...modifiers }),
+    )
   }
 
   internal.send_keys = async (element, keys) => {
@@ -79,14 +113,109 @@
       focusFrom(element)
     }
     for (const char of keys) {
-      const key = KEYS[char] ?? char
-      const target = document.activeElement ?? document.body
-      const init = { key, bubbles: true, cancelable: true, composed: true, view: window }
-      const proceed = target.dispatchEvent(new KeyboardEvent('keydown', init))
-      if (proceed && key.length === 1 && target.dispatchEvent(new KeyboardEvent('keypress', init))) {
-        insert(target, key)
+      keyDown(char)
+      keyUp(char)
+    }
+  }
+
+  const pointers = new Map()
+
+  function commonAncestor(a, b) {
+    for (let node = a; node !== null; node = flatParent(node)) {
+      for (let other = b; other !== null; other = flatParent(other)) {
+        if (node === other) {
+          return node
+        }
       }
-      target.dispatchEvent(new KeyboardEvent('keyup', init))
+    }
+    return b
+  }
+
+  function pointerAction(id, pointerType, action) {
+    let state = pointers.get(id)
+    if (state === undefined) {
+      state = { x: 0, y: 0, buttons: 0, down: null, over: null }
+      pointers.set(id, state)
+    }
+    const at = () => document.elementFromPoint(state.x, state.y) ?? document.documentElement
+    const init = (button) => ({
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: state.x,
+      clientY: state.y,
+      button,
+      buttons: state.buttons,
+      pointerId: pointerType === 'mouse' ? 1 : 2,
+      pointerType,
+      ...modifiers,
+    })
+    if (action.type === 'pointerMove') {
+      let x = action.x ?? 0
+      let y = action.y ?? 0
+      if (action.origin === 'pointer') {
+        x += state.x
+        y += state.y
+      } else if (action.origin !== undefined && action.origin !== 'viewport') {
+        const rect = action.origin.getBoundingClientRect()
+        x += Math.round(rect.x + rect.width / 2)
+        y += Math.round(rect.y + rect.height / 2)
+      }
+      state.x = x
+      state.y = y
+      const target = at()
+      if (target !== state.over) {
+        if (state.over !== null && state.over.isConnected) {
+          pointer('pointerout', state.over, init(-1))
+          send(state.over, new MouseEvent('mouseout', init(0)))
+        }
+        pointer('pointerover', target, init(-1))
+        send(target, new MouseEvent('mouseover', init(0)))
+        state.over = target
+      }
+      pointer('pointermove', target, init(-1))
+      send(target, new MouseEvent('mousemove', init(0)))
+    } else if (action.type === 'pointerDown') {
+      const target = at()
+      state.buttons |= 1 << (action.button ?? 0)
+      state.down = target
+      pointer('pointerdown', target, init(action.button ?? 0))
+      if (send(target, new MouseEvent('mousedown', { ...init(action.button ?? 0), detail: 1 }))) {
+        focusFrom(target)
+      }
+    } else if (action.type === 'pointerUp') {
+      const target = at()
+      const button = action.button ?? 0
+      state.buttons &= ~(1 << button)
+      pointer('pointerup', target, init(button))
+      send(target, new MouseEvent('mouseup', { ...init(button), detail: 1 }))
+      if (state.down !== null) {
+        const clicked = commonAncestor(state.down, target)
+        send(clicked, new PointerEvent(button === 0 ? 'click' : 'auxclick', { ...init(button), detail: 1 }))
+      }
+      state.down = null
+    }
+  }
+
+  internal.action_sequence = async (sources) => {
+    const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
+    for (let tick = 0; tick < ticks; tick++) {
+      for (const source of sources) {
+        const action = source.actions[tick]
+        if (action === undefined || action.type === 'pause') {
+          continue
+        }
+        if (source.type === 'key') {
+          if (action.type === 'keyDown') {
+            keyDown(action.value)
+          } else if (action.type === 'keyUp') {
+            keyUp(action.value)
+          }
+        } else if (source.type === 'pointer') {
+          pointerAction(source.id, source.parameters?.pointerType ?? 'mouse', action)
+        }
+      }
     }
   }
 })()
