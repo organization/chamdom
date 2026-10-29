@@ -390,7 +390,10 @@ fn release<T>(items: &mut [Option<T>], handle: u32) {
 }
 
 fn clamp_size(value: u32) -> u16 {
-    u16::try_from(value).unwrap_or(u16::MAX)
+    // HACK: vello_cpu rounds drawn areas out to 256-pixel wide tiles and panics when that passes u16::MAX.
+    u16::try_from(value)
+        .unwrap_or(u16::MAX)
+        .min(u16::MAX - u16::MAX % 256)
 }
 
 impl Canvases {
