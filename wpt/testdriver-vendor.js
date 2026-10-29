@@ -19,6 +19,23 @@
     document.activeElement?.blur()
   }
 
+  const contains = (element, x, y) => {
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+  }
+
+  function hitTest(x, y) {
+    let target = document.elementFromPoint(x, y)
+    while (target?.shadowRoot) {
+      const inner = [...target.shadowRoot.querySelectorAll('*')].findLast((element) => contains(element, x, y))
+      if (inner === undefined) {
+        break
+      }
+      target = inner
+    }
+    return target
+  }
+
   const pointer = (type, target, init) =>
     send(
       target,
@@ -26,7 +43,7 @@
     )
 
   internal.click = async (element, coords) => {
-    const target = document.elementFromPoint(coords.x, coords.y) ?? element
+    const target = hitTest(coords.x, coords.y) ?? element
     const init = {
       bubbles: true,
       cancelable: true,
@@ -81,16 +98,29 @@
   const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' }
   const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
 
+  function keyTarget() {
+    let target = document.activeElement ?? document.body
+    while (target?.contentDocument) {
+      target = target.contentDocument.activeElement ?? target.contentDocument.body
+    }
+    return target
+  }
+
+  const keyEvent = (target, type, init) => {
+    const view = target.ownerDocument.defaultView
+    return new view.KeyboardEvent(type, { ...init, view })
+  }
+
   function keyDown(char) {
     const modifier = MODIFIERS[char]
     if (modifier !== undefined) {
       modifiers[modifier] = true
     }
     const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
-    const target = document.activeElement ?? document.body
-    const init = { key, bubbles: true, cancelable: true, composed: true, view: window, ...modifiers }
-    const proceed = send(target, new KeyboardEvent('keydown', init))
-    if (proceed && key.length === 1 && send(target, new KeyboardEvent('keypress', init))) {
+    const target = keyTarget()
+    const init = { key, bubbles: true, cancelable: true, composed: true, ...modifiers }
+    const proceed = send(target, keyEvent(target, 'keydown', init))
+    if (proceed && key.length === 1 && send(target, keyEvent(target, 'keypress', init))) {
       insert(target, key)
     }
   }
@@ -101,11 +131,8 @@
       modifiers[modifier] = false
     }
     const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
-    const target = document.activeElement ?? document.body
-    send(
-      target,
-      new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true, composed: true, view: window, ...modifiers }),
-    )
+    const target = keyTarget()
+    send(target, keyEvent(target, 'keyup', { key, bubbles: true, cancelable: true, composed: true, ...modifiers }))
   }
 
   internal.send_keys = async (element, keys) => {
@@ -137,7 +164,7 @@
       state = { x: 0, y: 0, buttons: 0, down: null, over: null }
       pointers.set(id, state)
     }
-    const at = () => document.elementFromPoint(state.x, state.y) ?? document.documentElement
+    const at = () => hitTest(state.x, state.y) ?? document.documentElement
     const init = (button) => ({
       bubbles: true,
       cancelable: true,
@@ -194,11 +221,34 @@
         const clicked = commonAncestor(state.down, target)
         send(clicked, new PointerEvent(button === 0 ? 'click' : 'auxclick', { ...init(button), detail: 1 }))
       }
+      if (button === 2) {
+        send(target, new PointerEvent('contextmenu', init(button)))
+      }
       state.down = null
     }
   }
 
+  function scrolls(source) {
+    if (source.type === 'wheel') {
+      return source.actions.some((action) => action.type === 'scroll')
+    }
+    if (source.type !== 'pointer' || source.parameters?.pointerType !== 'touch') {
+      return false
+    }
+    let pressed = false
+    for (const action of source.actions) {
+      if (action.type === 'pointerMove' && pressed) {
+        return true
+      }
+      pressed = action.type === 'pointerDown' || (pressed && action.type !== 'pointerUp')
+    }
+    return false
+  }
+
   internal.action_sequence = async (sources) => {
+    if (sources.some(scrolls)) {
+      throw new Error('action_sequence() cannot scroll with wheel or touch input')
+    }
     const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
     for (let tick = 0; tick < ticks; tick++) {
       for (const source of sources) {
