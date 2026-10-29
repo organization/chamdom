@@ -62,6 +62,7 @@ export interface DocumentState {
   activeElement: number
   currentScript: number
   designMode: boolean
+  navigationStart?: number
   availableImages?: Set<string>
   loadDelay: number
   loadReady?: () => void

@@ -64,7 +64,7 @@ import {
   eventState,
   windowObject,
 } from './events.ts'
-import { activeElement, focusFixup, focusedDocuments } from './focus.ts'
+import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -306,6 +306,8 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   noteAttribute(localName)
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
+  } else if (namespace === null && localName === 'inert' && value !== null) {
+    inertFixup(id)
   } else if (namespace === null) {
     elementReferenceChanged(id, localName)
   }
