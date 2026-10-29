@@ -1152,9 +1152,15 @@ impl Tree {
             AttrTaint::default(),
         );
         let mut parser = Parser::new(text);
-        let Ok(selectors) = parser.parse_entirely(|input| PageSelectors::parse(&context, input))
-        else {
-            return false;
+        let selectors = if parser.is_exhausted() {
+            PageSelectors::default()
+        } else {
+            let Ok(selectors) =
+                parser.parse_entirely(|input| PageSelectors::parse(&context, input))
+            else {
+                return false;
+            };
+            selectors
         };
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();

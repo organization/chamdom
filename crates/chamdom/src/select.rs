@@ -3,6 +3,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
 use html5ever::{LocalName, Namespace, local_name, ns};
+use icu_properties::CodePointMapData;
+use icu_properties::props::BidiClass;
 use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
 use selectors::bloom::BloomFilter;
 use selectors::context::{
@@ -15,6 +17,7 @@ use style::CaseSensitivityExt;
 use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl, SelectorParser};
 use style::stylesheets::UrlExtraData;
 use style::values::{AtomIdent, AtomString, GenericAtomIdent};
+use style_dom::ElementState;
 
 use crate::element::ElementRecord;
 use crate::shadow::SlotAssignment;
@@ -22,6 +25,52 @@ use crate::styling::opaque_element;
 use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
 
 pub(crate) const STATE_KNOWN: u64 = 1 << 63;
+
+const AUTO_DIRECTION_INPUT_TYPES: [&str; 10] = [
+    "hidden", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button",
+];
+
+const OTHER_INPUT_TYPES: [&str; 12] = [
+    "checkbox",
+    "radio",
+    "file",
+    "image",
+    "color",
+    "date",
+    "datetime-local",
+    "month",
+    "week",
+    "time",
+    "number",
+    "range",
+];
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Ltr,
+    Rtl,
+    Auto,
+}
+
+impl Direction {
+    const fn keyword(self) -> &'static str {
+        match self {
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+fn strong_direction(text: &str) -> Option<bool> {
+    let classes = CodePointMapData::<BidiClass>::new();
+    text.chars()
+        .find_map(|character| match classes.get(character) {
+            BidiClass::LeftToRight => Some(false),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(true),
+            _ => None,
+        })
+}
 
 pub(crate) static URL_DATA: LazyLock<UrlExtraData> =
     LazyLock::new(|| UrlExtraData::from(url::Url::parse("about:blank").expect("a valid URL")));
@@ -97,6 +146,144 @@ impl<'a> ElementRef<'a> {
     fn is_link(self) -> bool {
         (self.is_html(&local_name!("a")) || self.is_html(&local_name!("area")))
             && self.has_attribute(&local_name!("href"))
+    }
+
+    pub(crate) fn heading_state(self) -> ElementState {
+        if self.0.name.ns != ns!(html) {
+            return ElementState::empty();
+        }
+        let level: u64 = match self.0.name.local {
+            local_name!("h1") => 1,
+            local_name!("h2") => 2,
+            local_name!("h3") => 3,
+            local_name!("h4") => 4,
+            local_name!("h5") => 5,
+            local_name!("h6") => 6,
+            _ => return ElementState::empty(),
+        };
+        ElementState::from_bits_retain(level << style_dom::HEADING_LEVEL_OFFSET)
+    }
+
+    pub(crate) fn direction_state(self) -> ElementState {
+        if self.is_rtl() {
+            ElementState::RTL
+        } else {
+            ElementState::LTR
+        }
+    }
+
+    fn dir_attribute(self) -> Option<Direction> {
+        if self.0.name.ns != ns!(html) {
+            return None;
+        }
+        let value = self.0.attribute(&ns!(), &local_name!("dir"))?;
+        [Direction::Ltr, Direction::Rtl, Direction::Auto]
+            .into_iter()
+            .find(|direction| value.eq_ignore_ascii_case(direction.keyword()))
+    }
+
+    fn is_auto_direction_control(self) -> bool {
+        if self.is_html(&local_name!("textarea")) {
+            return true;
+        }
+        self.is_html(&local_name!("input"))
+            && self
+                .0
+                .attribute(&ns!(), &local_name!("type"))
+                .is_none_or(|kind| {
+                    AUTO_DIRECTION_INPUT_TYPES
+                        .iter()
+                        .any(|text| kind.eq_ignore_ascii_case(text))
+                        || !OTHER_INPUT_TYPES
+                            .iter()
+                            .any(|other| kind.eq_ignore_ascii_case(other))
+                })
+    }
+
+    fn is_telephone_input(self) -> bool {
+        self.is_html(&local_name!("input"))
+            && self
+                .0
+                .attribute(&ns!(), &local_name!("type"))
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("tel"))
+    }
+
+    fn is_rtl(self) -> bool {
+        let store = self.store();
+        let mut element = self;
+        loop {
+            match element.dir_attribute() {
+                Some(Direction::Ltr) => return false,
+                Some(Direction::Rtl) => return true,
+                Some(Direction::Auto) => return element.auto_directionality().unwrap_or(false),
+                None if element.is_telephone_input() => return false,
+                None if element.is_html(&local_name!("bdi")) => {
+                    return element.auto_directionality().unwrap_or(false);
+                }
+                None => {}
+            }
+            let Some(parent) = store.parent(element.node()) else {
+                return false;
+            };
+            let parent = if store.is_shadow_root(parent) {
+                NodeId::new(store.get(parent, Field::Name))
+            } else {
+                Some(parent)
+            };
+            match parent.and_then(|parent| Self::new(store, parent)) {
+                Some(parent) => element = parent,
+                None => return false,
+            }
+        }
+    }
+
+    fn auto_directionality(self) -> Option<bool> {
+        let store = self.store();
+        if self.is_auto_direction_control() {
+            let value = if let Some(value) = store.control_values.get(&self.node()) {
+                value.clone()
+            } else if self.is_html(&local_name!("textarea")) {
+                store
+                    .children(self.node())
+                    .filter(|&child| store.node_type(child) == NodeType::Text)
+                    .map(|child| store.data(child))
+                    .collect()
+            } else {
+                self.0
+                    .attribute(&ns!(), &local_name!("value"))
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            return strong_direction(&value).or_else(|| (!value.is_empty()).then_some(false));
+        }
+        let root = self.node();
+        let mut node = store.first_child(root);
+        while let Some(current) = node {
+            if let Some(element) = Self::new(store, current)
+                && element.skips_auto_direction()
+            {
+                node = store.following_skipping_children(current, root);
+                continue;
+            }
+            if store.node_type(current) == NodeType::Text
+                && let Some(rtl) = strong_direction(store.data(current))
+            {
+                return Some(rtl);
+            }
+            node = store.following(current, root);
+        }
+        None
+    }
+
+    fn skips_auto_direction(self) -> bool {
+        self.0.name.ns == ns!(html)
+            && (matches!(
+                self.0.name.local,
+                local_name!("bdi")
+                    | local_name!("script")
+                    | local_name!("style")
+                    | local_name!("textarea")
+            ) || self.dir_attribute().is_some())
     }
 
     fn is_checked(self) -> bool {
@@ -271,6 +458,14 @@ impl Element for ElementRef<'_> {
         pseudo_class: &NonTSPseudoClass,
         _: &mut MatchingContext<SelectorImpl>,
     ) -> bool {
+        match pseudo_class {
+            NonTSPseudoClass::Dir(direction) => {
+                let flag = direction.element_state();
+                return !flag.is_empty() && self.direction_state().contains(flag);
+            }
+            NonTSPseudoClass::Heading(levels) => return levels.matches_state(self.heading_state()),
+            _ => {}
+        }
         let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
         if state & STATE_KNOWN != 0 {
             let flag = pseudo_class.state_flag();
