@@ -18,6 +18,7 @@ import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
 const PATH_FLAG = 0x80000000
+const MAX_BITMAP_AREA = 268_435_456
 
 const NUMBER = {
   lineWidth: 0,
@@ -664,7 +665,7 @@ async function bitmapSource(R: Realm, image: unknown): Promise<ImageSource> {
 }
 
 export function createImageBitmap(R: Realm, _self: Platform, image: unknown, ...rest: unknown[]): Promise<object> {
-  const crop = rest.length >= 4 ? (rest.slice(0, 4) as number[]) : null
+  const crop = rest.length >= 4 ? rest.slice(0, 4).map((value) => Number(value) | 0) : null
   const options = ((crop === null ? rest[0] : rest[4]) ?? {}) as BitmapOptions
   return new R.intrinsics.Promise<object>((resolve, reject) => {
     if (crop !== null && (crop[2] === 0 || crop[3] === 0)) {
@@ -688,6 +689,10 @@ export function createImageBitmap(R: Realm, _self: Platform, image: unknown, ...
           width = Math.ceil((sw * height) / sh)
         } else if (height === 0) {
           height = Math.ceil((sh * width) / sw)
+        }
+        if (width * height > MAX_BITMAP_AREA) {
+          reject(domException(R, 'InvalidStateError', 'The image bitmap is too large.'))
+          return
         }
         const canvas = binding.canvasCreate(width, height)
         if (options.imageOrientation === 'flipY') {
