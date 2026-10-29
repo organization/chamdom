@@ -5,10 +5,10 @@ import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
-import { closeDialog, focusDelegate, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
+import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
-import { focus, focusedElement, isFocusable } from './focus.ts'
+import { focus, focusedElement, isFocusable, navigateSequentially, setNavigationStart } from './focus.ts'
 import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -118,6 +118,8 @@ function attributeType(id: number): PopoverType | null {
 export const isShowing = (id: number): boolean => popovers.get(id)?.showing === true
 
 export const isPopoverOpen = (id: number): boolean => isShowing(id) && popoverType(id) !== null
+
+export const popoverTrigger = (id: number): number => (isShowing(id) ? popovers.get(id)!.trigger : 0)
 
 export function showingPopovers(): number[] {
   const ids: number[] = []
@@ -315,8 +317,7 @@ function autofocusDelegate(id: number): number {
 
 function popoverFocusingSteps(R: Realm, id: number): void {
   if (elementLocalName(id) === 'dialog') {
-    const control = getAttributeValue(id, 'autofocus') !== null ? id : focusDelegate(id) || id
-    focus(R, control, {})
+    dialogFocusingSteps(R, id)
     return
   }
   const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id)
@@ -758,6 +759,18 @@ function lightDismiss(R: Realm, target: number, type: string): void {
   }
 }
 
+function keyboardActivatable(id: number, space: boolean): boolean {
+  if (!isHTMLElement(id)) {
+    return false
+  }
+  const name = elementLocalName(id)
+  return (
+    isButton(id) ||
+    name === 'summary' ||
+    (space && name === 'input' && (inputType(id) === 'checkbox' || inputType(id) === 'radio'))
+  )
+}
+
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
 
 export function dispatchTrustedEvent(target: object, event: object): boolean {
@@ -783,6 +796,19 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled) {
     processCloseWatchers(global)
+  }
+  if (state.type === 'mousedown' && node !== 0) {
+    setNavigationStart(node)
+  }
+  if (notCanceled && node !== 0) {
+    if (state.type === 'keydown' && init.key === 'Tab') {
+      navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
+    } else if (
+      (state.type === 'keydown' && init.key === 'Enter' && keyboardActivatable(node, false)) ||
+      (state.type === 'keyup' && init.key === ' ' && keyboardActivatable(node, true))
+    ) {
+      hooks.click(global, node)
+    }
   }
   return notCanceled
 }

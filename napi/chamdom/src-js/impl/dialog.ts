@@ -7,11 +7,11 @@ import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { focus, focusedElement, isFocusable } from './focus.ts'
+import { blur, focus, focusedElement, isFocusable } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { hidePopoversForTopLayer, isShowing } from './popover.ts'
-import { forEachDescendant } from './tree.ts'
+import { forEachDescendant, isInclusiveAncestor } from './tree.ts'
 
 interface DialogState {
   returnValue: string
@@ -51,7 +51,7 @@ function setModal(id: number, value: boolean): void {
   }
 }
 
-export function focusDelegate(id: number): number {
+function focusDelegate(id: number): number {
   let first = 0
   let autofocus = 0
   forEachDescendant(id, (descendant) => {
@@ -100,9 +100,16 @@ function open(R: Realm, self: Platform, asModal: boolean): void {
   state(self).previous = focusedElement(ownerDocumentOf(id))
   hidePopoversForTopLayer(R, id)
   toggle(R, id, 'closed', 'open')
-  const delegate = focusDelegate(id)
-  if (delegate !== 0) {
-    focus(R, delegate, {})
+  dialogFocusingSteps(R, id)
+}
+
+export function dialogFocusingSteps(R: Realm, id: number): void {
+  const control = getAttributeValue(id, 'autofocus') !== null ? id : focusDelegate(id)
+  const focused = focusedElement(ownerDocumentOf(id))
+  if (control !== 0) {
+    focus(R, control, {})
+  } else if (isModal(id) && focused !== 0 && !isInclusiveAncestor(id, focused)) {
+    blur(R, focused)
   }
 }
 
