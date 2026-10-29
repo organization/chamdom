@@ -5,7 +5,7 @@ import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
-import { focusDelegate, isModal } from './dialog.ts'
+import { closeDialog, focusDelegate, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
@@ -56,7 +56,7 @@ interface DocumentPopovers {
 const popovers = new Map<number, PopoverState>()
 const documents = new Map<number, DocumentPopovers>()
 const managers = new WeakMap<Realm, Manager>()
-const explicitTargets = new Map<number, number>()
+const explicitElements: Record<string, Map<number, number>> = { popovertarget: new Map(), commandfor: new Map() }
 const changingTypes = new Map<number, PopoverType | null>()
 
 function popoverState(id: number): PopoverState {
@@ -90,7 +90,8 @@ export function forgetPopovers(ids: Iterable<number>): void {
   for (const id of ids) {
     popovers.delete(id)
     documents.delete(id)
-    explicitTargets.delete(id)
+    explicitElements.popovertarget.delete(id)
+    explicitElements.commandfor.delete(id)
   }
 }
 
@@ -551,7 +552,7 @@ export function hideRemovedPopovers(R: Realm): void {
 }
 
 function associatedElement(id: number, name: string): number {
-  const explicit = explicitTargets.get(id)
+  const explicit = explicitElements[name].get(id)
   if (explicit !== undefined) {
     const root = rootOf(explicit)
     for (let scope = rootOf(id); scope !== 0; scope = isShadowRootId(scope) ? rootOf(hooks.shadowHost(scope)) : 0) {
@@ -583,7 +584,7 @@ function targetAction(id: number): string {
   return value === 'show' || value === 'hide' ? value : 'toggle'
 }
 
-export function popoverTargetActivation(R: Realm, id: number, eventTarget: number): void {
+function popoverTargetActivation(R: Realm, id: number, eventTarget: number): void {
   const popover = popoverTargetElement(id)
   if (popover === 0) {
     return
@@ -608,8 +609,105 @@ export function popoverTargetActivation(R: Realm, id: number, eventTarget: numbe
   }
 }
 
+const COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover', 'close', 'request-close', 'show-modal']
+const POPOVER_COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover']
+const DIALOG_COMMANDS = ['close', 'request-close', 'show-modal']
+
+function commandState(id: number): string {
+  const value = getAttributeValue(id, 'command') ?? ''
+  if (value.startsWith('--')) {
+    return value
+  }
+  const lowered = asciiLowercase(value)
+  return COMMANDS.includes(lowered) ? lowered : ''
+}
+
+function isValidCommand(command: string, target: number): boolean {
+  if (command.startsWith('--')) {
+    return true
+  }
+  if (command === '' || !isHTMLElement(target)) {
+    return false
+  }
+  return (
+    POPOVER_COMMANDS.includes(command) || (elementLocalName(target) === 'dialog' && DIALOG_COMMANDS.includes(command))
+  )
+}
+
+const platformOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
+
+function runCommand(R: Realm, id: number, target: number): void {
+  const command = commandState(id)
+  if (!isValidCommand(command, target)) {
+    return
+  }
+  if (
+    !fire(R, wrap(target)!, 'command', { cancelable: true, command, source: wrap(id) }, IFACE.CommandEvent) ||
+    !connected(target) ||
+    command.startsWith('--')
+  ) {
+    return
+  }
+  if (command === 'hide-popover' || (command === 'toggle-popover' && isShowing(target))) {
+    if (validity(target, true, 0) === true) {
+      hidePopover(R, target, true, true, false, id)
+    }
+  } else if (command === 'show-popover' || command === 'toggle-popover') {
+    if (validity(target, false, 0) === true) {
+      showPopover(R, target, false, id)
+    }
+  } else if (!isShowing(target)) {
+    const open = getAttributeValue(target, 'open') !== null
+    const value = getAttributeValue(id, 'value')
+    if (command === 'close' && open) {
+      closeDialog(R, platformOf(target), value ?? undefined)
+    } else if (command === 'request-close' && open) {
+      requestCloseDialog(R, platformOf(target), value ?? undefined)
+    } else if (command === 'show-modal' && !open) {
+      showModalDialog(R, platformOf(target))
+    }
+  }
+}
+
+const hasButtonState = (id: number): boolean =>
+  elementLocalName(id) === 'button'
+    ? asciiLowercase(getAttributeValue(id, 'type') ?? '') === 'button'
+    : inputType(id) === 'button'
+
+export function invokerActivation(R: Realm, id: number, eventTarget: number): void {
+  if (!isButton(id) || isDisabled(id) || !fullyActive(ownerDocumentOf(id))) {
+    return
+  }
+  if (formOwner(id) !== 0 && !hasButtonState(id)) {
+    return
+  }
+  const target = elementLocalName(id) === 'button' ? associatedElement(id, 'commandfor') : 0
+  if (target !== 0) {
+    runCommand(R, id, target)
+  } else {
+    popoverTargetActivation(R, id, eventTarget)
+  }
+}
+
 function targetPopover(id: number): number {
-  return isButton(id) ? popoverTargetElement(id) : 0
+  if (!isHTMLElement(id) || elementLocalName(id) !== 'button') {
+    return popoverTargetElement(id)
+  }
+  if (isDisabled(id)) {
+    return 0
+  }
+  const target = associatedElement(id, 'commandfor')
+  if (target === 0) {
+    return popoverTargetElement(id)
+  }
+  if (
+    (formOwner(id) !== 0 && !hasButtonState(id)) ||
+    !POPOVER_COMMANDS.includes(commandState(id)) ||
+    popoverType(target) === null
+  ) {
+    return 0
+  }
+  return target
 }
 
 function stackPosition(id: number): number {
@@ -711,30 +809,41 @@ const POPOVER_ELEMENT = {
   },
 }
 
+function setAssociatedElement(R: Realm, id: number, name: string, value: object | null): void {
+  if (value === null) {
+    explicitElements[name].delete(id)
+    removeAttributeValue(R, id, name)
+    return
+  }
+  setAttributeValue(R, id, name, '')
+  explicitElements[name].set(id, nodeId(value))
+}
+
 const POPOVER_TARGET = {
   get_popoverTargetElement: (_: Realm, self: Platform) =>
     wrapOrNull(associatedElement(idOfSelf(self), 'popovertarget')),
-  set_popoverTargetElement(R: Realm, self: Platform, value: object | null): void {
-    const id = idOfSelf(self)
-    if (value === null) {
-      explicitTargets.delete(id)
-      removeAttributeValue(R, id, 'popovertarget')
-      return
-    }
-    setAttributeValue(R, id, 'popovertarget', '')
-    explicitTargets.set(id, nodeId(value))
-  },
+  set_popoverTargetElement: (R: Realm, self: Platform, value: object | null) =>
+    setAssociatedElement(R, idOfSelf(self), 'popovertarget', value),
   get_popoverTargetAction: (_: Realm, self: Platform) => targetAction(idOfSelf(self)),
   set_popoverTargetAction: (R: Realm, self: Platform, value: string) =>
     setAttributeValue(R, idOfSelf(self), 'popovertargetaction', value),
 }
 
-export function popoverTargetChanged(id: number): void {
-  explicitTargets.delete(id)
+export function elementReferenceChanged(id: number, name: string): void {
+  explicitElements[name]?.delete(id)
 }
 
 export const popoverImplementations = {
   HTMLElement: POPOVER_ELEMENT,
-  HTMLButtonElement: POPOVER_TARGET,
+  HTMLButtonElement: {
+    ...POPOVER_TARGET,
+    get_command(_: Realm, self: Platform): string {
+      const command = commandState(idOfSelf(self))
+      return command.startsWith('--') ? getAttributeValue(idOfSelf(self), 'command')! : command
+    },
+    get_commandForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'commandfor')),
+    set_commandForElement: (R: Realm, self: Platform, value: object | null) =>
+      setAssociatedElement(R, idOfSelf(self), 'commandfor', value),
+  },
   HTMLInputElement: POPOVER_TARGET,
 }
