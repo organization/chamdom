@@ -1,7 +1,7 @@
 {
   "css/css-cascade/all-prop-initial-xml.html": {
-    "pass": 234,
-    "total": 235
+    "pass": 238,
+    "total": 239
   },
   "css/css-cascade/all-prop-revert-layer-noop.html": {
     "pass": 0,
@@ -2407,7 +2407,7 @@
     "total": 12
   },
   "css/cssom/serialize-values.html": {
-    "pass": 672,
+    "pass": 673,
     "total": 697
   },
   "css/cssom/style-attr-stray-braces.tentative.html": {
@@ -6031,22 +6031,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-1.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-2.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-3.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-4.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.system.html": {
     "pass": 0,
     "total": 1
@@ -6883,9 +6867,8 @@
     "total": 2
   },
   "html/dom/render-blocking/script-inserted-style-element.html": {
-    "pass": 0,
-    "total": 2,
-    "status": "TIMEOUT"
+    "pass": 1,
+    "total": 2
   },
   "html/dom/render-blocking/script-inserted-stylesheet-link.html": {
     "pass": 1,

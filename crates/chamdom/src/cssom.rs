@@ -148,7 +148,7 @@ pub fn css_supports(text: &str) -> bool {
 fn supports_condition(text: &str) -> bool {
     crate::styling::enable_preferences();
     let mut parser = Parser::new(text);
-    let context = ParserContext::new(
+    let mut context = ParserContext::new(
         Origin::Author,
         &URL_DATA,
         Some(CssRuleType::Style),
@@ -161,7 +161,7 @@ fn supports_condition(text: &str) -> bool {
     );
     parser
         .parse_entirely(parse_condition_or_declaration)
-        .is_ok_and(|condition| condition.eval(&context))
+        .is_ok_and(|condition| condition.eval(&mut context))
 }
 
 pub fn css_supports_declaration(name: &str, value: &str) -> bool {

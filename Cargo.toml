@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/*", "napi/*"]
+exclude = ["third_party", "vendor"]
 resolver = "3"
 
 [workspace.package]
@@ -48,6 +49,20 @@ napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
 napi-build = "2.6.0"
 napi-derive = "3.6.12"
 quick-xml = "0.42.0"
+
+[patch.crates-io]
+selectors = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+servo_arc = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_atoms = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_dom = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_malloc_size_of = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_static_prefs = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_taffy = { path = "vendor/stylo_taffy" }
+stylo_traits = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+to_shmem = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+to_shmem_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

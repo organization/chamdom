@@ -26,7 +26,7 @@ use style::context::{
 };
 use style::data::{ElementData, ElementDataMut, ElementDataRef, ElementDataWrapper, ElementStyles};
 use style::device::Device;
-use style::device::servo::FontMetricsProvider;
+use style::device::servo::{FontMetricsProvider, MediaData};
 use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::driver::traverse_dom;
 use style::font_metrics::FontMetrics;
@@ -267,7 +267,7 @@ impl<'a> ElementRef<'a> {
 }
 
 pub(crate) fn opaque_element(node: NodeId) -> OpaqueElement {
-    OpaqueElement::from_non_null_ptr(
+    OpaqueElement::from_ptr(
         NonNull::new(node.get() as usize as *mut ()).expect("node ids are non-zero"),
     )
 }
@@ -474,6 +474,8 @@ impl<'a> TElement for ElementRef<'a> {
         false
     }
 
+    fn set_may_have_animations(&self) {}
+
     fn may_have_animations(&self) -> bool {
         false
     }
@@ -639,7 +641,6 @@ static PREFERENCES: Once = Once::new();
 
 pub(crate) fn enable_preferences() {
     PREFERENCES.call_once(|| {
-        style_config::set_pref!("layout.grid.enabled", true);
         style_config::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
         style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
         style_config::set_pref!("layout.css.font-palette.enabled", true);
@@ -711,18 +712,19 @@ pub(crate) struct DocumentStyle {
 }
 
 pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
-    let size = Size2D::new(viewport.0, viewport.1);
     Device::new(
-        MediaType::screen(),
-        selector_quirks_mode(quirks),
-        size,
-        Size2D::new(viewport.0, viewport.1),
-        Scale::new(1.0),
-        Box::new(DefaultFontMetrics),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
-        PrefersColorScheme::Light,
-        PointerCapabilities::default(),
-        PointerCapabilities::default(),
+        Box::new(DefaultFontMetrics),
+        MediaData {
+            media_type: MediaType::screen(),
+            viewport_size: Size2D::new(viewport.0, viewport.1),
+            device_size: Size2D::new(viewport.0, viewport.1),
+            device_pixel_ratio: Scale::new(1.0),
+            quirks_mode: selector_quirks_mode(quirks),
+            prefers_color_scheme: PrefersColorScheme::Light,
+            primary_pointer_capabilities: PointerCapabilities::default(),
+            all_pointer_capabilities: PointerCapabilities::default(),
+        },
     )
 }
 
@@ -746,7 +748,7 @@ fn note_root_style(device: &Device, style: &Arc<ComputedValues>) {
     let font = style.get_font();
     let zoom = style.effective_zoom;
     device.set_root_style(style);
-    device.set_root_font_size(zoom.unzoom(font.clone_font_size().computed_size().px()));
+    device.set_root_font_size(zoom.unzoom(font.slow_clone_font_size().computed_size().px()));
     device.set_root_line_height(
         zoom.unzoom(
             device
@@ -1027,12 +1029,10 @@ impl Tree {
                     .remove_stylesheet(None, &custom_media, sheet, &guard);
             }
             for sheet in &sheets {
-                entry.styles.stylesheets.append_stylesheet(
-                    None,
-                    &custom_media,
-                    sheet.clone(),
-                    &guard,
-                );
+                entry
+                    .styles
+                    .stylesheets
+                    .append_stylesheet(sheet.clone(), &guard);
             }
             entry.sheets = sheets;
             drop(entry.styles.flush(&mut style.stylist, &guard));
