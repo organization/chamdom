@@ -107,6 +107,14 @@ import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.t
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
 import { HTMLDialogElement, forgetModal } from './dialog.ts'
+import {
+  forgetPopovers,
+  hideRemovedPopovers,
+  popoverAttributeChanged,
+  popoverImplementations,
+  popoverTargetActivation,
+  popoverTargetChanged,
+} from './popover.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
 import {
@@ -296,6 +304,11 @@ hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   noteAttribute(localName)
+  if (namespace === null && localName === 'popover') {
+    popoverAttributeChanged(R, id)
+  } else if (namespace === null && localName === 'popovertarget') {
+    popoverTargetChanged(id)
+  }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)
   }
@@ -329,6 +342,7 @@ Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
+  hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
   if (hasShadowRoots()) {
@@ -405,7 +419,11 @@ hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
 hooks.hasActivationBehavior = hasActivationBehavior
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
-hooks.activationBehavior = activationBehavior
+hooks.activationBehavior = (R, id, event) => {
+  activationBehavior(R, id, event)
+  const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
+  popoverTargetActivation(R, id, target === null ? 0 : nodeIdOf(target))
+}
 setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {
   const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
@@ -591,6 +609,7 @@ for (const group of [
   matrixImplementations(),
   { HTMLImageElement, Window: { createImageBitmap } },
   tableImplementations,
+  popoverImplementations,
   elementInternalsImplementations,
   embeddedImplementations,
   fontImplementations(),
@@ -691,12 +710,14 @@ function releaseDocuments(documents: number[]): void {
   forgetReleased(released)
   forgetSheets(documents)
   forgetModal(documents)
+  forgetPopovers(documents)
   forgetFonts(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)
   }
   forgetNodes(released)
+  forgetPopovers(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)
@@ -707,6 +728,7 @@ function releaseDocuments(documents: number[]): void {
 onNodesReleased((ids) => {
   forgetReleased(ids)
   forgetNodes(ids)
+  forgetPopovers(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)

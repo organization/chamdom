@@ -1991,7 +1991,7 @@ const RadioNodeList = {
   },
 }
 
-const isSubmitButton = (id: number): boolean =>
+export const isSubmitButton = (id: number): boolean =>
   (isHTML(id, 'button') && buttonType(id) === 'submit') ||
   (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
 

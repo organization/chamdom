@@ -50,7 +50,7 @@ function setModal(id: number, value: boolean): void {
   }
 }
 
-function focusDelegate(id: number): number {
+export function focusDelegate(id: number): number {
   let first = 0
   let autofocus = 0
   forEachDescendant(id, (descendant) => {
