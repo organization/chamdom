@@ -8,7 +8,10 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
+import { popoverTrigger, showingPopovers } from './popover.ts'
+import { parseInteger } from './reflect.ts'
 import {
+  childrenOf,
   firstElementChildOf,
   isInclusiveAncestor,
   isShadowRootId,
@@ -53,7 +56,7 @@ const isDisabled = (id: number): boolean => {
 }
 
 export function isFocusable(id: number): boolean {
-  if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0) {
+  if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
     return false
   }
   if (!isBeingRendered(id) || isDisabled(id)) {
@@ -84,6 +87,8 @@ export function isFocusable(id: number): boolean {
       case 'audio':
       case 'video':
         return getAttributeValue(id, 'controls') !== null
+      case 'dialog':
+        return true
       default:
         break
     }
@@ -234,10 +239,146 @@ export function activeElement(root: number): object | null {
   return wrap(documentElementOf(document))
 }
 
+export function inertFixup(id: number): void {
+  const document = ownerDocumentOf(id)
+  const focused = focusedElement(document)
+  if (focused !== 0 && isInert(focused)) {
+    focusFixup(document, focused)
+  }
+}
+
 export function focusFixup(document: number, removed: number): void {
   const state = documentState(document)
   if (state.activeElement !== 0 && isInclusiveAncestor(removed, state.activeElement)) {
     state.activeElement = 0
     withFocus.delete(document)
+  }
+}
+
+const tabIndexOf = (id: number): number =>
+  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ??
+  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog' ? -1 : 0)
+
+function isInert(id: number): boolean {
+  for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
+    if (kindOf(node) === ELEMENT_NODE && getAttributeValue(node, 'inert') !== null) {
+      return true
+    }
+  }
+  return false
+}
+
+const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
+
+function flatTreeElements(document: number): number[] {
+  const elements: number[] = []
+  const visit = (node: number): void => {
+    let children = [...childrenOf(node)]
+    const shadow = kindOf(node) === ELEMENT_NODE ? hooks.shadowRootOf(node) : 0
+    if (shadow !== 0) {
+      children = [...childrenOf(shadow)]
+    } else if (kindOf(node) === ELEMENT_NODE && isSlot(node) && isShadowRootId(rootOf(node))) {
+      const assigned = [...childrenOf(hooks.shadowHost(rootOf(node)))].filter(
+        (child) => hooks.assignedSlot(child) === node,
+      )
+      children = assigned.length > 0 ? assigned : children
+    }
+    for (const child of children) {
+      if (kindOf(child) === ELEMENT_NODE) {
+        elements.push(child)
+        visit(child)
+      }
+    }
+  }
+  visit(document)
+  return elements
+}
+
+function sequentialFocusOrder(document: number, elements: number[]): number[] {
+  const triggers = new Set(showingPopovers().map(popoverTrigger))
+  const isOwner = (id: number): boolean => hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id)
+  const owners = new Map<number, number>()
+  const inPopover = new Set<number>()
+  const ownerOf = (id: number): number => {
+    let owner = owners.get(id)
+    if (owner !== undefined) {
+      return owner
+    }
+    const parent = parentOf(id)
+    if (parent === 0) {
+      owner = 0
+    } else if (kindOf(parent) === ELEMENT_NODE && hooks.shadowRootOf(parent) !== 0) {
+      owner = hooks.assignedSlot(id)
+    } else if (isShadowRootId(parent)) {
+      owner = hooks.shadowHost(parent)
+    } else if (parent === documentElementOf(document) || kindOf(parent) !== ELEMENT_NODE) {
+      owner = document
+    } else if (popoverTrigger(id) !== 0) {
+      owner = popoverTrigger(id)
+      inPopover.add(id)
+    } else {
+      owner = ownerOf(parent)
+      if (inPopover.has(parent)) {
+        inPopover.add(id)
+      }
+    }
+    owners.set(id, owner)
+    return owner
+  }
+  const scopes = new Map<number, number[]>()
+  for (const id of elements) {
+    const owner = ownerOf(id)
+    if ((isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0) {
+      scopes.set(owner, [...(scopes.get(owner) ?? []), id])
+    }
+  }
+  const order: number[] = []
+  const flatten = (owner: number, seen: Set<number>): void => {
+    seen.add(owner)
+    const members = scopes.get(owner) ?? []
+    const scope = [...members.filter((id) => inPopover.has(id)), ...members.filter((id) => !inPopover.has(id))]
+    const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
+    for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
+      if (isFocusable(item)) {
+        order.push(item)
+      }
+      if (isOwner(item) && !seen.has(item)) {
+        flatten(item, seen)
+      }
+    }
+  }
+  flatten(document, new Set())
+  return order
+}
+
+export function setNavigationStart(node: number): void {
+  documentState(ownerDocumentOf(node)).navigationStart = node
+}
+
+export function navigateSequentially(R: Realm, document: number, backward: boolean): void {
+  const elements = flatTreeElements(document)
+  const order = sequentialFocusOrder(document, elements)
+  const focused = focusedElement(document)
+  const marked = documentState(document).navigationStart ?? 0
+  const start =
+    marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
+      ? marked
+      : focused
+  let index = order.indexOf(start)
+  if (start === 0) {
+    index = backward ? order.length : -1
+  } else if (index === -1) {
+    const position = elements.indexOf(start)
+    let after = order.findIndex((id) => elements.indexOf(id) > position)
+    if (after === -1) {
+      after = order.length
+    }
+    index = backward ? after : after - 1
+  }
+  const next = order[index + (backward ? -1 : 1)]
+  if (next !== undefined) {
+    focus(R, next, {})
+  } else if (focused !== 0) {
+    blur(R, focused)
   }
 }

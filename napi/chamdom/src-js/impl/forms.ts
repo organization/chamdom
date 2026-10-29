@@ -1693,7 +1693,15 @@ const HTMLOptionElement = {
 
 const buttonType = (id: number): string => {
   const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
-  return value === 'reset' || value === 'button' ? value : 'submit'
+  if (value === 'reset' || value === 'button' || value === 'submit') {
+    return value
+  }
+  const parent = parentOf(id)
+  return getAttributeValue(id, 'command') === null &&
+    getAttributeValue(id, 'commandfor') === null &&
+    (parent === 0 || !isHTML(parent, 'select'))
+    ? 'submit'
+    : 'button'
 }
 
 const HTMLButtonElement = {
@@ -1991,7 +1999,7 @@ const RadioNodeList = {
   },
 }
 
-const isSubmitButton = (id: number): boolean =>
+export const isSubmitButton = (id: number): boolean =>
   (isHTML(id, 'button') && buttonType(id) === 'submit') ||
   (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
 
@@ -2334,7 +2342,10 @@ export function hasActivationBehavior(id: number): boolean {
   if (isHTML(id, 'button')) {
     return !isDisabled(id)
   }
-  if (isHTML(id, 'label', 'summary')) {
+  if (isHTML(id, 'label')) {
+    return labeledControl(id) !== 0
+  }
+  if (isHTML(id, 'summary')) {
     return true
   }
   return isHTML(id, 'a', 'area') && getAttributeValue(id, 'href') !== null
@@ -2475,6 +2486,12 @@ export function activationBehavior(R: Realm, id: number, event: Platform): void 
     return
   }
   if (isHTML(id, 'summary')) {
+    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
+    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
+      if (isInteractive(node)) {
+        return
+      }
+    }
     const details = parentOf(id)
     if (details !== 0 && isHTML(details, 'details')) {
       if (getAttributeValue(details, 'open') === null) {
