@@ -4,6 +4,7 @@ import { availableParallelism } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { startServer, workerEnv } from './server.ts'
 import type { TestResult } from './worker.ts'
 
 const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
@@ -61,9 +62,16 @@ if (!existsSync(ROOT)) {
   process.exit(1)
 }
 
+const CSS_PARSING_DIRECTORIES = readdirSync(join(ROOT, 'css'))
+  .map((spec) => `css/${spec}/parsing`)
+  .filter(
+    (directory) =>
+      existsSync(join(ROOT, directory)) && !DEFAULT_DIRECTORIES.some((covered) => directory.startsWith(`${covered}/`)),
+  )
+
 function isTestFile(path: string, source: () => string): boolean {
   const name = path.slice(path.lastIndexOf('/') + 1)
-  if (/-(ref|notref|manual)\.|\.(xhtml|xht|svg|xml)$|-crash\.html$/.test(name) || name.startsWith('.')) {
+  if (/-(ref|notref|manual)\.|\.(svg|xml)$|-crash\.(html|xhtml)$/.test(name) || name.startsWith('.')) {
     return false
   }
   if (name.endsWith('.any.js')) {
@@ -73,7 +81,7 @@ function isTestFile(path: string, source: () => string): boolean {
   if (name.endsWith('.window.js')) {
     return true
   }
-  if (name.endsWith('.html') || name.endsWith('.htm')) {
+  if (/\.(html?|xhtml|xht)$/.test(name)) {
     return /<script[^>]+src=["']?\/resources\/testharness\.js/.test(source())
   }
   return false
@@ -101,7 +109,7 @@ function discover(directory: string, found: string[]): void {
 }
 
 const tests: string[] = []
-for (const directory of filters.length > 0 ? filters : DEFAULT_DIRECTORIES) {
+for (const directory of filters.length > 0 ? filters : [...DEFAULT_DIRECTORIES, ...CSS_PARSING_DIRECTORIES]) {
   discover(directory, tests)
 }
 tests.sort()
@@ -119,12 +127,14 @@ const queue = [...tests].sort((a, b) => spread(a) - spread(b))
 const results = new Map<string, TestResult>()
 
 const children = new Set<ChildProcess>()
+let stopServer = (): void => {}
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM'] as const) {
   process.on(signal, () => {
     for (const child of children) {
       child.kill('SIGKILL')
     }
+    stopServer()
     process.exit(1)
   })
 }
@@ -135,6 +145,7 @@ function runBatch(paths: string[]): Promise<void> {
     const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [engine], {
       stdio: ['ignore', 'ignore', verbose ? 'inherit' : 'ignore', 'ipc'],
       execArgv: ['--max-old-space-size=4096'],
+      env: workerEnv,
     })
     children.add(child)
     let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
@@ -169,6 +180,7 @@ function runBatch(paths: string[]): Promise<void> {
   })
 }
 
+stopServer = await startServer(verbose)
 await Promise.all(
   Array.from({ length: workers }, async () => {
     for (let paths = queue.splice(0, BATCH); paths.length > 0; paths = queue.splice(0, BATCH)) {
@@ -176,6 +188,7 @@ await Promise.all(
     }
   }),
 )
+stopServer()
 
 const expectations: Expectations = existsSync(EXPECTATIONS) ? JSON.parse(readFileSync(EXPECTATIONS, 'utf8')) : {}
 const next: Expectations = {}

@@ -6,7 +6,8 @@ import { closeWindow, createWindow } from 'chamdom'
 import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
-const ORIGIN = 'http://web-platform.test:8000'
+const HTTP_ORIGIN = 'http://web-platform.test:8000'
+const HTTPS_ORIGIN = 'https://web-platform.test:8443'
 const DEFAULT_TIMEOUT = 10_000
 
 export interface SubtestResult {
@@ -31,76 +32,82 @@ add_completion_callback(function (tests, status) {
 })
 `
 
-const metaScripts = (source: string): string[] =>
-  [...source.matchAll(/^\/\/ META: script=(.+)$/gm)].map((match) => match[1].trim())
-
 const isLongTimeout = (source: string): boolean =>
   /<meta name=["']?timeout["']? content=["']?long/i.test(source) || /^\/\/ META: timeout=long/m.test(source)
 
-function wrapperFor(path: string, source: string): string {
-  const scripts = metaScripts(source)
-    .map((script) => `<script src="${script}"></script>`)
-    .join('\n')
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  return `<!doctype html>
-<meta charset=utf-8>
-<script src="/resources/testharness.js"></script>
-<script src="/resources/testharnessreport.js"></script>
-${scripts}
-<div id=log></div>
-<script src="${name}"></script>
-`
+const OVERRIDES: Record<string, string> = {
+  '/resources/testharnessreport.js': REPORT,
+  '/resources/testdriver-vendor.js': readFileSync(new URL('./testdriver-vendor.js', import.meta.url), 'utf8'),
 }
 
-const VENDOR = readFileSync(new URL('./testdriver-vendor.js', import.meta.url), 'utf8')
-
-const load = (url: string): string | null => {
+const override = (url: string): string | undefined => {
   const parsed = new URL(url)
-  if (parsed.origin !== ORIGIN) {
-    return null
-  }
-  if (parsed.pathname === '/resources/testharnessreport.js') {
-    return REPORT
-  }
-  if (parsed.pathname === '/resources/testdriver-vendor.js') {
-    return VENDOR
+  return /(^|\.)(not-)?web-platform\.test$/.test(parsed.hostname) ? OVERRIDES[parsed.pathname] : undefined
+}
+
+const isFrame = (element: object | null): boolean =>
+  element !== null && ['iframe', 'frame', 'object', 'embed'].includes((element as Element).localName)
+
+interface Fetched {
+  body: Uint8Array
+  contentType?: string
+  urls: string[]
+}
+
+async function fetchResource(url: string, element: object | null, signal: AbortSignal): Promise<Fetched | null> {
+  const text = override(url)
+  if (text !== undefined) {
+    return { body: new TextEncoder().encode(text), contentType: 'text/javascript', urls: [url] }
   }
   try {
-    return readFileSync(join(ROOT, decodeURIComponent(parsed.pathname)), 'utf8')
+    const urls = [url]
+    let response = await fetch(url, { signal, redirect: 'manual' })
+    for (
+      let location = response.headers.get('location');
+      response.status >= 300 && response.status < 400 && location !== null && urls.length <= 20;
+      location = response.headers.get('location')
+    ) {
+      await response.body?.cancel()
+      urls.push(new URL(location, urls.at(-1)).href)
+      response = await fetch(urls.at(-1)!, { signal, redirect: 'manual' })
+    }
+    const body = new Uint8Array(await response.arrayBuffer())
+    if (!response.ok && !isFrame(element)) {
+      return null
+    }
+    return { body, contentType: response.headers.get('content-type') ?? undefined, urls }
   } catch {
     return null
   }
 }
 
-function loadBytes(url: string): Uint8Array | null {
-  const parsed = new URL(url)
-  if (parsed.origin !== ORIGIN) {
-    return null
-  }
-  try {
-    return readFileSync(join(ROOT, decodeURIComponent(parsed.pathname)))
-  } catch {
-    return null
-  }
-}
-
-const CONTENT_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', xml: 'application/xml' }
-
-const fileInterceptor = requestInterceptor((request) => {
-  const text = load(request.url)
-  if (text === null) {
-    return new Response(null, { status: 404 })
-  }
-  const extension = new URL(request.url).pathname.split('.').pop() ?? ''
-  return new Response(text, { headers: { 'Content-Type': CONTENT_TYPES[extension] ?? 'text/html' } })
+const interceptor = requestInterceptor((request) => {
+  const text = override(request.url)
+  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript' } })
 })
 
-function openWindow(url: string, html: string, report: (window: object) => void): { close(): void } {
+interface Page {
+  url: string
+  html: Uint8Array
+  contentType: string
+}
+
+async function fetchPage(url: string): Promise<Page> {
+  const response = await fetch(url)
+  return {
+    url: response.url,
+    html: new Uint8Array(await response.arrayBuffer()),
+    contentType: response.headers.get('content-type') ?? 'text/html',
+  }
+}
+
+function openWindow(page: Page, report: (window: object) => void): { close(): void } {
   if (process.argv[2] === 'jsdom') {
-    const dom = new JSDOM(html, {
-      url,
+    const dom = new JSDOM(Buffer.from(page.html), {
+      url: page.url,
+      contentType: page.contentType,
       runScripts: 'dangerously',
-      resources: { interceptors: [fileInterceptor] },
+      resources: { interceptors: [interceptor] },
       virtualConsole: new VirtualConsole(),
       pretendToBeVisual: true,
       beforeParse: report,
@@ -108,22 +115,21 @@ function openWindow(url: string, html: string, report: (window: object) => void)
     return { close: () => dom.window.close() }
   }
   const window = createWindow({
-    url,
-    html,
+    url: page.url,
+    html: page.html,
+    contentType: page.contentType,
     runScripts: true,
-    loadResource: load,
-    loadBinary: loadBytes,
+    fetchResource,
     console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
     beforeLoad: report,
   })
   return { close: () => closeWindow(window) }
 }
 
-export function runTest(path: string): Promise<TestResult> {
+export async function runTest(path: string): Promise<TestResult> {
   const source = readFileSync(join(ROOT, path), 'utf8')
-  const isScript = path.endsWith('.js')
-  const html = isScript ? wrapperFor(path, source) : source
-  const url = `${ORIGIN}/${isScript ? path.replace(/\.(any|window)\.js$/, `.$1.html`) : path}`
+  const origin = /\.https\.|\.https$|\/https\//.test(path) ? HTTPS_ORIGIN : HTTP_ORIGIN
+  const page = await fetchPage(`${origin}/${path.replace(/\.(any|window)\.js$/, `.$1.html`)}`)
   const timeout = isLongTimeout(source) ? DEFAULT_TIMEOUT * 6 : DEFAULT_TIMEOUT
   return new Promise((resolve) => {
     let settled = false
@@ -150,7 +156,7 @@ export function runTest(path: string): Promise<TestResult> {
       setTimeout(expire, 1000)
     }, timeout)
     try {
-      window = openWindow(url, html, (created) => {
+      window = openWindow(page, (created) => {
         global = created as { timeout?: () => void }
         Object.defineProperty(created, '__chamdomReport', {
           value(subtests: SubtestResult[], status: number, message: string | null) {
