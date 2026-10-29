@@ -148,11 +148,11 @@ function resourceFetcher(
   referrer: () => string,
 ): (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null> {
   return async (url, element, signal) => {
+    const frame = element !== null && /^i?frame$/.test((element as Element).localName)
     try {
       const headers: Record<string, string> = referrer() === '' ? {} : { Referer: referrer() }
       const response = await send(dispatch, url, { headers, element, signal })
       const body = await readAll(response.body)
-      const frame = element !== null && /^i?frame$/.test((element as Element).localName)
       if ((response.status < 200 || response.status > 299) && !frame) {
         throw new Error(`Resource was not loaded. Status: ${response.status}`)
       }
@@ -164,6 +164,9 @@ function resourceFetcher(
           'jsdomError',
           jsdomError('resource-loading', `Could not load ${name}: "${url}"`, { cause, url }),
         )
+      }
+      if (frame) {
+        throw cause
       }
       return null
     }

@@ -434,7 +434,7 @@ function scriptingEnabled(id: number): boolean {
 
 export const lazyAttribute = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'
 
-const isLazy = (id: number): boolean => lazyAttribute(id) && scriptingEnabled(id)
+export const isLazy = (id: number): boolean => lazyAttribute(id) && scriptingEnabled(id)
 
 function nearViewport(id: number): boolean {
   const box = metrics(id)

@@ -11,12 +11,10 @@ import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import type { NetworkFetcher } from './redirects.ts'
+import { type NetworkFetcher, resourceBody } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
-  CANCELED,
   delayLoad,
-  fetchBytes,
   loadDocument,
   startParser,
   syncResources,
@@ -25,7 +23,7 @@ import {
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
-import { deferUntilVisible } from './impl/image.ts'
+import { deferUntilVisible, isLazy } from './impl/image.ts'
 
 export interface WindowOptions {
   url?: string
@@ -423,6 +421,15 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   if (!parent.loadSubresources) {
     return
   }
+  const frame = R.frame!
+  frame.release?.()
+  if (!isLazy(element)) {
+    const release = delayLoad(ownerDocumentOf(element))
+    frame.release = () => {
+      frame.release = undefined
+      release()
+    }
+  }
   const load = (): void => {
     if (url.protocol === 'data:') {
       const decoded = decodeDataUrl(url.href)
@@ -433,20 +440,23 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
       navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
       return
     }
-    const release = delayLoad(ownerDocumentOf(element))
-    void fetchBytes(R, url.href, element).then((bytes) => {
-      if (bytes === CANCELED) {
-        release()
-        return
-      }
-      navigateFrame(R, url.href, bytes ?? '')
-      release()
-    })
+    const signal = R.requests.signal
+    void R.fetchResource(url.href, wrap(element), signal).then(
+      (result) => signal.aborted || navigateFrame(R, url.href, resourceBody(result) ?? ''),
+      () => {
+        if (!signal.aborted) {
+          fire(parent, wrap(element)!, 'error')
+        }
+        frame.release?.()
+      },
+    )
   }
   hooks.setTimeout(
     parent,
     () => {
-      if (!deferUntilVisible(parent, element, load)) {
+      if (deferUntilVisible(parent, element, load)) {
+        frame.release?.()
+      } else {
         load()
       }
     },
