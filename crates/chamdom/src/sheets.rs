@@ -1293,4 +1293,28 @@ impl Tree {
             _ => String::new(),
         }
     }
+
+    pub fn rule_container_conditions(&self, handle: u32, key: usize) -> Vec<String> {
+        let Some(CssRule::Container(rule)) = self.rule(handle, key) else {
+            return Vec::new();
+        };
+        rule.conditions
+            .0
+            .iter()
+            .flat_map(|condition| {
+                let name = condition.name();
+                [
+                    if name.is_none() {
+                        String::new()
+                    } else {
+                        name.to_css_string()
+                    },
+                    condition
+                        .query_condition()
+                        .map(ToCss::to_css_string)
+                        .unwrap_or_default(),
+                ]
+            })
+            .collect()
+    }
 }

@@ -1133,6 +1133,11 @@ pub fn rule_condition(sheet: u32, key: f64) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_container_conditions(sheet: u32, key: f64) -> Vec<String> {
+    with(|tree| tree.rule_container_conditions(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
 pub fn take_adopted() -> Uint32Array {
     Uint32Array::new(with(Tree::take_adopted))
 }

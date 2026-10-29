@@ -332,6 +332,11 @@ const CSSStyleRule = {
   deleteRule: CSSGroupingRule.deleteRule,
 }
 
+function containerPart(self: Platform, part: number): string {
+  const parts = binding.ruleContainerConditions(ruleState(self).sheet, ruleState(self).key)
+  return parts.length === 2 ? parts[part] : ''
+}
+
 const CSSConditionRule = {
   get_conditionText: (_: Realm, self: Platform) => binding.ruleCondition(ruleState(self).sheet, ruleState(self).key),
 }
@@ -453,7 +458,18 @@ export const cssomImplementations = {
   CSSConditionRule,
   CSSMediaRule,
   CSSSupportsRule: {},
-  CSSContainerRule: {},
+  CSSContainerRule: {
+    get_containerName: (_: Realm, self: Platform) => containerPart(self, 0),
+    get_containerQuery: (_: Realm, self: Platform) => containerPart(self, 1),
+    get_conditions(R: Realm, self: Platform): object {
+      const parts = binding.ruleContainerConditions(ruleState(self).sheet, ruleState(self).key)
+      const conditions = new R.intrinsics.Array()
+      for (let index = 0; index < parts.length; index += 2) {
+        conditions.push(Object.assign(new R.intrinsics.Object(), { name: parts[index], query: parts[index + 1] }))
+      }
+      return Object.freeze(conditions)
+    },
+  },
   CSSLayerBlockRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
   },
