@@ -39,5 +39,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: scripts/fetch-wpt.sh
       - run: node wpt/run.ts dom domparsing html/syntax
