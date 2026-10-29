@@ -111,9 +111,9 @@ import {
   forgetPopovers,
   hideRemovedPopovers,
   popoverAttributeChanged,
+  elementReferenceChanged,
+  invokerActivation,
   popoverImplementations,
-  popoverTargetActivation,
-  popoverTargetChanged,
 } from './popover.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
@@ -306,8 +306,8 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   noteAttribute(localName)
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
-  } else if (namespace === null && localName === 'popovertarget') {
-    popoverTargetChanged(id)
+  } else if (namespace === null) {
+    elementReferenceChanged(id, localName)
   }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)
@@ -422,7 +422,7 @@ hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivat
 hooks.activationBehavior = (R, id, event) => {
   activationBehavior(R, id, event)
   const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
-  popoverTargetActivation(R, id, target === null ? 0 : nodeIdOf(target))
+  invokerActivation(R, id, target === null ? 0 : nodeIdOf(target))
 }
 setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {

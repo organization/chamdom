@@ -1693,7 +1693,15 @@ const HTMLOptionElement = {
 
 const buttonType = (id: number): string => {
   const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
-  return value === 'reset' || value === 'button' ? value : 'submit'
+  if (value === 'reset' || value === 'button' || value === 'submit') {
+    return value
+  }
+  const parent = parentOf(id)
+  return getAttributeValue(id, 'command') === null &&
+    getAttributeValue(id, 'commandfor') === null &&
+    (parent === 0 || !isHTML(parent, 'select'))
+    ? 'submit'
+    : 'button'
 }
 
 const HTMLButtonElement = {

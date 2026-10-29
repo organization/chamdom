@@ -129,21 +129,25 @@ export function closeDialog(R: Realm, self: Platform, result: string | undefined
   hooks.setTimeout(R, () => fire(R, wrap(id)!, 'close'), 0)
 }
 
+export const showModalDialog = (R: Realm, self: Platform): void => open(R, self, true)
+
+export function requestCloseDialog(R: Realm, self: Platform, result: string | undefined): void {
+  const id = idOfSelf(self)
+  if (!isOpen(id)) {
+    return
+  }
+  if (fire(R, wrap(id)!, 'cancel', { cancelable: true })) {
+    closeDialog(R, self, result)
+  }
+}
+
 const CLOSED_BY = ['any', 'closerequest', 'none']
 
 export const HTMLDialogElement = {
   show: (R: Realm, self: Platform) => open(R, self, false),
-  showModal: (R: Realm, self: Platform) => open(R, self, true),
+  showModal: showModalDialog,
   close: (R: Realm, self: Platform, result?: string) => closeDialog(R, self, result),
-  requestClose(R: Realm, self: Platform, result?: string): void {
-    const id = idOfSelf(self)
-    if (!isOpen(id)) {
-      return
-    }
-    if (fire(R, wrap(id)!, 'cancel', { cancelable: true })) {
-      closeDialog(R, self, result)
-    }
-  },
+  requestClose: requestCloseDialog,
   get_returnValue: (_: Realm, self: Platform) => state(self).returnValue,
   set_returnValue: (_: Realm, self: Platform, value: string) => void (state(self).returnValue = value),
   get_closedBy(_: Realm, self: Platform): string {
