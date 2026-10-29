@@ -8,6 +8,7 @@ import { formStatesVersion, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 const FOCUS = 2
@@ -16,6 +17,7 @@ const FOCUS_WITHIN = 2147483648
 const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
+const POPOVER_OPEN = 2 ** 47
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress'
 
@@ -157,6 +159,7 @@ function flatParent(id: number): number {
 }
 
 let focusTargets = new Set<number>()
+let popoverTargets = new Set<number>()
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
@@ -184,6 +187,13 @@ export function syncStates(context: number): void {
     targets.add(id)
   }
   focusTargets = new Set([...chain, ...focusHosts])
+  for (const id of popoverTargets) {
+    targets.add(id)
+  }
+  popoverTargets = new Set(showingPopovers())
+  for (const id of popoverTargets) {
+    targets.add(id)
+  }
   const target = targetElement(document, url)
   if (target !== 0) {
     targets.add(target)
@@ -210,6 +220,9 @@ export function syncStates(context: number): void {
     }
     if (isModal(id)) {
       bits += MODAL
+    }
+    if (isPopoverOpen(id)) {
+      bits += POPOVER_OPEN
     }
     if (id === active || focusHosts.has(id)) {
       bits += FOCUS

@@ -7,10 +7,11 @@ import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { focus, focusedElement, isFocusable } from './focus.ts'
+import { blur, focus, focusedElement, isFocusable } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
-import { forEachDescendant } from './tree.ts'
+import { hidePopoversForTopLayer, isShowing } from './popover.ts'
+import { forEachDescendant, isInclusiveAncestor } from './tree.ts'
 
 interface DialogState {
   returnValue: string
@@ -83,21 +84,32 @@ function open(R: Realm, self: Platform, asModal: boolean): void {
   if (asModal && (read(id, KIND) & CONNECTED) === 0) {
     throw domException(R, 'InvalidStateError', 'The dialog is not connected.')
   }
+  if (asModal && isShowing(id)) {
+    throw domException(R, 'InvalidStateError', 'The dialog is already showing as a popover.')
+  }
   if (
     !fire(R, wrap(id)!, 'beforetoggle', { cancelable: true, oldState: 'closed', newState: 'open' }, IFACE.ToggleEvent)
   ) {
     return
   }
-  if (isOpen(id)) {
+  if (isOpen(id) || (asModal && ((read(id, KIND) & CONNECTED) === 0 || isShowing(id)))) {
     return
   }
   setAttributeValue(R, id, 'open', '')
   setModal(id, asModal)
   state(self).previous = focusedElement(ownerDocumentOf(id))
+  hidePopoversForTopLayer(R, id)
   toggle(R, id, 'closed', 'open')
-  const delegate = focusDelegate(id)
-  if (delegate !== 0) {
-    focus(R, delegate, {})
+  dialogFocusingSteps(R, id)
+}
+
+export function dialogFocusingSteps(R: Realm, id: number): void {
+  const control = getAttributeValue(id, 'autofocus') !== null ? id : focusDelegate(id)
+  const focused = focusedElement(ownerDocumentOf(id))
+  if (control !== 0) {
+    focus(R, control, {})
+  } else if (isModal(id) && focused !== 0 && !isInclusiveAncestor(id, focused)) {
+    blur(R, focused)
   }
 }
 
@@ -124,21 +136,25 @@ export function closeDialog(R: Realm, self: Platform, result: string | undefined
   hooks.setTimeout(R, () => fire(R, wrap(id)!, 'close'), 0)
 }
 
+export const showModalDialog = (R: Realm, self: Platform): void => open(R, self, true)
+
+export function requestCloseDialog(R: Realm, self: Platform, result: string | undefined): void {
+  const id = idOfSelf(self)
+  if (!isOpen(id)) {
+    return
+  }
+  if (fire(R, wrap(id)!, 'cancel', { cancelable: true })) {
+    closeDialog(R, self, result)
+  }
+}
+
 const CLOSED_BY = ['any', 'closerequest', 'none']
 
 export const HTMLDialogElement = {
   show: (R: Realm, self: Platform) => open(R, self, false),
-  showModal: (R: Realm, self: Platform) => open(R, self, true),
+  showModal: showModalDialog,
   close: (R: Realm, self: Platform, result?: string) => closeDialog(R, self, result),
-  requestClose(R: Realm, self: Platform, result?: string): void {
-    const id = idOfSelf(self)
-    if (!isOpen(id)) {
-      return
-    }
-    if (fire(R, wrap(id)!, 'cancel', { cancelable: true })) {
-      closeDialog(R, self, result)
-    }
-  },
+  requestClose: requestCloseDialog,
   get_returnValue: (_: Realm, self: Platform) => state(self).returnValue,
   set_returnValue: (_: Realm, self: Platform, value: string) => void (state(self).returnValue = value),
   get_closedBy(_: Realm, self: Platform): string {

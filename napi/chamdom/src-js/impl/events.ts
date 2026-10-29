@@ -285,7 +285,7 @@ const isShadowIncludingInclusiveAncestor = (ancestor: number, node: number): boo
   return false
 }
 
-function retarget(a: object | null, b: object): object | null {
+function retarget(a: object | null, b: object | null): object | null {
   let current = a
   for (;;) {
     if (current === null || !isNodeObject(current)) {
@@ -295,7 +295,7 @@ function retarget(a: object | null, b: object): object | null {
     if (!isShadowRoot(root)) {
       return current
     }
-    if (isNodeObject(b) && isShadowIncludingInclusiveAncestor(root, nodeIdOfObject(b))) {
+    if (b !== null && isNodeObject(b) && isShadowIncludingInclusiveAncestor(root, nodeIdOfObject(b))) {
       return current
     }
     current = wrap(hooks.shadowHost(root))
@@ -427,7 +427,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     if (activationTarget !== null) {
       const activationId = nodeIdOfObject(activationTarget)
       if ((state.flags & CANCELED) === 0) {
-        hooks.activationBehavior(R, activationId, event)
+        hooks.activationBehavior(R, activationId, event, target)
       } else {
         hooks.legacyCanceledActivation(R, activationId, event, preActivation)
       }
@@ -981,6 +981,12 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
   result.CompositionEvent.initCompositionEvent = initializer('view', 'data')
   result.MouseEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget
   result.FocusEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget
+  const source = (_: Realm, self: Platform): object | null => {
+    const state = eventState(self)
+    return retarget((state.init.source as object | null | undefined) ?? null, state.currentTarget)
+  }
+  result.ToggleEvent.get_source = source
+  result.CommandEvent.get_source = source
   result.UIEvent.get_which = (_: Realm, self: Platform) => {
     const init = eventState(self).init
     if ('keyCode' in init) {

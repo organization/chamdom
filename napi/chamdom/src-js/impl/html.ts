@@ -305,7 +305,7 @@ export const HTMLElement = {
     if (parsed !== null && parsed >= -2147483648 && parsed <= 2147483647) {
       return parsed
     }
-    return isFocusable(id) ||
+    return (isFocusable(id) && !isHTMLName(id, 'dialog')) ||
       isHTMLName(id, 'a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea', 'summary')
       ? 0
       : -1
