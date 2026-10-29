@@ -3,6 +3,7 @@ import { Buffer, Blob as HostBlob } from 'node:buffer'
 import type { Realm } from '../realm.ts'
 import { documentState } from './document.ts'
 import { createBlob, hostBlobOf } from './file.ts'
+import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 import { queueTask } from './window.ts'
 
 const TYPES: Record<string, string> = {
@@ -166,7 +167,27 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
     }
   }
 
-  function fetch(input: unknown, _init?: unknown): Promise<Response> {
+  async function fetchNetwork(url: URL, init: RequestInit | undefined): Promise<Response> {
+    const fetcher: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
+    const response = await fetcher(
+      url.href,
+      {
+        method: init?.method ?? 'GET',
+        headers: init?.headers,
+        body: init?.body === undefined || init.body === null ? undefined : Buffer.from(await bodyBytes(init.body)),
+      },
+      undefined,
+    )
+    const body =
+      response.body === null ? null : new Uint8Array(await new globalThis.Response(response.body).arrayBuffer())
+    return new Response(
+      body,
+      { status: response.status, statusText: response.statusText, headers: [...response.headers] },
+      response.url,
+    )
+  }
+
+  function fetch(input: unknown, init?: RequestInit): Promise<Response> {
     return new R.intrinsics.Promise<Response>((resolve, reject) => {
       const source =
         typeof input === 'object' && input !== null && 'url' in input
@@ -193,6 +214,10 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
           }
           if (url.protocol === 'blob:') {
             reject(new R.intrinsics.TypeError('Failed to fetch'))
+            return
+          }
+          if (R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
+            fetchNetwork(url, init).then(resolve, () => reject(new R.intrinsics.TypeError('Failed to fetch')))
             return
           }
           const bytes = R.loadBinary?.(url.href) ?? null

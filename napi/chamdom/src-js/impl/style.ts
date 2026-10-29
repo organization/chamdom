@@ -5,13 +5,14 @@ import { attributeVersion, binding, elementLocalName, treeVersion } from '../nat
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
+import { type FetchedResource, resourceBody } from '../redirects.ts'
 import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
-import { baseURL, parseURL } from './document.ts'
+import { baseURL, documentState, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 
 interface StyleState {
@@ -279,6 +280,75 @@ function pseudoElement(value: string | null | undefined): string | null | undefi
 const importURLs = new Map<number, string>()
 let importsTree = -1
 let importsAttributes = -1
+const importLoads = new Map<number, { count: number; waiters: (() => void)[] }>()
+
+function importURL(document: number, item: { id: number; url: string; sheet: number; parent: number }): URL | null {
+  let url: URL | null = null
+  try {
+    url = new URL(item.url, importBase(document, item.sheet, item.parent))
+  } catch {}
+  if (url !== null) {
+    importURLs.set(item.id, url.href)
+  }
+  return url
+}
+
+function fetchImports(R: Realm, document: number): void {
+  for (const item of binding.takeImports(document)) {
+    const url = importURL(document, item)
+    const loads = importLoads.get(document) ?? { count: 0, waiters: [] }
+    importLoads.set(document, loads)
+    loads.count++
+    const signal = R.requests.signal
+    const fetched =
+      url === null
+        ? Promise.resolve(null)
+        : R.fetchResource!(url.href, null, signal).then(
+            (result) => styleSheetText(document, url.href, result),
+            () => null,
+          )
+    void fetched.then((text) => {
+      if (!signal.aborted) {
+        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
+        fetchImports(R, document)
+      }
+      loads.count--
+      if (loads.count === 0) {
+        importLoads.delete(document)
+        loads.waiters.forEach((callback) => callback())
+      }
+    })
+  }
+}
+
+export function styleSheetText(
+  document: number,
+  url: string,
+  result: Uint8Array | FetchedResource | null,
+): string | null {
+  const body = resourceBody(result)
+  if (body === null) {
+    return null
+  }
+  if (!(result instanceof Uint8Array) && result?.contentType !== undefined) {
+    const origin = new URL(documentState(document).url).origin
+    const sameOrigin = (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
+    const essence = result.contentType.split(';')[0].trim().toLowerCase()
+    if (essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
+      return null
+    }
+  }
+  return new TextDecoder().decode(body)
+}
+
+export function whenImportsLoaded(document: number, callback: () => void): void {
+  const loads = importLoads.get(document)
+  if (loads === undefined) {
+    callback()
+  } else {
+    loads.waiters.push(callback)
+  }
+}
 
 function ownerBase(document: number, owner: number): string {
   const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
@@ -337,18 +407,15 @@ export function loadImports(context: number): void {
   }
   const document = ownerDocumentOf(context)
   const R = documentRealms[document]
-  for (let pending = binding.takeImports(document); pending.length > 0; pending = binding.takeImports(document)) {
-    for (const item of pending) {
-      const base = importBase(document, item.sheet, item.parent)
-      let url: URL | null = null
-      try {
-        url = new URL(item.url, base)
-      } catch {}
-      if (url !== null) {
-        importURLs.set(item.id, url.href)
+  if (R?.fetchResource !== undefined) {
+    fetchImports(R, document)
+  } else {
+    for (let pending = binding.takeImports(document); pending.length > 0; pending = binding.takeImports(document)) {
+      for (const item of pending) {
+        const url = importURL(document, item)
+        const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href)
+        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
       }
-      const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href)
-      reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
     }
   }
   importsTree = treeVersion()

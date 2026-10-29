@@ -439,11 +439,7 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
         release()
         return
       }
-      if (bytes === null) {
-        fire(parent, wrap(element)!, 'error')
-      } else {
-        navigateFrame(R, url.href, bytes)
-      }
+      navigateFrame(R, url.href, bytes ?? '')
       release()
     })
   }
@@ -585,7 +581,7 @@ export function closeChamdomWindow(window: object): void {
     closeWindow(state)
     if (state.released !== true) {
       state.released = true
-      releaseRealm(state.realm)
+      setImmediate(() => releaseRealm(state.realm))
     }
   }
 }

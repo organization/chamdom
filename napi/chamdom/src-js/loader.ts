@@ -1,7 +1,7 @@
 import vm from 'node:vm'
 
 import { domException } from './errors.ts'
-import { type DocumentState, documentState, parseURL } from './impl/document.ts'
+import { type DocumentState, bodyOf, documentState, parseURL } from './impl/document.ts'
 import { cePop, cePush } from './impl/custom-elements.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire, reportException } from './impl/events.ts'
@@ -11,11 +11,12 @@ import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { imageInserted } from './impl/image.ts'
-import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, rootOf } from './impl/tree.ts'
-import { styleBlockFailed, updateStyleBlock } from './impl/style.ts'
+import { firstChildOf, following, isShadowRootId, kindOf, nextSiblingOf, rootOf } from './impl/tree.ts'
+import { loadImports, styleBlockFailed, styleSheetText, updateStyleBlock, whenImportsLoaded } from './impl/style.ts'
 import {
   CDATA_SECTION_NODE,
   CONNECTED,
+  ELEMENT_NODE,
   KIND,
   NS_HTML,
   SCRIPT_STARTED,
@@ -29,10 +30,15 @@ import {
   write,
 } from './native.ts'
 import type { Realm } from './realm.ts'
+import { type FetchedResource, resourceBody } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
-export type ResourceFetcher = (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null>
+export type ResourceFetcher = (
+  url: string,
+  element: object | null,
+  signal: AbortSignal,
+) => Promise<Uint8Array | FetchedResource | null>
 
 export const CANCELED = Symbol('canceled')
 
@@ -41,7 +47,7 @@ type Fetched = string | null | typeof CANCELED
 export function fetchBytes(R: Realm, url: string, element: number): Promise<Uint8Array | null | typeof CANCELED> {
   const signal = R.requests.signal
   return R.fetchResource!(url, element === 0 ? null : wrap(element), signal).then(
-    (bytes) => (signal.aborted ? CANCELED : bytes),
+    (result) => (signal.aborted ? CANCELED : resourceBody(result)),
     () => (signal.aborted ? CANCELED : null),
   )
 }
@@ -83,11 +89,148 @@ interface PreparedScript {
   document: number
   url: string
   code: Fetched | undefined
+  line?: number
   release?: () => void
 }
 
 const prepared = new Map<number, PreparedScript>()
 const blockingSheets = new Map<number, (() => void)[]>()
+const loadingSheets = new Map<number, Set<number>>()
+const sheetWaiters = new Map<number, (() => void)[]>()
+
+const renderBlocking = new Map<number, Set<number>>()
+const implicitlyBlocking = new Set<number>()
+const expectLinks = new Map<number, Set<number>>()
+
+const allowsRenderBlocking = (document: number): boolean =>
+  !isXMLDocument(document) && bodyOf(document) === 0 && documentState(document).readyState === 'loading'
+
+const blocksRender = (id: number): boolean =>
+  asciiLowercase(getAttributeValue(id, 'blocking') ?? '')
+    .split(/[\t\n\f\r ]+/)
+    .includes('render')
+
+function blockRendering(document: number, id: number): void {
+  if (allowsRenderBlocking(document)) {
+    const set = renderBlocking.get(document) ?? new Set<number>()
+    set.add(id)
+    renderBlocking.set(document, set)
+  }
+}
+
+function unblockRendering(document: number, id: number): void {
+  implicitlyBlocking.delete(id)
+  const set = renderBlocking.get(document)
+  if (set?.delete(id) && set.size === 0) {
+    renderBlocking.delete(document)
+  }
+}
+
+function expectedElementParsed(document: number, fragment: string): boolean {
+  if (binding.elementById(document, fragment) !== 0) {
+    return true
+  }
+  for (let node = following(document, document); node !== 0; node = following(node, document)) {
+    if (
+      kindOf(node) === ELEMENT_NODE &&
+      elementLocalName(node) === 'a' &&
+      getAttributeValue(node, 'name') === fragment
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+const mediaMatches = (document: number, id: number): boolean => {
+  const media = getAttributeValue(id, 'media')
+  return media === null || binding.matchMedia(document, media)
+}
+
+function expectedFragment(document: number, link: number): string | null {
+  const href = getAttributeValue(link, 'href')
+  const target = href === null ? null : parseURL(document, href)
+  return target !== null &&
+    target.hash.length > 1 &&
+    target.href.split('#')[0] === documentState(document).url.split('#')[0]
+    ? decodeURIComponent(target.hash.slice(1))
+    : null
+}
+
+function expectLink(document: number, link: number): void {
+  if (blocksRender(link) && mediaMatches(document, link) && expectedFragment(document, link) !== null) {
+    const links = expectLinks.get(document) ?? new Set<number>()
+    links.add(link)
+    expectLinks.set(document, links)
+    blockRendering(document, link)
+  }
+}
+
+function collectExpectLinks(document: number): void {
+  for (let node = following(document, document); node !== 0; node = following(node, document)) {
+    if (
+      kindOf(node) === ELEMENT_NODE &&
+      namespaceOf(node) === NS_HTML &&
+      elementLocalName(node) === 'link' &&
+      asciiLowercase(getAttributeValue(node, 'rel') ?? '')
+        .split(/[\t\n\f\r ]+/)
+        .includes('expect')
+    ) {
+      expectLink(document, node)
+    }
+  }
+}
+
+function checkExpectLinks(document: number): void {
+  for (const link of expectLinks.get(document) ?? []) {
+    const fragment = expectedFragment(document, link)
+    if (
+      (read(link, KIND) & CONNECTED) === 0 ||
+      !blocksRender(link) ||
+      !mediaMatches(document, link) ||
+      fragment === null ||
+      expectedElementParsed(document, fragment)
+    ) {
+      expectLinks.get(document)!.delete(link)
+      unblockRendering(document, link)
+    }
+  }
+}
+
+hooks.renderBlocked = (document) => {
+  checkExpectLinks(document)
+  for (const id of renderBlocking.get(document) ?? []) {
+    if (
+      (read(id, KIND) & CONNECTED) === 0 ||
+      ownerDocumentOf(id) !== document ||
+      (!implicitlyBlocking.has(id) && !blocksRender(id))
+    ) {
+      unblockRendering(document, id)
+    }
+  }
+  return renderBlocking.has(document) || allowsRenderBlocking(document)
+}
+
+function afterBlockingSheets(document: number, callback: () => void): boolean {
+  if ((loadingSheets.get(document)?.size ?? 0) === 0) {
+    return false
+  }
+  const waiters = sheetWaiters.get(document) ?? []
+  waiters.push(callback)
+  sheetWaiters.set(document, waiters)
+  return true
+}
+
+function sheetSettled(document: number, link: number): void {
+  const loading = loadingSheets.get(document)
+  if (loading === undefined || !loading.delete(link) || loading.size > 0) {
+    return
+  }
+  loadingSheets.delete(document)
+  const waiters = sheetWaiters.get(document) ?? []
+  sheetWaiters.delete(document)
+  waiters.forEach((callback) => callback())
+}
 const linkURLs = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
@@ -120,6 +263,7 @@ interface ParserSession {
   ignoreDestructiveWrites: number
   fetching: boolean
   writes: string
+  steps: number[] | undefined
 }
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
@@ -218,8 +362,9 @@ function executeScript(R: Realm, script: number, session?: ParserSession): void 
       fire(R, wrap(script)!, 'error')
       return
     }
-    evaluate(R, job.document, script, job.code, job.url, 0, session, true)
+    evaluate(R, job.document, script, job.code, job.url, job.line ?? 0, session, job.line === undefined)
   } finally {
+    unblockRendering(job.document, script)
     job.release?.()
   }
 }
@@ -297,6 +442,17 @@ function prepareScript(script: number, session?: ParserSession): void {
   }
   if (source === null) {
     const lineOffset = session === undefined ? 0 : Math.max(0, binding.scriptLine(script) - 1)
+    if (session !== undefined && (loadingSheets.get(document)?.size ?? 0) > 0) {
+      prepared.set(script, {
+        element: wrap(script)!,
+        document,
+        url: documentState(document).url,
+        code: text,
+        line: lineOffset,
+      })
+      session.pending = script
+      return
+    }
     evaluate(R, document, script, text, documentState(document).url, lineOffset, session, false)
     return
   }
@@ -309,6 +465,9 @@ function prepareScript(script: number, session?: ParserSession): void {
     return
   }
   prepared.set(script, { element: wrap(script)!, document, url: url.href, code: undefined })
+  if (blocksRender(script)) {
+    blockRendering(document, script)
+  }
   const async = getAttributeValue(script, 'async') !== null
   if (session !== undefined && async) {
     session.async.push(script)
@@ -374,6 +533,9 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
         }
         return 0
       }
+      if (afterBlockingSheets(document, () => resumeParser(R, document, session))) {
+        return 0
+      }
       session.pending = 0
       flushWrites(document, session)
       session.nesting++
@@ -381,8 +543,12 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       session.nesting--
       continue
     }
+    if (allowsRenderBlocking(document)) {
+      collectExpectLinks(document)
+    }
     cePush()
-    const step = binding.parserStep(document, writtenOnly)
+    const step = session.steps === undefined ? binding.parserStep(document, writtenOnly) : (session.steps.shift() ?? -1)
+    checkExpectLinks(document)
     processMutationLog()
     hooks.afterMutation(R)
     // ponytail: rescans the document for declarative shadow roots after every script, O(nodes × scripts)
@@ -409,6 +575,9 @@ function resumeParser(R: Realm, document: number, session: ParserSession): void 
 function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
   const scripts = session.deferred
   const run = (codes: Fetched[]): void => {
+    if (scripts.length > 0 && afterBlockingSheets(R.document, () => run(codes))) {
+      return
+    }
     scripts.forEach((script, index) => {
       prepared.get(script)!.code = codes[index]
       executeScript(R, script, session)
@@ -424,6 +593,10 @@ function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
 }
 
 function finishParsing(R: Realm, document: number, session: ParserSession): void {
+  for (const link of expectLinks.get(document) ?? []) {
+    unblockRendering(document, link)
+  }
+  expectLinks.delete(document)
   const state = documentState(document)
   state.readyState = 'interactive'
   fire(R, wrap(document)!, 'readystatechange')
@@ -455,6 +628,17 @@ export function startParser(document: number, html: string, scripting: boolean, 
   binding.closeParser(document)
 }
 
+function xmlScripts(document: number): number[] {
+  const scripts: number[] = []
+  // HACK: the XML parser builds the whole tree at once, so its scripts run afterwards, in tree order.
+  for (let node = following(document, document); node !== 0; node = following(node, document)) {
+    if (kindOf(node) === ELEMENT_NODE && namespaceOf(node) === NS_HTML && elementLocalName(node) === 'script') {
+      scripts.push(node)
+    }
+  }
+  return scripts
+}
+
 export function loadDocument(R: Realm): void {
   const document = R.document
   const state = documentState(document)
@@ -468,6 +652,7 @@ export function loadDocument(R: Realm): void {
     ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
+    steps: isXMLDocument(document) ? xmlScripts(document) : undefined,
   }
   sessions.set(state, session)
   if (runParser(R, document, session, false) === -1) {
@@ -500,6 +685,7 @@ export function documentOpen(R: Realm, document: number): void {
     ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
+    steps: undefined,
   })
   state.readyState = 'loading'
 }
@@ -550,6 +736,9 @@ export function loadLink(id: number): void {
   const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
   const href = getAttributeValue(id, 'href')
   const alternate = rel.includes('alternate')
+  if (rel.includes('expect')) {
+    expectLink(document, id)
+  }
   if (
     !rel.includes('stylesheet') ||
     (alternate && (getAttributeValue(id, 'title') ?? '') === '') ||
@@ -574,13 +763,43 @@ export function loadLink(id: number): void {
   }
   if (R.fetchResource !== undefined && url !== null) {
     const release = delayLoad(document)
-    void fetchText(R, url.href, id).then((text) => {
-      if (text !== CANCELED && current()) {
-        apply(text)
-        fire(R, wrap(id)!, text === null ? 'error' : 'load')
+    const media = getAttributeValue(id, 'media')
+    const parserCreated = executing === 0 && sessions.has(documentState(document))
+    if (parserCreated && (media === null || binding.matchMedia(document, media))) {
+      const loading = loadingSheets.get(document) ?? new Set<number>()
+      loading.add(id)
+      loadingSheets.set(document, loading)
+    }
+    if (parserCreated || blocksRender(id)) {
+      blockRendering(document, id)
+      if (parserCreated) {
+        implicitlyBlocking.add(id)
       }
-      release()
-    })
+    }
+    const signal = R.requests.signal
+    void R.fetchResource(url.href, wrap(id), signal)
+      .then(
+        (result) => (signal.aborted ? CANCELED : styleSheetText(document, url.href, result)),
+        () => (signal.aborted ? CANCELED : null),
+      )
+      .then((text) => {
+        if (text === CANCELED || !current()) {
+          sheetSettled(document, id)
+          unblockRendering(document, id)
+          release()
+          return
+        }
+        apply(text)
+        loadImports(id)
+        whenImportsLoaded(document, () => {
+          if (current()) {
+            fire(R, wrap(id)!, text === null ? 'error' : 'load')
+          }
+          sheetSettled(document, id)
+          unblockRendering(document, id)
+          release()
+        })
+      })
     return
   }
   const text = url === null || R.loadResource === undefined ? null : R.loadResource(url.href)
@@ -632,11 +851,36 @@ export function syncResources(): void {
       const document = ownerDocumentOf(id)
       const R = documentRealms[document]
       if (isActive(R, document) && namespaceOf(id) === NS_HTML) {
-        hooks.setTimeout(
-          R,
-          () => (read(id, KIND) & CONNECTED) !== 0 && fire(R, wrap(id)!, styleBlockFailed(id) ? 'error' : 'load'),
-          0,
-        )
+        const settle = (): void =>
+          hooks.setTimeout(
+            R,
+            () => (read(id, KIND) & CONNECTED) !== 0 && fire(R, wrap(id)!, styleBlockFailed(id) ? 'error' : 'load'),
+            0,
+          )
+        if (R.fetchResource === undefined) {
+          settle()
+          continue
+        }
+        const parserCreated = executing === 0 && sessions.has(documentState(document))
+        if (parserCreated) {
+          const loading = loadingSheets.get(document) ?? new Set<number>()
+          loading.add(id)
+          loadingSheets.set(document, loading)
+        }
+        if (parserCreated || blocksRender(id)) {
+          blockRendering(document, id)
+          if (parserCreated) {
+            implicitlyBlocking.add(id)
+          }
+        }
+        const release = delayLoad(document)
+        loadImports(id)
+        whenImportsLoaded(document, () => {
+          settle()
+          sheetSettled(document, id)
+          unblockRendering(document, id)
+          hooks.setTimeout(R, release, 0)
+        })
       }
     } else {
       prepareScript(id)

@@ -115,11 +115,14 @@ export function renderingWanted(R: Realm): boolean {
 
 const now = (R: Realm): number => performance.now() + performance.timeOrigin - R.timeOrigin
 
-const closed = (R: Realm): boolean =>
-  R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
+const closed = (R: Realm): boolean => R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
 
 function updateRendering(R: Realm): void {
   if (closed(R)) {
+    return
+  }
+  if (hooks.renderBlocked(R.document)) {
+    scheduleRendering(R)
     return
   }
   const rendering = renderingOf(R)

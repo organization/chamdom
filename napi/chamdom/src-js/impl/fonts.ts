@@ -6,6 +6,7 @@ import { attributeVersion, binding, treeVersion } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
+import { resourceBody } from '../redirects.ts'
 import { documentRealms } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { idOfSelf } from './node.ts'
@@ -119,6 +120,14 @@ function readBytes(R: Realm, url: string): Uint8Array | null {
   return R.loadBinary?.(url) ?? null
 }
 
+async function fetchFont(R: Realm, url: string): Promise<Uint8Array | null> {
+  const bytes = readBytes(R, url)
+  if (bytes !== null || url.startsWith('data:') || R.fetchResource === undefined) {
+    return bytes
+  }
+  return R.fetchResource(url, null, R.requests.signal).then(resourceBody, () => null)
+}
+
 function settle(state: FaceState, face: object, ok: boolean): void {
   state.status = ok ? 'loaded' : 'error'
   if (ok) {
@@ -154,6 +163,20 @@ function startLoad(face: object): void {
     beginLoading(set)
   }
   const R = state.realm
+  const load = async (source: string): Promise<boolean> => {
+    for (const candidate of sourceUrls(source)) {
+      let url: string
+      try {
+        url = new URL(candidate, state.base).href
+      } catch {
+        continue
+      }
+      if (register(state, await fetchFont(R, url))) {
+        return true
+      }
+    }
+    return false
+  }
   queueTask(
     R,
     () => {
@@ -161,19 +184,7 @@ function startLoad(face: object): void {
         settle(state, face, register(state, state.source))
         return
       }
-      for (const candidate of sourceUrls(state.source)) {
-        let url: string
-        try {
-          url = new URL(candidate, state.base).href
-        } catch {
-          continue
-        }
-        if (register(state, readBytes(R, url))) {
-          settle(state, face, true)
-          return
-        }
-      }
-      settle(state, face, false)
+      void load(state.source).then((ok) => settle(state, face, ok))
     },
     0,
   )

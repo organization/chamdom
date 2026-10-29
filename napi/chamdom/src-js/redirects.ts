@@ -1,3 +1,12 @@
+export interface FetchedResource {
+  body: Uint8Array
+  contentType?: string
+  urls?: string[]
+}
+
+export const resourceBody = (result: Uint8Array | FetchedResource | null): Uint8Array | null =>
+  result === null || result instanceof Uint8Array ? result : result.body
+
 export interface CookieAccess {
   get(url: string): string
   set(url: string, value: string): void
