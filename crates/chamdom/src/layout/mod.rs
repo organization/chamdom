@@ -1295,7 +1295,12 @@ impl Pass<'_> {
         };
         text.break_all_lines(Some(width));
         text.align(
-            alignment(self.boxes[index].style.clone_text_align()),
+            alignment(
+                self.boxes[index]
+                    .style
+                    .get_inherited_text()
+                    .slow_clone_text_align(),
+            ),
             AlignmentOptions::default(),
         );
         let content = Size {

@@ -48,7 +48,10 @@ pub(crate) fn line_height(style: &ComputedValues) -> f32 {
 pub(crate) const fn white_space_collapse(input: StyloWhiteSpaceCollapse) -> WhiteSpaceCollapse {
     match input {
         StyloWhiteSpaceCollapse::Collapse => WhiteSpaceCollapse::Collapse,
-        StyloWhiteSpaceCollapse::Preserve => WhiteSpaceCollapse::Preserve,
+        // HACK: Parley has no preserve-spaces mode, so segment breaks are kept instead of becoming spaces.
+        StyloWhiteSpaceCollapse::Preserve | StyloWhiteSpaceCollapse::PreserveSpaces => {
+            WhiteSpaceCollapse::Preserve
+        }
         StyloWhiteSpaceCollapse::PreserveBreaks => WhiteSpaceCollapse::PreserveBreaks,
         StyloWhiteSpaceCollapse::BreakSpaces => WhiteSpaceCollapse::BreakSpaces,
     }
@@ -67,13 +70,13 @@ pub(crate) const fn alignment(input: TextAlignKeyword) -> Alignment {
 
 pub(crate) fn vertical_align(style: &ComputedValues) -> VerticalAlign {
     let box_style = style.get_box();
-    let baseline = match box_style.clone_alignment_baseline() {
+    let baseline = match box_style.slow_clone_alignment_baseline() {
         StyloAlignmentBaseline::Baseline => AlignmentBaseline::Baseline,
         StyloAlignmentBaseline::TextTop => AlignmentBaseline::TextTop,
         StyloAlignmentBaseline::TextBottom => AlignmentBaseline::TextBottom,
         StyloAlignmentBaseline::Middle => AlignmentBaseline::Middle,
     };
-    let shift = match box_style.clone_baseline_shift() {
+    let shift = match box_style.get_baseline_shift() {
         StyloBaselineShift::Keyword(BaselineShiftKeyword::Sub) => BaselineShift::Sub,
         StyloBaselineShift::Keyword(BaselineShiftKeyword::Super) => BaselineShift::Super,
         StyloBaselineShift::Keyword(BaselineShiftKeyword::Top) => BaselineShift::Top,
@@ -137,7 +140,7 @@ pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'stati
         word_spacing: text.word_spacing.resolve(Length::new(font_size)).px(),
         letter_spacing: text.letter_spacing.0.resolve(Length::new(font_size)).px(),
         word_break: match text.word_break {
-            StyloWordBreak::Normal => WordBreak::Normal,
+            StyloWordBreak::Normal | StyloWordBreak::BreakWord => WordBreak::Normal,
             StyloWordBreak::BreakAll => WordBreak::BreakAll,
             StyloWordBreak::KeepAll => WordBreak::KeepAll,
         },
@@ -147,10 +150,12 @@ pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'stati
             StyloLineBreak::Auto | StyloLineBreak::Strict => LineBreak::Strict,
             StyloLineBreak::Anywhere => LineBreak::Anywhere,
         },
-        overflow_wrap: match text.overflow_wrap {
-            StyloOverflowWrap::Normal => OverflowWrap::Normal,
-            StyloOverflowWrap::BreakWord => OverflowWrap::BreakWord,
-            StyloOverflowWrap::Anywhere => OverflowWrap::Anywhere,
+        overflow_wrap: match (text.word_break, text.overflow_wrap) {
+            (StyloWordBreak::BreakWord, _) | (_, StyloOverflowWrap::Anywhere) => {
+                OverflowWrap::Anywhere
+            }
+            (_, StyloOverflowWrap::BreakWord) => OverflowWrap::BreakWord,
+            (_, StyloOverflowWrap::Normal) => OverflowWrap::Normal,
         },
         text_wrap_mode: match text.text_wrap_mode {
             StyloTextWrapMode::Wrap => TextWrapMode::Wrap,

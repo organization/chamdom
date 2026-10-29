@@ -6,12 +6,12 @@ chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The
 
 ## Style
 
-Stylo 0.22.0 (crate `stylo`, library `style`) runs in servo mode. Each document gets one `Stylist`, created on its first style query.
+Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `chamdom` branch of [organization/stylo](https://github.com/organization/stylo), a fork of `servo/stylo` that starts from its `main` branch. The workspace `Cargo.toml` patches every Stylo crate to that branch, and `Cargo.lock` pins the commit. `stylo_taffy` is copied into `vendor/stylo_taffy` from its 0.3.0-beta.4 release, with Blitz's changes for that Stylo applied. Each document gets one `Stylist`, created on its first style query.
 
 ### Stylesheets and CSSOM
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
-- Preferences that Servo leaves off, such as grid, `:has()` and `:nth-child(of)`, are turned on at start.
+- Preferences that Servo leaves off, such as `:has()` and `:nth-child(of)`, are turned on at start.
 - Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
 - `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
 - The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.

@@ -422,7 +422,7 @@ impl Tree {
                 MatchingForInvalidation::No,
             );
             context.scope_element = scope;
-            matches_selector_list(&selectors.0, &element, &mut context)
+            matches_selector_list(&selectors.0, element, &mut context)
         }
     }
 
