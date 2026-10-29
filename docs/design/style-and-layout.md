@@ -95,12 +95,13 @@ Intersection rectangles are not clipped by ancestors' overflow.
 
 ### WPT
 
-The default WPT run has 5,554 files: the DOM, HTML, shadow DOM and custom elements directories from M1, plus `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer` and `intersection-observer`.
+The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elements directories from M1, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer` and `html/canvas`, plus the `parsing/` folder of every other CSS spec. Both engines load the tests from wptserve, as [wpt.md](wpt.md) describes.
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 5,554 files                  | 141,543 / 167,785 | 132,203 / 170,094 |
-| The 1,415 CSS and observer files | 11,449 / 14,243   | 9,804 / 16,219    |
+| All 9,153 files                  | 190,063 / 221,348 | 156,208 / 219,494 |
+| The 2,576 CSS and observer files | 38,291 / 48,941   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 24,749 / 31,972   | 18,423 / 31,882   |
 
 The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
