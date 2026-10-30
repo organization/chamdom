@@ -421,7 +421,11 @@ impl Tree {
         if reference == Some(node) {
             reference = self.next_sibling(node);
         }
-        let previous = self.previous_sibling(child);
+        let mut previous = self.previous_sibling(child);
+        if previous == Some(node) {
+            previous = self.previous_sibling(node);
+        }
+        self.adopt(node, self.owner_document(parent));
         let removed = [child];
         let removed: &[NodeId] = if self.parent(child).is_some() {
             self.remove_node(child, true);
