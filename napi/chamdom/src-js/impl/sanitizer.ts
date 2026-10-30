@@ -1,5 +1,6 @@
 import { ATTRIBUTES, IFACE } from '../generated/ids.ts'
 import { typeError } from '../errors.ts'
+import { binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -341,15 +342,17 @@ export const Sanitizer = {
   removeUnsafe: (_: Realm, self: Platform) => removeUnsafe(configOf(self)),
 }
 
-let safeDefault: SanitizerConfig | undefined
+const SAFE_DEFAULT = canonicalize(builtinDefault(), false)
+removeUnsafe(SAFE_DEFAULT)
+binding.setSafeSanitizer(SAFE_DEFAULT)
 
 export function sanitizerConfig(R: Realm, options: { sanitizer?: unknown }, safe: boolean): SanitizerConfig | null {
   const input = options.sanitizer ?? (safe ? 'default' : undefined)
   if (input === undefined) {
     return null
   }
-  if (input === 'default' && safe && safeDefault !== undefined) {
-    return safeDefault
+  if (input === 'default' && safe) {
+    return SAFE_DEFAULT
   }
   const sanitizer = typeof input === 'object' && input !== null ? Platform.unwrap(input) : null
   const config = configure(
@@ -363,9 +366,6 @@ export function sanitizerConfig(R: Realm, options: { sanitizer?: unknown }, safe
   )
   if (safe) {
     removeUnsafe(config)
-    if (input === 'default') {
-      safeDefault = config
-    }
   }
   return config
 }

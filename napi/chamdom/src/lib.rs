@@ -266,6 +266,11 @@ fn sanitizer(input: SanitizerInput) -> Sanitizer {
 }
 
 #[napi(catch_unwind)]
+pub fn set_safe_sanitizer(config: SanitizerInput) {
+    with(|tree| tree.set_safe_sanitizer(sanitizer(config)));
+}
+
+#[napi(catch_unwind)]
 pub fn parse_html_sanitized(html: String, config: Option<SanitizerInput>) -> u32 {
     with(|tree| {
         tree.parse_html_document_with(&html, false, config.map(sanitizer))

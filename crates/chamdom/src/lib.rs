@@ -8,6 +8,7 @@ mod layout;
 pub use layout::register_font;
 mod names;
 mod parse;
+mod patch;
 mod sanitize;
 mod select;
 mod serialize;

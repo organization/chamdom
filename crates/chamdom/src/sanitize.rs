@@ -34,11 +34,11 @@ pub struct Sanitizer {
     pub javascript_urls: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SanitizerAction {
     Keep,
-    Remove,
     ReplaceWithChildren,
+    Remove,
 }
 
 fn contains(list: &[SanitizerName], name: &QualName) -> bool {
