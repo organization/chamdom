@@ -74,6 +74,7 @@ interface ControlState {
   files: object | null
   userEdited: boolean
   userValidity: boolean
+  userInput: boolean
   type: string
   settled: string
 }
@@ -109,6 +110,7 @@ function controlState(id: number): ControlState {
     files: null,
     userEdited: false,
     userValidity: false,
+    userInput: false,
     type: isHTML(id, 'input') ? inputType(id) : '',
     settled: '',
   }
@@ -819,7 +821,23 @@ function selectedIndex(select: number): number {
 
 export function setUserValidity(id: number, value: boolean): void {
   if (isHTML(id, 'input', 'select', 'textarea') && (value || peekState(id) !== undefined)) {
-    controlState(id).userValidity = value
+    const state = controlState(id)
+    state.userValidity = value
+    state.userInput = false
+  }
+}
+
+export function noteUserInput(id: number, committed: boolean): void {
+  if (committed || !isHTML(id, 'input', 'textarea')) {
+    setUserValidity(id, true)
+  } else {
+    controlState(id).userInput = true
+  }
+}
+
+export function commitUserInput(id: number): void {
+  if (peekState(id)?.userInput === true) {
+    setUserValidity(id, true)
   }
 }
 
