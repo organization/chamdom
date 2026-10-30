@@ -1070,7 +1070,7 @@ export function isCandidateForValidation(id: number): boolean {
     if (type === 'hidden' || type === 'reset' || type === 'button') {
       return false
     }
-    if (getAttributeValue(id, 'readonly') !== null && !['checkbox', 'radio', 'file', 'range', 'color'].includes(type)) {
+    if (getAttributeValue(id, 'readonly') !== null) {
       return false
     }
   }
