@@ -69,7 +69,7 @@ export interface DocumentState {
   currentScript: number
   designMode: boolean
   navigationStart?: number
-  availableImages?: Map<string, Uint8Array>
+  availableImages?: Map<string, { bytes: Uint8Array; clean: boolean }>
   loadDelay: number
   loadReady?: () => void
   ignoreDestructiveWrites: number

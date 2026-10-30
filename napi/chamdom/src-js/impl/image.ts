@@ -1,12 +1,12 @@
 import { Buffer } from 'node:buffer'
 
 import { domException } from '../errors.ts'
-import { NS_HTML, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
+import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { type Metrics, metrics } from './geometry.ts'
@@ -27,13 +27,19 @@ interface ImageState {
   source: string | null
   generation: number
   pending: boolean
+  clean: boolean
   autoWidth?: number
   decodes: { resolve: () => void; reject: (error: unknown) => void }[]
 }
 
 const images = new Map<number, ImageState>()
 
-const isImage = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img'
+const XLINK = 'http://www.w3.org/1999/xlink'
+
+const isSVGImage = (id: number): boolean => namespaceOf(id) === NS_SVG && elementLocalName(id) === 'image'
+
+export const isImage = (id: number): boolean =>
+  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img') || isSVGImage(id)
 
 function imageState(id: number): ImageState {
   let state = images.get(id)
@@ -48,6 +54,7 @@ function imageState(id: number): ImageState {
       source: null,
       generation: 0,
       pending: false,
+      clean: true,
       decodes: [],
     }
     images.set(id, state)
@@ -55,7 +62,9 @@ function imageState(id: number): ImageState {
   return state
 }
 
-export function imageHandle(id: number): { handle: number; width: number; height: number } | 'broken' | null {
+export function imageHandle(
+  id: number,
+): { handle: number; width: number; height: number; clean: boolean } | 'broken' | null {
   const state = images.get(id)
   if (state === undefined || state.state === 'unavailable') {
     return null
@@ -63,7 +72,7 @@ export function imageHandle(id: number): { handle: number; width: number; height
   if (state.state === 'broken') {
     return 'broken'
   }
-  return { handle: state.handle, width: state.width, height: state.height }
+  return { handle: state.handle, width: state.width, height: state.height, clean: state.clean }
 }
 
 function clearImage(state: ImageState): void {
@@ -287,6 +296,9 @@ function sourceSet(id: number): { url: string; density: number }[] {
 }
 
 function selectSource(id: number): string | null {
+  if (isSVGImage(id)) {
+    return getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+  }
   let selected: { url: string; density: number } | null = null
   for (const candidate of sourceSet(id)) {
     if (
@@ -366,7 +378,7 @@ export function updateImageData(id: number): void {
     }
     const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
     if (available !== undefined) {
-      decode(available)
+      decode(available.bytes, available.clean)
       return
     }
     if (isLazy(id) && !nearViewport(id)) {
@@ -379,15 +391,17 @@ export function updateImageData(id: number): void {
       const signal = R.requests.signal
       void R.fetchResource(url.href, wrap(id), signal)
         .then(
-          (result) => signal.aborted || decode(resourceBody(result)),
-          () => signal.aborted || decode(null),
+          (result) =>
+            signal.aborted ||
+            decode(resourceBody(result), originClean(id, result instanceof Uint8Array ? undefined : result?.urls)),
+          () => signal.aborted || decode(null, false),
         )
         .finally(release)
       return
     }
-    decode(readBytes(R, url.href))
+    decode(readBytes(R, url.href), originClean(id, [url.href]))
   }
-  const decode = (bytes: Uint8Array | null): void => {
+  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
     if (state.generation !== generation) {
       return
     }
@@ -400,13 +414,22 @@ export function updateImageData(id: number): void {
     state.width = decoded[1]
     state.height = decoded[2]
     state.state = 'available'
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, bytes!)
+    state.clean = clean
+    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
     binding.setImageSize(id, state.width, state.height)
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
   }
   state.pending = true
   queueTask(R, load, 0)
+}
+
+function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
+  if (getAttributeValue(id, 'crossorigin') !== null) {
+    return true
+  }
+  const origin = new URL(originOf(ownerDocumentOf(id))).origin
+  return urls.every((url) => /^(?:data|blob):/i.test(url) || new URL(url).origin === origin)
 }
 
 const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.document === ownerDocumentOf(id)
@@ -492,7 +515,13 @@ export function loadVisibleImages(R: Realm): void {
 const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height'])
 
 export function imageAttributeChanged(id: number, localName: string): void {
-  if (localName === 'src' || localName === 'srcset' || localName === 'crossorigin' || localName === 'sizes') {
+  if (
+    localName === 'src' ||
+    localName === 'srcset' ||
+    localName === 'crossorigin' ||
+    localName === 'sizes' ||
+    (localName === 'href' && isSVGImage(id))
+  ) {
     updateImageData(id)
   }
   if (

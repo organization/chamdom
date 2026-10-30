@@ -1,15 +1,21 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { binding } from '../native.ts'
-import { EventTargetImpl, NodeImpl } from '../objects.ts'
+import { NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { EventTargetImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { lazyAttribute } from './image.ts'
+import { deferUntilVisible, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
+import { firstElementChildOf, nextElementSiblingOf } from './tree.ts'
 import { queueTask } from './window.ts'
+
+const NETWORK_EMPTY = 0
+const NETWORK_LOADING = 2
+const NETWORK_NO_SOURCE = 3
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
 
 interface MediaState {
   muted: boolean | null
@@ -22,7 +28,11 @@ interface MediaState {
   plays: { resolve: (value: undefined) => void; reject: (error: unknown) => void }[]
   tasks: number
   lists: Record<number, object>
+  networkState: number
+  error: object | null
 }
+
+class MediaErrorImpl extends StateImpl<{ code: number; message: string }> {}
 
 function mediaState(self: Platform): MediaState {
   const extra = NodeImpl.extra(self as NodeImpl)
@@ -37,6 +47,8 @@ function mediaState(self: Platform): MediaState {
     plays: [],
     tasks: 0,
     lists: {},
+    networkState: NETWORK_EMPTY,
+    error: null,
   }) as MediaState
 }
 
@@ -102,12 +114,84 @@ const emptyTrackList = {
   getTrackById: () => null,
 }
 
+const isSource = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'source'
+
+function sourceChildren(id: number): number[] {
+  const children: number[] = []
+  for (let child = firstElementChildOf(id); child !== 0; child = nextElementSiblingOf(child)) {
+    if (isSource(child)) {
+      children.push(child)
+    }
+  }
+  return children
+}
+
+function failMedia(R: Realm, self: Platform): void {
+  queueMediaTask(R, self, (target, current) => {
+    if (!current) {
+      return
+    }
+    const state = mediaState(self)
+    state.error = create(R, IFACE.MediaError, MediaErrorImpl, [
+      { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: 'The media resource is not supported.' },
+    ])
+    state.networkState = NETWORK_NO_SOURCE
+    fire(R, target, 'error')
+    for (const play of state.plays.splice(0)) {
+      play.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
+    }
+  })
+}
+
+function selectResource(R: Realm, self: Platform): void {
+  const state = mediaState(self)
+  const id = idOfSelf(self)
+  const tasks = state.tasks
+  state.networkState = NETWORK_NO_SOURCE
+  const select = (): void => {
+    if (state.tasks !== tasks) {
+      return
+    }
+    const children = getAttributeValue(id, 'src') === null ? sourceChildren(id) : null
+    if (children?.length === 0) {
+      state.networkState = NETWORK_EMPTY
+      return
+    }
+    state.networkState = NETWORK_LOADING
+    queueEvent(R, self, 'loadstart')
+    if (children === null) {
+      failMedia(R, self)
+      return
+    }
+    for (const child of children) {
+      queueMediaTask(R, self, (_, current) => current && fire(R, wrap(child)!, 'error'))
+    }
+    queueMediaTask(R, self, (_, current) => {
+      if (current) {
+        state.networkState = NETWORK_NO_SOURCE
+      }
+    })
+  }
+  queueMicrotask(() => {
+    if (state.tasks === tasks && !deferUntilVisible(R, id, select)) {
+      select()
+    }
+  })
+}
+
+export function mediaAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
+  const name = namespaceOf(id) === NS_HTML ? elementLocalName(id) : ''
+  if (localName === 'src' && value !== null && (name === 'audio' || name === 'video')) {
+    HTMLMediaElement.load(R, Platform.unwrap(wrap(id)!)!)
+  }
+}
+
 const outOfRange = (R: Realm): never => {
   throw domException(R, 'IndexSizeError', 'The index is not in the allowed range.')
 }
 
 const HTMLMediaElement = {
-  get_error: () => null,
+  get_error: (_: Realm, self: Platform) => mediaState(self).error,
   get_currentSrc: () => '',
   get_crossOrigin: (_: Realm, self: Platform) => enumerated(self, 'crossorigin', CORS_SETTINGS, null, 'anonymous'),
   set_crossOrigin(R: Realm, self: Platform, value: string | null): void {
@@ -117,13 +201,20 @@ const HTMLMediaElement = {
       setAttributeValue(R, idOfSelf(self), 'crossorigin', value)
     }
   },
-  get_networkState: () => 0,
+  get_networkState: (_: Realm, self: Platform) => mediaState(self).networkState,
   get_preload: (_: Realm, self: Platform) => enumerated(self, 'preload', PRELOAD, 'metadata', 'metadata'),
   set_preload: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'preload', value),
   get_buffered: timeRanges,
   load(R: Realm, self: Platform): void {
     const state = mediaState(self)
     state.tasks++
+    if (state.networkState === NETWORK_LOADING) {
+      queueEvent(R, self, 'abort')
+    }
+    if (state.networkState !== NETWORK_EMPTY) {
+      queueEvent(R, self, 'emptied')
+      state.networkState = NETWORK_EMPTY
+    }
     if (!state.paused) {
       state.paused = true
       for (const play of state.plays.splice(0)) {
@@ -131,6 +222,8 @@ const HTMLMediaElement = {
       }
     }
     state.playbackRate = state.defaultPlaybackRate
+    state.error = null
+    selectResource(R, self)
   },
   canPlayType: () => '',
   get_readyState: () => 0,
@@ -153,6 +246,9 @@ const HTMLMediaElement = {
   get_ended: () => false,
   play(R: Realm, self: Platform): Promise<undefined> {
     const state = mediaState(self)
+    if (state.error !== null) {
+      return R.intrinsics.Promise.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
+    }
     const promise = new R.intrinsics.Promise<undefined>((resolve, reject) => state.plays.push({ resolve, reject }))
     if (state.paused) {
       state.paused = false
@@ -233,6 +329,10 @@ export const embeddedImplementations = {
   },
   HTMLEmbedElement: {
     getSVGDocument: () => null,
+  },
+  MediaError: {
+    get_code: (_: Realm, self: Platform) => StateImpl.state(self as MediaErrorImpl).code,
+    get_message: (_: Realm, self: Platform) => StateImpl.state(self as MediaErrorImpl).message,
   },
   TimeRanges: {
     get_length: () => 0,
