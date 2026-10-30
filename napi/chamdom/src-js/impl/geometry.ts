@@ -99,10 +99,11 @@ export interface Metrics {
   margin: [number, number, number, number]
   scrollWidth: number
   scrollHeight: number
+  scrollFromEnd: [boolean, boolean]
   inline: boolean
 }
 
-const metricsBuffer = new Float64Array(19)
+const metricsBuffer = new Float64Array(21)
 
 export function metrics(id: number): Metrics | null {
   syncStates(id)
@@ -121,7 +122,8 @@ export function metrics(id: number): Metrics | null {
     margin: [values[12], values[13], values[14], values[15]],
     scrollWidth: values[16],
     scrollHeight: values[17],
-    inline: values[18] === 1,
+    scrollFromEnd: [values[18] === 1, values[19] === 1],
+    inline: values[20] === 1,
   }
 }
 
@@ -302,8 +304,10 @@ function setScroll(self: Platform, axis: 'top' | 'left', value: number): void {
     view?.scrollTo(axis === 'left' ? value : view.scrollX, axis === 'top' ? value : view.scrollY)
     return
   }
-  const limit = axis === 'top' ? scrollSize(id, 1) - clientSize(id, 1) : scrollSize(id, 0) - clientSize(id, 0)
-  scrollOffsets(self)[axis] = Math.max(0, Math.min(Number.isFinite(value) ? value : 0, Math.max(0, limit)))
+  const index = axis === 'top' ? 1 : 0
+  const limit = Math.max(0, scrollSize(id, index) - clientSize(id, index))
+  const [min, max] = metrics(id)?.scrollFromEnd[index] ? [-limit, 0] : [0, limit]
+  scrollOffsets(self)[axis] = Math.max(min, Math.min(Number.isFinite(value) ? value : 0, max))
 }
 
 function scrollElement(self: Platform, args: unknown[], relative: boolean): void {
@@ -433,7 +437,9 @@ function scrollIntoView(id: number, arg: unknown): void {
     }
     if (horizontal) {
       const left = target.x - box.x - box.border[3]
-      setScroll(wrapper, 'left', align(inline, left, target.width, current.left, clientSize(ancestor, 0)))
+      const rtl = binding.computedValue(ancestor, 'direction') === 'rtl'
+      const edge = rtl && inline === 'start' ? 'end' : rtl && inline === 'end' ? 'start' : inline
+      setScroll(wrapper, 'left', align(edge, left, target.width, current.left, clientSize(ancestor, 0)))
     }
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as (Viewport & { scrollTo(x: number, y: number): void }) | null

@@ -818,7 +818,13 @@ pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Resu
             .chain(&metrics.margin)
             .chain(&metrics.scroll)
             .map(|&value| f64::from(value))
-            .chain([if metrics.inline { 1.0 } else { 0.0 }]);
+            .chain(
+                metrics
+                    .scroll_from_end
+                    .iter()
+                    .chain([&metrics.inline])
+                    .map(|&flag| if flag { 1.0 } else { 0.0 }),
+            );
         for (slot, value) in out.iter_mut().zip(values) {
             *slot = value;
         }

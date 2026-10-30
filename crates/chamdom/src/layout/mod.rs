@@ -111,6 +111,7 @@ pub struct Metrics {
     pub padding: [f32; 4],
     pub margin: [f32; 4],
     pub scroll: [f32; 2],
+    pub scroll_from_end: [bool; 2],
     pub inline: bool,
 }
 
@@ -523,6 +524,7 @@ impl Tree {
                     .max(own.bottom - own.top)
                     .max(extent.height),
                 ],
+                scroll_from_end: [end.x, end.y],
                 inline: false,
             });
         }
@@ -540,6 +542,7 @@ impl Tree {
             padding: [0.0; 4],
             margin: [0.0; 4],
             scroll: [0.0; 2],
+            scroll_from_end: [false; 2],
             inline: true,
         })
     }
