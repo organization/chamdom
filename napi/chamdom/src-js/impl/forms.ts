@@ -34,6 +34,7 @@ import { File as HostFile } from 'node:buffer'
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
 import { enqueueFormReset, isCustomFormAssociated, isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
+import { firstSummary } from './html.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
 import { type FormRequest, hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -2688,7 +2689,7 @@ export function activationBehavior(R: Realm, id: number, event: Platform): void 
       }
     }
     const details = parentOf(id)
-    if (details !== 0 && isHTML(details, 'details')) {
+    if (details !== 0 && isHTML(details, 'details') && firstSummary(details) === id) {
       if (getAttributeValue(details, 'open') === null) {
         setAttributeValue(R, details, 'open', '')
       } else {

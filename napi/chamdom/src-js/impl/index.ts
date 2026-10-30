@@ -332,8 +332,13 @@ hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
-  if (namespace === null && localName === 'open' && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog') {
-    openElementAttributeChanged(id, oldValue, value)
+  if (
+    namespace === null &&
+    (localName === 'open' || localName === 'name') &&
+    namespaceOf(id) === NS_HTML &&
+    (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details')
+  ) {
+    openElementAttributeChanged(id, localName, oldValue, value)
   }
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
