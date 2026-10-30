@@ -57,6 +57,48 @@ partial interface ShadowRoot { ${streamingMethods(['', 'Append', 'Prepend'])} };
 partial interface mixin NonDocumentTypeChildNode { ${streamingMethods(['Before', 'After', 'ReplaceWith'])} };
 `
 
+const CANVAS_TEXT = `
+dictionary TextClusterOptions {
+  CanvasTextAlign align;
+  CanvasTextBaseline baseline;
+  double x;
+  double y;
+};
+[Exposed=(Window,Worker)]
+interface TextCluster {
+  readonly attribute double x;
+  readonly attribute double y;
+  readonly attribute unsigned long start;
+  readonly attribute unsigned long end;
+  readonly attribute CanvasTextAlign align;
+  readonly attribute CanvasTextBaseline baseline;
+};
+partial interface TextMetrics {
+  unsigned long getIndexFromOffset(double offset);
+  sequence<DOMRectReadOnly> getSelectionRects([EnforceRange] unsigned long start, [EnforceRange] unsigned long end);
+  DOMRectReadOnly getActualBoundingBox([EnforceRange] unsigned long start, [EnforceRange] unsigned long end);
+  sequence<TextCluster> getTextClusters(optional TextClusterOptions options = {});
+  sequence<TextCluster> getTextClusters([EnforceRange] unsigned long start, [EnforceRange] unsigned long end, optional TextClusterOptions options = {});
+};
+typedef record<DOMString, any> CanvasFilterPrimitive;
+typedef (CanvasFilterPrimitive or sequence<CanvasFilterPrimitive>) CanvasFilterInput;
+[Exposed=(Window,Worker)]
+interface CanvasFilter {
+  constructor(optional CanvasFilterInput init = {});
+};
+dictionary BeginLayerOptions {
+  (CanvasFilterInput or DOMString)? filter = null;
+};
+partial interface mixin CanvasState {
+  undefined beginLayer(optional BeginLayerOptions options = {});
+  undefined endLayer();
+};
+partial interface mixin CanvasText {
+  undefined fillTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
+  undefined strokeTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
+};
+`
+
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
 
 export interface Interface {
@@ -140,6 +182,7 @@ export function load(): Model {
       partial interface SVGImageElement { Promise<undefined> decode(); };
     `),
   )
+  roots.push(...parse(CANVAS_TEXT))
   roots.push(...parse(STREAMING_METHODS))
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
@@ -218,6 +261,12 @@ export function load(): Model {
     if (target !== undefined && exposedOnWindow(partial, true)) {
       target.members.push(...partial.members.filter((member) => exposedOnWindow(member, true)))
     }
+  }
+  const filters = mixins.get('CanvasFilters')
+  const filter = filters?.findIndex((member) => member.type === 'attribute' && member.name === 'filter') ?? -1
+  if (filters !== undefined && filter !== -1) {
+    const [mixin] = parse('interface mixin CanvasFilters { attribute (DOMString or CanvasFilter) filter; };')
+    filters[filter] = (mixin as W.InterfaceMixinType).members[0] as Member
   }
   for (const include of includes) {
     const target = interfaces.get(include.target)

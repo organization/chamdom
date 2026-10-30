@@ -6,7 +6,9 @@ use chamdom::canvas::{
     Shared, StringProperty, TextOptions, color,
 };
 use chamdom::{NodeId, Tree};
-use napi::bindgen_prelude::{Buffer, Env, Float64Array, Uint8Array, Uint8ClampedArray};
+use napi::bindgen_prelude::{
+    Buffer, Env, Float32Array, Float64Array, Uint8Array, Uint8ClampedArray,
+};
 use napi_derive::napi;
 
 use crate::{with, write_back};
@@ -81,11 +83,25 @@ fn device_path(context: &Context2D, shared: &Shared, path: u32) -> Option<BezPat
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_create(width: u32, height: u32, color_space: u32) -> u32 {
+pub fn canvas_create(width: u32, height: u32, color_space: u32, float: Option<bool>) -> u32 {
     with(|tree| {
-        tree.canvases
-            .create(width, height, Profile::predefined(color_space))
+        tree.canvases.create(
+            width,
+            height,
+            Profile::predefined(color_space),
+            float.unwrap_or(false),
+        )
     })
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_set_opaque(handle: u32) {
+    with_context(handle, |context, _| context.set_opaque());
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_is_float(handle: u32) -> bool {
+    with_context(handle, |context, _| context.is_float())
 }
 
 #[napi(catch_unwind)]
@@ -167,21 +183,28 @@ pub fn canvas_string(handle: u32, property: u32) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_set_filter(
-    handle: u32,
-    kind: u32,
-    dx: f64,
-    dy: f64,
-    blur: f64,
-    color: String,
-    element: u32,
-) {
+pub fn canvas_set_filter(handle: u32, ops: Float64Array, colors: Vec<String>, element: u32) {
     with(|tree| {
         let current = current_color(tree, element);
         if let Some((context, _)) = tree.canvases.context(handle) {
-            context.set_filter(kind, (dx, dy), blur, &color, current);
+            context.set_filter(&ops, &colors, current);
         }
     });
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_begin_layer(handle: u32, ops: Float64Array, colors: Vec<String>, element: u32) {
+    with(|tree| {
+        let current = current_color(tree, element);
+        if let Some((context, _)) = tree.canvases.context(handle) {
+            context.begin_layer(&ops, &colors, current);
+        }
+    });
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_end_layer(handle: u32) {
+    with_context(handle, |context, _| context.end_layer());
 }
 
 #[napi(catch_unwind)]
@@ -512,6 +535,18 @@ pub fn image_from_rgba(data: Uint8Array, width: u32, height: u32, color_space: u
 }
 
 #[napi(catch_unwind)]
+pub fn image_from_rgba_f32(data: Float32Array, width: u32, height: u32, color_space: u32) -> u32 {
+    let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
+        return 0;
+    };
+    chamdom::canvas::image::from_rgba_f32(usize::from(w), usize::from(h), &data)
+        .and_then(|pixels| Bitmap::from_float(w, h, pixels, Profile::predefined(color_space)))
+        .map_or(0, |image| {
+            with(|tree| tree.canvases.shared.add_image(image))
+        })
+}
+
+#[napi(catch_unwind)]
 pub fn image_decode(bytes: Uint8Array) -> Vec<u32> {
     chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |image| {
         let width = u32::from(image.pixmap.width());
@@ -636,6 +671,51 @@ pub fn canvas_get_image_data(
 
 #[napi(catch_unwind)]
 #[allow(clippy::cast_possible_truncation)]
+pub fn canvas_get_image_data_f32(
+    env: &Env,
+    handle: u32,
+    x: f64,
+    y: f64,
+    mut out: Float32Array,
+    width: u32,
+    color_space: u32,
+) -> napi::Result<()> {
+    // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
+    let pixels = unsafe { out.as_mut() };
+    let profile = Profile::predefined(color_space);
+    with_context(handle, |context, _| {
+        context.get_image_data_f32((x as i64, y as i64), width.max(1), &profile, pixels);
+    });
+    write_back(env, &mut out)
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn canvas_put_image_data_f32(
+    handle: u32,
+    data: Float32Array,
+    width: u32,
+    color_space: u32,
+    values: Float64Array,
+) {
+    if values.len() < 6 {
+        return;
+    }
+    let value = |index: usize| values[index] as i64;
+    let profile = Profile::predefined(color_space);
+    with_context(handle, |context, _| {
+        context.put_image_data_f32(
+            &data,
+            width,
+            &profile,
+            (value(0), value(1)),
+            (value(2), value(3), value(4), value(5)),
+        );
+    });
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
 pub fn canvas_put_image_data(
     handle: u32,
     data: Uint8ClampedArray,
@@ -673,13 +753,17 @@ fn text_settings(family: String, values: &[f64]) -> (FontSpec, TextOptions) {
         weight: value(1) as f32,
         style: value(2) as u32,
         stretch: value(3) as f32,
+        kerning: value(9) == 0.0,
     };
-    let options = TextOptions::from_indices(
+    let mut options = TextOptions::from_indices(
         value(4) as u32,
         value(5) as u32,
         value(6) != 0.0,
         (value(7) as f32, value(8) as f32),
     );
+    if values.len() > 11 {
+        options.cluster = Some((value(10) as usize, value(11) as usize));
+    }
     (font, options)
 }
 
@@ -713,4 +797,17 @@ pub fn canvas_fill_text(
 pub fn canvas_measure_text(text: String, family: String, values: Float64Array) -> Vec<f64> {
     let (font, options) = text_settings(family, &values);
     Context2D::measure_text(&text, &font, &options).to_vec()
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_query_text(
+    text: String,
+    family: String,
+    values: Float64Array,
+    kind: u32,
+    first: f64,
+    second: f64,
+) -> Vec<f64> {
+    let (font, options) = text_settings(family, &values);
+    Context2D::query_text(&text, &font, &options, kind, (first, second))
 }

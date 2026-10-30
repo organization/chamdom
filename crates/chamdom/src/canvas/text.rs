@@ -1,10 +1,13 @@
 use std::borrow::Cow;
+use std::ops::Range;
 
 use parley::{
-    FontFamily, FontStyle, FontWeight, FontWidth, Layout, PositionedLayoutItem, StyleProperty,
+    BaseDirection, FontFamily, FontFeatures, FontStyle, FontWeight, FontWidth, Layout,
+    StyleProperty,
 };
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use skrifa::raw::TableProvider;
+use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use vello_cpu::Glyph;
 use vello_cpu::kurbo::Rect;
 use vello_cpu::peniko::FontData;
@@ -16,6 +19,7 @@ pub struct FontSpec {
     pub weight: f32,
     pub style: u32,
     pub stretch: f32,
+    pub kerning: bool,
 }
 
 impl Default for FontSpec {
@@ -26,6 +30,7 @@ impl Default for FontSpec {
             weight: 400.0,
             style: 0,
             stretch: 100.0,
+            kerning: true,
         }
     }
 }
@@ -42,7 +47,11 @@ pub struct Shaped {
     pub width: f64,
     pub ascent: f64,
     pub descent: f64,
+    pub hanging: f64,
+    pub ideographic: f64,
     pub ink: Option<Rect>,
+    pub cluster: Option<(f64, f64)>,
+    pub layout: Layout<u32>,
 }
 
 fn glyph_bounds(run: &GlyphRun) -> Option<Rect> {
@@ -68,22 +77,50 @@ fn glyph_bounds(run: &GlyphRun) -> Option<Rect> {
         .reduce(|a, b| a.union(b))
 }
 
-pub fn shape(text: &str, font: &FontSpec, letter_spacing: f32, word_spacing: f32) -> Shaped {
-    let text: String = text
-        .chars()
-        .map(|character| {
-            if matches!(character, '\t' | '\n' | '\x0c' | '\r') {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
+fn font_baselines(font: &FontData, size: f32) -> (Option<f64>, Option<f64>) {
+    let read = || {
+        let font = FontRef::from_index(font.data.as_ref(), font.index).ok()?;
+        let scale = f64::from(size) / f64::from(font.head().ok()?.units_per_em());
+        let axis = font.base().ok()?.horiz_axis()?.ok()?;
+        let tags = axis.base_tag_list()?.ok()?.baseline_tags();
+        let scripts = axis.base_script_list().ok()?;
+        let records = scripts.base_script_records();
+        let record = [Tag::new(b"latn"), Tag::new(b"DFLT")]
+            .iter()
+            .find_map(|tag| {
+                records
+                    .iter()
+                    .find(|record| record.base_script_tag() == *tag)
+            })
+            .or_else(|| records.first())?;
+        let values = record
+            .base_script(scripts.offset_data())
+            .ok()?
+            .base_values()?
+            .ok()?;
+        let coordinates = values.base_coords();
+        let baseline = |name: &[u8; 4]| {
+            let index = tags.iter().position(|tag| tag.get() == Tag::new(name))?;
+            let coordinate = coordinates.get(index).ok()?.coordinate();
+            Some(f64::from(coordinate) * scale)
+        };
+        Some((baseline(b"hang"), baseline(b"ideo")))
+    };
+    read().unwrap_or_default()
+}
+
+pub fn layout(text: &str, font: &FontSpec, spacing: (f32, f32), rtl: bool) -> Layout<u32> {
+    let text = normalize(text);
     let source = if text.is_empty() { " " } else { text.as_str() };
-    let mut shaped = crate::layout::with_text(|context| {
+    crate::layout::with_text(|context| {
         let mut builder = context
             .layout
             .ranged_builder(&mut context.fonts, source, 1.0, false);
+        builder.set_base_direction(if rtl {
+            BaseDirection::Rtl
+        } else {
+            BaseDirection::Ltr
+        });
         builder.push_default(StyleProperty::FontFamily(FontFamily::Source(Cow::Owned(
             format!("{}, sans-serif", font.family),
         ))));
@@ -97,54 +134,111 @@ pub fn shape(text: &str, font: &FontSpec, letter_spacing: f32, word_spacing: f32
         builder.push_default(StyleProperty::FontWidth(FontWidth::from_percentage(
             font.stretch,
         )));
-        builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
-        builder.push_default(StyleProperty::WordSpacing(word_spacing));
+        builder.push_default(StyleProperty::LetterSpacing(spacing.0));
+        builder.push_default(StyleProperty::WordSpacing(spacing.1));
+        if !font.kerning {
+            builder.push_default(StyleProperty::FontFeatures(FontFeatures::Source(
+                Cow::Borrowed("\"kern\" 0"),
+            )));
+        }
         let mut layout: Layout<u32> = builder.build(source);
         layout.break_all_lines(None);
-        let mut runs = Vec::new();
-        let mut ascent = 0.0;
-        let mut descent = 0.0;
-        let mut width = 0.0;
-        if let Some(line) = layout.lines().next() {
-            let baseline = line.metrics().baseline;
-            width = line.metrics().advance;
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+        layout
+    })
+}
+
+fn normalize(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if matches!(character, '\t' | '\n' | '\x0c' | '\r') {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+pub fn shape(
+    text: &str,
+    font: &FontSpec,
+    spacing: (f32, f32),
+    rtl: bool,
+    range: Option<&Range<usize>>,
+) -> Shaped {
+    let layout = layout(text, font, spacing, rtl);
+    let mut runs: Vec<GlyphRun> = Vec::new();
+    let mut ascent = 0.0;
+    let mut descent = 0.0;
+    let mut baselines = (None, None);
+    let mut width = 0.0;
+    let mut bounds: Option<(f32, f32)> = None;
+    if let Some(line) = layout.lines().next() {
+        let baseline = line.metrics().baseline;
+        width = line.metrics().advance;
+        let mut first = true;
+        for placed in crate::layout::caret::visual_clusters(&layout) {
+            let cluster = &placed.cluster;
+            if first {
+                ascent = placed.ascent;
+                descent = placed.descent;
+                baselines = font_baselines(cluster.run().font(), cluster.run().font_size());
+                first = false;
+            }
+            let advance = cluster.advance();
+            if let Some(range) = range {
+                let text_range = cluster.text_range();
+                if text_range.start < range.start || text_range.end > range.end {
                     continue;
-                };
-                let run = glyph_run.run();
-                let metrics = run.font_metrics();
-                if runs.is_empty() {
-                    ascent = metrics.ascent;
-                    descent = metrics.descent;
                 }
+                bounds = Some(
+                    bounds.map_or((placed.x, placed.x + advance), |(left, right)| {
+                        (left.min(placed.x), right.max(placed.x + advance))
+                    }),
+                );
+            }
+            let run = cluster.run();
+            let font = run.font();
+            let same = runs.last().is_some_and(|last| {
+                last.font.data.id() == font.data.id()
+                    && last.font.index == font.index
+                    && last.size.total_cmp(&run.font_size()).is_eq()
+            });
+            if !same {
                 runs.push(GlyphRun {
-                    font: run.font().clone(),
+                    font: font.clone(),
                     size: run.font_size(),
                     coords: run
                         .normalized_coords()
                         .iter()
                         .map(|coord| coord.to_bits())
                         .collect(),
-                    glyphs: glyph_run
-                        .positioned_glyphs()
-                        .map(|glyph| Glyph {
-                            id: glyph.id,
-                            x: glyph.x,
-                            y: glyph.y - baseline,
-                        })
-                        .collect(),
+                    glyphs: Vec::new(),
                 });
             }
+            let glyphs = &mut runs.last_mut().expect("a run was just pushed").glyphs;
+            let mut x = placed.x;
+            for glyph in cluster.glyphs() {
+                glyphs.push(Glyph {
+                    id: glyph.id,
+                    x: x + glyph.x,
+                    y: placed.baseline + glyph.y - baseline,
+                });
+                x += glyph.advance;
+            }
         }
-        Shaped {
-            runs,
-            width: f64::from(width),
-            ascent: f64::from(ascent),
-            descent: f64::from(descent),
-            ink: None,
-        }
-    });
+    }
+    let mut shaped = Shaped {
+        runs,
+        width: f64::from(width),
+        ascent: f64::from(ascent),
+        descent: f64::from(descent),
+        hanging: baselines.0.unwrap_or(f64::from(ascent) * 0.8),
+        ideographic: baselines.1.unwrap_or(-f64::from(descent)),
+        ink: None,
+        cluster: bounds.map(|(left, right)| (f64::from(left), f64::from(right))),
+        layout,
+    };
     if text.is_empty() {
         shaped.runs.clear();
         shaped.width = 0.0;

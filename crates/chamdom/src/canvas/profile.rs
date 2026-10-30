@@ -22,10 +22,18 @@ const CICP: [[u8; 2]; 4] = [[1, 13], [1, 8], [12, 13], [12, 8]];
 static PROFILES: LazyLock<[Arc<Profile>; 4]> =
     LazyLock::new(|| PREDEFINED.map(|space| Arc::new(Profile::from_css(space))));
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Transfer {
+    Srgb,
+    Linear,
+    Table,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Profile {
     curves: [Curve; 3],
     to_xyz: Matrix,
+    transfer: Transfer,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -188,6 +196,11 @@ impl Profile {
         Self {
             curves: [curve; 3],
             to_xyz: from_fn(|row| columns.map(|column| column[row])),
+            transfer: if linear == space {
+                Transfer::Linear
+            } else {
+                Transfer::Srgb
+            },
         }
     }
 
@@ -208,6 +221,7 @@ impl Profile {
                 curve(tag(b"bTRC")?)?,
             ],
             to_xyz: from_fn(|row| [red[row], green[row], blue[row]]),
+            transfer: Transfer::Table,
         };
         Some(
             PROFILES
@@ -216,6 +230,49 @@ impl Profile {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(profile)),
         )
+    }
+
+    fn decode(&self, channel: usize, value: f32) -> f32 {
+        match self.transfer {
+            Transfer::Linear => value,
+            Transfer::Srgb => {
+                let magnitude = value.abs();
+                let linear = if magnitude <= 0.040_45 {
+                    magnitude / 12.92
+                } else {
+                    ((magnitude + 0.055) / 1.055).powf(2.4)
+                };
+                linear.copysign(value)
+            }
+            Transfer::Table => sample(&self.curves[channel], value.clamp(0.0, 1.0)),
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn encode(&self, channel: usize, value: f32) -> f32 {
+        match self.transfer {
+            Transfer::Linear => value,
+            Transfer::Srgb => {
+                let magnitude = value.abs();
+                let encoded = if magnitude <= 0.003_130_8 {
+                    magnitude * 12.92
+                } else {
+                    1.055 * magnitude.powf(1.0 / 2.4) - 0.055
+                };
+                encoded.copysign(value)
+            }
+            Transfer::Table => {
+                let curve = &self.curves[channel];
+                let upper = curve.partition_point(|&entry| entry < value).clamp(1, 255);
+                let (low, high) = (curve[upper - 1], curve[upper]);
+                let fraction = if high > low {
+                    ((value - low) / (high - low)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (upper as f32 - 1.0 + fraction) / 255.0
+            }
+        }
     }
 
     fn approximates(&self, other: &Self) -> bool {
@@ -254,6 +311,18 @@ impl<'a> Conversion<'a> {
                 .map(|(m, v)| m * v)
                 .sum();
             encode(&self.to.curves[row], value)
+        })
+    }
+
+    pub fn rgb_f32(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let linear: [f32; 3] = from_fn(|channel| self.from.decode(channel, rgb[channel]));
+        from_fn(|row| {
+            let value = self.matrix[row]
+                .iter()
+                .zip(linear)
+                .map(|(m, v)| m * v)
+                .sum();
+            self.to.encode(row, value)
         })
     }
 

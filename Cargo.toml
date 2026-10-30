@@ -65,6 +65,7 @@ stylo_taffy = { path = "vendor/stylo_taffy" }
 stylo_traits = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 to_shmem = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 to_shmem_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+vello_cpu = { path = "vendor/vello_cpu" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

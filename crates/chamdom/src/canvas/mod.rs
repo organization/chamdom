@@ -2,13 +2,16 @@ pub mod color;
 pub mod image;
 pub mod path;
 pub mod profile;
+mod svg;
 pub mod text;
 
 use std::sync::{Arc, OnceLock};
 
 use style::color::ColorSpace;
 use vello_cpu::color::{AlphaColor, DynamicColor};
-use vello_cpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+use vello_cpu::filter_effects::{
+    ConvolutionKernel, EdgeMode, Filter, FilterGraph, FilterPrimitive, TransferFunction,
+};
 use vello_cpu::kurbo::{
     Affine, BezPath, Cap, Join, ParamCurveNearest, PathEl, Point, Rect, Shape, Stroke,
 };
@@ -17,8 +20,8 @@ use vello_cpu::peniko::{
     InterpolationAlphaSpace, Mix,
 };
 use vello_cpu::{
-    Image, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext, RenderMode, Resources,
-    TargetInit,
+    FloatPixmap, Image, ImageId, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext,
+    RenderMode, Resources, TargetInit,
 };
 
 pub use color::Color;
@@ -26,6 +29,8 @@ pub use image::Bitmap;
 pub use path::{CanvasPath, PathError};
 pub use profile::Profile;
 pub use vello_cpu::{Pixmap, kurbo, peniko};
+
+use crate::layout::caret;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Composite {
@@ -300,12 +305,14 @@ pub enum TextBaseline {
     Bottom,
 }
 
+#[derive(Clone, Copy)]
 pub struct TextOptions {
     pub align: TextAlign,
     pub baseline: TextBaseline,
     pub rtl: bool,
     pub letter_spacing: f32,
     pub word_spacing: f32,
+    pub cluster: Option<(usize, usize)>,
 }
 
 impl TextOptions {
@@ -329,7 +336,21 @@ impl TextOptions {
             rtl,
             letter_spacing: spacing.0,
             word_spacing: spacing.1,
+            cluster: None,
         }
+    }
+
+    fn shape(&self, content: &str, font: &text::FontSpec) -> text::Shaped {
+        let range = self.cluster.map(|(start, end)| {
+            caret::utf16_to_byte(content, start)..caret::utf16_to_byte(content, end)
+        });
+        text::shape(
+            content,
+            font,
+            (self.letter_spacing, self.word_spacing),
+            self.rtl,
+            range.as_ref(),
+        )
     }
 }
 
@@ -339,17 +360,28 @@ pub enum Action<'a> {
     Text(&'a [text::GlyphRun], bool),
 }
 
+struct Layer {
+    bitmap: Pixmap,
+    float: Option<Vec<[f32; 4]>>,
+    blank: bool,
+    filter: Option<Filter>,
+}
+
 pub struct Context2D {
     width: u16,
     height: u16,
     profile: Arc<Profile>,
     bitmap: Pixmap,
+    float: Option<Vec<[f32; 4]>>,
+    floating: Vec<ImageId>,
     blank: bool,
     render: Option<RenderContext>,
     complete: Option<bool>,
     resources: Resources,
     state: State,
     stack: Vec<State>,
+    layers: Vec<Layer>,
+    opaque: bool,
     pub path: CanvasPath,
 }
 
@@ -402,11 +434,12 @@ fn clamp_size(value: u32) -> u16 {
 }
 
 impl Canvases {
-    pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>) -> u32 {
+    pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>, float: bool) -> u32 {
         let context = Box::new(Context2D::new(
             clamp_size(width),
             clamp_size(height),
             profile,
+            float,
         ));
         if let Some(index) = self.free_contexts.pop() {
             self.contexts[index as usize - 1] = Some(context);
@@ -430,7 +463,15 @@ impl Canvases {
     pub fn snapshot(&mut self, handle: u32) -> Option<Bitmap> {
         let context = slot_mut(&mut self.contexts, handle)?;
         context.flush();
-        Some(Bitmap::new(context.bitmap.clone(), context.profile.clone()))
+        Some(match &context.float {
+            Some(float) => Bitmap::from_float(
+                context.width,
+                context.height,
+                float.clone(),
+                context.profile.clone(),
+            )?,
+            None => Bitmap::new(context.bitmap.clone(), context.profile.clone()),
+        })
     }
 }
 
@@ -521,15 +562,21 @@ impl Shared {
         paint: &Paint,
         smoothing: bool,
         profile: &Profile,
+        float: bool,
     ) -> Option<(PaintType, Option<Rect>)> {
+        let space = profile.color_space();
         match paint {
             Paint::Color(color) => Some((
-                PaintType::Solid(color.in_space(profile.color_space())),
+                PaintType::Solid(if float {
+                    color.in_space_unclamped(space)
+                } else {
+                    color.in_space(space)
+                }),
                 None,
             )),
             Paint::Gradient(handle) => {
                 let record = slot(&self.gradients, *handle)?;
-                Some((gradient_paint(record, profile.color_space())?, None))
+                Some((gradient_paint(record, space, float)?, None))
             }
             Paint::Pattern(handle) => {
                 let record = slot(&self.patterns, *handle)?;
@@ -582,7 +629,7 @@ impl Shared {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn gradient_paint(record: &GradientRecord, space: ColorSpace) -> Option<PaintType> {
+fn gradient_paint(record: &GradientRecord, space: ColorSpace, float: bool) -> Option<PaintType> {
     if record.stops.is_empty() {
         return Some(PaintType::Solid(AlphaColor::TRANSPARENT));
     }
@@ -610,7 +657,11 @@ fn gradient_paint(record: &GradientRecord, space: ColorSpace) -> Option<PaintTyp
         .iter()
         .map(|(offset, color)| ColorStop {
             offset: *offset as f32,
-            color: DynamicColor::from_alpha_color(color.in_space(space)),
+            color: DynamicColor::from_alpha_color(if float {
+                color.in_space_unclamped(space)
+            } else {
+                color.in_space(space)
+            }),
         })
         .collect();
     gradient.stops = ColorStops::from(stops.as_slice());
@@ -626,8 +677,12 @@ impl Bitmap {
         flip: bool,
         smoothing: bool,
     ) -> Self {
-        let mut context =
-            Context2D::new(clamp_size(width), clamp_size(height), self.profile.clone());
+        let mut context = Context2D::new(
+            clamp_size(width),
+            clamp_size(height),
+            self.profile.clone(),
+            self.float.is_some(),
+        );
         if flip {
             context.set_transform(Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(height)]));
         }
@@ -635,7 +690,11 @@ impl Bitmap {
         let destination = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
         context.draw_image(self, source, destination);
         context.flush();
-        Self::new(context.bitmap, context.profile)
+        match context.float {
+            Some(float) => Self::from_float(context.width, context.height, float, context.profile)
+                .expect("the pixel count matches the context size"),
+            None => Self::new(context.bitmap, context.profile),
+        }
     }
 }
 
@@ -656,18 +715,27 @@ fn settings(clear: bool) -> RasterizerSettings {
 }
 
 impl Context2D {
-    fn new(width: u16, height: u16, profile: Arc<Profile>) -> Self {
+    fn new(width: u16, height: u16, profile: Arc<Profile>, float: bool) -> Self {
+        let pixels = usize::from(width) * usize::from(height);
         Self {
             width,
             height,
             profile,
-            bitmap: Pixmap::new(width, height),
+            bitmap: if float {
+                Pixmap::new(0, 0)
+            } else {
+                Pixmap::new(width, height)
+            },
+            float: float.then(|| vec![[0.0; 4]; pixels]),
+            floating: Vec::new(),
             blank: true,
             render: None,
             complete: None,
             resources: Resources::new(),
             state: State::default(),
             stack: Vec::new(),
+            layers: Vec::new(),
+            opaque: false,
             path: CanvasPath::default(),
         }
     }
@@ -681,17 +749,73 @@ impl Context2D {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        *self = Self::new(clamp_size(width), clamp_size(height), self.profile.clone());
+        let opaque = self.opaque;
+        *self = Self::new(
+            clamp_size(width),
+            clamp_size(height),
+            self.profile.clone(),
+            self.float.is_some(),
+        );
+        if opaque {
+            self.set_opaque();
+        }
     }
 
     pub fn clear_bitmap(&mut self) {
         self.flush();
-        self.bitmap = Pixmap::new(self.width, self.height);
+        if let Some(float) = &mut self.float {
+            float.fill([0.0; 4]);
+        } else {
+            self.bitmap = Pixmap::new(self.width, self.height);
+        }
         self.blank = true;
+        if self.opaque {
+            self.force_opaque();
+        }
     }
 
     pub fn reset(&mut self) {
-        *self = Self::new(self.width, self.height, self.profile.clone());
+        let opaque = self.opaque;
+        *self = Self::new(
+            self.width,
+            self.height,
+            self.profile.clone(),
+            self.float.is_some(),
+        );
+        if opaque {
+            self.set_opaque();
+        }
+    }
+
+    pub fn set_opaque(&mut self) {
+        self.opaque = true;
+        self.clear_bitmap();
+    }
+
+    fn force_opaque(&mut self) {
+        if let Some(float) = &mut self.float {
+            for pixel in float {
+                pixel[3] = 1.0;
+            }
+        } else {
+            for pixel in self.bitmap.data_mut() {
+                pixel.a = 255;
+            }
+        }
+        self.blank = false;
+    }
+
+    pub fn is_float(&self) -> bool {
+        self.float.is_some()
+    }
+
+    fn float_source(&mut self, image: &Bitmap) -> ImageSource {
+        let float = image.float_in(&self.profile);
+        let id = self
+            .resources
+            .register_float_image(Arc::new(float), image.pixmap.clone());
+        self.floating.push(id);
+        ImageSource::opaque_id_with_transparency_hint(id, true)
     }
 
     fn empty(&self) -> bool {
@@ -706,6 +830,70 @@ impl Context2D {
         if let Some(state) = self.stack.pop() {
             self.state = state;
         }
+    }
+
+    pub fn begin_layer(&mut self, ops: &[f64], colors: &[String], current: Color) {
+        self.flush();
+        let pixels = usize::from(self.width) * usize::from(self.height);
+        let layer = Layer {
+            bitmap: std::mem::replace(
+                &mut self.bitmap,
+                if self.float.is_some() {
+                    Pixmap::new(0, 0)
+                } else {
+                    Pixmap::new(self.width, self.height)
+                },
+            ),
+            float: self
+                .float
+                .as_mut()
+                .map(|float| std::mem::replace(float, vec![[0.0; 4]; pixels])),
+            blank: std::mem::replace(&mut self.blank, true),
+            filter: filter_graph(ops, colors, current, self.profile.color_space()),
+        };
+        self.layers.push(layer);
+        self.save();
+        let state = &mut self.state;
+        state.alpha = 1.0;
+        state.composite = Composite::SOURCE_OVER;
+        state.shadow_offset = (0.0, 0.0);
+        state.shadow_blur = 0.0;
+        state.shadow_color = Color::TRANSPARENT;
+        state.filter = None;
+    }
+
+    pub fn end_layer(&mut self) {
+        let Some(layer) = self.layers.pop() else {
+            return;
+        };
+        self.flush();
+        let pixels = Bitmap::new(
+            std::mem::replace(&mut self.bitmap, layer.bitmap),
+            self.profile.clone(),
+        );
+        let pixels = match (&mut self.float, layer.float) {
+            (Some(float), Some(parent)) => Bitmap::from_float(
+                self.width,
+                self.height,
+                std::mem::replace(float, parent),
+                self.profile.clone(),
+            )
+            .expect("the pixel count matches the context size"),
+            _ => pixels,
+        };
+        self.blank = layer.blank;
+        self.restore();
+        let (transform, filter) = (self.state.transform, self.state.filter.clone());
+        self.state.transform = Affine::IDENTITY;
+        self.state.filter = chain(layer.filter, filter.clone());
+        let size = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
+        self.draw_image(&pixels, size, size);
+        self.state.transform = transform;
+        self.state.filter = filter;
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
     }
 
     pub fn transform(&self) -> Affine {
@@ -777,31 +965,8 @@ impl Context2D {
         }
     }
 
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn set_filter(
-        &mut self,
-        kind: u32,
-        offset: (f64, f64),
-        blur: f64,
-        color: &str,
-        current: Color,
-    ) {
-        self.state.filter = match kind {
-            1 => Some(Filter::from_primitive(FilterPrimitive::GaussianBlur {
-                std_deviation: blur as f32,
-                edge_mode: EdgeMode::None,
-            })),
-            2 => color::parse(color, current).map(|color| {
-                Filter::from_primitive(FilterPrimitive::DropShadow {
-                    dx: offset.0 as f32,
-                    dy: offset.1 as f32,
-                    std_deviation: (blur / 2.0) as f32,
-                    color: color.in_space(self.profile.color_space()),
-                    edge_mode: EdgeMode::None,
-                })
-            }),
-            _ => None,
-        };
+    pub fn set_filter(&mut self, ops: &[f64], colors: &[String], current: Color) {
+        self.state.filter = filter_graph(ops, colors, current, self.profile.color_space());
     }
 
     pub fn set_string(&mut self, property: StringProperty, value: &str, current: Color) {
@@ -901,11 +1066,23 @@ impl Context2D {
         if self.complete.is_none() {
             let background = complete && !self.blank;
             if background {
+                let image = match &self.float {
+                    Some(float) => {
+                        let pixels = FloatPixmap::new(width, height, float.clone())
+                            .expect("the pixel count matches the context size");
+                        let id = self
+                            .resources
+                            .register_float_image(Arc::new(pixels), Arc::new(Pixmap::new(1, 1)));
+                        self.floating.push(id);
+                        ImageSource::opaque_id_with_transparency_hint(id, true)
+                    }
+                    None => ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
+                };
                 render.set_transform(Affine::IDENTITY);
                 render.set_paint_transform(Affine::IDENTITY);
                 render.set_blend_mode(BlendMode::default());
                 render.set_paint(PaintType::Image(Image {
-                    image: ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
+                    image,
                     sampler: ImageSampler {
                         x_extend: Extend::Pad,
                         y_extend: Extend::Pad,
@@ -933,9 +1110,24 @@ impl Context2D {
             return;
         };
         render.flush();
-        render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
+        if let Some(float) = &mut self.float {
+            render.render_f32_with(
+                float.as_flattened_mut(),
+                (self.width, self.height),
+                &mut self.resources,
+                settings(complete),
+            );
+        } else {
+            render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
+        }
         render.reset();
+        for id in self.floating.drain(..) {
+            self.resources.destroy_image(id);
+        }
         self.blank = false;
+        if self.opaque && self.layers.is_empty() {
+            self.force_opaque();
+        }
     }
 
     fn clip_mask(&self, clip: &Clip) -> Option<Mask> {
@@ -970,8 +1162,12 @@ impl Context2D {
         }
         let stroke = matches!(action, Action::Stroke | Action::Text(_, true));
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
-        else {
+        let Some((paint_type, region)) = shared.paint(
+            &paint,
+            self.state.smoothing,
+            &self.profile,
+            self.float.is_some(),
+        ) else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1101,8 +1297,15 @@ impl Context2D {
         let mapping = Affine::translate((destination.x0, destination.y0))
             * Affine::scale_non_uniform(scale_x, scale_y)
             * Affine::translate((-source.x0, -source.y0));
+        let source = if self.float.is_some() {
+            let composite = self.state.composite;
+            self.render(!matches!(composite, Composite::Compose(Compose::SrcOver)));
+            self.float_source(image)
+        } else {
+            ImageSource::Pixmap(image.pixmap_in(&self.profile))
+        };
         let paint = PaintType::Image(Image {
-            image: ImageSource::Pixmap(image.pixmap_in(&self.profile)),
+            image: source,
             sampler: ImageSampler {
                 x_extend: Extend::Pad,
                 y_extend: Extend::Pad,
@@ -1127,19 +1330,23 @@ impl Context2D {
     }
 
     fn text_offsets(shaped: &text::Shaped, options: &TextOptions) -> (f64, f64) {
-        let width = shaped.width;
+        let (left, width) = match shaped.cluster {
+            Some((left, right)) => (left, right - left),
+            None => (0.0, shaped.width),
+        };
         let shift = match (options.align, options.rtl) {
             (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
             (TextAlign::Start, true) | (TextAlign::End, false) | (TextAlign::Right, _) => -width,
             (TextAlign::Center, _) => -width / 2.0,
-        };
+        } - left;
         let (ascent, descent) = (shaped.ascent, shaped.descent);
         let baseline = match options.baseline {
             TextBaseline::Top => ascent,
-            TextBaseline::Hanging => ascent * 0.8,
+            TextBaseline::Hanging => shaped.hanging,
             TextBaseline::Middle => (ascent - descent) / 2.0,
             TextBaseline::Alphabetic => 0.0,
-            TextBaseline::Ideographic | TextBaseline::Bottom => -descent,
+            TextBaseline::Ideographic => shaped.ideographic,
+            TextBaseline::Bottom => -descent,
         };
         (shift, baseline)
     }
@@ -1162,7 +1369,7 @@ impl Context2D {
         {
             return;
         }
-        let layout = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        let layout = options.shape(content, font);
         if layout.runs.is_empty() {
             return;
         }
@@ -1180,8 +1387,12 @@ impl Context2D {
             return;
         }
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
-        else {
+        let Some((paint_type, region)) = shared.paint(
+            &paint,
+            self.state.smoothing,
+            &self.profile,
+            self.float.is_some(),
+        ) else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1196,10 +1407,16 @@ impl Context2D {
     }
 
     pub fn measure_text(content: &str, font: &text::FontSpec, options: &TextOptions) -> [f64; 12] {
-        let shaped = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        let shaped = options.shape(content, font);
         let (shift, baseline) = Self::text_offsets(&shaped, options);
         let ink = shaped.ink.unwrap_or_default();
         let (ascent, descent) = (shaped.ascent, shaped.descent);
+        let em = f64::from(font.size) / (ascent + descent);
+        let (em_ascent, em_descent) = if em.is_finite() {
+            (ascent * em, descent * em)
+        } else {
+            (ascent, descent)
+        };
         [
             shaped.width,
             -(shift + ink.x0),
@@ -1208,12 +1425,81 @@ impl Context2D {
             baseline + ink.y1,
             ascent - baseline,
             descent + baseline,
-            ascent - baseline,
-            descent + baseline,
-            ascent * 0.8 - baseline,
+            em_ascent - baseline,
+            em_descent + baseline,
+            shaped.hanging - baseline,
             -baseline,
-            -(baseline + descent),
+            shaped.ideographic - baseline,
         ]
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn query_text(
+        content: &str,
+        font: &text::FontSpec,
+        options: &TextOptions,
+        kind: u32,
+        (first, second): (f64, f64),
+    ) -> Vec<f64> {
+        let shaped = options.shape(content, font);
+        let (shift, baseline) = Self::text_offsets(&shaped, options);
+        let layout = &shaped.layout;
+        let line = layout.lines().next().map(|line| *line.metrics());
+        let top = line.map_or(0.0, |line| f64::from(line.baseline));
+        let to_byte = |index: f64| caret::utf16_to_byte(content, index as usize);
+        match kind {
+            0 => {
+                let y = line.map_or(0.0, |line| {
+                    f32::midpoint(line.block_min_coord, line.block_max_coord)
+                });
+                let byte = caret::index_at(layout, (first - shift) as f32, y);
+                vec![caret::byte_to_utf16(content, byte) as f64]
+            }
+            1 => caret::range_rects(layout, to_byte(first)..to_byte(second), None)
+                .into_iter()
+                .flat_map(|[x, y, width, height]| {
+                    [
+                        f64::from(x) + shift,
+                        f64::from(y) - top + baseline,
+                        f64::from(width),
+                        f64::from(height),
+                    ]
+                })
+                .collect(),
+            2 => {
+                let clipped = TextOptions {
+                    cluster: Some((first as usize, second as usize)),
+                    ..*options
+                };
+                let ink = clipped.shape(content, font).ink.unwrap_or_default();
+                vec![shift + ink.x0, baseline + ink.y0, ink.width(), ink.height()]
+            }
+            _ => {
+                let range = to_byte(first)..to_byte(second);
+                let mut clusters: Vec<[f64; 4]> = caret::visual_clusters(layout)
+                    .into_iter()
+                    .filter(|placed| {
+                        let text = placed.cluster.text_range();
+                        text.start >= range.start && text.end <= range.end
+                    })
+                    .map(|placed| {
+                        let text = placed.cluster.text_range();
+                        [
+                            caret::byte_to_utf16(content, text.start) as f64,
+                            caret::byte_to_utf16(content, text.end) as f64,
+                            f64::from(placed.x) + shift,
+                            f64::from(placed.cluster.advance()),
+                        ]
+                    })
+                    .collect();
+                clusters.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                clusters.into_iter().flatten().collect()
+            }
+        }
     }
 
     pub fn fill_path(&mut self, shared: &Shared, path: &BezPath, rule: Fill) {
@@ -1350,6 +1636,50 @@ impl Context2D {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn read_float(&mut self, (x, y): (i64, i64), width: u32, profile: &Profile, out: &mut [f32]) {
+        self.flush();
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let conversion = profile::Conversion::new(&self.profile, profile);
+        let rows = out.as_chunks_mut::<4>().0.chunks_mut(width as usize);
+        for (source_y, line) in (y..).zip(rows) {
+            for (source_x, target) in (x..).zip(line) {
+                if source_x < 0
+                    || source_y < 0
+                    || source_x >= canvas_width
+                    || source_y >= canvas_height
+                {
+                    *target = [0.0; 4];
+                    continue;
+                }
+                let index = (source_y * canvas_width + source_x) as usize;
+                let pixel = match &self.float {
+                    Some(float) => image::unpremultiply_f32(float[index]),
+                    None => image::unpremultiply(self.bitmap.data()[index])
+                        .map(|channel| f32::from(channel) / 255.0),
+                };
+                let [red, green, blue, alpha] = pixel;
+                let [red, green, blue] = conversion
+                    .as_ref()
+                    .map_or([red, green, blue], |conversion| {
+                        conversion.rgb_f32([red, green, blue])
+                    });
+                *target = [red, green, blue, alpha];
+            }
+        }
+    }
+
+    pub fn get_image_data_f32(
+        &mut self,
+        origin: (i64, i64),
+        width: u32,
+        profile: &Profile,
+        out: &mut [f32],
+    ) {
+        self.read_float(origin, width, profile, out);
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn get_image_data(
         &mut self,
         (x, y): (i64, i64),
@@ -1357,6 +1687,14 @@ impl Context2D {
         profile: &Profile,
         out: &mut [u8],
     ) {
+        if self.float.is_some() {
+            let mut float = vec![0.0; out.len()];
+            self.read_float((x, y), width, profile, &mut float);
+            for (target, value) in out.iter_mut().zip(float) {
+                *target = color::channel(value);
+            }
+            return;
+        }
         self.flush();
         let canvas_width = i64::from(self.width);
         let canvas_height = i64::from(self.height);
@@ -1381,6 +1719,60 @@ impl Context2D {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn put_image_data_f32(
+        &mut self,
+        data: &[f32],
+        data_width: u32,
+        profile: &Profile,
+        origin: (i64, i64),
+        dirty: (i64, i64, i64, i64),
+    ) {
+        self.flush();
+        let (dx, dy) = origin;
+        let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let stride = i64::from(data_width);
+        let conversion = profile::Conversion::new(profile, &self.profile);
+        for row in dirty_y..dirty_y + dirty_height {
+            for column in dirty_x..dirty_x + dirty_width {
+                let target_x = dx + column;
+                let target_y = dy + row;
+                if target_x < 0
+                    || target_y < 0
+                    || target_x >= canvas_width
+                    || target_y >= canvas_height
+                {
+                    continue;
+                }
+                let offset = ((row * stride + column) * 4) as usize;
+                let Some(&[red, green, blue, alpha]) = data.get(offset..offset + 4) else {
+                    continue;
+                };
+                let [red, green, blue] = conversion
+                    .as_ref()
+                    .map_or([red, green, blue], |conversion| {
+                        conversion.rgb_f32([red, green, blue])
+                    });
+                let index = (target_y * canvas_width + target_x) as usize;
+                match &mut self.float {
+                    Some(float) => {
+                        float[index] = image::premultiply_f32([red, green, blue, alpha]);
+                    }
+                    None => {
+                        self.bitmap.data_mut()[index] =
+                            image::premultiply([red, green, blue, alpha].map(color::channel));
+                    }
+                }
+            }
+        }
+        self.blank = false;
+        if self.opaque {
+            self.force_opaque();
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn put_image_data(
         &mut self,
         data: &[u8],
@@ -1389,6 +1781,11 @@ impl Context2D {
         origin: (i64, i64),
         dirty: (i64, i64, i64, i64),
     ) {
+        if self.float.is_some() {
+            let float: Vec<f32> = data.iter().map(|&value| f32::from(value) / 255.0).collect();
+            self.put_image_data_f32(&float, data_width, profile, origin, dirty);
+            return;
+        }
         self.flush();
         let (dx, dy) = origin;
         let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
@@ -1422,15 +1819,133 @@ impl Context2D {
             }
         }
         self.blank = false;
+        if self.opaque {
+            self.force_opaque();
+        }
     }
 
     pub fn png(&mut self) -> Vec<u8> {
         let (width, height) = (self.width, self.height);
+        if self.float.is_some() {
+            let mut float = vec![0.0; usize::from(width) * usize::from(height) * 4];
+            let profile = self.profile.clone();
+            self.read_float((0, 0), u32::from(width), &profile, &mut float);
+            return image::encode_png16(&float, width, height, &profile);
+        }
         let mut rgba = vec![0; usize::from(width) * usize::from(height) * 4];
         let profile = self.profile.clone();
         self.get_image_data((0, 0), u32::from(width), &profile, &mut rgba);
         image::encode_png(&rgba, width, height, &profile)
     }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn filter_graph(
+    ops: &[f64],
+    colors: &[String],
+    current: Color,
+    space: ColorSpace,
+) -> Option<Filter> {
+    let mut cursor = ops.iter().map(|&value| value as f32).peekable();
+    let mut next = move || cursor.next();
+    let mut graph = FilterGraph::new();
+    let mut output = None;
+    while let Some(kind) = next() {
+        let mut value = || next().unwrap_or(0.0);
+        let primitive = match kind as u32 {
+            1 => FilterPrimitive::GaussianBlur {
+                std_deviation: value(),
+                edge_mode: EdgeMode::None,
+            },
+            2 => {
+                let (dx, dy, std_deviation) = (value(), value(), value());
+                let index = value() as usize;
+                let opacity = value();
+                let mut color = colors
+                    .get(index)
+                    .and_then(|text| color::parse(text, current))
+                    .unwrap_or(Color::BLACK)
+                    .in_space(space);
+                color.components[3] *= opacity.clamp(0.0, 1.0);
+                FilterPrimitive::DropShadow {
+                    dx,
+                    dy,
+                    std_deviation,
+                    color,
+                    edge_mode: EdgeMode::None,
+                }
+            }
+            3 => FilterPrimitive::ColorMatrix {
+                matrix: std::array::from_fn(|_| value()),
+            },
+            4 => {
+                let mut function = || {
+                    let kind = value() as u32;
+                    let mut list = || (0..value() as usize).map(|_| value()).collect();
+                    match kind {
+                        1 => Some(TransferFunction::Identity),
+                        2 => Some(TransferFunction::Table { values: list() }),
+                        3 => Some(TransferFunction::Discrete { values: list() }),
+                        4 => Some(TransferFunction::Linear {
+                            slope: value(),
+                            intercept: value(),
+                        }),
+                        5 => Some(TransferFunction::Gamma {
+                            amplitude: value(),
+                            exponent: value(),
+                            offset: value(),
+                        }),
+                        _ => None,
+                    }
+                };
+                FilterPrimitive::ComponentTransfer {
+                    red_function: function(),
+                    green_function: function(),
+                    blue_function: function(),
+                    alpha_function: function(),
+                }
+            }
+            5 => {
+                let size = value() as u32;
+                let (divisor, bias, preserve_alpha) = (value(), value(), value() != 0.0);
+                FilterPrimitive::ConvolveMatrix {
+                    kernel: ConvolutionKernel {
+                        size,
+                        values: (0..size * size).map(|_| value()).collect(),
+                        divisor,
+                        bias,
+                        preserve_alpha,
+                    },
+                }
+            }
+            _ => return None,
+        };
+        output = Some(graph.add(primitive, None));
+    }
+    graph.set_output(output?);
+    Some(Filter {
+        graph: Arc::new(graph),
+    })
+}
+
+fn chain(first: Option<Filter>, second: Option<Filter>) -> Option<Filter> {
+    let (Some(first), Some(second)) = (&first, &second) else {
+        return first.or(second);
+    };
+    let mut graph = FilterGraph::new();
+    let mut output = None;
+    for primitive in first
+        .graph
+        .primitives
+        .iter()
+        .chain(&second.graph.primitives)
+    {
+        output = Some(graph.add(primitive.clone(), None));
+    }
+    graph.set_output(output?);
+    Some(Filter {
+        graph: Arc::new(graph),
+    })
 }
 
 fn closed(path: &BezPath) -> BezPath {

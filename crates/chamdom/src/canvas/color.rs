@@ -25,6 +25,15 @@ impl Color {
         AlphaColor::from_rgba8(red, green, blue, alpha)
     }
 
+    pub fn in_space_unclamped(self, space: ColorSpace) -> AlphaColor<Srgb> {
+        let components = self
+            .0
+            .to_color_space(space)
+            .raw_components()
+            .map(|value| if value.is_nan() { 0.0 } else { value });
+        AlphaColor::new(components)
+    }
+
     pub fn is_transparent(self) -> bool {
         self.0.is_transparent()
     }
