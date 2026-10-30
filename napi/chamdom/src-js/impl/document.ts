@@ -61,7 +61,7 @@ export interface DocumentState {
   referrer: string
   aboutBaseURL?: string
   origin?: string
-  lastModified: Date
+  lastModified?: Date
   cookie: string[]
   implementation?: object
   browsingContext: boolean
@@ -91,7 +91,6 @@ export function documentState(document: number): DocumentState {
       loadDelay: 0,
       readyState: 'complete',
       referrer: '',
-      lastModified: new Date(),
       cookie: [],
       browsingContext: false,
       activeElement: 0,
@@ -545,7 +544,7 @@ export const Document = {
   get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
   set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
   get_lastModified(_: Realm, self: Platform): string {
-    const date = documentState(docOf(self)).lastModified
+    const date = documentState(docOf(self)).lastModified ?? new Date()
     const pad = (value: number): string => `${value}`.padStart(2, '0')
     return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   },
