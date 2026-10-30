@@ -467,8 +467,13 @@ setLabelClick((R, control, event) => {
 })
 hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {
-    const { url, origin, contentType, encoding } = documentState(source)
-    registerDocument(realmOf(source), copy, { url, origin, contentType, encoding }, documentInterfaces[source])
+    const { url, origin, contentType, encoding, aboutBaseURL } = documentState(source)
+    registerDocument(
+      realmOf(source),
+      copy,
+      { url, origin, contentType, encoding, aboutBaseURL, baseURLOverride: baseURL(source) },
+      documentInterfaces[source],
+    )
   }
   clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3])
   if (!deep) {
