@@ -674,12 +674,15 @@ fn text_settings(family: String, values: &[f64]) -> (FontSpec, TextOptions) {
         style: value(2) as u32,
         stretch: value(3) as f32,
     };
-    let options = TextOptions::from_indices(
+    let mut options = TextOptions::from_indices(
         value(4) as u32,
         value(5) as u32,
         value(6) != 0.0,
         (value(7) as f32, value(8) as f32),
     );
+    if values.len() > 10 {
+        options.cluster = Some((value(9) as usize, value(10) as usize));
+    }
     (font, options)
 }
 
@@ -713,4 +716,17 @@ pub fn canvas_fill_text(
 pub fn canvas_measure_text(text: String, family: String, values: Float64Array) -> Vec<f64> {
     let (font, options) = text_settings(family, &values);
     Context2D::measure_text(&text, &font, &options).to_vec()
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_query_text(
+    text: String,
+    family: String,
+    values: Float64Array,
+    kind: u32,
+    first: f64,
+    second: f64,
+) -> Vec<f64> {
+    let (font, options) = text_settings(family, &values);
+    Context2D::query_text(&text, &font, &options, kind, (first, second))
 }

@@ -10,6 +10,7 @@ import { ownerDocumentOf, peekWrapper } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
+import { rect } from './geometry.ts'
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
 import { idOfSelf } from './node.ts'
@@ -1273,7 +1274,25 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
   }
 }
 
-class TextMetricsImpl extends StateImpl<{ values: number[] }> {}
+interface MetricsState {
+  values: number[]
+  text: string
+  family: string
+  settings: Float64Array
+}
+
+interface ClusterState {
+  metrics: MetricsState
+  start: number
+  end: number
+  x: number
+  y: number
+  align: string
+  baseline: string
+}
+
+class TextMetricsImpl extends StateImpl<MetricsState> {}
+class TextClusterImpl extends StateImpl<ClusterState> {}
 
 const METRICS = [
   'width',
@@ -1290,12 +1309,129 @@ const METRICS = [
   'ideographicBaseline',
 ]
 
-const TextMetrics = Object.fromEntries(
-  METRICS.map((name, index) => [
+interface ClusterOptions {
+  align?: string
+  baseline?: string
+  x?: number
+  y?: number
+}
+
+const metricsState = (self: Platform): MetricsState => StateImpl.state(self as TextMetricsImpl)
+
+const queryText = (state: MetricsState, kind: number, first: number, second = 0): Float64Array | number[] =>
+  binding.canvasQueryText(state.text, state.family, state.settings, kind, first, second)
+
+function checkIndices(R: Realm, state: MetricsState, start: number, end: number, limit: number): void {
+  if (start > limit || end > state.text.length) {
+    throw domException(R, 'IndexSizeError', 'The index is outside the text.')
+  }
+}
+
+function baselineOffset(state: MetricsState, baseline: string): number {
+  const ascent = state.values[5] - state.values[10]
+  const descent = state.values[6] + state.values[10]
+  switch (baseline) {
+    case 'top':
+      return ascent
+    case 'hanging':
+      return ascent * 0.8
+    case 'middle':
+      return (ascent - descent) / 2
+    case 'ideographic':
+    case 'bottom':
+      return -descent
+    default:
+      return 0
+  }
+}
+
+function alignFraction(align: string, rtl: boolean): number {
+  if (align === 'center') {
+    return 0.5
+  }
+  const right = align === 'right' || (align === 'end' && !rtl) || (align === 'start' && rtl)
+  return right ? 1 : 0
+}
+
+const TextMetrics = {
+  ...Object.fromEntries(
+    METRICS.map((name, index) => [`get_${name}`, (_: Realm, self: Platform) => metricsState(self).values[index]]),
+  ),
+  getIndexFromOffset: (_: Realm, self: Platform, offset: number) => queryText(metricsState(self), 0, offset)[0],
+  getSelectionRects(R: Realm, self: Platform, start: number, end: number): object[] {
+    const state = metricsState(self)
+    checkIndices(R, state, start, end, state.text.length)
+    const values = queryText(state, 1, Math.min(start, end), end)
+    const rects: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      rects.push(rect(R, values[index], values[index + 1], values[index + 2], values[index + 3], IFACE.DOMRectReadOnly))
+    }
+    return rects
+  },
+  getActualBoundingBox(R: Realm, self: Platform, start: number, end: number): object {
+    const state = metricsState(self)
+    checkIndices(R, state, start, end, state.text.length - 1)
+    const [x, y, width, height] = queryText(state, 2, start, end)
+    return rect(R, x, y, width, height, IFACE.DOMRectReadOnly)
+  },
+  getTextClusters(R: Realm, self: Platform, ...args: unknown[]): object[] {
+    const state = metricsState(self)
+    const ranged = typeof args[0] === 'number'
+    const [start, end] = ranged ? (args as number[]) : [0, state.text.length]
+    const options = ((ranged ? args[2] : args[0]) ?? {}) as ClusterOptions
+    checkIndices(R, state, start, end, state.text.length - 1)
+    const align = options.align ?? ALIGN[state.settings[4]]
+    const baseline = options.baseline ?? BASELINE[state.settings[5]]
+    const rtl = state.settings[6] === 1
+    const y = -state.values[10] - baselineOffset(state, baseline) + (options.y ?? 0)
+    const values = queryText(state, 3, start, end)
+    const clusters: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const x = values[index + 2] + values[index + 3] * alignFraction(align, rtl) + (options.x ?? 0)
+      clusters.push(
+        create(R, IFACE.TextCluster, TextClusterImpl, [
+          { metrics: state, start: values[index], end: values[index + 1], x, y, align, baseline },
+        ]),
+      )
+    }
+    return clusters
+  },
+}
+
+const clusterState = (self: Platform): ClusterState => StateImpl.state(self as TextClusterImpl)
+
+const TextCluster = Object.fromEntries(
+  (['x', 'y', 'start', 'end', 'align', 'baseline'] as const).map((name) => [
     `get_${name}`,
-    (_: Realm, self: Platform) => StateImpl.state(self as TextMetricsImpl).values[index],
+    (_: Realm, self: Platform) => clusterState(self)[name],
   ]),
 )
+
+function drawCluster(
+  self: Platform,
+  cluster: object,
+  x: number,
+  y: number,
+  options: ClusterOptions,
+  stroke: boolean,
+): void {
+  const state = clusterState(Platform.unwrap(cluster)!)
+  const settings = new Float64Array(11)
+  settings.set(state.metrics.settings.subarray(0, 9))
+  settings[4] = ALIGN.indexOf(options.align ?? state.align)
+  settings[5] = BASELINE.indexOf(options.baseline ?? state.baseline)
+  settings[9] = state.start
+  settings[10] = state.end
+  const position = new Float64Array([x + (options.x ?? state.x), y + (options.y ?? state.y), Number.NaN])
+  binding.canvasFillText(
+    contextState(self).handle,
+    state.metrics.text,
+    position,
+    state.metrics.family,
+    settings,
+    stroke,
+  )
+}
 
 function drawText(
   R: Realm,
@@ -1391,8 +1527,14 @@ const CanvasRenderingContext2D = {
     drawText(R, self, text, x, y, maxWidth, true),
   measureText(R: Realm, self: Platform, text: string): object {
     const { family, values } = textValues(R, contextState(self))
-    return create(R, IFACE.TextMetrics, TextMetricsImpl, [{ values: binding.canvasMeasureText(text, family, values) }])
+    return create(R, IFACE.TextMetrics, TextMetricsImpl, [
+      { values: binding.canvasMeasureText(text, family, values), text, family, settings: values },
+    ])
   },
+  fillTextCluster: (_: Realm, self: Platform, cluster: object, x: number, y: number, options: ClusterOptions) =>
+    drawCluster(self, cluster, x, y, options, false),
+  strokeTextCluster: (_: Realm, self: Platform, cluster: object, x: number, y: number, options: ClusterOptions) =>
+    drawCluster(self, cluster, x, y, options, true),
   get_fillStyle: (_: Realm, self: Platform) => getStyle(self, false),
   set_fillStyle: (_: Realm, self: Platform, value: unknown) => setStyle(self, false, value),
   get_strokeStyle: (_: Realm, self: Platform) => getStyle(self, true),
@@ -1602,6 +1744,7 @@ export const canvasImplementations = (): Record<string, Record<string, unknown>>
   Path2D,
   ImageData,
   TextMetrics,
+  TextCluster,
   OffscreenCanvas,
   OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D,
   ImageBitmap,
