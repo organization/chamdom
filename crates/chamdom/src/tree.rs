@@ -605,6 +605,7 @@ impl Store {
         self.element(node).is_some_and(|element| {
             (element.name.ns == ns!(html)
                 && (element.name.local == local_name!("link")
+                    || element.name.local == local_name!("meta")
                     || element.name.local == local_name!("script")
                     || element.name.local == local_name!("style")
                     || element.name.local == local_name!("img")))

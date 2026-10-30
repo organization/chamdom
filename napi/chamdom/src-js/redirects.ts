@@ -2,6 +2,7 @@ export interface FetchedResource {
   body: Uint8Array
   contentType?: string
   urls?: string[]
+  headers?: Iterable<[string, string]>
 }
 
 export const resourceBody = (result: Uint8Array | FetchedResource | null): Uint8Array | null =>

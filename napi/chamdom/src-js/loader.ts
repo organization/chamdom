@@ -693,6 +693,8 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
         R.frame.release?.()
       }
     }
+    state.completed = performance.now()
+    state.afterCompleted?.splice(0).forEach((callback) => callback())
   }
   whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)))
 }
@@ -1119,6 +1121,26 @@ function preloadModule(R: Realm, document: number, id: number, href: string | nu
 
 export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null
 
+function processPragma(id: number): void {
+  const content = getAttributeValue(id, 'content')
+  if (isShadowRootId(rootOf(id)) || content === null || content === '') {
+    return
+  }
+  const document = ownerDocumentOf(id)
+  switch (asciiLowercase(getAttributeValue(id, 'http-equiv') ?? '')) {
+    case 'refresh':
+      hooks.declarativeRefresh(document, content, true)
+      break
+    case 'content-language': {
+      const language = /^[\t\n\f\r ]*([^\t\n\f\r ]*)/.exec(content)![1]
+      if (!content.includes(',') && language !== '') {
+        binding.setDefaultLanguage(document, language)
+      }
+      break
+    }
+  }
+}
+
 export function syncResources(): void {
   if (resourceCount() === 0) {
     return
@@ -1137,6 +1159,8 @@ export function syncResources(): void {
       }
     } else if (name === 'img') {
       imageInserted(id)
+    } else if (name === 'meta') {
+      processPragma(id)
     } else if (name === 'style') {
       if (styles.has(id)) {
         continue
