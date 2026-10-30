@@ -2,11 +2,11 @@
 
 ## Context
 
-chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. The Rust side lives in `crates/chamdom/src/canvas` (`mod.rs` for contexts, state and drawing, `path.rs`, `color.rs`, `text.rs`, `image.rs`) and `napi/chamdom/src/canvas.rs`. The JavaScript side lives in `napi/chamdom/src-js/impl`: `canvas.ts` (`HTMLCanvasElement`, `CanvasRenderingContext2D`, `OffscreenCanvas`, `Path2D`, `CanvasGradient`, `CanvasPattern`, `ImageData`, `ImageBitmap`, `createImageBitmap`, `TextMetrics`), `image.ts` (`HTMLImageElement` loading), `fonts.ts` (`FontFace`, `FontFaceSet`, `document.fonts`), `matrix.ts` (`DOMMatrix`, `DOMPoint`) and `fetch.ts` (a subset of `fetch` and `Response`).
+chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. The Rust side lives in `crates/chamdom/src/canvas` (`mod.rs` for contexts, state and drawing, `path.rs`, `color.rs`, `text.rs`, `image.rs`, `svg.rs`) and `napi/chamdom/src/canvas.rs`. The JavaScript side lives in `napi/chamdom/src-js/impl`: `canvas.ts` (`HTMLCanvasElement`, `CanvasRenderingContext2D`, `OffscreenCanvas`, `Path2D`, `CanvasGradient`, `CanvasPattern`, `ImageData`, `ImageBitmap`, `createImageBitmap`, `TextMetrics`), `image.ts` (`HTMLImageElement` loading), `fonts.ts` (`FontFace`, `FontFaceSet`, `document.fonts`), `matrix.ts` (`DOMMatrix`, `DOMPoint`) and `fetch.ts` (a subset of `fetch` and `Response`).
 
 | Crate      | Version                               | Use                                                  |
 | ---------- | ------------------------------------- | ---------------------------------------------------- |
-| vello_cpu  | 0.3.0 (`std`, `text`, `f32_pipeline`) | Rasterization                                        |
+| vello_cpu  | 0.3.0 (`std`, `text`, `f32_pipeline`) | Rasterization, vendored with changes (see below)     |
 | parley     | 0.12.0                                | Text shaping, with the font context that layout uses |
 | skrifa     | 0.44.0                                | Glyph bounds for `measureText`                       |
 | zune-png   | 0.5.2                                 | PNG decoding and the PNG encoder behind `toDataURL`  |
@@ -17,11 +17,14 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Bitmap and rendering
 
 - Each context owns a premultiplied RGBA8 `Pixmap`. `getImageData` unpremultiplies with rounding and `putImageData` premultiplies.
+- A context created with `colorType: "float16"` owns a buffer of premultiplied f32 pixels instead, and vello_cpu renders into it directly. Solid and gradient colors keep components outside [0, 1], images drawn into it are converted and sampled in f32, and snapshots, `ImageBitmap`s and PNGs made from it keep the f32 values.
 - Drawing commands go into one vello_cpu `RenderContext` and are rasterized only when pixels are needed: `getImageData`, `putImageData`, `toDataURL`, `toBlob`, `convertToBlob`, and when the canvas is the source of `drawImage`, `createPattern` or `createImageBitmap`.
 - A batch that only uses `source-over` is rasterized onto the existing bitmap. Other composite operations need the existing pixels in the scene, so the context first flushes the pending `source-over` batch, then starts a scene whose first command draws the current bitmap as an image, and rasterizes that scene into a cleared target.
 - A draw with a clip, a `globalAlpha` below 1 or a composite operation other than `source-over` is wrapped in one vello layer that carries the blend mode, the alpha and the clip. A single clip path becomes the layer's clip path. Several clip paths are rasterized into an alpha mask once per clip state and passed as the layer mask.
 - `clearRect` draws the rectangle with `destination-out` inside the clip.
-- `filter` accepts any value the CSS `filter` property accepts and ignores empty strings and CSS-wide keywords. A value that is a single `blur()` or `drop-shadow()` wraps each drawing in a vello filter layer with an identity transform, inside the shadow and compositing layers. Other values, including lists of several functions, draw without an effect, because vello 0.3 supports only one filter primitive per layer and no color matrix filters.
+- `filter` accepts any value the CSS `filter` property accepts and ignores empty strings and CSS-wide keywords. The function list is compiled into a chain of SVG filter primitives as Filter Effects defines them: `blur()` and `drop-shadow()` as themselves, `grayscale()`, `sepia()`, `saturate()` and `hue-rotate()` as color matrices, and `invert()`, `opacity()`, `brightness()` and `contrast()` as component transfer functions. The chain wraps each drawing in a vello filter layer with an identity transform, inside the shadow and compositing layers. A list with `url()` draws without a filter.
+- `filter` also takes a `CanvasFilter` built from primitive dictionaries (`gaussianBlur`, `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix`, `turbulence`), and the getter returns the object that was set. `turbulence` is accepted but not drawn, a blur with different x and y deviations uses the larger one, and a convolution matrix that is not square is ignored.
+- `beginLayer()` saves the state, resets `globalAlpha`, `globalCompositeOperation`, the shadow and the filter, and draws into a new transparent layer. `endLayer()` restores the state and composites the layer with the restored alpha, composite operation, shadow, clip and filter, plus the filter passed to `beginLayer()`. Reading pixels or taking a snapshot while a layer is open throws `InvalidStateError`.
 - Shadows use vello's `DropShadowOnly` filter in a layer pushed with an identity transform, so `shadowOffsetX`, `shadowOffsetY` and `shadowBlur` (a standard deviation of `shadowBlur / 2`) are in canvas pixels and ignore the current transform. The shadow layer is composited before the shape with the same composite operation, alpha and clip.
 
 ## Paths and transforms
@@ -45,7 +48,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - Conversions between color spaces go through XYZ D50 as CSS Color 4 describes. They apply to `drawImage`, patterns, `putImageData`, and `getImageData` with a `colorSpace` argument.
 - CSS colors are converted into the canvas color space, and `fillStyle` and `strokeStyle` serialize them the HTML-compatible way.
 - PNGs from `toDataURL` and `toBlob` carry a `cICP` chunk for the canvas color space.
-- The bitmap stays 8 bits per channel because vello_cpu renders only into 8-bit targets, so `colorType: "float16"` is not supported.
+- `ImageData` with `pixelFormat: "rgba-float16"` stores a `Float16Array`. `getImageData`, `putImageData`, `createImageData` and `createImageBitmap` convert between pixel formats and color spaces with the extended transfer functions, and float16 canvases encode as 16-bit PNGs. `getContextAttributes` reports `colorType` and `toneMapping`.
 - EXIF orientation is applied when JPEG and PNG images are decoded.
 - CMYK and YCCK JPEGs are converted into Display P3 through their embedded ICC lookup table (`lut8` or `lut16`).
 
@@ -53,8 +56,10 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 - The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element, and serializes the font without `line-height`.
 - Parley shapes the text with the shared font context, which maps every generic family to Ahem and also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
-- `textBaseline` offsets come from the font's ascent and descent, and the hanging baseline sits at 0.8 of the ascent. `maxWidth` scales the text horizontally around the anchor.
+- Text is laid out with the context's `direction` as its bidi base direction.
+- The alphabetic, hanging and ideographic baselines come from the font's BASE table, and the em box is the ascent and descent scaled to sum to 1em. Without a BASE table the hanging baseline sits at 0.8 of the ascent and the ideographic baseline at the descent. `maxWidth` scales the text horizontally around the anchor, and `fontKerning: "none"` turns kerning off.
 - `measureText` returns the advance width, the ink bounds from skrifa's glyph metrics, and the font's ascent and descent.
+- `TextMetrics.getIndexFromOffset`, `getSelectionRects`, `getActualBoundingBox` and `getTextClusters`, and the context's `fillTextCluster` and `strokeTextCluster`, answer from the same Parley layout the text is drawn with.
 
 ## Images and bitmaps
 
@@ -65,6 +70,8 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - `ImageBitmap` and `ImageData` are serializable through structured cloning (`src-js/structured-clone.ts`), and `ImageBitmap` is transferable. `postMessage` with a transfer list, `structuredClone` and history state use it, and clones are created in the target window's realm.
 - `getContext('bitmaprenderer')` returns an `ImageBitmapRenderingContext` on canvas elements. `OffscreenCanvas` does not offer it.
 - SVG `<image>` elements load their `href` and can be canvas image sources.
+- SVG documents are rasterized at their natural size: the root's `width` and `height` (or its `viewBox`, or 300x150), the `viewBox` transform, `g` transforms, `fill`, `stroke`, `stroke-width` and `fill-rule` from attributes or style declarations, and `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` and `path`. Text, `use`, gradients, patterns, clip paths and masks are not drawn.
+- An image whose natural width or height is 0 is not usable as an image source.
 - Canvases, patterns and `ImageBitmap` objects track whether they are origin-clean. Reading pixels from a tainted canvas throws `SecurityError`, and cloning a tainted `ImageBitmap` throws `DataCloneError`. Images from `blob:` URLs are origin-clean.
 - Media elements run the resource selection algorithm. chamdom does not decode media, so every resource ends in the failure steps: `MediaError` code 4 and an `error` event.
 
@@ -76,17 +83,21 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Not implemented
 
-- `filter` functions other than a single `blur()` or `drop-shadow()`, and `CanvasFilter`
-- `beginLayer` and `endLayer`
-- `colorType: "float16"`
-- SVG images in `img` elements, because there is no SVG rasterizer
-- The `TextMetrics` selection methods
+- `url()` references to SVG filters, and drawing `turbulence`
+- SVG text, `use` and paint servers in images
 - Video sources
 - `toDataURL` types other than PNG
 - `transferControlToOffscreen`
 
+## vello_cpu changes
+
+`vendor/vello_cpu` is vello_cpu 0.3.0 with two changes on top of the unmodified release, and `[patch.crates-io]` points the workspace at it. vello_common is not changed.
+
+- `RenderContext::render_f32_with` rasterizes into premultiplied f32 pixels, and `Resources::register_float_image` registers an f32 image that the fine rasterizer samples without converting to 8 bits. Filter layers still render into RGBA8.
+- A filter layer runs every primitive of its graph in turn instead of only a lone blur, drop shadow, flood or offset, and `feColorMatrix`, `feComponentTransfer` and square `feConvolveMatrix` kernels are applied per pixel on unpremultiplied colors. Primitives that are still missing leave the layer unchanged instead of panicking.
+
 ## Tests
 
-The WPT runner includes `html/canvas`: 3900 of 4764 subtests pass in 2365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `path-objects` 201 of 203, `fill-and-stroke-styles` 245 of 257 and `text` 82 of 188.
+The WPT runner includes `html/canvas`: 4,223 of 4,767 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 201 of 203, `fill-and-stroke-styles` 247 of 257 and `text` 181 of 188.
 
 Very wide strokes on segments shorter than the line width differ from browsers: kurbo joins the inner side of a corner with a straight line between the offset ends, while Skia goes through the corner point.

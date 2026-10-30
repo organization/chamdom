@@ -22,7 +22,9 @@ The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser
 ### Resolving styles
 
 - Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. The cache is cleared when the tree version, the attribute version or the set of sheets changes, and style preparation is skipped when none of them changed since the last call.
-- Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
+- Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:popover-open`, `:fullscreen`, `:hover`, `:active`, `:user-valid`, `:user-invalid`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
+- `:focus-visible` follows the Selectors 4 heuristics per document: a trusted `keydown` without a modifier key turns it on, focus moved by a trusted `mousedown` turns it off unless the element is editable or a `select`, focus moved by a script keeps the current setting, and `focus({ focusVisible })` sets it.
+- `:hover` and `:active` follow the target of trusted pointer events, which only the WPT runner sends. The chain includes flat tree ancestors and the control of a hovered or pressed `label`, and stops at top layer elements.
 - Rust adds two kinds of state itself. `:dir()` uses the `LTR` and `RTL` bits, worked out from the `dir` attribute, the parent's direction and, for `dir=auto` and `<bdi>`, the first strong character of the text. For text inputs and `<textarea>`, JavaScript mirrors the current value to Rust so that `dir=auto` can read it. `:heading` uses the heading level bits, which are set for `h1` to `h6`.
 - Size container queries read each container's content box size from the last layout. When a layout finds that a `container-type: size` or `inline-size` element changed size, the document's styles are computed again and laid out again, at most four times in a row. `getComputedStyle` on an element inside a size container lays out the document first when the layout is out of date.
 - JavaScript computes the state again only after a tree change, a change to an attribute that can affect state (`disabled`, `checked`, `value`, `open` and others), a form state change, a focus change, a modal dialog opening or closing, a `designMode` change or a document URL change.
@@ -36,6 +38,7 @@ The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser
 ### Computed values
 
 - `getComputedStyle` reads values with Stylo's `computed_value_to_string`. Shorthands are rebuilt from their computed longhands.
+- As CSSOM requires, the declarations are empty for elements that are not connected, not in the flat tree (such as unslotted children of a shadow host), or in a frame whose element is not rendered. jsdom computes styles for detached elements from their inline styles, and 4 dom-testing-library tests that check visibility on a detached container rely on that.
 - Pseudo-elements that Stylo knows (`::before`, `::after`, `::marker` and others) are computed with `Stylist::lazily_compute_pseudo_element_style`.
 - Stylo does not implement `overlay`, so JavaScript answers it from the dialog's modal state.
 - `matchMedia` evaluates the query with Stylo against the document's viewport, 1024 by 768 unless the window options say otherwise. Each rendering update checks the `MediaQueryList` objects of the window again and fires `change` at those whose result changed.
@@ -104,13 +107,13 @@ Intersection rectangles are not clipped by ancestors' overflow.
 
 ### WPT
 
-The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elements directories from M1, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer` and `html/canvas`, plus the `parsing/` folder of every other CSS spec. Both engines load the tests from wptserve, as [wpt.md](wpt.md) describes.
+The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elements directories from M1, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer` and `html/canvas`, plus the `parsing/` folder of every other CSS spec. Files with variants run once per variant, which makes 9,501 runs. Both engines load the tests from wptserve, as [wpt.md](wpt.md) describes.
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 218,937 / 230,022 | 156,208 / 219,494 |
-| The 2,576 CSS and observer files | 46,548 / 51,317   | 28,391 / 47,890   |
-| The 1,186 CSS `parsing/` files   | 30,182 / 31,982   | 18,423 / 31,882   |
+| All 9,153 files                  | 231,269 / 237,170 | 156,412 / 221,031 |
+| The 2,576 CSS and observer files | 49,266 / 51,372   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 31,380 / 31,998   | 18,423 / 31,882   |
 
 The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
@@ -128,7 +131,7 @@ happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zer
 
 ## Not done yet
 
-- `:hover` and `:active` are not tracked.
+- `:hover` and `:active` do not follow events dispatched from scripts.
 - Restyle and relayout are not incremental.
 - `position: sticky` is missing; sticky boxes are laid out as static.
 - Size containment from `container-type` is not applied in layout, so a container's size still depends on its content.
