@@ -55,18 +55,20 @@ export const CANCELED = Symbol('canceled')
 
 type Fetched = string | null | typeof CANCELED
 
-export function fetchBytes(R: Realm, url: string, element: number): Promise<Uint8Array | null | typeof CANCELED> {
+function fetchText(R: Realm, job: { url: string }, element: number): Promise<Fetched> {
   const signal = R.requests.signal
-  return R.fetchResource!(url, element === 0 ? null : wrap(element), signal).then(
-    (result) => (signal.aborted ? CANCELED : resourceBody(result)),
+  return R.fetchResource!(job.url, wrap(element), signal).then(
+    (result) => {
+      const bytes = resourceBody(result)
+      if (signal.aborted || bytes === null) {
+        return signal.aborted ? CANCELED : null
+      }
+      job.url = (result as FetchedResource).urls?.at(-1) ?? job.url
+      return new TextDecoder().decode(bytes)
+    },
     () => (signal.aborted ? CANCELED : null),
   )
 }
-
-export const fetchText = (R: Realm, url: string, element: number): Promise<Fetched> =>
-  fetchBytes(R, url, element).then((bytes) =>
-    bytes === CANCELED || bytes === null ? bytes : new TextDecoder().decode(bytes),
-  )
 
 export function delayLoad(document: number): () => void {
   const state = documentState(document)
@@ -404,12 +406,12 @@ function loadScriptNow(R: Realm, url: string): Fetched | undefined {
 }
 
 function fetchScript(R: Realm, script: number): Promise<ScriptResult> {
-  const { url, module } = prepared.get(script)!
-  if (module !== undefined) {
-    return module
+  const job = prepared.get(script)!
+  if (job.module !== undefined) {
+    return job.module
   }
-  const code = loadScriptNow(R, url)
-  return code === undefined ? fetchText(R, url, script) : Promise.resolve(code)
+  const code = loadScriptNow(R, job.url)
+  return code === undefined ? fetchText(R, job, script) : Promise.resolve(code)
 }
 
 function runInOrder(R: Realm, document: number): void {
@@ -592,7 +594,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       if (job.code === undefined) {
         if (!session.fetching) {
           session.fetching = true
-          void fetchText(R, job.url, script).then((code) => {
+          void fetchText(R, job, script).then((code) => {
             job.code = code
             session.fetching = false
             resumeParser(R, document, session)
