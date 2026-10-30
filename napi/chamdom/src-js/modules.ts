@@ -598,10 +598,12 @@ async function importModule(
   return script!.record!
 }
 
+const dynamicImport =
+  (realm: () => Realm, base?: string) => (specifier: string, _referrer: unknown, attributes: ImportAttributes) =>
+    importModule(realm(), base ?? baseURL(realm().document), specifier, attributes)
+
 export const scriptOptions = (R: Realm, base?: string): vm.RunningCodeOptions =>
-  modulesSupported
-    ? {
-        importModuleDynamically: (specifier: string, _referrer: vm.Script, attributes: ImportAttributes) =>
-          importModule(R, base ?? baseURL(R.document), specifier, attributes),
-      }
-    : {}
+  modulesSupported ? { importModuleDynamically: dynamicImport(() => R, base) } : {}
+
+export const contextOptions = (realm: () => Realm): vm.CreateContextOptions =>
+  modulesSupported ? { importModuleDynamically: dynamicImport(realm) } : {}
