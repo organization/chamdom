@@ -10,7 +10,8 @@ use crate::fine::{Fine, FineKernel, FineRenderParams, FineResources, rasterize_r
 use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
-use crate::region::Regions;
+use crate::region::{Regions, Target};
+use crate::render::ImageRegistry;
 use core::cell::RefCell;
 use vello_common::TargetInit;
 use vello_common::color::AlphaColor;
@@ -19,7 +20,7 @@ use vello_common::fearless_simd::{Level, Simd};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint, PremulColor};
+use vello_common::paint::{Paint, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::record::{
     CommandRecorder, LayerClip, LayerProps, Node, PoppedLayer, RecordedLayerKind,
@@ -67,12 +68,12 @@ impl SingleThreadedDispatcher {
     #[cfg(feature = "f32_pipeline")]
     fn rasterize_f32(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         use crate::fine::F32Kernel;
         use vello_common::fearless_simd::dispatch;
@@ -86,12 +87,12 @@ impl SingleThreadedDispatcher {
     #[cfg(feature = "u8_pipeline")]
     fn rasterize_u8(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         use crate::fine::U8Kernel;
         use vello_common::fearless_simd::dispatch;
@@ -103,12 +104,12 @@ impl SingleThreadedDispatcher {
     fn rasterize_with<S: Simd, F: FineKernel<S>>(
         &self,
         simd: S,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         let filters = self.rasterize_filter_layers::<S, F>(simd, encoded_paints, image_resolver);
         let target_init = settings.target_init.map(PremulColor::from_alpha_color);
@@ -137,12 +138,12 @@ impl SingleThreadedDispatcher {
         cmds: &[Node],
         viewport: RectU16,
         filter_ctx: &FilterContext,
-        mut target: PixmapMut<'_>,
+        mut target: Target<'_>,
         params: FineRenderParams,
         target_init: TargetInit<PremulColor>,
         root_is_blend_target: bool,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         let mut bucketer = self.bucketer.borrow_mut();
         bucketer.reset(viewport);
@@ -221,7 +222,7 @@ impl SingleThreadedDispatcher {
         &self,
         simd: S,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) -> FilterContext {
         // TODO: Reuse across frames so that pixmaps can be reused.
         let mut filter_ctx = FilterContext::new(self.recorder.layers.len());
@@ -257,7 +258,7 @@ impl SingleThreadedDispatcher {
                 &self.recorder.layers[id as usize].nodes,
                 pixmap_bbox,
                 &filter_ctx,
-                (&mut pixmap).into(),
+                Target::from(PixmapMut::from(&mut pixmap)),
                 params,
                 TargetInit::Clear(PremulColor::from_alpha_color(AlphaColor::TRANSPARENT)),
                 false,
@@ -428,12 +429,12 @@ impl Dispatcher for SingleThreadedDispatcher {
 
     fn rasterize(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         // If only the u8 pipeline is enabled, then use it.
         #[cfg(all(feature = "u8_pipeline", not(feature = "f32_pipeline")))]

@@ -8,12 +8,13 @@ pub(crate) mod single_threaded;
 use crate::RasterizerSettings;
 use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
+use crate::region::Target;
+use crate::render::ImageRegistry;
 use core::fmt::Debug;
 use vello_common::encode::EncodedPaint;
 use vello_common::filter::FilterData;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint};
-use vello_common::pixmap::PixmapMut;
+use vello_common::paint::Paint;
 
 pub(crate) trait Dispatcher: Debug + Send {
     fn has_layers(&self) -> bool;
@@ -70,12 +71,12 @@ pub(crate) trait Dispatcher: Debug + Send {
     fn flush(&mut self);
     fn rasterize(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     );
     fn is_multi_threaded(&self) -> bool;
 }

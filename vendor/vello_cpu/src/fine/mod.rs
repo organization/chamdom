@@ -19,10 +19,13 @@ pub(crate) use crate::fine::common::gradient::calculate_t_vals;
 pub(crate) use crate::fine::common::gradient::linear::SimdLinearKind;
 pub(crate) use crate::fine::common::gradient::radial::SimdRadialKind;
 pub(crate) use crate::fine::common::gradient::sweep::SimdSweepKind;
-use crate::fine::common::image::{FilteredImagePainter, NNImagePainter, PlainNNImagePainter};
+use crate::fine::common::image::{
+    FilteredImagePainter, FloatImagePainter, NNImagePainter, PlainNNImagePainter,
+};
 use crate::fine::common::rounded_blurred_rect::BlurredRoundedRectFiller;
 use crate::peniko::{BlendMode, ImageQuality};
 use crate::region::Region;
+use crate::render::ImageRegistry;
 use crate::util::EncodedImageExt;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -40,7 +43,7 @@ use vello_common::fearless_simd::{
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, ImageSource, Paint, PremulColor, Tint};
+use vello_common::paint::{ImageSource, Paint, PremulColor, Tint};
 use vello_common::pixmap::Pixmap;
 use vello_common::simd::Splat4thExt;
 use vello_common::tile::Tile;
@@ -1077,6 +1080,16 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
                 }
             }
             EncodedPaint::Image(image) => {
+                if let ImageSource::OpaqueId { id, .. } = &image.source
+                    && let Some(float) = resources.image_resolver.resolve_float(*id)
+                {
+                    fill_complex_paint!(
+                        image.may_have_transparency,
+                        FloatImagePainter::new(simd, image, float, sampler_x, sampler_y),
+                        image.tint.as_ref()
+                    );
+                    return;
+                }
                 let pixmap = match &image.source {
                     ImageSource::Pixmap(pixmap) => pixmap.clone(),
                     ImageSource::OpaqueId { id, .. } => resources
@@ -1156,7 +1169,7 @@ pub struct FineResources<'a> {
     pub alpha_buffers: &'a [&'a [u8]],
     pub encoded_paints: &'a [EncodedPaint],
     pub filter_paints: &'a [EncodedPaint],
-    pub image_resolver: &'a dyn ImageResolver,
+    pub(crate) image_resolver: &'a ImageRegistry,
 }
 
 impl Debug for FineResources<'_> {

@@ -4,12 +4,99 @@
 use crate::fine::macros::{f32x16_painter, u8x16_painter};
 use crate::fine::{PosExt, Splat4thExt, u8_to_f32};
 use crate::kurbo::Point;
+use crate::peniko::ImageQuality;
+use crate::render::FloatPixmap;
 use vello_common::encode::EncodedImage;
 use vello_common::fearless_simd::{
     Bytes, Select, Simd, SimdBase, SimdFloat, f32x4, f32x16, u8x16, u32x4,
 };
 use vello_common::pixmap::Pixmap;
 use vello_common::simd::element_wise_splat;
+
+/// A painter that samples an image of premultiplied f32 pixels without quantizing them.
+#[derive(Debug)]
+pub(crate) struct FloatImagePainter<'a, S: Simd> {
+    image: &'a EncodedImage,
+    pixmap: &'a FloatPixmap,
+    cur_pos: Point,
+    simd: S,
+}
+
+impl<'a, S: Simd> FloatImagePainter<'a, S> {
+    pub(crate) fn new(
+        simd: S,
+        image: &'a EncodedImage,
+        pixmap: &'a FloatPixmap,
+        start_x: f64,
+        start_y: f64,
+    ) -> Self {
+        Self {
+            image,
+            pixmap,
+            cur_pos: image.transform * Point::new(start_x, start_y),
+            simd,
+        }
+    }
+
+    fn texel(&self, x: f64, y: f64) -> [f32; 4] {
+        let width = f64::from(self.pixmap.width());
+        let height = f64::from(self.pixmap.height());
+        let x = float_extend(x, width, self.image.sampler.x_extend) as usize;
+        let y = float_extend(y, height, self.image.sampler.y_extend) as usize;
+        self.pixmap.data()[y * usize::from(self.pixmap.width()) + x]
+    }
+
+    fn sample(&self, point: Point) -> [f32; 4] {
+        if self.image.sampler.quality == ImageQuality::Low {
+            return self.texel(point.x.floor(), point.y.floor());
+        }
+        let (x, y) = (point.x - 0.5, point.y - 0.5);
+        let (left, top) = (x.floor(), y.floor());
+        let (fx, fy) = ((x - left) as f32, (y - top) as f32);
+        let corners = [
+            self.texel(left, top),
+            self.texel(left + 1.0, top),
+            self.texel(left, top + 1.0),
+            self.texel(left + 1.0, top + 1.0),
+        ];
+        core::array::from_fn(|channel| {
+            let upper = corners[0][channel] * (1.0 - fx) + corners[1][channel] * fx;
+            let lower = corners[2][channel] * (1.0 - fx) + corners[3][channel] * fx;
+            upper * (1.0 - fy) + lower * fy
+        })
+    }
+}
+
+fn float_extend(value: f64, size: f64, extend: crate::peniko::Extend) -> f64 {
+    match extend {
+        crate::peniko::Extend::Pad => value.clamp(0.0, size - 1.0),
+        crate::peniko::Extend::Repeat => value.rem_euclid(size).min(size - 1.0),
+        crate::peniko::Extend::Reflect => {
+            let position = value.rem_euclid(size * 2.0);
+            if position >= size {
+                (size * 2.0 - 1.0 - position).max(0.0)
+            } else {
+                position
+            }
+        }
+    }
+}
+
+impl<S: Simd> Iterator for FloatImagePainter<'_, S> {
+    type Item = f32x16<S>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut values = [0.0; 16];
+        for (row, chunk) in values.chunks_exact_mut(4).enumerate() {
+            let point = self.cur_pos + self.image.y_advance * row as f64;
+            chunk.copy_from_slice(&self.sample(point));
+        }
+        self.cur_pos += self.image.x_advance;
+        Some(f32x16::from_slice(self.simd, &values))
+    }
+}
+
+f32x16_painter!(FloatImagePainter<'_, S>);
 
 /// A painter for nearest-neighbor images with no skewing.
 #[derive(Debug)]
