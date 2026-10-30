@@ -10,10 +10,10 @@ export interface Serialized {
 }
 
 export interface SerializableInterface {
-  serialize(value: Platform, serialize: (value: unknown) => Serialized): unknown
+  serialize(R: Realm, value: Platform, serialize: (value: unknown) => Serialized): unknown
   deserialize(R: Realm, data: unknown, deserialize: (serialized: Serialized) => unknown): object
   isDetached?(value: Platform): boolean
-  transfer?(value: Platform): unknown
+  transfer?(R: Realm, value: Platform): unknown
 }
 
 export const serializableInterfaces = new Map<number, SerializableInterface>()
@@ -207,7 +207,7 @@ function serializeInternal(R: Realm, value: unknown, memory: Map<unknown, Serial
     serialized.members = copied.map(serialize)
   } else if (serialized.type === 'Platform') {
     const steps = serializableInterfaces.get(serialized.iface as number)!
-    serialized.data = steps.serialize(Platform.unwrap(value)!, serialize)
+    serialized.data = steps.serialize(R, Platform.unwrap(value)!, serialize)
   } else if (serialized.type === 'Array' || serialized.type === 'Object') {
     const properties = serialized.properties as [string, Serialized][]
     for (const key of Object.keys(value)) {
@@ -255,7 +255,7 @@ export function structuredSerializeWithTransfer(
     if (steps.isDetached?.(target) === true) {
       throw dataCloneError(R, 'A detached object cannot be transferred.')
     }
-    return Object.assign(holder, { type: 'Platform', iface: Platform.iface(target), data: steps.transfer!(target) })
+    return Object.assign(holder, { type: 'Platform', iface: Platform.iface(target), data: steps.transfer!(R, target) })
   })
   return { serialized, transferred }
 }
