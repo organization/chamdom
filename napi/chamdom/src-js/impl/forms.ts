@@ -877,6 +877,36 @@ function resetSelectedness(R: Realm, select: number, changed: boolean, mutate: (
   }
 }
 
+const pendingChanges = new Set<number>()
+
+export function noteUserInput(id: number): void {
+  if (isHTML(id, 'textarea') || (isHTML(id, 'input') && TEXT_ENTRY.has(inputType(id)))) {
+    pendingChanges.add(id)
+  }
+}
+
+export function commitUserInput(R: Realm, id: number): void {
+  if (pendingChanges.delete(id)) {
+    fire(R, wrap(id)!, 'change', { bubbles: true })
+  }
+}
+
+export function stepSelect(R: Realm, select: number, forward: boolean): void {
+  if (!isHTML(select, 'select') || isMultiple(select) || isDisabled(select)) {
+    return
+  }
+  const options = optionsOf(select).filter((option) => !isDisabled(option))
+  const index = options.findIndex(isOptionSelected)
+  const next = index === -1 ? options[forward ? 0 : options.length - 1] : options[index + (forward ? 1 : -1)]
+  if (next === undefined) {
+    return
+  }
+  selectOption(select, next)
+  updateSelectedContents(R, select)
+  fire(R, wrap(select)!, 'input', { bubbles: true, composed: true })
+  fire(R, wrap(select)!, 'change', { bubbles: true })
+}
+
 const pendingSelects = new Set<number>()
 const pendingSelectedContents = new Set<number>()
 const insertedRoots: number[] = []
