@@ -117,6 +117,17 @@ export function load(): Model {
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
       partial interface ShadowRoot { Element? elementFromPoint(double x, double y); sequence<Element> elementsFromPoint(double x, double y); };
+      interface mixin InterestInvokerElement { [CEReactions] attribute Element? interestForElement; };
+      HTMLButtonElement includes InterestInvokerElement;
+      HTMLAnchorElement includes InterestInvokerElement;
+      HTMLAreaElement includes InterestInvokerElement;
+      SVGAElement includes InterestInvokerElement;
+      [Exposed=Window]
+      interface InterestEvent : Event {
+        constructor(DOMString type, optional InterestEventInit eventInitDict = {});
+        readonly attribute Element? source;
+      };
+      dictionary InterestEventInit : EventInit { Element? source = null; };
     `),
   )
   roots.push(...parse(STREAMING_METHODS))
