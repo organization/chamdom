@@ -1107,6 +1107,7 @@ pub struct ImportInfo {
     pub layer: Option<String>,
     pub supports: Option<String>,
     pub sheet: u32,
+    pub failed: bool,
 }
 
 #[napi(catch_unwind)]
@@ -1119,6 +1120,7 @@ pub fn import_info(sheet: u32, key: f64) -> Option<ImportInfo> {
                 layer: info.layer,
                 supports: info.supports,
                 sheet: info.sheet,
+                failed: info.failed,
             })
     })
 }

@@ -1071,7 +1071,7 @@ export function loadLink(id: number, changed = false): void {
         loadImports(id)
         whenImportsLoaded(document, () => {
           if (current()) {
-            fire(R, wrap(id)!, text === null ? 'error' : 'load')
+            fire(R, wrap(id)!, text === null || styleBlockFailed(id) ? 'error' : 'load')
           }
           sheetSettled(document, id)
           unblockRendering(document, id)
