@@ -11,7 +11,7 @@ import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
-import { documentState, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import {
   addEventListener,
   callUserObject,
@@ -729,7 +729,7 @@ const Window = {
   captureEvents: () => {},
   releaseEvents: () => {},
   get_event: (_: Realm, self: Platform) => windowState(self).currentEvent,
-  get_origin: (_: Realm, self: Platform) => documentURL(windowState(self)).origin,
+  get_origin: (_: Realm, self: Platform) => new URL(originOf(windowState(self).document)).origin,
   get_isSecureContext(_: Realm, self: Platform): boolean {
     const url = documentURL(windowState(self))
     return (
