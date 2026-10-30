@@ -15,7 +15,7 @@ import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type FetchedResource, type NetworkFetcher, fetchFollowingRedirects, resourceBody } from './redirects.ts'
+import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
@@ -487,7 +487,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
       !current() ||
       navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
         initiator,
-        refresh: headerValue(result, 'refresh'),
+        refresh: resourceHeader(result, 'refresh'),
       }),
     () => {
       if (!signal.aborted) {
@@ -496,13 +496,6 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
       frame.release?.()
     },
   )
-}
-
-function headerValue(result: Uint8Array | FetchedResource | null, name: string): string | undefined {
-  if (result === null || result instanceof Uint8Array) {
-    return undefined
-  }
-  return [...(result.headers ?? [])].find(([header]) => header.toLowerCase() === name)?.[1]
 }
 
 const isWhitespace = (character: string | undefined): boolean =>

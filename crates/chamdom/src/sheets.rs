@@ -42,6 +42,7 @@ pub(crate) struct ImportRecord {
     child: u32,
     url: String,
     rule: Option<Arc<Locked<ImportRule>>>,
+    failed: bool,
 }
 
 pub struct ImportInfo {
@@ -50,6 +51,7 @@ pub struct ImportInfo {
     pub layer: Option<String>,
     pub supports: Option<String>,
     pub sheet: u32,
+    pub failed: bool,
 }
 
 pub struct PendingImport {
@@ -497,6 +499,7 @@ impl Tree {
                 child,
                 url,
                 rule: Some(rule),
+                failed: false,
             });
             self.pending_imports
                 .push(u32::try_from(self.imports.len()).expect("fewer than 2^32 imports"));
@@ -531,10 +534,11 @@ impl Tree {
     pub fn resolve_import(&mut self, id: u32, text: Option<&str>) -> Vec<String> {
         let Some(record) = id
             .checked_sub(1)
-            .and_then(|index| self.imports.get(index as usize))
+            .and_then(|index| self.imports.get_mut(index as usize))
         else {
             return Vec::new();
         };
+        record.failed = text.is_none();
         let (Some(rule), Some(text)) = (record.rule.clone(), text) else {
             return Vec::new();
         };
@@ -1361,7 +1365,7 @@ impl Tree {
             ImportLayer::Anonymous => Some(String::new()),
             ImportLayer::Named(name) => Some(name.to_css_string()),
         };
-        let sheet = self
+        let (sheet, failed) = self
             .imports
             .iter()
             .find(|record| {
@@ -1370,7 +1374,7 @@ impl Tree {
                     .as_ref()
                     .is_some_and(|candidate| Arc::ptr_eq(candidate, &rule))
             })
-            .map_or(0, |record| record.child);
+            .map_or((0, false), |record| (record.child, record.failed));
         Some(ImportInfo {
             href: specified_url(&import.url),
             media,
@@ -1380,6 +1384,7 @@ impl Tree {
                 .as_ref()
                 .map(|supports| supports.condition.to_css_string()),
             sheet,
+            failed,
         })
     }
 
