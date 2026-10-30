@@ -66,7 +66,7 @@ import {
   eventState,
   windowObject,
 } from './events.ts'
-import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
+import { activeElement, focusFixup, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -118,9 +118,9 @@ import {
   forgetModal,
   forgetOpenElements,
   openElementAttributeChanged,
-  openElementInserted,
-  openElementRemoved,
-  syncOpenElements,
+  noteInsertedNode,
+  noteRemovedNode,
+  runInsertionSteps,
 } from './dialog.ts'
 import {
   forgetPopovers,
@@ -162,7 +162,7 @@ import {
 } from './forms.ts'
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
-import { MutationObserver, MutationRecord, forgetObservedNodes } from './observers.ts'
+import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
 import { AbstractRange, Range, StaticRange } from './range.ts'
 import { NodeIterator, TreeWalker } from './traversal.ts'
 import {
@@ -340,6 +340,9 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   ) {
     openElementAttributeChanged(id, localName, oldValue, value)
   }
+  if (namespace === null && localName === 'autofocus' && value !== null) {
+    enableMutationLog()
+  }
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
   } else if (namespace === null && localName === 'inert' && value !== null) {
@@ -387,7 +390,7 @@ Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
   syncFormAssociated()
-  syncOpenElements()
+  runInsertionSteps()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
@@ -794,12 +797,12 @@ export { namespaceOf, NS_HTML, elementLocalName }
 hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
-  openElementInserted(node)
+  noteInsertedNode(node)
 }
 hooks.removedFromLog = (node, parent) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
-    openElementRemoved(node)
+    noteRemovedNode(node)
   }
 }
 hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
@@ -864,6 +867,7 @@ function releaseDocuments(documents: number[]): void {
   forgetReleased(released)
   forgetSheets(documents)
   forgetModal(documents)
+  forgetAutofocus(documents)
   forgetPopovers(documents)
   forgetFonts(documents)
   for (const document of documents) {

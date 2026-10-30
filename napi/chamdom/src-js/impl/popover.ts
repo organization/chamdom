@@ -15,7 +15,14 @@ import {
 } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
-import { autofocusDelegate, focus, focusedElement, navigateSequentially, setNavigationStart } from './focus.ts'
+import {
+  autofocusDelegate,
+  autofocusDone,
+  focus,
+  focusedElement,
+  navigateSequentially,
+  setNavigationStart,
+} from './focus.ts'
 import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -405,6 +412,7 @@ function popoverFocusingSteps(R: Realm, id: number): void {
   const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id)
   if (control !== 0) {
     focus(R, control, {})
+    autofocusDone(ownerDocumentOf(control))
   }
 }
 

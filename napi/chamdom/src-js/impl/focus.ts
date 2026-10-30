@@ -12,6 +12,7 @@ import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
+import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 
@@ -64,11 +65,7 @@ function contentDocument(element: number): number {
 }
 
 export function topLevelFocusedElement(document: number): number {
-  let top = document
-  for (let frame = frameOf(top); frame !== undefined; frame = frameOf(top)) {
-    top = ownerDocumentOf(frame.element)
-  }
-  let focused = focusedElement(top)
+  let focused = focusedElement(topDocument(document))
   for (let inner = focused === 0 ? 0 : contentDocument(focused); inner !== 0;) {
     const nested = focusedElement(inner)
     if (nested === 0) {
@@ -274,6 +271,83 @@ export function activeElement(root: number): object | null {
     return wrap(body)
   }
   return wrap(documentElementOf(document))
+}
+
+const autofocusCandidates = new Map<number, number[]>()
+const autofocusProcessed = new Set<number>()
+
+function topDocument(document: number): number {
+  let top = document
+  for (let frame = frameOf(top); frame !== undefined; frame = frameOf(top)) {
+    top = ownerDocumentOf(frame.element)
+  }
+  return top
+}
+
+export function autofocusInserted(id: number): void {
+  const document = ownerDocumentOf(id)
+  if (!documentState(document).browsingContext) {
+    return
+  }
+  const top = topDocument(document)
+  if (autofocusProcessed.has(top)) {
+    return
+  }
+  const candidates = (autofocusCandidates.get(top) ?? []).filter((candidate) => candidate !== id)
+  candidates.push(id)
+  autofocusCandidates.set(top, candidates)
+  scheduleRendering(realmOfNode(top))
+}
+
+export function autofocusDone(document: number): void {
+  const top = topDocument(document)
+  autofocusCandidates.delete(top)
+  autofocusProcessed.add(top)
+}
+
+export const hasAutofocusCandidates = (document: number): boolean => autofocusCandidates.has(document)
+
+const hasTargetElement = (document: number): boolean => targetElement(document, documentState(document).url) !== 0
+
+export function flushAutofocusCandidates(top: number): void {
+  const candidates = autofocusCandidates.get(top)
+  if (candidates === undefined || autofocusProcessed.has(top)) {
+    return
+  }
+  if (focusedElement(top) !== 0 || hasTargetElement(top)) {
+    autofocusDone(top)
+    return
+  }
+  while (candidates.length > 0) {
+    const element = candidates.shift()!
+    const document = ownerDocumentOf(element)
+    if (!documentState(document).browsingContext || topDocument(document) !== top) {
+      continue
+    }
+    let blocked = false
+    for (let current = document; current !== 0;) {
+      blocked ||= hasTargetElement(current)
+      const frame = frameOf(current)
+      current = frame === undefined ? 0 : ownerDocumentOf(frame.element)
+    }
+    if (blocked) {
+      continue
+    }
+    const target = isFocusableArea(element) ? element : focusableAreaFor(element)
+    if (target !== 0) {
+      autofocusDone(top)
+      focus(realmOfNode(target), target, {})
+      return
+    }
+  }
+  autofocusCandidates.delete(top)
+}
+
+export function forgetAutofocus(documents: number[]): void {
+  for (const document of documents) {
+    autofocusCandidates.delete(document)
+    autofocusProcessed.delete(document)
+  }
 }
 
 export function inertFixup(id: number): void {

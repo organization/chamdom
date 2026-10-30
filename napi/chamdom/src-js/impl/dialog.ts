@@ -7,7 +7,15 @@ import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { focus, focusDelegate, focusedElement, inertFixup, topLevelFocusedElement } from './focus.ts'
+import {
+  autofocusDone,
+  autofocusInserted,
+  focus,
+  focusDelegate,
+  focusedElement,
+  inertFixup,
+  topLevelFocusedElement,
+} from './focus.ts'
 import { clientBox } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -209,6 +217,7 @@ export function dialogFocusingSteps(R: Realm, id: number): void {
     control = id
   }
   focus(R, control, {})
+  autofocusDone(ownerDocumentOf(control))
 }
 
 function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
@@ -427,21 +436,21 @@ export function forgetOpenElements(ids: Iterable<number>): void {
   }
 }
 
-const OPEN_MARKUP = /<(dialog|details)[\s/>]/i
+const WATCHED_MARKUP = /<(dialog|details)[\s/>]|\sautofocus/i
 
 export function noteMarkup(html: string): void {
-  if (OPEN_MARKUP.test(html)) {
+  if (WATCHED_MARKUP.test(html)) {
     enableMutationLog()
   }
 }
 
-export function openElementInserted(node: number): void {
+export function noteInsertedNode(node: number): void {
   if (kindOf(node) === ELEMENT_NODE) {
     pendingInserted.push(node)
   }
 }
 
-export function openElementRemoved(node: number): void {
+export function noteRemovedNode(node: number): void {
   for (const id of listedDialogs()) {
     if (isShadowIncludingInclusiveAncestor(node, id) && !pendingRemoved.includes(id)) {
       pendingRemoved.push(id)
@@ -477,7 +486,7 @@ function forEachShadowIncludingInclusiveDescendant(node: number, visit: (id: num
 
 let unprocessedDetails = new Set<number>()
 
-export function syncOpenElements(): void {
+export function runInsertionSteps(): void {
   for (const id of pendingRemoved.splice(0)) {
     removingSteps(id)
   }
@@ -502,6 +511,9 @@ export function syncOpenElements(): void {
       if (isDialog(id) || isDetails(id)) {
         inserted.push(id)
       }
+      if (kindOf(id) === ELEMENT_NODE && getAttributeValue(id, 'autofocus') !== null && connected(id)) {
+        autofocusInserted(id)
+      }
       return true
     })
   }
@@ -517,10 +529,10 @@ export function syncOpenElements(): void {
 }
 
 export function openElementsParsed(root: number, markup: string): void {
-  if (OPEN_MARKUP.test(markup)) {
+  if (WATCHED_MARKUP.test(markup)) {
     enableMutationLog()
     pendingInserted.push(root)
-    syncOpenElements()
+    runInsertionSteps()
   }
 }
 
