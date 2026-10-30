@@ -327,6 +327,11 @@ const SUPPORTED_IMAGE_TYPES = new Set([
 
 const AUTO_SIZES = /^[\t\n\f\r ]*auto[\t\n\f\r ]*(?:,|$)/i
 
+function autoSizes(id: number): string {
+  const sizes = getAttributeValue(id, 'sizes') ?? ''
+  return AUTO_SIZES.test(sizes) ? sizes : ''
+}
+
 function sourceSize(id: number, sizes: string): number {
   if (lazyAttribute(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
     const state = imageState(id)
@@ -376,7 +381,7 @@ function sourceSet(id: number): { url: string; density: number }[] {
       }
     }
     const size = candidates.some((candidate) => candidate.width !== undefined)
-      ? sourceSize(id, getAttributeValue(child, 'sizes') ?? '')
+      ? sourceSize(id, getAttributeValue(child, 'sizes') ?? autoSizes(id))
       : 0
     return candidates.map(({ url, width, density }) => ({
       url,
