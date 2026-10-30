@@ -21,7 +21,7 @@ import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
-import { attributeChanged, isCustom } from './custom-elements.ts'
+import { attributeChanged, isCustom, registryAttributeRoots } from './custom-elements.ts'
 import {
   ChildNode,
   ParentNode,
@@ -119,6 +119,7 @@ export const getHTML = (id: number, options: GetHTMLOptions): string =>
     id,
     options.serializableShadowRoots === true,
     (options.shadowRoots ?? []).map((root) => nodeId(root)),
+    registryAttributeRoots(id),
   )
 
 export const getAttributeValue = (id: number, localName: string): string | null => byLocalName.get(id, localName)

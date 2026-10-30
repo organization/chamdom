@@ -103,6 +103,8 @@ impl Flags {
     pub const NOT_DEFINED: u32 = 1 << 11;
     pub const SCRIPT_STARTED: u32 = 1 << 12;
     pub const GROUP_ROOT: u32 = 1 << 13;
+    pub const NULL_REGISTRY: u32 = 1 << 14;
+    pub const INHERIT_REGISTRY: u32 = 1 << 15;
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +318,15 @@ impl Store {
             Field::Kind,
             if on { kind | flag } else { kind & !flag },
         );
+    }
+
+    pub(crate) fn inherit_registry(&self, parent: NodeId, node: NodeId) {
+        if self.node_type(node) == NodeType::Element
+            && self.flags(node) & Flags::NULL_REGISTRY == 0
+            && self.flags(parent) & (Flags::NULL_REGISTRY | Flags::INHERIT_REGISTRY) != 0
+        {
+            self.set_flag(node, Flags::INHERIT_REGISTRY, true);
+        }
     }
 
     pub fn is_connected(&self, node: NodeId) -> bool {

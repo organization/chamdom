@@ -14,7 +14,7 @@ use html5ever::{
     Attribute as ParserAttribute, LocalName, Namespace, ParseOpts, QualName, local_name, ns,
 };
 
-use crate::element::Attribute;
+use crate::element::{Attribute, has_registry_attribute};
 use crate::shadow::{ShadowRootInit, ShadowRootMode, SlotAssignment};
 use crate::tree::{Flags, NodeId, NodeType, QuirksMode, Tree};
 
@@ -527,7 +527,7 @@ impl TreeSink for Sink {
         attributes: Vec<ParserAttribute>,
         flags: ElementFlags,
     ) -> NodeId {
-        let attributes = attributes
+        let attributes: Vec<Attribute> = attributes
             .into_iter()
             .map(|attribute| Attribute {
                 name: attribute.name,
@@ -537,11 +537,17 @@ impl TreeSink for Sink {
         let script =
             name.local == local_name!("script") && (name.ns == ns!(html) || name.ns == ns!(svg));
         let local = name.local.clone();
+        let null_registry = has_registry_attribute(&attributes);
         let element = self.tree().create_element(self.document, name, attributes);
         if script {
             self.tree()
                 .store
                 .set_flag(element, Flags::SCRIPT_STARTED, true);
+        }
+        if null_registry {
+            self.tree()
+                .store
+                .set_flag(element, Flags::NULL_REGISTRY, true);
         }
         if flags.mathml_annotation_xml_integration_point {
             self.annotation_xml_integration_points
@@ -585,6 +591,7 @@ impl TreeSink for Sink {
         match child {
             NodeOrText::AppendNode(node) => {
                 if !tree.is_inclusive_ancestor(node, *parent) {
+                    tree.inherit_registry(*parent, node);
                     tree.insert(node, *parent, None);
                 }
             }
@@ -662,6 +669,7 @@ impl TreeSink for Sink {
         match child {
             NodeOrText::AppendNode(node) => {
                 if !tree.is_inclusive_ancestor(node, parent) {
+                    tree.inherit_registry(parent, node);
                     tree.insert(node, parent, Some(*sibling));
                 }
             }
@@ -754,6 +762,9 @@ impl TreeSink for Sink {
         let Ok(shadow) = tree.attach_shadow(*host, init, true) else {
             return false;
         };
+        if value("shadowrootcustomelementregistry").is_some() {
+            tree.store.set_flag(shadow, Flags::NULL_REGISTRY, true);
+        }
         let previous = tree
             .store
             .element_mut(*template)

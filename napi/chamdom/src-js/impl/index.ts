@@ -163,6 +163,7 @@ import {
   hasShadowRoots,
   refreshSlots,
   registerParsedShadowRoots,
+  trackShadowRoot,
   shadowHost,
   shadowImplementations,
   shadowInfo,
@@ -173,11 +174,11 @@ import {
   cloned as clonedCustomElements,
   connected,
   disconnected,
-  elementCreated,
   htmlConstructor,
   forgetNodes,
   moved,
   registryFor,
+  registryImplementations,
 } from './custom-elements.ts'
 
 const DOMException = {
@@ -280,7 +281,6 @@ hooks.baseURL = (document) => baseURL(document)
 hooks.setAttributeValue = setAttributeValue
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
-hooks.afterCreateElement = elementCreated
 hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
@@ -311,6 +311,7 @@ hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
 hooks.assignedSlot = assignedSlot
 hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
+hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
@@ -447,12 +448,12 @@ setLabelClick((R, control, event) => {
   }
   hooks.click(R, control)
 })
-hooks.afterClone = (R, source, copy, deep) => {
+hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {
     const { url, origin, contentType, encoding } = documentState(source)
     registerDocument(realmOf(source), copy, { url, origin, contentType, encoding }, documentInterfaces[source])
   }
-  clonedCustomElements(R, source, copy, deep)
+  clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3])
   if (!deep) {
     cloneControlState(source, copy)
     return
@@ -721,6 +722,7 @@ for (const group of [
   tableImplementations,
   popoverImplementations,
   elementInternalsImplementations,
+  registryImplementations,
   embeddedImplementations,
   fontImplementations(),
 ] as Record<string, Record<string, unknown>>[]) {
