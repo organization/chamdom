@@ -1138,7 +1138,9 @@ function emitSetlike(iface: Interface, member: W.DeclarationMemberType): string[
   const own = (name: string): boolean =>
     iface.members.some((item) => item.type === 'operation' && (item as W.OperationMemberType).name === name)
   const lines = ['  {']
-  lines.push(`    const make = $pairIterator(${json(iface.name)}, (t) => ${impl}.values(R, t).map((v) => [v, v]))`)
+  lines.push(
+    `    const make = ${impl}.backingSet === undefined ? $pairIterator(${json(iface.name)}, (t) => ${impl}.values(R, t).map((v) => [v, v])) : (t, kind) => $apply(kind === 2 ? $SetPrototype.entries : $SetPrototype.values, ${impl}.backingSet(R, t), [])`,
+  )
   lines.push(`    $method(P, 'entries', { entries() { ${check}\n      return make(self, 2) } }.entries)`)
   lines.push(`    $method(P, 'values', { values() { ${check}\n      return make(self, 1) } }.values)`)
   lines.push(`    $method(P, 'keys', P.values)`)

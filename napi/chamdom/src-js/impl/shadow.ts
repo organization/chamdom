@@ -4,6 +4,7 @@ import {
   KIND,
   NAME,
   NS_HTML,
+  NULL_REGISTRY,
   SHADOW_ROOT,
   TEXT_NODE,
   TYPE_MASK,
@@ -15,6 +16,7 @@ import {
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, realmOfNode, wrap } from '../wrap.ts'
+import { attachShadowRegistry, useRegistries } from './custom-elements.ts'
 import { type GetHTMLOptions, getAttributeValue, getHTML } from './element.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -36,6 +38,7 @@ interface ShadowInfo {
   manual: boolean
   clonable: boolean
   serializable: boolean
+  declarative: boolean
 }
 
 const infoCache = new Map<number, ShadowInfo>()
@@ -43,13 +46,14 @@ const infoCache = new Map<number, ShadowInfo>()
 export function shadowInfo(root: number): ShadowInfo {
   let info = infoCache.get(root)
   if (info === undefined) {
-    const [closed, delegatesFocus, manual, clonable, serializable] = binding.shadowInfo(root)
+    const [closed, delegatesFocus, manual, clonable, serializable, declarative] = binding.shadowInfo(root)
     info = {
       closed: closed === 1,
       delegatesFocus: delegatesFocus === 1,
       manual: manual === 1,
       clonable: clonable === 1,
       serializable: serializable === 1,
+      declarative: declarative === 1,
     }
     infoCache.set(root, info)
   }
@@ -222,6 +226,10 @@ export function fireSlotChanges(slots: number[]): void {
 
 export const hasShadowRoots = (): boolean => shadowRoots.size > 0
 
+export const trackShadowRoot = (root: number): void => {
+  shadowRoots.add(root)
+}
+
 const ShadowRoot = {
   get_mode: (_: Realm, self: Platform) => (shadowInfo(idOfSelf(self)).closed ? 'closed' : 'open'),
   get_delegatesFocus: (_: Realm, self: Platform) => shadowInfo(idOfSelf(self)).delegatesFocus,
@@ -284,6 +292,8 @@ function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): 
   if (hooks.shadowDisabled(host)) {
     throw domException(R, 'NotSupportedError', 'This element does not allow a shadow root.')
   }
+  const assignRegistry = attachShadowRegistry(R, host, init)
+  const existing = binding.shadowRoot(host)
   let flags = 0
   if (init.mode === 'closed') {
     flags |= 1
@@ -302,6 +312,9 @@ function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): 
   }
   enableMutationLog()
   const root = check(R, binding.attachShadow(host, flags))
+  if (root !== existing) {
+    assignRegistry(root)
+  }
   infoCache.delete(root)
   shadowRoots.add(root)
   if (typeof init.referenceTarget === 'string') {
@@ -368,6 +381,9 @@ export function registerParsedShadowRoots(root: number): void {
     if (kindOf(id) === ELEMENT_NODE) {
       const shadow = binding.shadowRoot(id)
       if (shadow !== 0) {
+        if ((read(shadow, KIND) & NULL_REGISTRY) !== 0) {
+          useRegistries()
+        }
         shadowRoots.add(shadow)
         registerParsedShadowRoots(shadow)
       }

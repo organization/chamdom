@@ -464,6 +464,7 @@ impl Element for ElementRef<'_> {
                 return !flag.is_empty() && self.direction_state().contains(flag);
             }
             NonTSPseudoClass::Heading(levels) => return levels.matches_state(self.heading_state()),
+            NonTSPseudoClass::CustomState(state) => return self.has_custom_state(&state.0),
             _ => {}
         }
         let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
@@ -539,8 +540,8 @@ impl Element for ElementRef<'_> {
             .any(|class| case_sensitivity.eq_atom(class, name))
     }
 
-    fn has_custom_state(&self, _: &AtomIdent) -> bool {
-        false
+    fn has_custom_state(&self, name: &AtomIdent) -> bool {
+        self.0.custom_states.contains(&name.0)
     }
 
     fn imported_part(&self, name: &AtomIdent) -> Option<AtomIdent> {

@@ -9,6 +9,7 @@ use crate::tree::{NodeId, NodeType, Tree};
 struct ShadowRoots<'a> {
     serializable: bool,
     roots: &'a [NodeId],
+    registry_roots: &'a [NodeId],
 }
 
 const VOID: [LocalName; 18] = [
@@ -44,13 +45,20 @@ const RAW_TEXT: [LocalName; 7] = [
 
 impl Tree {
     pub fn inner_html(&self, node: NodeId) -> String {
-        self.get_html(node, false, &[])
+        self.get_html(node, false, &[], &[])
     }
 
-    pub fn get_html(&self, node: NodeId, serializable: bool, roots: &[NodeId]) -> String {
+    pub fn get_html(
+        &self,
+        node: NodeId,
+        serializable: bool,
+        roots: &[NodeId],
+        registry_roots: &[NodeId],
+    ) -> String {
         let shadows = ShadowRoots {
             serializable,
             roots,
+            registry_roots,
         };
         let mut out = String::new();
         if !self.serializes_as_void(node) {
@@ -116,6 +124,9 @@ impl Tree {
             out.push_str(" shadowrootreferencetarget=\"");
             escape_attribute(out, target);
             out.push('"');
+        }
+        if shadows.registry_roots.contains(&root) {
+            out.push_str(" shadowrootcustomelementregistry=\"\"");
         }
         out.push('>');
         self.serialize_children(root, shadows, out);
