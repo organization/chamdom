@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 
 import { domException } from '../errors.ts'
-import { NS_HTML, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
+import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
@@ -33,7 +33,12 @@ interface ImageState {
 
 const images = new Map<number, ImageState>()
 
-const isImage = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img'
+const XLINK = 'http://www.w3.org/1999/xlink'
+
+const isSVGImage = (id: number): boolean => namespaceOf(id) === NS_SVG && elementLocalName(id) === 'image'
+
+export const isImage = (id: number): boolean =>
+  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img') || isSVGImage(id)
 
 function imageState(id: number): ImageState {
   let state = images.get(id)
@@ -287,6 +292,9 @@ function sourceSet(id: number): { url: string; density: number }[] {
 }
 
 function selectSource(id: number): string | null {
+  if (isSVGImage(id)) {
+    return getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+  }
   let selected: { url: string; density: number } | null = null
   for (const candidate of sourceSet(id)) {
     if (
@@ -492,7 +500,13 @@ export function loadVisibleImages(R: Realm): void {
 const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height'])
 
 export function imageAttributeChanged(id: number, localName: string): void {
-  if (localName === 'src' || localName === 'srcset' || localName === 'crossorigin' || localName === 'sizes') {
+  if (
+    localName === 'src' ||
+    localName === 'srcset' ||
+    localName === 'crossorigin' ||
+    localName === 'sizes' ||
+    (localName === 'href' && isSVGImage(id))
+  ) {
     updateImageData(id)
   }
   if (

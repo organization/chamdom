@@ -11,7 +11,7 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
 import { syncFontFaces } from './fonts.ts'
-import { imageHandle } from './image.ts'
+import { imageHandle, isImage } from './image.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
@@ -462,7 +462,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
       }
       return { handle, width, height, release: true }
     }
-    if (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img') {
+    if (isImage(id)) {
       const image = imageHandle(id)
       if (image === 'broken') {
         throw domException(R, 'InvalidStateError', 'The image is in the broken state.')
