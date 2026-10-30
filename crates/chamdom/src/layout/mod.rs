@@ -16,11 +16,12 @@ use style::Atom;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
 use style::logical_geometry::{PhysicalSide, WritingMode};
-use style::properties::ComputedValues;
+use style::properties::{ComputedValues, LonghandId, PropertyId};
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::computed::position::Inset;
+use style::values::computed::transform::{Matrix3D, TransformOperation};
 use style::values::computed::{ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
@@ -576,20 +577,47 @@ impl Tree {
         let pixels = |value: f32| CSSPixelLength::new(value).to_css_string();
         let size = item.layout.size;
         let style = item.style.get_box();
-        match property {
-            "grid-template-columns" => {
+        let reference = if matches!(
+            style.transform_box,
+            TransformBox::ContentBox | TransformBox::FillBox
+        ) {
+            content_size(item)
+        } else {
+            size
+        };
+        let PropertyId::NonCustom(id) = PropertyId::parse_enabled_for_all_content(property).ok()?
+        else {
+            return None;
+        };
+        match id.longhand_or_shorthand().ok()? {
+            LonghandId::GridTemplateColumns => {
                 Some(item.grid.as_deref()?.columns.to_track_list_string(1.0))
             }
-            "grid-template-rows" => Some(item.grid.as_deref()?.rows.to_track_list_string(1.0)),
-            "transform-origin" => {
-                let reference = if matches!(
-                    style.transform_box,
-                    TransformBox::ContentBox | TransformBox::FillBox
-                ) {
-                    content_size(item)
-                } else {
-                    size
-                };
+            LonghandId::GridTemplateRows => {
+                Some(item.grid.as_deref()?.rows.to_track_list_string(1.0))
+            }
+            LonghandId::Transform => {
+                if style.transform.0.is_empty() {
+                    return None;
+                }
+                let reference = euclid::default::Rect::new(
+                    euclid::default::Point2D::origin(),
+                    euclid::default::Size2D::new(
+                        CSSPixelLength::new(reference.width),
+                        CSSPixelLength::new(reference.height),
+                    ),
+                );
+                let (matrix, _) = style
+                    .transform
+                    .to_transform_3d_matrix(Some(&reference))
+                    .ok()?;
+                let matrix = Matrix3D::from(matrix);
+                Some(match matrix.into_2d() {
+                    Ok(flat) => TransformOperation::Matrix(flat).to_css_string(),
+                    Err(()) => TransformOperation::Matrix3D(matrix).to_css_string(),
+                })
+            }
+            LonghandId::TransformOrigin => {
                 let origin = &style.transform_origin;
                 let mut value = format!(
                     "{} {}",
@@ -612,7 +640,7 @@ impl Tree {
                 }
                 Some(value)
             }
-            "perspective-origin" => {
+            LonghandId::PerspectiveOrigin => {
                 let origin = &style.perspective_origin;
                 Some(format!(
                     "{} {}",
@@ -630,10 +658,10 @@ impl Tree {
                     ),
                 ))
             }
-            "top" => resolved_inset(layout, index, PhysicalSide::Top).map(pixels),
-            "right" => resolved_inset(layout, index, PhysicalSide::Right).map(pixels),
-            "bottom" => resolved_inset(layout, index, PhysicalSide::Bottom).map(pixels),
-            "left" => resolved_inset(layout, index, PhysicalSide::Left).map(pixels),
+            LonghandId::Top => resolved_inset(layout, index, PhysicalSide::Top).map(pixels),
+            LonghandId::Right => resolved_inset(layout, index, PhysicalSide::Right).map(pixels),
+            LonghandId::Bottom => resolved_inset(layout, index, PhysicalSide::Bottom).map(pixels),
+            LonghandId::Left => resolved_inset(layout, index, PhysicalSide::Left).map(pixels),
             _ => None,
         }
     }
