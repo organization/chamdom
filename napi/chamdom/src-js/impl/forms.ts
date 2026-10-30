@@ -2753,7 +2753,8 @@ export function cloneControlState(source: number, copy: number): void {
   target.indeterminate = state.indeterminate
 }
 
-export const isFormControlDisabled = isDisabled
+export const isDisabledFormControl = (id: number): boolean =>
+  (isHTML(id, 'button', 'input', 'select', 'textarea') || isFormAssociatedCustomElement(id)) && isDisabled(id)
 
 function inputTypeChanged(R: Realm, id: number): void {
   const after = inputType(id)
