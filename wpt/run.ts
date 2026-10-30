@@ -87,13 +87,25 @@ function isTestFile(path: string, source: () => string): boolean {
   return false
 }
 
+function variantsOf(path: string, source: string): string[] {
+  const pattern = path.endsWith('.js')
+    ? /^\/\/ META: variant=(.*)$/gm
+    : /<meta\s+name=["']?variant["']?\s+content=["']?([^"'>]*)["']?/gi
+  const variants = [...source.matchAll(pattern)].map((match) => match[1].trim())
+  return variants.length === 0 ? [''] : variants
+}
+
 function discover(directory: string, found: string[]): void {
+  if (/[?#]/.test(directory)) {
+    found.push(directory)
+    return
+  }
   const absolute = join(ROOT, directory)
   if (!existsSync(absolute)) {
     return
   }
   if (statSync(absolute).isFile()) {
-    found.push(directory)
+    found.push(...variantsOf(directory, readFileSync(absolute, 'utf8')).map((variant) => directory + variant))
     return
   }
   for (const entry of readdirSync(absolute, { withFileTypes: true })) {
@@ -102,8 +114,12 @@ function discover(directory: string, found: string[]): void {
       if (!SKIPPED_DIRECTORIES.has(entry.name)) {
         discover(path, found)
       }
-    } else if (isTestFile(path, () => readFileSync(join(ROOT, path), 'utf8'))) {
-      found.push(path)
+      continue
+    }
+    let source: string | undefined
+    const read = (): string => (source ??= readFileSync(join(ROOT, path), 'utf8'))
+    if (isTestFile(path, read)) {
+      found.push(...variantsOf(path, read()).map((variant) => path + variant))
     }
   }
 }

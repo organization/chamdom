@@ -130,9 +130,12 @@ function openWindow(page: Page, report: (window: object) => void): { close(): vo
 }
 
 export async function runTest(path: string): Promise<TestResult> {
-  const source = readFileSync(join(ROOT, path), 'utf8')
-  const origin = /\.https\.|\.https$|\/https\//.test(path) ? HTTPS_ORIGIN : HTTP_ORIGIN
-  const page = await fetchPage(`${origin}/${path.replace(/\.(any|window)\.js$/, `.$1.html`)}`)
+  const split = path.search(/[?#]/)
+  const file = split === -1 ? path : path.slice(0, split)
+  const variant = split === -1 ? '' : path.slice(split)
+  const source = readFileSync(join(ROOT, file), 'utf8')
+  const origin = /\.https\.|\.https$|\/https\//.test(file) ? HTTPS_ORIGIN : HTTP_ORIGIN
+  const page = await fetchPage(`${origin}/${file.replace(/\.(any|window)\.js$/, `.$1.html`)}${variant}`)
   const timeout = isLongTimeout(source) ? DEFAULT_TIMEOUT * 6 : DEFAULT_TIMEOUT
   return new Promise((resolve) => {
     let settled = false
