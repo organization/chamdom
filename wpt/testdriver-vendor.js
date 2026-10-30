@@ -164,10 +164,11 @@
   }
 
   function pointerAction(id, pointerType, action) {
-    let state = pointers.get(id)
+    const key = pointerType === 'mouse' ? pointerType : id
+    let state = pointers.get(key)
     if (state === undefined) {
       state = { x: 0, y: 0, buttons: 0, down: null, over: null, clicked: null, clicks: 0 }
-      pointers.set(id, state)
+      pointers.set(key, state)
     }
     const at = () => hitTest(state.x, state.y) ?? document.documentElement
     const init = (button) => ({
