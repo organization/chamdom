@@ -178,6 +178,7 @@ pub struct Store {
     pub(crate) owner_version: AtomicU32,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
+    pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
 }
 
@@ -226,6 +227,7 @@ impl Default for Tree {
             owner_version: AtomicU32::new(0),
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
+            reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
@@ -677,6 +679,7 @@ impl Store {
             }
             NodeType::DocumentFragment if self.is_shadow_root(node) => {
                 self.free_shadow_roots.push(data);
+                self.reference_targets.remove(&node);
             }
             _ => {}
         }
