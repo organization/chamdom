@@ -272,6 +272,11 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     URLSearchParams,
     TextEncoder,
     TextDecoder,
+    TextEncoderStream,
+    TextDecoderStream,
+    ReadableStream,
+    WritableStream,
+    TransformStream,
     ...fetchGlobals(R),
   }
   if (R.context === undefined) {

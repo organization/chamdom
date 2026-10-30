@@ -6,7 +6,9 @@ use std::ptr::NonNull;
 use html5ever::TokenizerResult;
 use html5ever::interface::Tracer;
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::tokenizer::{BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer};
+use html5ever::tokenizer::{
+    BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
+};
 use html5ever::tree_builder::{
     ElemName, ElementFlags, NodeOrText, QuirksMode as ParserQuirksMode, TreeBuilder, TreeSink,
 };
@@ -646,6 +648,9 @@ impl TreeSink for Sink {
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
         let (parent, before) = self.adjusted(*parent, None);
+        if before.is_some_and(|before| self.tree().parent(before) != Some(parent)) {
+            return;
+        }
         if let NodeOrText::AppendNode(node) = &child
             && !self.admit(*node, parent, before)
         {
@@ -901,6 +906,7 @@ pub struct DocumentParser {
     input: BufferQueue,
     written: BufferQueue,
     closed: bool,
+    pub(crate) target: Option<NodeId>,
 }
 
 impl DocumentParser {
@@ -1037,8 +1043,68 @@ impl Tree {
             input: BufferQueue::default(),
             written: BufferQueue::default(),
             closed: false,
+            target: None,
         };
         self.parsers.insert(document, Box::new(parser));
+    }
+
+    pub fn open_fragment_parser(
+        &mut self,
+        context: NodeId,
+        parent: NodeId,
+        before: Option<NodeId>,
+        scripting: bool,
+        fragment: FragmentOptions,
+    ) -> NodeId {
+        let owner = self.owner_document(context);
+        let scratch = self.create_document(false);
+        let quirks_mode = self.document(owner).quirks_mode;
+        self.store.document_mut(scratch).quirks_mode = quirks_mode;
+        let options = options(scripting);
+        let mut builder = TreeBuilder::new_for_fragment(
+            Sink::new(self, scratch, fragment.allow_shadow_roots),
+            context,
+            None,
+            options.tree_builder,
+        );
+        let state = builder.tokenizer_state_for_context_elem(scripting);
+        if let Some(root) = self.document_element(scratch) {
+            builder
+                .sink
+                .redirects
+                .borrow_mut()
+                .insert(root, (parent, before));
+        }
+        builder.sink.sanitizer = fragment.sanitizer;
+        *builder.sink.tree.borrow_mut() = None;
+        let parser = DocumentParser {
+            tokenizer: Tokenizer::new(
+                Recorder { builder },
+                TokenizerOpts {
+                    initial_state: Some(state),
+                    ..options.tokenizer
+                },
+            ),
+            input: BufferQueue::default(),
+            written: BufferQueue::default(),
+            closed: false,
+            target: Some(self.owner_document(parent)),
+        };
+        self.parsers.insert(scratch, Box::new(parser));
+        scratch
+    }
+
+    pub fn stop_parser(&mut self, document: NodeId) {
+        if let Some(parser) = self.parsers.remove(&document) {
+            self.finish_parser(document, &parser);
+        }
+    }
+
+    fn finish_parser(&mut self, document: NodeId, parser: &DocumentParser) {
+        parser.end(self);
+        if parser.target.is_some() {
+            self.release_unreachable(document);
+        }
     }
 
     pub fn node_location(&self, node: NodeId) -> Option<&NodeLocation> {
@@ -1089,7 +1155,7 @@ impl Tree {
             self.parsers.insert(document, parser);
             return ParserStep::Waiting;
         }
-        parser.end(self);
+        self.finish_parser(document, &parser);
         ParserStep::Finished
     }
 
