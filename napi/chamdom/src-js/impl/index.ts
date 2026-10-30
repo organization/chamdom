@@ -580,6 +580,7 @@ const crossOrigin = enumeratedAttribute(
     '': 'anonymous',
   },
 )
+const fetchPriority = enumeratedAttribute('fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto', 'auto')
 const enumerations: Record<string, Record<string, Function>[]> = {
   HTMLAnchorElement: [referrerPolicy],
   HTMLAreaElement: [referrerPolicy],
@@ -587,11 +588,13 @@ const enumerations: Record<string, Record<string, Function>[]> = {
   HTMLImageElement: [
     referrerPolicy,
     crossOrigin,
+    fetchPriority,
     enumeratedAttribute('decoding', 'decoding', ['sync', 'async', 'auto'], 'auto', 'auto'),
   ],
   HTMLLinkElement: [
     referrerPolicy,
     crossOrigin,
+    fetchPriority,
     enumeratedAttribute(
       'as',
       'as',
@@ -617,7 +620,7 @@ const enumerations: Record<string, Record<string, Function>[]> = {
       '',
     ),
   ],
-  HTMLScriptElement: [referrerPolicy, crossOrigin],
+  HTMLScriptElement: [referrerPolicy, crossOrigin, fetchPriority],
   HTMLInputElement: [
     enumeratedAttribute('colorSpace', 'colorspace', ['limited-srgb', 'display-p3'], 'limited-srgb', 'limited-srgb'),
   ],

@@ -9,7 +9,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { parseURL } from './document.ts'
-import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
+import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
 import { fire } from './events.ts'
 import { deferUntilVisible, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -487,7 +487,26 @@ const HTMLMediaElement = {
   get_textTracks: (R: Realm, self: Platform) => trackList(R, self, IFACE.TextTrackList),
 }
 
+const SANDBOX_TOKENS = [
+  'allow-downloads',
+  'allow-forms',
+  'allow-modals',
+  'allow-orientation-lock',
+  'allow-pointer-lock',
+  'allow-popups',
+  'allow-popups-to-escape-sandbox',
+  'allow-presentation',
+  'allow-same-origin',
+  'allow-scripts',
+  'allow-top-navigation',
+  'allow-top-navigation-by-user-activation',
+  'allow-top-navigation-to-custom-protocols',
+]
+
 export const embeddedImplementations = {
+  HTMLIFrameElement: {
+    get_sandbox: (R: Realm, self: Platform) => tokenList(R, self, 'sandbox', SANDBOX_TOKENS),
+  },
   HTMLMediaElement,
   HTMLAudioElement: {
     factory_Audio(R: Realm, _newTarget: Function, src?: string): object {
