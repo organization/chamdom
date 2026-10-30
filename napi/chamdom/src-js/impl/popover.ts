@@ -21,7 +21,7 @@ import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
-import { noteStateChange } from './states.ts'
+import { noteStateChange, setPointerState } from './states.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
@@ -780,6 +780,17 @@ function keyboardActivatable(id: number, space: boolean): boolean {
   )
 }
 
+const POINTER_STATES: Record<string, ['active' | 'hover', boolean]> = {
+  pointerdown: ['active', true],
+  mousedown: ['active', true],
+  pointerup: ['active', false],
+  mouseup: ['active', false],
+  pointerover: ['hover', true],
+  mouseover: ['hover', true],
+  pointermove: ['hover', true],
+  mousemove: ['hover', true],
+}
+
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
 
 export function dispatchTrustedEvent(target: object, event: object): boolean {
@@ -794,6 +805,11 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     lightDismiss(R, node, state.type)
   }
   notePointerFocus(false)
+  const element = node !== 0 && kindOf(node) !== ELEMENT_NODE ? flatParent(node) : node
+  if (element !== 0 && POINTER_STATES[state.type] !== undefined) {
+    const [kind, set] = POINTER_STATES[state.type]
+    setPointerState(ownerDocumentOf(element), kind, set ? element : 0)
+  }
   if (state.type === 'keydown' && node !== 0 && !init.ctrlKey && !init.altKey && !init.metaKey) {
     noteKeyboardInput(ownerDocumentOf(node))
   }
