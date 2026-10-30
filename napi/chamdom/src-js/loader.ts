@@ -11,6 +11,7 @@ import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { imageInserted } from './impl/image.ts'
+import { mediaConnected } from './impl/embedded.ts'
 import {
   type ModuleScript,
   fetchExternalModule,
@@ -1142,6 +1143,8 @@ export function syncResources(): void {
       }
     } else if (name === 'img') {
       imageInserted(id)
+    } else if (name === 'audio' || name === 'video' || name === 'source') {
+      mediaConnected(id)
     } else if (name === 'style') {
       if (styles.has(id)) {
         continue

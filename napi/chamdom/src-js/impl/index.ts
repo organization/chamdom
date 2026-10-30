@@ -108,7 +108,7 @@ import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forge
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
-import { embeddedImplementations, mediaAttributeChanged } from './embedded.ts'
+import { embeddedImplementations, mediaAttributeChanged, mediaChildInserted, mediaChildRemoved } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
 import {
   HTMLImageElement,
@@ -785,18 +785,23 @@ hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
   pictureChildInserted(node)
+  mediaChildInserted(node)
 }
-hooks.removedFromLog = (node, parent, next) => {
+hooks.removedFromLog = (node, parent, previous, next) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
   }
   pictureChildRemoved(node, parent, next)
+  mediaChildRemoved(node, parent, previous)
 }
 hooks.adoptedFromLog = (node, oldDocument) => {
   adopted(node, oldDocument)
   imagesAdopted(node)
 }
-hooks.movedFromLog = (node) => moved(node)
+hooks.movedFromLog = (node) => {
+  moved(node)
+  mediaChildInserted(node)
+}
 implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 
 let reporting = false
