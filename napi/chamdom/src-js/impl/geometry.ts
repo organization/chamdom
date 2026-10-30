@@ -844,4 +844,5 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   Document: { ...Document, ...GeometryUtils },
   ShadowRoot: DocumentOrShadowRoot,
   Range,
+  OpaqueRange: Range,
 }
