@@ -48,7 +48,8 @@ export function orderedSet(value: string): string[] {
   return tokens
 }
 
-const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id)
+const wantsOldValue = (id: number): boolean =>
+  hasObservers() || isCustom(id) || (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details')
 
 class AttributeCache {
   readonly #ids = new Uint32Array(4096)
