@@ -586,6 +586,9 @@ function typeTest(type: W.IDLTypeDescription, value: string): string {
     return `($isObject(${value}) && typeof ${value}[$iterator] === 'function')`
   }
   if (BUFFER_TYPES.has(name)) {
+    if (name.endsWith('Array') && !name.endsWith('BufferArray')) {
+      return `(ArrayBuffer.isView(${value}) && ${value}[$toStringTag] === ${json(name)})`
+    }
     return `(ArrayBuffer.isView(${value}) || ${value} instanceof ArrayBuffer)`
   }
   if (name === 'boolean') {
@@ -649,7 +652,12 @@ function operationBody(
             : typeTest(operation.arguments[distinguishing].idlType, `args[${distinguishing}]`),
       }
     })
-    const ordered = [...tested.filter(({ test }) => test !== 'true'), ...tested.filter(({ test }) => test === 'true')]
+    const primitive = (test: string): boolean => /^typeof \S+ === '(number|boolean)'$/.test(test)
+    const ordered = [
+      ...tested.filter(({ test }) => test !== 'true' && !primitive(test)),
+      ...tested.filter(({ test }) => primitive(test)),
+      ...tested.filter(({ test }) => test === 'true'),
+    ]
     ordered.forEach(({ operation, test: candidateTest }, index) => {
       const test = index === ordered.length - 1 ? 'true' : candidateTest
       const converted = convertArguments(`${name}' on '${iface.name}`, operation.arguments)
