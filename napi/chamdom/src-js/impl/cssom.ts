@@ -11,7 +11,7 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { fontFaceStyle, ruleStyle } from './style.ts'
+import { fontFaceStyle, positionTryStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -77,7 +77,9 @@ const RULE_INTERFACES: Record<number, string> = {
   18: 'CSSContainerRule',
   20: 'CSSPropertyRule',
   21: 'CSSScopeRule',
+  23: 'CSSPositionTryRule',
   24: 'CSSNestedDeclarations',
+  25: 'CSSCustomMediaRule',
 }
 
 const LEGACY_TYPES = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14])
@@ -593,6 +595,30 @@ export const cssomImplementations = {
   },
   CSSMarginRule: {},
   CSSPropertyRule: {},
+  CSSPositionTryRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_style(R: Realm, self: Platform): object {
+      const state = ruleState(self)
+      return (state.style ??= positionTryStyle(R, state.sheet, state.key, contextOf(self), self))
+    },
+  },
+  CSSCustomMediaRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_query(R: Realm, self: Platform): object | boolean {
+      const kind = ruleNames(self)[1]
+      if (kind === 'true' || kind === 'false') {
+        return kind === 'true'
+      }
+      const state = ruleState(self)
+      return (state.media ??= mediaList(
+        R,
+        state.sheet,
+        state.key,
+        () => binding.ruleCondition(state.sheet, state.key),
+        self,
+      ))
+    },
+  },
   CSSNestedDeclarations: { get_style: CSSStyleRule.get_style },
   MediaList,
   StyleSheetList,
