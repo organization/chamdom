@@ -789,6 +789,20 @@ implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 
 let reporting = false
 
+function errorLocation(error: unknown): [string, number, number] {
+  let stack: unknown
+  try {
+    stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined
+  } catch {
+    stack = undefined
+  }
+  const match =
+    typeof stack === 'string'
+      ? /^\s+at (?:.*? \()?((?:https?|blob|data|about):[^\s()]*?):(\d+):(\d+)\)?$/m.exec(stack)
+      : null
+  return match === null ? ['', 0, 0] : [match[1], Number(match[2]), Number(match[3])]
+}
+
 hooks.reportException = (R, error) => {
   const output = (R.global.console as Console | undefined) ?? console
   if (R.window === undefined || reporting) {
@@ -801,11 +815,12 @@ hooks.reportException = (R, error) => {
       typeof error === 'object' && error !== null && 'message' in error
         ? String((error as { message: unknown }).message)
         : String(error)
+    const [filename, lineno, colno] = errorLocation(error)
     const event = createEvent(
       R,
       IFACE.ErrorEvent,
       'error',
-      { bubbles: false, cancelable: true, composed: false, message, filename: '', lineno: 0, colno: 0, error },
+      { bubbles: false, cancelable: true, composed: false, message, filename, lineno, colno, error },
       undefined,
       true,
     )
