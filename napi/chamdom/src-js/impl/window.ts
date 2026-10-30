@@ -674,7 +674,17 @@ const Window = {
     const frame = windowState(self).realm.frame
     return frame === undefined ? null : wrap(frame.element)
   },
-  open: () => null,
+  open(R: Realm, self: Platform, url = '', target = '_blank'): null {
+    if (url === '' || target.toLowerCase() === '_blank') {
+      return null
+    }
+    const parsed = parseURL(R.document, url)
+    if (parsed === null) {
+      throw domException(R, 'SyntaxError', `'${url}' is not a valid URL.`)
+    }
+    hooks.navigateForm(windowState(self).realm.document, target, parsed.href, undefined)
+    return null
+  },
   get_originAgentCluster: () => false,
   alert(R: Realm): void {
     R.notImplemented?.("Window's alert() method")
