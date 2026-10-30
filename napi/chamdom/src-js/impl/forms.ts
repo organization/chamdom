@@ -1835,7 +1835,7 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
   }
   const document = ownerDocumentOf(form)
   const encoding = formEncoding(form, document)
-  const entries = constructEntryList(R, form, submitter)
+  const entries = constructEntryList(R, form, submitter, encoding)
   if (entries === null || (read(form, KIND) & CONNECTED) === 0) {
     return
   }
@@ -2224,7 +2224,7 @@ function wrappedTextareaValue(id: number): string {
     .join('\n')
 }
 
-function constructEntryList(R: Realm, form: number, submitter: number): Entry[] | null {
+function constructEntryList(R: Realm, form: number, submitter: number, encoding = 'UTF-8'): Entry[] | null {
   if (constructing.has(form)) {
     return null
   }
@@ -2287,7 +2287,7 @@ function constructEntryList(R: Realm, form: number, submitter: number): Entry[] 
         }
       }
     } else if (type === 'hidden' && asciiLowercase(name) === '_charset_') {
-      entries.push([name, 'UTF-8'])
+      entries.push([name, encoding])
     } else if (isHTML(field, 'textarea')) {
       entries.push([name, wrappedTextareaValue(field)])
     } else if (isHTML(field, 'button')) {

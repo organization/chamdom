@@ -14,7 +14,7 @@ const REPLACEMENT_LABELS = new Set([
   'replacement',
 ])
 
-function encodingName(label: string): string | undefined {
+export function encodingName(label: string): string | undefined {
   if (REPLACEMENT_LABELS.has(label.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase())) {
     return 'replacement'
   }
