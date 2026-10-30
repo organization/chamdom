@@ -3,7 +3,7 @@ use chamdom::canvas::peniko::Fill;
 use chamdom::canvas::text::FontSpec;
 use chamdom::canvas::{
     Bitmap, CanvasPath, Color, Context2D, GradientShape, NumberProperty, Paint, PathError, Profile,
-    Shared, StringProperty, TextOptions, color, encode_png,
+    Shared, StringProperty, TextOptions, color,
 };
 use chamdom::{NodeId, Tree};
 use napi::bindgen_prelude::{Buffer, Env, Float64Array, Uint8Array, Uint8ClampedArray};
@@ -661,12 +661,7 @@ pub fn canvas_put_image_data(
 
 #[napi(catch_unwind)]
 pub fn canvas_png(handle: u32) -> Buffer {
-    with_context(handle, |context, _| {
-        let (width, height) = (context.width(), context.height());
-        let rgba = context.rgba();
-        encode_png(&rgba, width, height)
-    })
-    .into()
+    with_context(handle, |context, _| context.png()).into()
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

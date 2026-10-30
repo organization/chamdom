@@ -16,6 +16,8 @@ pub const PREDEFINED: [ColorSpace; 4] = [
     ColorSpace::DisplayP3Linear,
 ];
 
+const CICP: [[u8; 2]; 4] = [[1, 13], [1, 8], [12, 13], [12, 8]];
+
 static PROFILES: LazyLock<[Arc<Profile>; 4]> =
     LazyLock::new(|| PREDEFINED.map(|space| Arc::new(Profile::from_css(space))));
 
@@ -134,11 +136,28 @@ impl Profile {
         Self::predefined(0)
     }
 
-    pub fn color_space(&self) -> ColorSpace {
+    fn index(&self) -> Option<usize> {
         PROFILES
             .iter()
             .position(|known| std::ptr::eq(Arc::as_ptr(known), self))
+    }
+
+    pub fn color_space(&self) -> ColorSpace {
+        self.index()
             .map_or(ColorSpace::Srgb, |index| PREDEFINED[index])
+    }
+
+    pub fn from_cicp(code: [u8; 4]) -> Option<Arc<Self>> {
+        let [primaries, transfer, matrix, full_range] = code;
+        let index = CICP
+            .iter()
+            .position(|&known| known == [primaries, transfer])?;
+        (matrix == 0 && full_range == 1).then(|| PROFILES[index].clone())
+    }
+
+    pub fn cicp(&self) -> Option<[u8; 4]> {
+        let [primaries, transfer] = CICP[self.index()?];
+        Some([primaries, transfer, 0, 1])
     }
 
     fn from_css(space: ColorSpace) -> Self {
