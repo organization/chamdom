@@ -403,7 +403,9 @@ export function styleSheetText(
   if (!(result instanceof Uint8Array) && result !== null) {
     const essence = result.contentType?.split(';')[0].trim().toLowerCase()
     const valid = essence !== undefined && MIME_ESSENCE.test(essence)
-    const nosniff = asciiLowercase(resourceHeader(result, 'x-content-type-options') ?? '').split(',')[0].trim()
+    const nosniff = asciiLowercase(resourceHeader(result, 'x-content-type-options') ?? '')
+      .split(',')[0]
+      .trim()
     if (nosniff === 'nosniff' && essence !== 'text/css') {
       return null
     }
