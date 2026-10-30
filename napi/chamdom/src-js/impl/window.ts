@@ -228,7 +228,7 @@ function setDocumentURL(state: WindowState, url: URL): void {
   noteStateChange()
 }
 
-function percentDecode(value: string): string {
+export function percentDecode(value: string): string {
   const input = Buffer.from(value)
   const bytes: number[] = []
   for (let index = 0; index < input.length; index++) {
@@ -244,6 +244,10 @@ function percentDecode(value: string): string {
 }
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
+  if (url.protocol === 'javascript:' && state.realm.frame !== undefined) {
+    hooks.navigateForm(state.document, '', url.href, undefined)
+    return
+  }
   if (url.protocol === 'javascript:') {
     const source = percentDecode(url.href.slice('javascript:'.length))
     queueTask(state.realm, () => runScript(state.realm, source, url.href), 0)
