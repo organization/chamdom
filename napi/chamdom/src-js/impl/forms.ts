@@ -2179,6 +2179,7 @@ const plannedNavigations = new Map<number, object>()
 function planNavigation(R: Realm, form: number, target: string, url: string, request: FormRequest | undefined): void {
   const token = {}
   plannedNavigations.set(form, token)
+  hooks.planFormNavigation(ownerDocumentOf(form), target)
   queueTask(
     R,
     () => {
