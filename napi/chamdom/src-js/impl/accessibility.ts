@@ -8,7 +8,7 @@ import { inputType, inputValue, labelsOf, textareaValue } from './forms.ts'
 import { isBeingRendered } from './html.ts'
 import { asciiLowercase } from './node.ts'
 import { popoverType } from './popover.ts'
-import { findSlottables, hasShadowRoots, isSlot, refreshSlots, shadowHost } from './shadow.ts'
+import { findSlottables, hasShadowRoots, isSlot, refreshSlots, resolveReferenceTarget, shadowHost } from './shadow.ts'
 import { childrenOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 const ROLES = new Set([
@@ -332,7 +332,9 @@ interface Traversal {
 }
 
 const labelledBy = (id: number): number[] =>
-  attrAssociatedElements(id, 'aria-labelledby') ?? internalsElements(id, 'ariaLabelledByElements') ?? []
+  (attrAssociatedElements(id, 'aria-labelledby') ?? internalsElements(id, 'ariaLabelledByElements') ?? [])
+    .map(resolveReferenceTarget)
+    .filter((target) => target !== 0)
 
 function ariaLabel(id: number): string | null {
   const value = getAttributeValue(id, 'aria-label') ?? internalsValue(id, 'ariaLabel')
