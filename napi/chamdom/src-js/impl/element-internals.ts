@@ -5,14 +5,24 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
-import { formOwner, labelsList, setSubmissionValue } from './forms.ts'
+import {
+  checkValidity,
+  elementValidationMessage,
+  formOwner,
+  isCandidateForValidation,
+  labelsList,
+  setElementValidity,
+  setSubmissionValue,
+  validityStateOf,
+} from './forms.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { shadowHost, shadowInfo } from './shadow.ts'
-import { rootOf } from './tree.ts'
+import { parentOf, rootOf } from './tree.ts'
 
 interface InternalsState {
   element: object
+  validity?: object
   values: Map<string, string>
   elements: Map<string, WeakRef<object>[]>
   cached: Map<string, readonly object[]>
@@ -125,6 +135,36 @@ const ElementInternals = {
   get_labels: (R: Realm, self: Platform) => labelsList(R, formAssociatedTarget(R, self)),
   setFormValue: (R: Realm, self: Platform, value: string | object | null) =>
     setSubmissionValue(formAssociatedTarget(R, self), value),
+  setValidity(
+    R: Realm,
+    self: Platform,
+    flags: Parameters<typeof setElementValidity>[2],
+    message?: string,
+    anchor?: object,
+  ): void {
+    const id = formAssociatedTarget(R, self)
+    setElementValidity(R, id, flags, message)
+    if (anchor !== undefined && !isShadowIncludingInclusiveAncestor(id, nodeId(anchor))) {
+      throw domException(R, 'NotFoundError', 'The anchor is not a shadow-including descendant of the element.')
+    }
+  },
+  get_willValidate: (R: Realm, self: Platform) => isCandidateForValidation(formAssociatedTarget(R, self)),
+  get_validity(R: Realm, self: Platform): object {
+    const id = formAssociatedTarget(R, self)
+    return (state(self).validity ??= validityStateOf(R, id, state(self).element))
+  },
+  get_validationMessage: (R: Realm, self: Platform) => elementValidationMessage(formAssociatedTarget(R, self)),
+  checkValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
+  reportValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
+}
+
+function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let current = node; current !== 0; current = parentOf(current) || shadowHost(current)) {
+    if (current === ancestor) {
+      return true
+    }
+  }
+  return false
 }
 
 const HTMLElement = {
