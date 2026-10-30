@@ -9,7 +9,7 @@ import { noteResize, scheduleRendering } from './impl/rendering.ts'
 import { hostBlobOf } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
-import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
+import { closeWindow, installNamedProperties, newRuntime, percentDecode } from './impl/window.ts'
 import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
@@ -19,6 +19,7 @@ import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
   loadDocument,
+  runScript,
   startParser,
   syncResources,
   whenLoaded,
@@ -515,7 +516,9 @@ hooks.navigateForm = (document, target, url, request) => {
     R.notImplemented?.(navigable === null ? 'opening a new window' : 'navigating a top-level window')
     return
   }
-  if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
+  if (url.startsWith('javascript:')) {
+    hooks.setTimeout(navigable.frame.parent, () => navigateToJavaScriptURL(navigable, new URL(url), false), 0)
+  } else if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
     navigable.frame.release?.()
     loadFrame(navigable, new URL(url), request)
   }
@@ -525,11 +528,30 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   const parent = R.frame!.parent
   const srcdoc = getAttributeValue(element, 'srcdoc')
   if (srcdoc !== null) {
-    hooks.setTimeout(parent, () => navigateFrame(R, 'about:srcdoc', srcdoc), 0)
+    if (initial && !isLazy(element)) {
+      delayParentLoad(R, element)
+    }
+    const load = (): void => navigateFrame(R, 'about:srcdoc', srcdoc)
+    hooks.setTimeout(parent, () => deferUntilVisible(parent, element, load) || load(), 0)
     return
   }
   const source = getAttributeValue(element, 'src')
   const url = source === null || source === '' ? null : parseURL(ownerDocumentOf(element), source)
+  if (url?.protocol === 'javascript:') {
+    const release = initial && !isLazy(element) ? delayLoad(ownerDocumentOf(element)) : undefined
+    hooks.setTimeout(
+      parent,
+      () => {
+        if (deferUntilVisible(parent, element, () => navigateToJavaScriptURL(R, url, initial))) {
+          release?.()
+        } else {
+          navigateToJavaScriptURL(R, url, initial, release)
+        }
+      },
+      0,
+    )
+    return
+  }
   if (url === null || url.href === 'about:blank') {
     if (initial) {
       fire(parent, wrap(element)!, 'load')
@@ -544,11 +566,7 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   const frame = R.frame!
   frame.release?.()
   if (!isLazy(element)) {
-    const release = delayLoad(ownerDocumentOf(element))
-    frame.release = () => {
-      frame.release = undefined
-      release()
-    }
+    delayParentLoad(R, element)
   }
   const navigation = frame.navigation
   const load = (): void => {
@@ -567,6 +585,33 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     },
     0,
   )
+}
+
+function delayParentLoad(R: Realm, element: number): void {
+  const frame = R.frame!
+  frame.release?.()
+  const release = delayLoad(ownerDocumentOf(element))
+  frame.release = () => {
+    frame.release = undefined
+    release()
+  }
+}
+
+function navigateToJavaScriptURL(R: Realm, url: URL, initial: boolean, release?: () => void): void {
+  try {
+    if (windowOf(R).closed) {
+      return
+    }
+    const result =
+      R.context === undefined ? undefined : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
+    if (typeof result === 'string' && !windowOf(R).closed) {
+      navigateFrame(R, documentState(R.document).url, result)
+    } else if (initial && !windowOf(R).closed) {
+      fire(R.frame!.parent, wrap(R.frame!.element)!, 'load')
+    }
+  } finally {
+    release?.()
+  }
 }
 
 function screenSize(R: Realm): [number, number] {

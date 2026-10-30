@@ -328,14 +328,15 @@ function childText(id: number): string {
   return text
 }
 
-export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): void {
+export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): unknown {
   if (R.context === undefined) {
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
+    return vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
   } catch (error) {
     reportException(R, error)
+    return undefined
   }
 }
 
