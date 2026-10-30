@@ -25,10 +25,11 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
-    CoreStyle, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath,
-    MaybeResolve, OofCandidate, OofPositioningArea, Point, Rect, ResolveOrZero, RunMode, Size,
-    SizingMode, TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
+    CoreStyle, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, Layout,
+    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
+    LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate,
+    OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode, Size, SizingMode,
+    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
     compute_oof_layout, compute_root_layout,
 };
@@ -463,11 +464,9 @@ impl Tree {
             let size = item.layout.size;
             let border = item.layout.border;
             let padding = item.layout.padding;
-            let overflow = item.layout.scrollable_overflow_rect;
-            let client = Size {
-                width: (size.width - border.left - border.right).max(0.0),
-                height: (size.height - border.top - border.bottom).max(0.0),
-            };
+            let own = padding_box(item);
+            let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
+            let end = scroll_origin_is_end(item);
             let extent = if self.document_element(document) == Some(element) {
                 layout.extent
             } else {
@@ -478,14 +477,20 @@ impl Tree {
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
                 scroll: [
-                    client
-                        .width
-                        .max(overflow.right - border.left)
-                        .max(extent.width),
-                    client
-                        .height
-                        .max(overflow.bottom - border.top)
-                        .max(extent.height),
+                    if end.x {
+                        own.right - overflow.left
+                    } else {
+                        overflow.right - own.left
+                    }
+                    .max(own.right - own.left)
+                    .max(extent.width),
+                    if end.y {
+                        own.bottom - overflow.top
+                    } else {
+                        overflow.bottom - own.top
+                    }
+                    .max(own.bottom - own.top)
+                    .max(extent.height),
                 ],
                 inline: false,
             });
@@ -709,6 +714,164 @@ fn paint_children(
         .copied()
         .filter(move |&child| !layout.boxes[child].out_of_flow)
         .chain(item.hoisted.iter().copied())
+}
+
+fn border_box(item: &LayoutBox) -> Rect<f32> {
+    Rect {
+        left: item.origin.x,
+        right: item.origin.x + item.layout.size.width,
+        top: item.origin.y,
+        bottom: item.origin.y + item.layout.size.height,
+    }
+}
+
+fn padding_box(item: &LayoutBox) -> Rect<f32> {
+    let outer = border_box(item);
+    let border = item.layout.border;
+    Rect {
+        left: outer.left + border.left,
+        right: outer.right - border.right,
+        top: outer.top + border.top,
+        bottom: outer.bottom - border.bottom,
+    }
+}
+
+fn is_scroll_container(item: &LayoutBox) -> bool {
+    let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
+    overflow.x.is_scroll_container() || overflow.y.is_scroll_container()
+}
+
+fn scroll_origin_is_end(item: &LayoutBox) -> Point<bool> {
+    let style = TaffyStyloStyle::new(&*item.style, item.flags);
+    let rtl = style.direction() == Direction::Rtl;
+    if item.style.get_box().display.inside() != DisplayInside::Flex {
+        return Point { x: rtl, y: false };
+    }
+    let (row, reverse) = match style.flex_direction() {
+        FlexDirection::Row => (true, false),
+        FlexDirection::RowReverse => (true, true),
+        FlexDirection::Column => (false, false),
+        FlexDirection::ColumnReverse => (false, true),
+    };
+    let wrap_reverse = style.flex_wrap() == FlexWrap::WrapReverse;
+    Point {
+        x: rtl ^ if row { reverse } else { wrap_reverse },
+        y: if row { wrap_reverse } else { reverse },
+    }
+}
+
+fn line_boxes(item: &LayoutBox) -> Option<Rect<f32>> {
+    let text = item.text.as_deref()?;
+    let content = padding_box(item);
+    let padding = item.layout.padding;
+    let left = content.left + padding.left;
+    let right = content.right - padding.right;
+    let top = content.top + padding.top;
+    let rtl = TaffyStyloStyle::new(&*item.style, item.flags).direction() == Direction::Rtl;
+    text.lines()
+        .map(|line| {
+            let metrics = line.metrics();
+            let start = left + metrics.offset + if rtl { metrics.hanging_advance } else { 0.0 };
+            let end = start + metrics.advance - metrics.hanging_advance;
+            Rect {
+                left: start.min(left),
+                right: end.max(right),
+                top: top + metrics.block_min_coord,
+                bottom: top + metrics.block_max_coord,
+            }
+        })
+        .reduce(Rect::union)
+}
+
+fn has_area(rect: Rect<f32>) -> bool {
+    rect.right > rect.left && rect.bottom > rect.top
+}
+
+fn unite(area: Option<Rect<f32>>, rect: Rect<f32>) -> Rect<f32> {
+    area.map_or(rect, |area| area.union(rect))
+}
+
+fn margin_box(item: &LayoutBox) -> Rect<f32> {
+    let outer = border_box(item);
+    let margin = item.layout.margin;
+    Rect {
+        left: outer.left - margin.left,
+        right: outer.right + margin.right,
+        top: outer.top - margin.top,
+        bottom: outer.bottom + margin.bottom,
+    }
+}
+
+fn scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {
+    let item = &layout.boxes[index];
+    let own = padding_box(item);
+    let scroller = is_scroll_container(item);
+    let end = scroll_origin_is_end(item);
+    let items_have_margin_areas = matches!(item.kind, Kind::Flex | Kind::Grid);
+    let lines = line_boxes(item);
+    let mut area = has_area(own).then_some(own);
+    if let Some(lines) = lines {
+        area = Some(unite(area, lines));
+    }
+    let mut inflow = lines;
+    for child in paint_children(layout, index) {
+        let child_box = &layout.boxes[child];
+        let outer = border_box(child_box);
+        let unreachable = (if end.x {
+            outer.left > own.right
+        } else {
+            outer.right < own.left
+        }) || (if end.y {
+            outer.top > own.bottom
+        } else {
+            outer.bottom < own.top
+        });
+        if scroller && unreachable {
+            continue;
+        }
+        if has_area(outer) {
+            area = Some(unite(area, outer));
+            if !child_box.out_of_flow {
+                inflow = Some(unite(inflow, margin_box(child_box)));
+            }
+        }
+        if items_have_margin_areas && !child_box.out_of_flow {
+            area = Some(unite(area, margin_box(child_box)));
+        }
+        let style = TaffyStyloStyle::new(&*child_box.style, child_box.flags);
+        let overflow = style.overflow();
+        if is_scroll_container(child_box) || style.contain().contains_scrollable_overflow() {
+            continue;
+        }
+        let Some(mut inner) = ensure_sufficient_stack(|| scrollable_overflow(layout, child)) else {
+            continue;
+        };
+        let clip = padding_box(child_box);
+        if overflow.x != Overflow::Visible {
+            inner.left = inner.left.max(clip.left);
+            inner.right = inner.right.min(clip.right);
+        }
+        if overflow.y != Overflow::Visible {
+            inner.top = inner.top.max(clip.top);
+            inner.bottom = inner.bottom.min(clip.bottom);
+        }
+        if has_area(inner) {
+            area = Some(unite(area, inner));
+        }
+    }
+    if scroller && let Some(inflow) = inflow {
+        let padding = item.layout.padding;
+        area = Some(unite(
+            area,
+            Rect {
+                left: inflow.left - padding.left,
+                right: inflow.right + padding.right,
+                top: inflow.top - padding.top,
+                bottom: inflow.bottom + padding.bottom,
+            },
+        ));
+    }
+    area
 }
 
 fn z_index(style: &ComputedValues) -> Option<i32> {
