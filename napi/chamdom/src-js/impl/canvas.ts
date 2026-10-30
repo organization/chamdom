@@ -1623,6 +1623,7 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
       rtl ? 1 : 0,
       spacing(text.letterSpacing, font.size),
       spacing(text.wordSpacing, font.size),
+      text.fontKerning === 'none' ? 1 : 0,
     ]),
   }
 }
@@ -1769,12 +1770,12 @@ function drawCluster(
   stroke: boolean,
 ): void {
   const state = clusterState(Platform.unwrap(cluster)!)
-  const settings = new Float64Array(11)
-  settings.set(state.metrics.settings.subarray(0, 9))
+  const settings = new Float64Array(12)
+  settings.set(state.metrics.settings.subarray(0, 10))
   settings[4] = ALIGN.indexOf(options.align ?? state.align)
   settings[5] = BASELINE.indexOf(options.baseline ?? state.baseline)
-  settings[9] = state.start
-  settings[10] = state.end
+  settings[10] = state.start
+  settings[11] = state.end
   const position = new Float64Array([x + (options.x ?? state.x), y + (options.y ?? state.y), Number.NaN])
   binding.canvasFillText(
     contextState(self).handle,
