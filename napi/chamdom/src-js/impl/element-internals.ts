@@ -1,5 +1,6 @@
 import { ATTRIBUTES, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
+import { binding } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -23,12 +24,32 @@ import { parentOf, rootOf } from './tree.ts'
 interface InternalsState {
   element: object
   validity?: object
+  states?: object
   values: Map<string, string>
   elements: Map<string, WeakRef<object>[]>
   cached: Map<string, readonly object[]>
 }
 
 class ElementInternalsImpl extends StateImpl<InternalsState> {}
+
+class CustomStateSetImpl extends StateImpl<{ element: number; states: Set<string> }> {}
+
+const customStates = (self: Platform) => StateImpl.state(self as CustomStateSetImpl)
+
+function updateStates<T>(self: Platform, change: (states: Set<string>) => T): T {
+  const { element, states } = customStates(self)
+  const result = change(states)
+  binding.setCustomStates(element, [...states])
+  return result
+}
+
+const CustomStateSet = {
+  backingSet: (_: Realm, self: Platform) => customStates(self).states,
+  values: (_: Realm, self: Platform) => [...customStates(self).states],
+  add: (_: Realm, self: Platform, value: string) => updateStates(self, (states) => states.add(value) && self),
+  delete: (_: Realm, self: Platform, value: string) => updateStates(self, (states) => states.delete(value)),
+  clear: (_: Realm, self: Platform) => updateStates(self, (states) => states.clear()),
+}
 
 const state = (self: Platform): InternalsState => StateImpl.state(self as ElementInternalsImpl)
 
@@ -125,6 +146,11 @@ for (const name of ATTRIBUTES.ElementInternals ?? []) {
 
 const ElementInternals = {
   ...ariaMembers,
+  get_states(R: Realm, self: Platform): object {
+    return (state(self).states ??= create(R, IFACE.CustomStateSet, CustomStateSetImpl, [
+      { element: targetOf(self), states: new Set() },
+    ]))
+  },
   get_shadowRoot(_: Realm, self: Platform): object | null {
     const root = hooks.shadowRootOf(targetOf(self))
     return root !== 0 && (extraOf(root).availableToInternals === true || shadowInfo(root).declarative)
@@ -191,4 +217,4 @@ hooks.afterShadowAttached = (_R, root) => {
   }
 }
 
-export const elementInternalsImplementations = { ElementInternals, HTMLElement }
+export const elementInternalsImplementations = { ElementInternals, CustomStateSet, HTMLElement }

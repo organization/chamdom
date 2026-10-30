@@ -804,6 +804,11 @@ pub fn set_element_state(element: u32, state: f64) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_custom_states(element: u32, states: Vec<String>) {
+    with(|tree| tree.set_custom_states(node(element), &states));
+}
+
+#[napi(catch_unwind)]
 pub fn is_being_rendered(element: u32) -> bool {
     with(|tree| tree.is_being_rendered(node(element)))
 }
