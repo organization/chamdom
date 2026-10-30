@@ -56,7 +56,6 @@ interface TextState {
   fontStretch: string
   fontVariantCaps: string
   textRendering: string
-  filter: string
   lang: string
 }
 
@@ -71,13 +70,13 @@ const defaultText = (): TextState => ({
   fontStretch: 'normal',
   fontVariantCaps: 'normal',
   textRendering: 'auto',
-  filter: 'none',
   lang: 'inherit',
 })
 
 interface Styles {
   fill: object | null
   stroke: object | null
+  filter: string | object
   text: TextState
 }
 
@@ -149,7 +148,7 @@ function parseDimension(value: string | null, fallback: number): number {
 const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
 const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
 
-const freshStyles = (): Styles => ({ fill: null, stroke: null, text: defaultText() })
+const freshStyles = (): Styles => ({ fill: null, stroke: null, filter: 'none', text: defaultText() })
 
 export function canvasAttributeChanged(id: number, localName: string): void {
   if ((localName !== 'width' && localName !== 'height') || !isCanvasElement(id)) {
@@ -1051,10 +1050,6 @@ const textAccessors = Object.fromEntries(
           if (allowed !== undefined && !allowed.includes(value)) {
             return
           }
-          if (name === 'filter') {
-            setFilter(self, value)
-            return
-          }
           if (name === 'letterSpacing' || name === 'wordSpacing') {
             const state = contextState(self)
             const context = state.element === 0 ? state.realm.document : state.element
@@ -1093,43 +1088,341 @@ function splitTopLevel(value: string): string[] {
   return current === '' ? tokens : [...tokens, current]
 }
 
-function filterSpec(value: string): [kind: number, dx: number, dy: number, blur: number, color: string] {
-  const blur = /^blur\(\s*([^()]*?)\s*\)$/i.exec(value)
-  if (blur !== null) {
-    const radius = blur[1] === '' ? 0 : filterLength(blur[1])
-    return radius === null ? [0, 0, 0, 0, ''] : [1, 0, 0, radius, '']
-  }
-  const shadow = /^drop-shadow\((.*)\)$/i.exec(value)
-  if (shadow !== null) {
-    const lengths: number[] = []
-    const color: string[] = []
-    for (const token of splitTopLevel(shadow[1])) {
-      const length = filterLength(token)
-      if (length === null) {
-        color.push(token)
-      } else {
-        lengths.push(length)
-      }
-    }
-    if (lengths.length >= 2) {
-      return [2, lengths[0], lengths[1], lengths[2] ?? 0, color.length === 0 ? 'currentcolor' : color.join(' ')]
-    }
-  }
-  return [0, 0, 0, 0, '']
+interface CompiledFilter {
+  ops: number[]
+  colors: string[]
 }
 
-function setFilter(self: Platform, value: string): void {
-  const trimmed = value.trim()
+class CanvasFilterImpl extends StateImpl<CompiledFilter> {}
+
+const LUMA = [0.2126, 0.7152, 0.0722]
+
+const colorMatrix = (rows: number[][]): number[] => [...rows.flatMap((row) => [...row, 0, 0]), 0, 0, 0, 1, 0]
+
+function grayscaleMatrix(amount: number): number[] {
+  const s = 1 - Math.min(amount, 1)
+  return colorMatrix([
+    [LUMA[0] + 0.7874 * s, LUMA[1] - LUMA[1] * s, LUMA[2] - LUMA[2] * s],
+    [LUMA[0] - LUMA[0] * s, LUMA[1] + 0.2848 * s, LUMA[2] - LUMA[2] * s],
+    [LUMA[0] - LUMA[0] * s, LUMA[1] - LUMA[1] * s, LUMA[2] + 0.9278 * s],
+  ])
+}
+
+function sepiaMatrix(amount: number): number[] {
+  const s = 1 - Math.min(amount, 1)
+  return colorMatrix([
+    [0.393 + 0.607 * s, 0.769 - 0.769 * s, 0.189 - 0.189 * s],
+    [0.349 - 0.349 * s, 0.686 + 0.314 * s, 0.168 - 0.168 * s],
+    [0.272 - 0.272 * s, 0.534 - 0.534 * s, 0.131 + 0.869 * s],
+  ])
+}
+
+function saturateMatrix(s: number): number[] {
+  return colorMatrix([
+    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+  ])
+}
+
+function hueRotateMatrix(degrees: number): number[] {
+  const cos = Math.cos((degrees * Math.PI) / 180)
+  const sin = Math.sin((degrees * Math.PI) / 180)
+  return colorMatrix([
+    [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928],
+    [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.14, 0.072 - cos * 0.072 - sin * 0.283],
+    [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072],
+  ])
+}
+
+const LUMINANCE_TO_ALPHA = [...Array(15).fill(0), 0.2125, 0.7154, 0.0721, 0, 0]
+
+const NO_TRANSFER = [0]
+const linearTransfer = (slope: number, intercept: number): number[] => [4, slope, intercept]
+const tableTransfer = (values: number[]): number[] => [2, values.length, ...values]
+const rgbTransfer = (transfer: number[]): number[] => [4, ...transfer, ...transfer, ...transfer, ...NO_TRANSFER]
+
+function filterAmount(argument: string, fallback: number): number | null {
+  if (argument === '') {
+    return fallback
+  }
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(argument)
+  return match === null ? null : Number(match[1]) / (match[2] === '' ? 1 : 100)
+}
+
+const ANGLE_UNITS: Record<string, number> = { deg: 1, rad: 180 / Math.PI, grad: 0.9, turn: 360, '': 1 }
+
+function filterAngle(argument: string): number | null {
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(argument === '' ? '0' : argument)
+  if (match === null || (match[2] === undefined && Number(match[1]) !== 0)) {
+    return null
+  }
+  return Number(match[1]) * ANGLE_UNITS[(match[2] ?? '').toLowerCase()]
+}
+
+function cssFilterFunction(name: string, argument: string, filter: CompiledFilter): boolean {
+  const amount = (fallback: number) => filterAmount(argument, fallback)
+  switch (name) {
+    case 'blur': {
+      const radius = argument === '' ? 0 : filterLength(argument)
+      return radius !== null && filter.ops.push(1, radius) > 0
+    }
+    case 'drop-shadow': {
+      const lengths: number[] = []
+      const color: string[] = []
+      for (const token of splitTopLevel(argument)) {
+        const length = filterLength(token)
+        if (length === null) {
+          color.push(token)
+        } else {
+          lengths.push(length)
+        }
+      }
+      if (lengths.length < 2) {
+        return false
+      }
+      filter.colors.push(color.length === 0 ? 'currentcolor' : color.join(' '))
+      filter.ops.push(2, lengths[0], lengths[1], (lengths[2] ?? 0) / 2, filter.colors.length - 1, 1)
+      return true
+    }
+    case 'hue-rotate': {
+      const angle = filterAngle(argument)
+      return angle !== null && filter.ops.push(3, ...hueRotateMatrix(angle)) > 0
+    }
+    default: {
+      const value = amount(1)
+      if (value === null) {
+        return false
+      }
+      const clamped = Math.min(value, 1)
+      const ops: Record<string, number[]> = {
+        grayscale: [3, ...grayscaleMatrix(value)],
+        sepia: [3, ...sepiaMatrix(value)],
+        saturate: [3, ...saturateMatrix(value)],
+        brightness: rgbTransfer(linearTransfer(value, 0)),
+        contrast: rgbTransfer(linearTransfer(value, 0.5 - 0.5 * value)),
+        invert: rgbTransfer(tableTransfer([clamped, 1 - clamped])),
+        opacity: [4, ...NO_TRANSFER, ...NO_TRANSFER, ...NO_TRANSFER, ...tableTransfer([0, clamped])],
+      }
+      const compiled = ops[name]
+      return compiled !== undefined && filter.ops.push(...compiled) > 0
+    }
+  }
+}
+
+function cssFilter(value: string): CompiledFilter {
+  const filter: CompiledFilter = { ops: [], colors: [] }
+  if (/^none$/i.test(value)) {
+    return filter
+  }
+  for (const token of splitTopLevel(value)) {
+    const match = /^([a-z-]+)\((.*)\)$/is.exec(token)
+    if (match === null || !cssFilterFunction(match[1].toLowerCase(), match[2].trim(), filter)) {
+      return { ops: [], colors: [] }
+    }
+  }
+  return filter
+}
+
+function finiteNumber(R: Realm, value: unknown, name: string): number {
+  const number = Number(value)
+  if (!Number.isFinite(number)) {
+    throw typeError(R, `The ${name} of a filter must be a finite number.`)
+  }
+  return number
+}
+
+function numberSequence(R: Realm, value: unknown, name: string): number[] {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    typeof (value as Iterable<unknown>)[Symbol.iterator] !== 'function'
+  ) {
+    throw typeError(R, `The ${name} of a filter must be a sequence.`)
+  }
+  return Array.from(value as Iterable<unknown>, (item) => finiteNumber(R, item, name))
+}
+
+function numberPair(R: Realm, value: unknown, name: string): [number, number] {
+  if (!Array.isArray(value)) {
+    const number = finiteNumber(R, value, name)
+    return [number, number]
+  }
+  if (value.length > 2) {
+    throw typeError(R, `The ${name} of a filter takes at most two numbers.`)
+  }
+  const [x = 0, y = x] = value.map((item) => finiteNumber(R, item, name))
+  return [x, y]
+}
+
+function filterEnum(R: Realm, value: unknown, values: string[], name: string): string {
+  const text = String(value)
+  if (!values.includes(text)) {
+    throw typeError(R, `'${text}' is not a valid ${name}.`)
+  }
+  return text
+}
+
+type FilterDictionary = Record<string, unknown>
+
+const option = <T>(dictionary: FilterDictionary, key: string, convert: (value: unknown) => T, fallback: T): T =>
+  key in dictionary ? convert(dictionary[key]) : fallback
+
+function transferFunction(R: Realm, value: unknown): number[] {
+  if (value === undefined) {
+    return NO_TRANSFER
+  }
+  const dictionary = (value ?? {}) as FilterDictionary
+  const number = (key: string, fallback: number) =>
+    option(dictionary, key, (item) => finiteNumber(R, item, key), fallback)
+  const type = filterEnum(R, dictionary.type, ['identity', 'table', 'discrete', 'linear', 'gamma'], 'transfer type')
+  const table = () => option(dictionary, 'tableValues', (item) => numberSequence(R, item, 'tableValues'), [])
+  switch (type) {
+    case 'table':
+      return tableTransfer(table())
+    case 'discrete': {
+      const values = table()
+      return [3, values.length, ...values]
+    }
+    case 'linear':
+      return linearTransfer(number('slope', 1), number('intercept', 0))
+    case 'gamma':
+      return [5, number('amplitude', 1), number('exponent', 1), number('offset', 0)]
+    default:
+      return [1]
+  }
+}
+
+function filterPrimitive(R: Realm, primitive: FilterDictionary, filter: CompiledFilter): void {
+  const number = (key: string, fallback: number) =>
+    option(primitive, key, (item) => finiteNumber(R, item, key), fallback)
+  switch (primitive.name) {
+    case 'gaussianBlur': {
+      if (!('stdDeviation' in primitive)) {
+        throw typeError(R, 'gaussianBlur needs a stdDeviation.')
+      }
+      const [x, y] = numberPair(R, primitive.stdDeviation, 'stdDeviation')
+      filter.ops.push(1, Math.max(x, y, 0))
+      return
+    }
+    case 'dropShadow': {
+      const [x, y] = option(primitive, 'stdDeviation', (item) => numberPair(R, item, 'stdDeviation'), [2, 2])
+      const color = option(
+        primitive,
+        'floodColor',
+        (item) => {
+          if (typeof item !== 'string' || !binding.cssSupportsDeclaration('color', item)) {
+            throw typeError(R, 'floodColor must be a CSS color.')
+          }
+          return item
+        },
+        'black',
+      )
+      filter.colors.push(color)
+      const [dx, dy, opacity] = [number('dx', 2), number('dy', 2), number('floodOpacity', 1)]
+      filter.ops.push(2, dx, dy, Math.max(x, y, 0), filter.colors.length - 1, opacity)
+      return
+    }
+    case 'colorMatrix': {
+      const type = option(
+        primitive,
+        'type',
+        (item) => filterEnum(R, item, ['matrix', 'saturate', 'hueRotate', 'luminanceToAlpha'], 'colorMatrix type'),
+        'matrix',
+      )
+      if (type === 'luminanceToAlpha') {
+        filter.ops.push(3, ...LUMINANCE_TO_ALPHA)
+      } else if (type === 'matrix') {
+        const values = numberSequence(R, primitive.values, 'values')
+        if (values.length !== 20) {
+          throw typeError(R, 'A colorMatrix needs 20 values.')
+        }
+        filter.ops.push(3, ...values)
+      } else {
+        const value = finiteNumber(R, primitive.values, 'values')
+        filter.ops.push(3, ...(type === 'saturate' ? saturateMatrix(value) : hueRotateMatrix(value)))
+      }
+      return
+    }
+    case 'componentTransfer':
+      filter.ops.push(4, ...['funcR', 'funcG', 'funcB', 'funcA'].flatMap((key) => transferFunction(R, primitive[key])))
+      return
+    case 'convolveMatrix': {
+      const matrix = primitive.kernelMatrix
+      if (typeof matrix !== 'object' || matrix === null || !(Symbol.iterator in matrix)) {
+        throw typeError(R, 'kernelMatrix must be a sequence of sequences.')
+      }
+      const kernel = Array.from(matrix as Iterable<unknown>, (row) => numberSequence(R, row, 'kernelMatrix'))
+      const width = kernel[0]?.length ?? 0
+      if (kernel.length === 0 || kernel.some((row) => row.length !== width) || (width === 0 && kernel.length > 1)) {
+        throw typeError(R, 'kernelMatrix must be a non-empty rectangular matrix.')
+      }
+      const values = kernel.flat()
+      const sum = values.reduce((total, value) => total + value, 0)
+      const divisor = number('divisor', sum === 0 ? 1 : sum)
+      const preserve = option(primitive, 'preserveAlpha', Boolean, false)
+      if (width !== 0 && width === kernel.length) {
+        filter.ops.push(5, width, divisor, number('bias', 0), preserve ? 1 : 0, ...values)
+      }
+      return
+    }
+    case 'turbulence': {
+      const [x, y] = option(primitive, 'baseFrequency', (item) => numberPair(R, item, 'baseFrequency'), [0, 0])
+      const octaves = number('numOctaves', 1)
+      if (x < 0 || y < 0 || octaves < 0) {
+        throw typeError(R, 'turbulence takes non-negative frequencies and octaves.')
+      }
+      number('seed', 0)
+      option(primitive, 'stitchTiles', (item) => filterEnum(R, item, ['stitch', 'noStitch'], 'stitchTiles'), '')
+      option(primitive, 'type', (item) => filterEnum(R, item, ['fractalNoise', 'turbulence'], 'turbulence type'), '')
+      return
+    }
+    default:
+      throw typeError(R, `'${String(primitive.name)}' is not a filter primitive.`)
+  }
+}
+
+export function compileCanvasFilter(R: Realm, input: unknown): CompiledFilter {
+  const filter: CompiledFilter = { ops: [], colors: [] }
+  const primitives = Array.isArray(input) ? input : [input]
+  for (const primitive of primitives) {
+    if (typeof primitive !== 'object' || primitive === null) {
+      throw typeError(R, 'A filter primitive must be an object.')
+    }
+    filterPrimitive(R, primitive as FilterDictionary, filter)
+  }
+  return filter
+}
+
+const CanvasFilter = {
+  construct: (R: Realm, newTarget: Function, init: unknown = {}) =>
+    create(R, IFACE.CanvasFilter, CanvasFilterImpl, [compileCanvasFilter(R, init)], newTarget),
+}
+
+function applyFilter(self: Platform, filter: CompiledFilter): void {
+  const state = contextState(self)
+  binding.canvasSetFilter(state.handle, new Float64Array(filter.ops), filter.colors, state.element)
+}
+
+function setFilter(self: Platform, value: unknown): void {
+  const object = implOf(value, IFACE.CanvasFilter)
+  const state = contextState(self)
+  if (object !== null) {
+    state.styles.filter = value as object
+    applyFilter(self, StateImpl.state(object as CanvasFilterImpl))
+    return
+  }
+  const text = String(value)
+  const trimmed = text.trim()
   if (
     trimmed === '' ||
     /^(inherit|initial|unset|revert|revert-layer)$/i.test(trimmed) ||
-    !binding.cssSupportsDeclaration('filter', value)
+    !binding.cssSupportsDeclaration('filter', text)
   ) {
     return
   }
-  const state = contextState(self)
-  state.styles.text.filter = value
-  binding.canvasSetFilter(handleOf(self), ...filterSpec(trimmed), state.element)
+  state.styles.filter = text
+  applyFilter(self, cssFilter(trimmed))
 }
 
 function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
@@ -1554,6 +1847,8 @@ const CanvasRenderingContext2D = {
   ...numberAccessors,
   ...stringAccessors,
   ...textAccessors,
+  get_filter: (_: Realm, self: Platform) => contextState(self).styles.filter,
+  set_filter: (_: Realm, self: Platform, value: unknown) => setFilter(self, value),
   get_font: (R: Realm, self: Platform) => currentFont(R, contextState(self)).serialized,
   set_font(R: Realm, self: Platform, value: string): void {
     const state = contextState(self)
@@ -1793,6 +2088,7 @@ export const canvasImplementations = (): Record<string, Record<string, unknown>>
   ImageData,
   TextMetrics,
   TextCluster,
+  CanvasFilter,
   OffscreenCanvas,
   OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D,
   ImageBitmap,

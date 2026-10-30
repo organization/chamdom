@@ -178,19 +178,11 @@ pub fn canvas_string(handle: u32, property: u32) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_set_filter(
-    handle: u32,
-    kind: u32,
-    dx: f64,
-    dy: f64,
-    blur: f64,
-    color: String,
-    element: u32,
-) {
+pub fn canvas_set_filter(handle: u32, ops: Float64Array, colors: Vec<String>, element: u32) {
     with(|tree| {
         let current = current_color(tree, element);
         if let Some((context, _)) = tree.canvases.context(handle) {
-            context.set_filter(kind, (dx, dy), blur, &color, current);
+            context.set_filter(&ops, &colors, current);
         }
     });
 }

@@ -8,7 +8,9 @@ use std::sync::{Arc, OnceLock};
 
 use style::color::ColorSpace;
 use vello_cpu::color::{AlphaColor, DynamicColor};
-use vello_cpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+use vello_cpu::filter_effects::{
+    ConvolutionKernel, EdgeMode, Filter, FilterGraph, FilterPrimitive, TransferFunction,
+};
 use vello_cpu::kurbo::{
     Affine, BezPath, Cap, Join, ParamCurveNearest, PathEl, Point, Rect, Shape, Stroke,
 };
@@ -858,31 +860,8 @@ impl Context2D {
         }
     }
 
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn set_filter(
-        &mut self,
-        kind: u32,
-        offset: (f64, f64),
-        blur: f64,
-        color: &str,
-        current: Color,
-    ) {
-        self.state.filter = match kind {
-            1 => Some(Filter::from_primitive(FilterPrimitive::GaussianBlur {
-                std_deviation: blur as f32,
-                edge_mode: EdgeMode::None,
-            })),
-            2 => color::parse(color, current).map(|color| {
-                Filter::from_primitive(FilterPrimitive::DropShadow {
-                    dx: offset.0 as f32,
-                    dy: offset.1 as f32,
-                    std_deviation: (blur / 2.0) as f32,
-                    color: color.in_space(self.profile.color_space()),
-                    edge_mode: EdgeMode::None,
-                })
-            }),
-            _ => None,
-        };
+    pub fn set_filter(&mut self, ops: &[f64], colors: &[String], current: Color) {
+        self.state.filter = filter_graph(ops, colors, current, self.profile.color_space());
     }
 
     pub fn set_string(&mut self, property: StringProperty, value: &str, current: Color) {
@@ -1737,6 +1716,95 @@ impl Context2D {
         self.get_image_data((0, 0), u32::from(width), &profile, &mut rgba);
         image::encode_png(&rgba, width, height, &profile)
     }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn filter_graph(
+    ops: &[f64],
+    colors: &[String],
+    current: Color,
+    space: ColorSpace,
+) -> Option<Filter> {
+    let mut cursor = ops.iter().map(|&value| value as f32).peekable();
+    let mut next = move || cursor.next();
+    let mut graph = FilterGraph::new();
+    let mut output = None;
+    while let Some(kind) = next() {
+        let mut value = || next().unwrap_or(0.0);
+        let primitive = match kind as u32 {
+            1 => FilterPrimitive::GaussianBlur {
+                std_deviation: value(),
+                edge_mode: EdgeMode::None,
+            },
+            2 => {
+                let (dx, dy, std_deviation) = (value(), value(), value());
+                let index = value() as usize;
+                let opacity = value();
+                let mut color = colors
+                    .get(index)
+                    .and_then(|text| color::parse(text, current))
+                    .unwrap_or(Color::BLACK)
+                    .in_space(space);
+                color.components[3] *= opacity.clamp(0.0, 1.0);
+                FilterPrimitive::DropShadow {
+                    dx,
+                    dy,
+                    std_deviation,
+                    color,
+                    edge_mode: EdgeMode::None,
+                }
+            }
+            3 => FilterPrimitive::ColorMatrix {
+                matrix: std::array::from_fn(|_| value()),
+            },
+            4 => {
+                let mut function = || {
+                    let kind = value() as u32;
+                    let mut list = || (0..value() as usize).map(|_| value()).collect();
+                    match kind {
+                        1 => Some(TransferFunction::Identity),
+                        2 => Some(TransferFunction::Table { values: list() }),
+                        3 => Some(TransferFunction::Discrete { values: list() }),
+                        4 => Some(TransferFunction::Linear {
+                            slope: value(),
+                            intercept: value(),
+                        }),
+                        5 => Some(TransferFunction::Gamma {
+                            amplitude: value(),
+                            exponent: value(),
+                            offset: value(),
+                        }),
+                        _ => None,
+                    }
+                };
+                FilterPrimitive::ComponentTransfer {
+                    red_function: function(),
+                    green_function: function(),
+                    blue_function: function(),
+                    alpha_function: function(),
+                }
+            }
+            5 => {
+                let size = value() as u32;
+                let (divisor, bias, preserve_alpha) = (value(), value(), value() != 0.0);
+                FilterPrimitive::ConvolveMatrix {
+                    kernel: ConvolutionKernel {
+                        size,
+                        values: (0..size * size).map(|_| value()).collect(),
+                        divisor,
+                        bias,
+                        preserve_alpha,
+                    },
+                }
+            }
+            _ => return None,
+        };
+        output = Some(graph.add(primitive, None));
+    }
+    graph.set_output(output?);
+    Some(Filter {
+        graph: Arc::new(graph),
+    })
 }
 
 fn closed(path: &BezPath) -> BezPath {

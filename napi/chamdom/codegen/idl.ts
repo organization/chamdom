@@ -77,6 +77,12 @@ partial interface TextMetrics {
   sequence<TextCluster> getTextClusters(optional TextClusterOptions options = {});
   sequence<TextCluster> getTextClusters([EnforceRange] unsigned long start, [EnforceRange] unsigned long end, optional TextClusterOptions options = {});
 };
+typedef record<DOMString, any> CanvasFilterPrimitive;
+typedef (CanvasFilterPrimitive or sequence<CanvasFilterPrimitive>) CanvasFilterInput;
+[Exposed=(Window,Worker)]
+interface CanvasFilter {
+  constructor(optional CanvasFilterInput init = {});
+};
 partial interface mixin CanvasText {
   undefined fillTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
   undefined strokeTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
@@ -226,6 +232,12 @@ export function load(): Model {
     if (target !== undefined && exposedOnWindow(partial, true)) {
       target.members.push(...partial.members.filter((member) => exposedOnWindow(member, true)))
     }
+  }
+  const filters = mixins.get('CanvasFilters')
+  const filter = filters?.findIndex((member) => member.type === 'attribute' && member.name === 'filter') ?? -1
+  if (filters !== undefined && filter !== -1) {
+    const [mixin] = parse('interface mixin CanvasFilters { attribute (DOMString or CanvasFilter) filter; };')
+    filters[filter] = (mixin as W.InterfaceMixinType).members[0] as Member
   }
   for (const include of includes) {
     const target = interfaces.get(include.target)
