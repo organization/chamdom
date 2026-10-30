@@ -72,6 +72,7 @@ export interface DocumentState {
   availableImages?: Map<string, Uint8Array>
   loadDelay: number
   loadReady?: () => void
+  ignoreDestructiveWrites: number
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -92,6 +93,7 @@ export function documentState(document: number): DocumentState {
       activeElement: 0,
       currentScript: 0,
       designMode: false,
+      ignoreDestructiveWrites: 0,
     }
     documentStates[document] = state
   }
