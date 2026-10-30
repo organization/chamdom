@@ -15,6 +15,7 @@ import {
   type ModuleScript,
   fetchExternalModule,
   fetchInlineModule,
+  fetchModulePreload,
   modulesSupported,
   parseImportMap,
   registerImportMap,
@@ -246,6 +247,7 @@ function sheetSettled(document: number, link: number): void {
 }
 const linkURLs = new Map<number, string>()
 const requestedLinks = new Map<number, string>()
+const preloadedLinks = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
 
@@ -559,6 +561,7 @@ export function forgetResources(ids: Iterable<number>): void {
     asyncCleared.delete(id)
     linkURLs.delete(id)
     requestedLinks.delete(id)
+    preloadedLinks.delete(id)
   }
 }
 
@@ -807,6 +810,9 @@ export function loadLink(id: number, changed = false): void {
   if (rel.includes('expect')) {
     expectLink(document, id)
   }
+  if (rel.includes('modulepreload') && modulesSupported) {
+    preloadModule(R, document, id, href, changed)
+  }
   const type = getAttributeValue(id, 'type')
   if (
     !rel.includes('stylesheet') ||
@@ -902,6 +908,32 @@ export function loadLink(id: number, changed = false): void {
     blockingSheets.set(document, blocking)
   }
   hooks.setTimeout(R, finish, 0)
+}
+
+function preloadModule(R: Realm, document: number, id: number, href: string | null, changed: boolean): void {
+  const url = href === null || href === '' ? null : parseURL(document, href)
+  if (url === null || (changed && preloadedLinks.get(id) === url.href)) {
+    return
+  }
+  preloadedLinks.set(id, url.href)
+  const release = delayLoad(document)
+  const settle = (type: string): void =>
+    hooks.setTimeout(
+      R,
+      () => {
+        if ((read(id, KIND) & CONNECTED) !== 0) {
+          fire(R, wrap(id)!, type)
+        }
+        release()
+      },
+      0,
+    )
+  const fetched = fetchModulePreload(R, url.href, getAttributeValue(id, 'as'), getAttributeValue(id, 'integrity'), id)
+  if (fetched === null) {
+    settle('error')
+  } else {
+    void fetched.then((script) => settle(script === null ? 'error' : 'load'))
+  }
 }
 
 export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null
