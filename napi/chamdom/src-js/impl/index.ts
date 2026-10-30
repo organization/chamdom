@@ -349,7 +349,13 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
-  if (localName === 'src' && namespace === null && value !== null && elementLocalName(id) === 'script') {
+  if (
+    value !== null &&
+    elementLocalName(id) === 'script' &&
+    (namespaceOf(id) === NS_SVG
+      ? localName === 'href' && (namespace === null || namespace === 'http://www.w3.org/1999/xlink')
+      : localName === 'src' && namespace === null)
+  ) {
     scriptSourceSet(id)
   }
   if (localName === 'src' || localName === 'srcdoc') {
