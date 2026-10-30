@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 
 import { baseURL } from './impl/document.ts'
@@ -381,13 +382,42 @@ export function createModuleScript(
   return script
 }
 
-function fetchSingle(R: Realm, url: string, type: ModuleType, element: number): Promise<ModuleScript | null> {
+const STRENGTH = ['sha256', 'sha384', 'sha512']
+
+function matchesIntegrity(body: Uint8Array, metadata: string): boolean {
+  const parsed = metadata
+    .split(/[\t\n\f\r ]+/)
+    .map((token) => /^(sha256|sha384|sha512)-([^?]*)/i.exec(token))
+    .filter((match) => match !== null)
+    .map(([, algorithm, digest]) => [asciiLowercase(algorithm), digest])
+  if (parsed.length === 0) {
+    return true
+  }
+  const strongest = Math.max(...parsed.map(([algorithm]) => STRENGTH.indexOf(algorithm)))
+  const algorithm = STRENGTH[strongest]
+  const actual = createHash(algorithm).update(body).digest('base64')
+  return parsed.some(([candidate, digest]) => candidate === algorithm && digest === actual)
+}
+
+const integrityFor = (R: Realm, url: string): string => stateOf(R).importMap.integrity.get(url) ?? ''
+
+function fetchSingle(
+  R: Realm,
+  url: string,
+  type: ModuleType,
+  element: number,
+  integrity = integrityFor(R, url),
+): Promise<ModuleScript | null> {
   const map = stateOf(R).map
   const key = `${type} ${url}`
   let entry = map.get(key)
   if (entry === undefined) {
     const fetched = fetchResponse(R, url, element).then((response) => {
-      if (response === null || !allowsMIMEType(type, response.contentType)) {
+      if (
+        response === null ||
+        !allowsMIMEType(type, response.contentType) ||
+        !matchesIntegrity(response.body, integrity)
+      ) {
         if (map.get(key) === fetched) {
           map.delete(key)
         }
@@ -481,8 +511,15 @@ async function linkModuleScript(R: Realm, script: ModuleScript | null, element: 
   return script
 }
 
-export const fetchExternalModule = (R: Realm, url: string, element: number): Promise<ModuleScript | null> =>
-  fetchSingle(R, url, 'javascript', element).then((script) => linkModuleScript(R, script, element))
+export const fetchExternalModule = (
+  R: Realm,
+  url: string,
+  integrity: string | null,
+  element: number,
+): Promise<ModuleScript | null> =>
+  fetchSingle(R, url, 'javascript', element, integrity ?? undefined).then((script) =>
+    linkModuleScript(R, script, element),
+  )
 
 export const fetchInlineModule = (
   R: Realm,

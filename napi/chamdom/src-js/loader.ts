@@ -514,7 +514,10 @@ function prepareScript(script: number, session?: ParserSession): void {
       document,
       url: url.href,
       code: undefined,
-      module: type === 'module' ? settleModule(R, fetchExternalModule(R, url.href, script)) : undefined,
+      module:
+        type === 'module'
+          ? settleModule(R, fetchExternalModule(R, url.href, getAttributeValue(script, 'integrity'), script))
+          : undefined,
     })
   }
   if (blocksRender(script)) {
