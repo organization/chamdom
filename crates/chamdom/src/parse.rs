@@ -865,6 +865,13 @@ impl TreeSink for Sink {
         true
     }
 
+    fn mark_script_already_started(&self, node: &NodeId) {
+        let tree = self.tree();
+        if !self.run_scripts || tree.parent(*node).is_some() {
+            tree.store.set_flag(*node, Flags::SCRIPT_STARTED, true);
+        }
+    }
+
     fn is_mathml_annotation_xml_integration_point(&self, handle: &NodeId) -> bool {
         self.annotation_xml_integration_points
             .borrow()
