@@ -882,6 +882,7 @@ const pendingChanges = new Set<number>()
 export function noteUserInput(id: number): void {
   if (isHTML(id, 'textarea') || (isHTML(id, 'input') && TEXT_ENTRY.has(inputType(id)))) {
     pendingChanges.add(id)
+    controlState(id).userEdited = true
   }
 }
 
