@@ -48,7 +48,8 @@ export function orderedSet(value: string): string[] {
   return tokens
 }
 
-const hasOpenSteps = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog'
+const hasOpenSteps = (id: number): boolean =>
+  namespaceOf(id) === NS_HTML && (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details')
 
 const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id) || hasOpenSteps(id)
 

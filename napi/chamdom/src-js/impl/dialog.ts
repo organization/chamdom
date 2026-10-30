@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, elementLocalName, namespaceOf, read } from '../native.ts'
+import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
@@ -21,7 +21,7 @@ import {
   requestCloseWatcher,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 interface ToggleTracker {
   oldState: string
@@ -319,22 +319,114 @@ function dialogOpenChanged(id: number, oldValue: string | null, value: string | 
   }
 }
 
-export function openElementAttributeChanged(id: number, oldValue: string | null, value: string | null): void {
-  if (value !== null) {
-    enableMutationLog()
+const detailsToggles = new Map<number, ToggleTracker | null>()
+
+const isDetails = (id: number): boolean =>
+  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details'
+
+function queueDetailsToggle(id: number, oldState: string, newState: string): void {
+  const previous = detailsToggles.get(id)
+  if (previous) {
+    oldState = previous.oldState
+    previous.cancelled = true
   }
-  dialogOpenChanged(id, oldValue, value)
+  const tracker: ToggleTracker = { oldState, cancelled: false }
+  detailsToggles.set(id, tracker)
+  const R = realmOfNode(id)
+  hooks.setTimeout(
+    R,
+    () => {
+      if (tracker.cancelled) {
+        return
+      }
+      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: null }, IFACE.ToggleEvent)
+      if (detailsToggles.get(id) === tracker) {
+        detailsToggles.set(id, null)
+      }
+    },
+    0,
+  )
 }
 
-export function forgetOpenElements(ids: Iterable<number>): void {
-  if (dialogs.size !== 0) {
-    for (const id of ids) {
-      dialogs.delete(id)
+function detailsGroup(id: number): number[] {
+  const name = getAttributeValue(id, 'name')
+  if (name === null || name === '') {
+    return []
+  }
+  const root = rootOf(id)
+  const members = [...(isDetails(root) ? [root] : []), ...(binding.querySelectorAll(root, 'details[name]') ?? [])]
+  return members.filter(
+    (member) =>
+      member !== id &&
+      isDetails(member) &&
+      !unprocessedDetails.has(member) &&
+      getAttributeValue(member, 'name') === name,
+  )
+}
+
+function closeOtherDetails(id: number): void {
+  const open = detailsGroup(id).find(isOpen)
+  if (open !== undefined) {
+    removeAttributeValue(realmOfNode(open), open, 'open')
+  }
+}
+
+function closeGivenDetails(id: number): void {
+  if (isOpen(id) && detailsGroup(id).some(isOpen)) {
+    removeAttributeValue(realmOfNode(id), id, 'open')
+  }
+}
+
+function detailsInserted(id: number): void {
+  if (!detailsToggles.has(id)) {
+    detailsToggles.set(id, null)
+    if (isOpen(id)) {
+      queueDetailsToggle(id, 'closed', 'open')
+    }
+  }
+  closeGivenDetails(id)
+}
+
+export function openElementAttributeChanged(
+  id: number,
+  localName: string,
+  oldValue: string | null,
+  value: string | null,
+): void {
+  if (localName === 'open' && value !== null) {
+    enableMutationLog()
+  }
+  if (isDialog(id)) {
+    if (localName === 'open') {
+      dialogOpenChanged(id, oldValue, value)
+    }
+    return
+  }
+  if (localName === 'name') {
+    closeGivenDetails(id)
+  } else if (localName === 'open') {
+    if (!detailsToggles.has(id)) {
+      detailsToggles.set(id, null)
+    }
+    if ((oldValue === null) !== (value === null)) {
+      queueDetailsToggle(id, oldValue === null ? 'closed' : 'open', oldValue === null ? 'open' : 'closed')
+    }
+    if (oldValue === null && value !== null) {
+      closeOtherDetails(id)
     }
   }
 }
 
-const OPEN_MARKUP = /<dialog[\s/>]/i
+export function forgetOpenElements(ids: Iterable<number>): void {
+  if (dialogs.size !== 0 || detailsToggles.size !== 0) {
+    for (const id of ids) {
+      dialogs.delete(id)
+      detailsToggles.delete(id)
+    }
+  }
+}
+
+const OPEN_MARKUP = /<(dialog|details)[\s/>]/i
 
 export function noteMarkup(html: string): void {
   if (OPEN_MARKUP.test(html)) {
@@ -382,6 +474,8 @@ function forEachShadowIncludingInclusiveDescendant(node: number, visit: (id: num
   })
 }
 
+let unprocessedDetails = new Set<number>()
+
 export function syncOpenElements(): void {
   for (const id of pendingRemoved.splice(0)) {
     removingSteps(id)
@@ -397,17 +491,27 @@ export function syncOpenElements(): void {
     return
   }
   const visited = new Set<number>()
+  const inserted: number[] = []
   for (const node of pendingInserted.splice(0)) {
     forEachShadowIncludingInclusiveDescendant(node, (id) => {
       if (visited.has(id)) {
         return false
       }
       visited.add(id)
-      if (isDialog(id)) {
-        insertionSteps(id)
+      if (isDialog(id) || isDetails(id)) {
+        inserted.push(id)
       }
       return true
     })
+  }
+  unprocessedDetails = new Set(inserted.filter(isDetails))
+  for (const id of inserted) {
+    if (isDialog(id)) {
+      insertionSteps(id)
+    } else {
+      unprocessedDetails.delete(id)
+      detailsInserted(id)
+    }
   }
 }
 
