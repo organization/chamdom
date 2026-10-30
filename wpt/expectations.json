@@ -184,8 +184,8 @@
     "total": 2
   },
   "css/css-cascade/all-prop-initial-xml.html": {
-    "pass": 390,
-    "total": 391
+    "pass": 406,
+    "total": 407
   },
   "css/css-cascade/at-scope-relative-syntax.html": {
     "pass": 4,
@@ -1151,146 +1151,6 @@
     "pass": 9,
     "total": 20
   },
-  "css/css-gaps/parsing/gap-decorations-bidirectional-shorthands.html": {
-    "pass": 7,
-    "total": 14
-  },
-  "css/css-gaps/parsing/gap-decorations-col-rule-width.html": {
-    "pass": 1,
-    "total": 3
-  },
-  "css/css-gaps/parsing/gap-decorations-color-computed.html": {
-    "pass": 5,
-    "total": 33
-  },
-  "css/css-gaps/parsing/gap-decorations-color-valid.html": {
-    "pass": 1,
-    "total": 45
-  },
-  "css/css-gaps/parsing/gap-decorations-rule-shorthand-computed.html": {
-    "pass": 3,
-    "total": 39
-  },
-  "css/css-gaps/parsing/gap-decorations-rule-shorthand-from-longhands.tentative.html": {
-    "pass": 1,
-    "total": 16
-  },
-  "css/css-gaps/parsing/gap-decorations-rule-shorthand-valid.html": {
-    "pass": 2,
-    "total": 75
-  },
-  "css/css-gaps/parsing/gap-decorations-rule-shorthand.html": {
-    "pass": 12,
-    "total": 240
-  },
-  "css/css-gaps/parsing/gap-decorations-style-computed.html": {
-    "pass": 9,
-    "total": 63
-  },
-  "css/css-gaps/parsing/gap-decorations-style-valid.html": {
-    "pass": 1,
-    "total": 45
-  },
-  "css/css-gaps/parsing/gap-decorations-width-computed.html": {
-    "pass": 2,
-    "total": 24
-  },
-  "css/css-gaps/parsing/gap-decorations-width-valid.html": {
-    "pass": 1,
-    "total": 45
-  },
-  "css/css-gaps/parsing/rule-break-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-gaps/parsing/rule-break-shorthand.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-gaps/parsing/rule-break-valid.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-gaps/parsing/rule-inset-bidirectional-shorthand.html": {
-    "pass": 0,
-    "total": 81
-  },
-  "css/css-gaps/parsing/rule-inset-cap-bidirectional-shorthand.html": {
-    "pass": 0,
-    "total": 25
-  },
-  "css/css-gaps/parsing/rule-inset-cap-junction-computed.html": {
-    "pass": 0,
-    "total": 48
-  },
-  "css/css-gaps/parsing/rule-inset-cap-junction-shorthand.html": {
-    "pass": 0,
-    "total": 60
-  },
-  "css/css-gaps/parsing/rule-inset-cap-junction-valid.html": {
-    "pass": 0,
-    "total": 48
-  },
-  "css/css-gaps/parsing/rule-inset-cap-start-end-computed.html": {
-    "pass": 0,
-    "total": 32
-  },
-  "css/css-gaps/parsing/rule-inset-computed.html": {
-    "pass": 0,
-    "total": 45
-  },
-  "css/css-gaps/parsing/rule-inset-junction-bidirectional-shorthand.html": {
-    "pass": 0,
-    "total": 25
-  },
-  "css/css-gaps/parsing/rule-inset-junction-start-end-computed.html": {
-    "pass": 0,
-    "total": 32
-  },
-  "css/css-gaps/parsing/rule-inset-shorthand.html": {
-    "pass": 0,
-    "total": 100
-  },
-  "css/css-gaps/parsing/rule-inset-start-end-bidirectional-shorthand.html": {
-    "pass": 0,
-    "total": 50
-  },
-  "css/css-gaps/parsing/rule-inset-start-end-computed.html": {
-    "pass": 0,
-    "total": 36
-  },
-  "css/css-gaps/parsing/rule-inset-start-end-shorthand.html": {
-    "pass": 0,
-    "total": 60
-  },
-  "css/css-gaps/parsing/rule-inset-start-end-valid.html": {
-    "pass": 0,
-    "total": 36
-  },
-  "css/css-gaps/parsing/rule-inset-valid.html": {
-    "pass": 0,
-    "total": 51
-  },
-  "css/css-gaps/parsing/rule-overlap-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-gaps/parsing/rule-overlap-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-gaps/parsing/rule-visibility-items-computed.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-gaps/parsing/rule-visibility-items-shorthand.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-gaps/parsing/rule-visibility-items-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
   "css/css-grid/parsing/grid-area-computed.html": {
     "pass": 34,
     "total": 35
@@ -1502,14 +1362,6 @@
   "css/css-multicol/parsing/column-pseudo-valid.html": {
     "pass": 0,
     "total": 4
-  },
-  "css/css-multicol/parsing/column-rule-computed.html": {
-    "pass": 4,
-    "total": 6
-  },
-  "css/css-multicol/parsing/column-rule-valid.html": {
-    "pass": 0,
-    "total": 5
   },
   "css/css-multicol/parsing/column-span-valid.html": {
     "pass": 2,
