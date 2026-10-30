@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 
+import { encodingName } from '../encoding.ts'
 import { binding } from '../native.ts'
 import { blobNameOf, hostBlobOf } from './file.ts'
 
@@ -81,11 +82,9 @@ export async function multipart(
 }
 
 export function outputEncoding(label: string): string {
-  let encoding: string
-  try {
-    encoding = new TextDecoder(label).encoding
-  } catch {
+  const encoding = encodingName(label)
+  if (encoding === undefined) {
     return ''
   }
-  return encoding === 'utf-8' || encoding === 'utf-16le' || encoding === 'utf-16be' ? 'UTF-8' : encoding
+  return encoding === 'replacement' || encoding === 'UTF-16LE' || encoding === 'UTF-16BE' ? 'UTF-8' : encoding
 }
