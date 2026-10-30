@@ -58,6 +58,21 @@ function associatedElements(self: Platform, name: string): object[] | null {
   return result
 }
 
+function internalsOf(id: number): Platform | undefined {
+  const internals = isPrecustomizedOrCustom(id) ? extraOf(id).internals : undefined
+  return internals === undefined ? undefined : Platform.unwrap(internals as object)!
+}
+
+export function internalsValue(id: number, name: string): string | null {
+  const internals = internalsOf(id)
+  return internals === undefined ? null : (state(internals).values.get(name) ?? null)
+}
+
+export function internalsElements(id: number, name: string): number[] | null {
+  const internals = internalsOf(id)
+  return internals === undefined ? null : (associatedElements(internals, name)?.map(nodeId) ?? null)
+}
+
 const ariaMembers: Record<string, unknown> = {}
 
 for (const name of ATTRIBUTES.ElementInternals ?? []) {
