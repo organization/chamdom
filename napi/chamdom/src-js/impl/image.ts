@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer'
-
 import { domException } from '../errors.ts'
 import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
@@ -9,19 +7,29 @@ import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
+import { decodeDataUrl } from './fetch.ts'
 import { type Metrics, metrics } from './geometry.ts'
-import { idOfSelf } from './node.ts'
+import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
 import { delayLoad } from '../loader.ts'
+import { parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { firstElementChildOf, nextElementSiblingOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
+
+interface Natural {
+  width: number | null
+  height: number | null
+  ratio: number | null
+}
 
 interface ImageState {
   id: number
   handle: number
   width: number
   height: number
+  natural: Natural | null
+  density: number
   state: 'unavailable' | 'available' | 'broken'
   url: string
   source: string | null
@@ -49,6 +57,8 @@ function imageState(id: number): ImageState {
       handle: 0,
       width: 0,
       height: 0,
+      natural: null,
+      density: 1,
       state: 'unavailable',
       url: '',
       source: null,
@@ -72,17 +82,99 @@ export function imageHandle(
   if (state.state === 'broken') {
     return 'broken'
   }
+  if (state.handle === 0) {
+    return null
+  }
   return { handle: state.handle, width: state.width, height: state.height, clean: state.clean }
 }
 
 function clearImage(state: ImageState): void {
   if (state.handle !== 0) {
     binding.imageRelease(state.handle)
-    binding.setImageSize(state.id, 0, 0)
+  }
+  if (state.natural !== null) {
+    binding.setImageSize(state.id, null)
   }
   state.handle = 0
   state.width = 0
   state.height = 0
+  state.natural = null
+}
+
+function naturalDimensions(state: ImageState): [number, number] {
+  const { width, height, ratio } = state.natural!
+  const density = state.density
+  if (width !== null && height !== null) {
+    return [width / density, height / density]
+  }
+  if (width !== null) {
+    return [width / density, ratio === null ? 150 : width / ratio / density]
+  }
+  if (height !== null) {
+    return [ratio === null ? 300 : (height * ratio) / density, height / density]
+  }
+  if (ratio === null) {
+    return [300, 150]
+  }
+  return ratio > 2 ? [300, 300 / ratio] : [150 * ratio, 150]
+}
+
+const SVG_UNITS: Record<string, number> = {
+  '': 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 4 / 3,
+  pc: 16,
+  em: 16,
+  rem: 16,
+  ex: 8,
+  ch: 8,
+}
+
+const SVG_NUMBER = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/
+
+function svgLength(value: string | null): number | null {
+  const trimmed = value?.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') ?? ''
+  const number = SVG_NUMBER.exec(trimmed)?.[0]
+  const scale = number === undefined ? undefined : SVG_UNITS[asciiLowercase(trimmed.slice(number.length))]
+  const length = scale === undefined ? Number.NaN : Number(number) * scale
+  return length >= 0 ? length : null
+}
+
+function viewBoxRatio(value: string | null): number | null {
+  const parts = value?.trim().split(/[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/) ?? []
+  if (parts.length !== 4 || !parts.every((part) => SVG_NUMBER.exec(part)?.[0] === part)) {
+    return null
+  }
+  const width = Number(parts[2])
+  const height = Number(parts[3])
+  return width > 0 && height > 0 ? width / height : null
+}
+
+function svgNatural(bytes: Uint8Array): Natural | null {
+  const document = binding.parseXml(new TextDecoder().decode(bytes))
+  if (typeof document !== 'number') {
+    return null
+  }
+  try {
+    const root = firstElementChildOf(document)
+    if (root === 0 || namespaceOf(root) !== NS_SVG || elementLocalName(root) !== 'svg') {
+      return null
+    }
+    const width = svgLength(getAttributeValue(root, 'width'))
+    let height = svgLength(getAttributeValue(root, 'height'))
+    const viewBox = viewBoxRatio(getAttributeValue(root, 'viewBox'))
+    if (width !== null && width > 0 && height === 0 && viewBox !== null) {
+      height = null
+    }
+    const ratio = width !== null && height !== null ? (width > 0 && height > 0 ? width / height : null) : viewBox
+    return { width, height, ratio }
+  } finally {
+    binding.releaseDocuments([document])
+  }
 }
 
 function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
@@ -97,16 +189,7 @@ function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
 }
 
 function readBytes(R: Realm, url: string): Uint8Array | null {
-  if (url.startsWith('data:')) {
-    const comma = url.indexOf(',')
-    if (comma === -1) {
-      return null
-    }
-    const header = url.slice(5, comma)
-    const body = url.slice(comma + 1)
-    return /;base64$/i.test(header) ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1')
-  }
-  return R.loadBinary?.(url) ?? null
+  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
 }
 
 interface ImageSource {
@@ -295,9 +378,10 @@ function sourceSet(id: number): { url: string; density: number }[] {
   return []
 }
 
-function selectSource(id: number): string | null {
+function selectSource(id: number): { url: string; density: number } | null {
   if (isSVGImage(id)) {
-    return getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+    const url = getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+    return url === null ? null : { url, density: 1 }
   }
   let selected: { url: string; density: number } | null = null
   for (const candidate of sourceSet(id)) {
@@ -310,7 +394,7 @@ function selectSource(id: number): string | null {
       selected = candidate
     }
   }
-  return selected?.url ?? null
+  return selected
 }
 
 export function updateImageData(id: number): void {
@@ -320,7 +404,8 @@ export function updateImageData(id: number): void {
   const R = realmOfNode(id)
   const state = imageState(id)
   const generation = ++state.generation
-  const source = selectSource(id)
+  const selected = selectSource(id)
+  const source = selected?.url ?? null
   state.source = source
   deferred.delete(id)
   if (!isActive(R, id)) {
@@ -406,17 +491,30 @@ export function updateImageData(id: number): void {
       return
     }
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-    if (decoded.length < 3) {
+    const natural: Natural | null =
+      decoded.length >= 3
+        ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
+        : bytes === null
+          ? null
+          : svgNatural(bytes)
+    if (natural === null) {
       fail()
       return
     }
-    state.handle = decoded[0]
-    state.width = decoded[1]
-    state.height = decoded[2]
+    state.handle = decoded[0] ?? 0
+    state.width = decoded[1] ?? 0
+    state.height = decoded[2] ?? 0
+    state.natural = natural
+    state.density = selected!.density
     state.state = 'available'
     state.clean = clean
     ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
-    binding.setImageSize(id, state.width, state.height)
+    const density = state.density
+    binding.setImageSize(id, [
+      (natural.width ?? Number.NaN) / density,
+      (natural.height ?? Number.NaN) / density,
+      natural.ratio ?? Number.NaN,
+    ])
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
   }
@@ -547,7 +645,7 @@ export function imageInserted(id: number): void {
   const state = images.get(id)
   if (
     state === undefined ||
-    state.source !== selectSource(id) ||
+    state.source !== (selectSource(id)?.url ?? null) ||
     (state.state === 'unavailable' && !state.pending && !deferred.has(id) && state.source !== null)
   ) {
     updateImageData(id)
@@ -575,19 +673,18 @@ const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
     ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
     : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
 
+function naturalDimension(id: number, name: 'width' | 'height'): number {
+  const state = images.get(id)
+  return state?.state === 'available' ? Math.trunc(naturalDimensions(state)[name === 'width' ? 0 : 1]) : 0
+}
+
 function dimension(self: Platform, name: 'width' | 'height'): number {
   const id = idOfSelf(self)
   const box = metrics(id)
   if (box !== null) {
     return Math.max(0, Math.round(contentSize(box, name)))
   }
-  const state = images.get(id)
-  if (state?.state === 'available') {
-    return name === 'width' ? state.width : state.height
-  }
-  const attribute = getAttributeValue(id, name)
-  const parsed = attribute === null ? Number.NaN : Number.parseInt(attribute, 10)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  return parseNonNegativeInteger(getAttributeValue(id, name) ?? '') ?? naturalDimension(id, name)
 }
 
 export const HTMLImageElement = {
@@ -608,17 +705,11 @@ export const HTMLImageElement = {
   get_height: (_: Realm, self: Platform) => dimension(self, 'height'),
   set_height: (R: Realm, self: Platform, value: number) =>
     setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 0 : value)),
-  get_naturalWidth: (_: Realm, self: Platform) => {
-    const state = images.get(idOfSelf(self))
-    return state?.state === 'available' ? state.width : 0
-  },
-  get_naturalHeight: (_: Realm, self: Platform) => {
-    const state = images.get(idOfSelf(self))
-    return state?.state === 'available' ? state.height : 0
-  },
+  get_naturalWidth: (_: Realm, self: Platform) => naturalDimension(idOfSelf(self), 'width'),
+  get_naturalHeight: (_: Realm, self: Platform) => naturalDimension(idOfSelf(self), 'height'),
   get_complete(_: Realm, self: Platform): boolean {
     const id = idOfSelf(self)
-    const source = selectSource(id)
+    const source = selectSource(id)?.url ?? null
     if (source === null || source === '') {
       return true
     }
