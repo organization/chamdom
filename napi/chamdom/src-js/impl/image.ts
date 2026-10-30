@@ -6,7 +6,7 @@ import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { type Metrics, metrics } from './geometry.ts'
@@ -27,6 +27,7 @@ interface ImageState {
   source: string | null
   generation: number
   pending: boolean
+  clean: boolean
   autoWidth?: number
   decodes: { resolve: () => void; reject: (error: unknown) => void }[]
 }
@@ -53,6 +54,7 @@ function imageState(id: number): ImageState {
       source: null,
       generation: 0,
       pending: false,
+      clean: true,
       decodes: [],
     }
     images.set(id, state)
@@ -60,7 +62,9 @@ function imageState(id: number): ImageState {
   return state
 }
 
-export function imageHandle(id: number): { handle: number; width: number; height: number } | 'broken' | null {
+export function imageHandle(
+  id: number,
+): { handle: number; width: number; height: number; clean: boolean } | 'broken' | null {
   const state = images.get(id)
   if (state === undefined || state.state === 'unavailable') {
     return null
@@ -68,7 +72,7 @@ export function imageHandle(id: number): { handle: number; width: number; height
   if (state.state === 'broken') {
     return 'broken'
   }
-  return { handle: state.handle, width: state.width, height: state.height }
+  return { handle: state.handle, width: state.width, height: state.height, clean: state.clean }
 }
 
 function clearImage(state: ImageState): void {
@@ -374,7 +378,7 @@ export function updateImageData(id: number): void {
     }
     const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
     if (available !== undefined) {
-      decode(available)
+      decode(available.bytes, available.clean)
       return
     }
     if (isLazy(id) && !nearViewport(id)) {
@@ -387,15 +391,17 @@ export function updateImageData(id: number): void {
       const signal = R.requests.signal
       void R.fetchResource(url.href, wrap(id), signal)
         .then(
-          (result) => signal.aborted || decode(resourceBody(result)),
-          () => signal.aborted || decode(null),
+          (result) =>
+            signal.aborted ||
+            decode(resourceBody(result), originClean(id, result instanceof Uint8Array ? undefined : result?.urls)),
+          () => signal.aborted || decode(null, false),
         )
         .finally(release)
       return
     }
-    decode(readBytes(R, url.href))
+    decode(readBytes(R, url.href), originClean(id, [url.href]))
   }
-  const decode = (bytes: Uint8Array | null): void => {
+  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
     if (state.generation !== generation) {
       return
     }
@@ -408,13 +414,22 @@ export function updateImageData(id: number): void {
     state.width = decoded[1]
     state.height = decoded[2]
     state.state = 'available'
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, bytes!)
+    state.clean = clean
+    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
     binding.setImageSize(id, state.width, state.height)
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
   }
   state.pending = true
   queueTask(R, load, 0)
+}
+
+function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
+  if (getAttributeValue(id, 'crossorigin') !== null) {
+    return true
+  }
+  const origin = new URL(originOf(ownerDocumentOf(id))).origin
+  return urls.every((url) => url.startsWith('data:') || new URL(url).origin === origin)
 }
 
 const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.document === ownerDocumentOf(id)
