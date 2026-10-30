@@ -76,6 +76,7 @@ export interface DocumentState {
   afterCompleted?: (() => void)[]
   willRefresh?: boolean
   sandbox?: string[]
+  domain?: string
   ignoreDestructiveWrites: number
 }
 
@@ -534,11 +535,33 @@ export const Document = {
   ...ParentNode,
   get_location: (_: Realm, self: Platform) => hooks.documentLocation(docOf(self)),
   get_domain: (_: Realm, self: Platform) => {
+    const state = documentState(docOf(self))
     try {
-      return new URL(originOf(docOf(self))).hostname
+      return state.domain ?? new URL(originOf(docOf(self))).hostname
     } catch {
       return ''
     }
+  },
+  set_domain(R: Realm, self: Platform, value: string): void {
+    const document = docOf(self)
+    const state = documentState(document)
+    const effective = Document.get_domain(R, self)
+    let host: string | null = null
+    try {
+      host = new URL(`http://${value}/`).hostname
+    } catch {}
+    const ip = /^[\d.]+$|^\[/.test(effective)
+    if (
+      !state.browsingContext ||
+      (state.sandbox !== undefined && !state.sandbox.includes('allow-same-origin')) ||
+      effective === '' ||
+      host === null ||
+      host === '' ||
+      (host !== effective && (ip || !effective.endsWith(`.${host}`)))
+    ) {
+      throw domException(R, 'SecurityError', `'${value}' is not a suffix of '${effective}'.`)
+    }
+    state.domain = host
   },
   get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
   get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
