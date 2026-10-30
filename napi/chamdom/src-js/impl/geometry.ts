@@ -203,6 +203,21 @@ export function viewportRect(id: number, x: number, y: number, width: number, he
   return { x: left - shift.x, y: top - shift.y, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
 }
 
+function nearViewport(id: number): boolean {
+  const found = metrics(id)
+  if (found === null) {
+    return false
+  }
+  const box = viewportRect(id, found.x, found.y, found.width, found.height)
+  const view = viewport(ownerDocumentOf(id))
+  return (
+    box.x + box.width >= -view.innerWidth / 2 &&
+    box.x <= view.innerWidth * 1.5 &&
+    box.y + box.height >= -view.innerHeight / 2 &&
+    box.y <= view.innerHeight * 1.5
+  )
+}
+
 function getBoundingClientRect(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
   const found = metrics(id)
@@ -454,6 +469,7 @@ const Element = {
     options: {
       checkOpacity?: boolean
       checkVisibilityCSS?: boolean
+      contentVisibilityAuto?: boolean
       opacityProperty?: boolean
       visibilityProperty?: boolean
     } = {},
@@ -462,8 +478,23 @@ const Element = {
     if (metrics(id) === null) {
       return false
     }
-    if ((options.checkOpacity || options.opacityProperty) && binding.computedValue(id, 'opacity') === '0') {
+    const opacity = options.checkOpacity || options.opacityProperty
+    if (opacity && binding.computedValue(id, 'opacity') === '0') {
       return false
+    }
+    for (
+      let ancestor = flatParent(id);
+      ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
+      ancestor = flatParent(ancestor)
+    ) {
+      const contentVisibility = binding.computedValue(ancestor, 'content-visibility')
+      if (
+        contentVisibility === 'hidden' ||
+        (contentVisibility === 'auto' && options.contentVisibilityAuto && !nearViewport(ancestor)) ||
+        (opacity && binding.computedValue(ancestor, 'opacity') === '0')
+      ) {
+        return false
+      }
     }
     return !(
       (options.checkVisibilityCSS || options.visibilityProperty) &&
