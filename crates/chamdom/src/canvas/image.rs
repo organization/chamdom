@@ -7,7 +7,7 @@ use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 
-use super::profile::{Conversion, Profile};
+use super::profile::{CmykProfile, Conversion, Profile};
 
 const MAX_SIDE: usize = 16_384;
 
@@ -228,19 +228,70 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
     Some(tagged(pixmap, profile))
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn ycc_to_rgb(luma: u8, blue: u8, red: u8) -> [u8; 3] {
+    let (luma, blue, red) = (
+        f32::from(luma),
+        f32::from(blue) - 128.0,
+        f32::from(red) - 128.0,
+    );
+    [
+        luma + 1.402 * red,
+        luma - 0.344_136 * blue - 0.714_136 * red,
+        luma + 1.772 * blue,
+    ]
+    .map(|value| value.round().clamp(0.0, 255.0) as u8)
+}
+
+fn cmyk_to_rgba(samples: &[u8], ycck: bool, profile: &CmykProfile) -> Vec<u8> {
+    samples
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[first, second, third, black]| {
+            let [cyan, magenta, yellow] = if ycck {
+                ycc_to_rgb(first, second, third).map(|value| 255 - value)
+            } else {
+                [first, second, third]
+            };
+            let ink = [cyan, magenta, yellow, black].map(|value| 1.0 - f32::from(value) / 255.0);
+            let [red, green, blue] = profile.to_display_p3(ink);
+            [red, green, blue, 255]
+        })
+        .collect()
+}
+
 fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
         ZCursor::new(bytes),
         options().jpeg_set_out_colorspace(ColorSpace::RGBA),
     );
+    decoder.decode_headers().ok()?;
+    let icc = decoder.icc_profile();
+    let input = decoder.input_colorspace()?;
+    let cmyk = icc
+        .as_deref()
+        .and_then(CmykProfile::from_icc)
+        .filter(|_| matches!(input, ColorSpace::CMYK | ColorSpace::YCCK));
+    if cmyk.is_some() {
+        decoder.set_options(options().jpeg_set_out_colorspace(input));
+    }
     let samples = decoder.decode().ok()?;
     let (width, height) = decoder.dimensions()?;
-    let colorspace = decoder.output_colorspace()?;
+    let (rgba, profile) = match &cmyk {
+        Some(cmyk) => (
+            cmyk_to_rgba(&samples, input == ColorSpace::YCCK, cmyk),
+            Some(Profile::predefined(2)),
+        ),
+        None => (
+            expand(&samples, decoder.output_colorspace()?)?,
+            icc.as_deref().and_then(Profile::from_icc),
+        ),
+    };
     let pixmap = orient(
-        from_rgba(width, height, &expand(&samples, colorspace)?)?,
+        from_rgba(width, height, &rgba)?,
         decoder.exif().map(Vec::as_slice),
     );
-    let profile = decoder.icc_profile().as_deref().and_then(Profile::from_icc);
     Some(tagged(pixmap, profile))
 }
 
