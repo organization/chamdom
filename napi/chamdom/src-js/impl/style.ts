@@ -504,13 +504,13 @@ const LAYOUT_RESOLVED = new Set([
   'perspective-origin',
   '-webkit-perspective-origin',
 ])
-const USED_SIZES = new Set(['width', 'height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'])
-const PADDING_SIDES: Record<string, number> = {
-  'padding-top': 0,
-  'padding-right': 1,
-  'padding-bottom': 2,
-  'padding-left': 3,
-}
+const SIDES = ['top', 'right', 'bottom', 'left']
+const USED_SIZES = new Set([
+  'width',
+  'height',
+  ...SIDES.map((side) => `padding-${side}`),
+  ...SIDES.map((side) => `margin-${side}`),
+])
 
 function hasStyle(id: number): boolean {
   const frame = documentRealms[ownerDocumentOf(id)]?.frame
@@ -548,10 +548,12 @@ function usedSize(id: number, name: string): string | null {
         ? box.border[1] + box.border[3] + box.padding[1] + box.padding[3]
         : box.border[0] + box.border[2] + box.padding[0] + box.padding[2]
     }
+    value = Math.max(0, value)
   } else {
-    value = box.padding[PADDING_SIDES[name]]
+    const [property, side] = name.split('-')
+    value = (property === 'margin' ? box.margin : box.padding)[SIDES.indexOf(side)]
   }
-  return `${Number(Math.max(0, value).toFixed(4))}px`
+  return `${Number(value.toFixed(4))}px`
 }
 
 const computedCache = new Map<string, Map<string, string>>()
