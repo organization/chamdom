@@ -619,7 +619,12 @@ impl Tree {
             }
             let source = self
                 .children(node)
-                .filter(|&child| self.node_type(child) == NodeType::Text)
+                .filter(|&child| {
+                    matches!(
+                        self.node_type(child),
+                        NodeType::Text | NodeType::CDataSection
+                    )
+                })
                 .map(|child| self.data(child))
                 .collect();
             return Some((source, media));
