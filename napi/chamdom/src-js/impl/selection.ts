@@ -7,10 +7,11 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { fire } from './events.ts'
+import { isInert } from './focus.ts'
 import { inputType, textareaValue, inputValue } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { type LiveRange, rangeMoved } from './observers.ts'
-import { RangeImpl, comparePoints, createRange, nodeLength } from './range.ts'
+import { RangeImpl, comparePoints, createRange, nodeLength, stringify } from './range.ts'
 import { indexOf, isInclusiveAncestor, kindOf, parentOf, rootOf } from './tree.ts'
 import { isHTMLName } from './html.ts'
 
@@ -331,10 +332,8 @@ export const Selection = {
       const end = (Reflect.get(wrap(control)!, 'selectionEnd') as number | null) ?? 0
       return value.slice(start, end)
     }
-    if (state.range === null) {
-      return ''
-    }
-    return `${Reflect.apply(Reflect.get(state.range, 'toString') as Function, state.range, []) as string}`
+    const range = rangeOf(state)
+    return range === null ? '' : stringify(range, (text) => !isInert(text))
   },
 }
 
