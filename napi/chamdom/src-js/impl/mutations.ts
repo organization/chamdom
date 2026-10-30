@@ -17,6 +17,12 @@ const after = (R: Realm): void => {
 
 export const instructionAttributes = new Map<number, Map<string, string>>()
 
+export function forgetInstructionAttributes(ids: Iterable<number>): void {
+  for (const id of ids) {
+    instructionAttributes.delete(id)
+  }
+}
+
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
     noteRemoval(parentOf(node))

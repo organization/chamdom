@@ -17,10 +17,10 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
-import { attrState } from './attr.ts'
 import { parseMarkupFragment, stripDocumentElements } from './parsing.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
+import { nodeDocument } from './node.ts'
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
@@ -419,7 +419,7 @@ function boundaryId(node: object): number {
   if (standIn === undefined) {
     // HACK: Attr nodes are not in the native tree, so an empty detached comment in the Attr's node
     // document stands in for an Attr range boundary; both have no parent, no children and length 0.
-    standIn = binding.createComment(attrState(attr).document, '')
+    standIn = binding.createComment(nodeDocument(attr), '')
     attrBoundaries.set(attr, standIn)
     boundaryAttrs.set(standIn, node)
   }
@@ -427,6 +427,16 @@ function boundaryId(node: object): number {
 }
 
 const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id)
+
+export function forgetAttrBoundaries(ids: Iterable<number>): void {
+  for (const id of ids) {
+    const attr = boundaryAttrs.get(id)
+    if (attr !== undefined) {
+      boundaryAttrs.delete(id)
+      attrBoundaries.delete(Platform.unwrap(attr)!)
+    }
+  }
+}
 
 const boundaryNode = (_: Realm, node: object): number => boundaryId(node)
 

@@ -13,7 +13,7 @@ import {
   read,
   TEXT_NODE,
 } from '../native.ts'
-import { mutations } from './mutations.ts'
+import { forgetInstructionAttributes, mutations } from './mutations.ts'
 import { enumeratedAttribute, reflect } from './reflect.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
@@ -68,7 +68,7 @@ import {
 } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
 import { ObservableEventTarget, observableImplementations } from './observable.ts'
-import { OpaqueRange, ValueRangeElement } from './opaque-range.ts'
+import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -157,7 +157,7 @@ import {
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, forgetObservedNodes } from './observers.ts'
-import { AbstractRange, Range, StaticRange } from './range.ts'
+import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range.ts'
 import { NodeIterator, TreeWalker } from './traversal.ts'
 import {
   Element as ShadowElement,
@@ -888,6 +888,7 @@ function releaseDocuments(documents: number[]): void {
   forgetCanvases(released)
   forgetImages(released)
   forgetResources(released)
+  forgetCreatedState(released)
 }
 
 onNodesReleased((ids) => {
@@ -901,7 +902,14 @@ onNodesReleased((ids) => {
   forgetCanvases(ids)
   forgetImages(ids)
   forgetResources(ids)
+  forgetCreatedState(ids)
 }, hasShadowRoots)
+
+function forgetCreatedState(ids: Uint32Array): void {
+  forgetAttrBoundaries(ids)
+  forgetOpaqueRanges(ids)
+  forgetInstructionAttributes(ids)
+}
 
 onCollected((document) => {
   if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {
