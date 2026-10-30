@@ -10,6 +10,7 @@ import { wrap } from '../wrap.ts'
 import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
+import { userActivationOf } from './popover.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
 import {
@@ -446,6 +447,7 @@ const Navigator = {
   get_pdfViewerEnabled: () => false,
   javaEnabled: () => false,
   get_maxTouchPoints: () => 0,
+  get_userActivation: (_: Realm, self: Platform) => userActivationOf(navigatorWindow(self).realm),
   registerProtocolHandler: () => {},
   unregisterProtocolHandler: () => {},
 }

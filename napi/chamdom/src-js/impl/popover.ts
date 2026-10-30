@@ -1,7 +1,8 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
-import { Platform } from '../platform.ts'
+import { Platform, create } from '../platform.ts'
+import { StateImpl } from '../objects.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
@@ -320,6 +321,27 @@ export function consumeUserActivation(R: Realm): void {
       manager.activation = -Infinity
     }
   }
+}
+
+class UserActivationImpl extends StateImpl<{ window: Realm }> {}
+
+const userActivations = new WeakMap<Realm, object>()
+
+export function userActivationOf(R: Realm): object {
+  let object = userActivations.get(R)
+  if (object === undefined) {
+    object = create(R, IFACE.UserActivation, UserActivationImpl, [{ window: R }])
+    userActivations.set(R, object)
+  }
+  return object
+}
+
+const activationWindow = (self: Platform): Realm => StateImpl.state(self as UserActivationImpl).window
+
+const USER_ACTIVATION = {
+  get_hasBeenActive: (_: Realm, self: Platform) =>
+    closeWatcherManager(activationWindow(self)).activation <= performance.now(),
+  get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationWindow(self)),
 }
 
 function consumeHistoryActionActivation(R: Realm): void {
@@ -1120,6 +1142,7 @@ const INTEREST_INVOKER = {
 }
 
 export const popoverImplementations = {
+  UserActivation: USER_ACTIVATION,
   Element: POINTER_CAPTURE,
   HTMLAnchorElement: INTEREST_INVOKER,
   HTMLAreaElement: INTEREST_INVOKER,
