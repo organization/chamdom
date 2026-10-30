@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use euclid::default::Transform3D;
 use html5ever::{local_name, ns};
 use parley::{
-    AlignmentOptions, InlineBox, InlineBoxKind, Layout as TextLayout, PositionedLayoutItem,
-    StyleProperty, WhiteSpaceCollapse,
+    AlignmentOptions, BaseDirection, InlineBox, InlineBoxKind, Layout as TextLayout,
+    PositionedLayoutItem, StyleProperty, WhiteSpaceCollapse,
 };
 use style::Atom;
 use style::computed_values::position::T as Position;
@@ -834,6 +834,13 @@ impl Tree {
     }
 }
 
+fn base_direction(style: &ComputedValues) -> BaseDirection {
+    match style.get_inherited_box().direction {
+        style::computed_values::direction::T::Rtl => BaseDirection::Rtl,
+        style::computed_values::direction::T::Ltr => BaseDirection::Ltr,
+    }
+}
+
 fn paint_children(
     layout: &DocumentLayout,
     index: usize,
@@ -1384,6 +1391,7 @@ impl Builder<'_> {
                 true,
                 &text_style(brush, &style),
             );
+            builder.set_base_direction(base_direction(&style));
             builder.push_text(text);
             let mut layout = TextLayout::new();
             builder.build_into(&mut layout);
@@ -1533,6 +1541,7 @@ impl Builder<'_> {
                 true,
                 &text_style(brush, &root_style),
             );
+            builder.set_base_direction(base_direction(&root_style));
             for item in items {
                 self.push_inline(&mut builder, index, item, &mut content, 0);
             }
@@ -1836,6 +1845,10 @@ impl Pass<'_> {
             inline_box.height = size.height;
         }
         let width = match available {
+            AvailableSpace::Definite(width) if size.width.is_none() => {
+                let widths = text.calculate_content_widths();
+                widths.max.min(width.max(widths.min))
+            }
             AvailableSpace::Definite(width) => width,
             AvailableSpace::MinContent => text.calculate_content_widths().min,
             AvailableSpace::MaxContent => text.calculate_content_widths().max,
@@ -1852,7 +1865,7 @@ impl Pass<'_> {
         );
         let content = Size {
             width: match available {
-                AvailableSpace::Definite(width) => width,
+                AvailableSpace::Definite(_) => width,
                 _ => text.width(),
             },
             height: text.height(),
