@@ -75,10 +75,15 @@ export const mutations = {
     binding.setTextContent(id, text)
     after(R)
   },
-  setInnerHTML(R: Realm, id: number, html: string): void {
+  setInnerHTML(R: Realm, id: number, html: string, fragment = 0): void {
     const registry = fragmentRegistry(id)
-    noteRemoval(id, binding.templateContents(id))
-    binding.setInnerHtml(id, html)
+    const contents = binding.templateContents(id)
+    noteRemoval(id, contents)
+    if (fragment === 0) {
+      binding.setInnerHtml(id, html)
+    } else {
+      binding.replaceAll(contents || id, fragment)
+    }
     parsedWithRegistry(id, registry)
     parsed(id)
     after(R)

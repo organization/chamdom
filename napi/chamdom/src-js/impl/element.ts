@@ -18,6 +18,7 @@ import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
+import { parseMarkupFragment, setInnerMarkup } from './parsing.ts'
 import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
@@ -724,7 +725,7 @@ export const Element = {
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
     const id = idOfSelf(self)
-    mutations.setInnerHTML(R, fragmentContext(R, id), html)
+    setInnerMarkup(R, fragmentContext(R, id), html)
   },
   get_outerHTML: (_: Realm, self: Platform) => binding.outerHtml(idOfSelf(self)),
   set_outerHTML(R: Realm, self: Platform, html: string): void {
@@ -739,7 +740,7 @@ export const Element = {
     if (kindOf(parent) === DOCUMENT_FRAGMENT_NODE) {
       parent = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    const fragment = mutations.parseFragment(parent, html)
+    const fragment = parseMarkupFragment(R, parent, html)
     mutations.replace(R, id, fragment, parentOf(id))
   },
   insertAdjacentHTML(R: Realm, self: Platform, position: string, html: string): void {
@@ -764,7 +765,7 @@ export const Element = {
     ) {
       context = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    insertAdjacent(R, id, where, mutations.parseFragment(context, html))
+    insertAdjacent(R, id, where, parseMarkupFragment(R, context, html))
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   ...ParentNode,

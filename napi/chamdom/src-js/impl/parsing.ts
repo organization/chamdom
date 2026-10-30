@@ -1,15 +1,19 @@
 import { IFACE } from '../generated/ids.ts'
 import { check, domException } from '../errors.ts'
-import { binding, isXMLDocument } from '../native.ts'
+import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, isXMLDocument, namespaceOf } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { documentState, newDocument, originOf, registerDocument } from './document.ts'
+import { attributeList } from './element.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
+import { processMutationLog } from './observers.ts'
 import { idOfSelf } from './node.ts'
 import { sanitizerConfig } from './sanitizer.ts'
+import { shadowHost } from './shadow.ts'
+import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const PARSER_ERROR_NAMESPACE = 'http://www.mozilla.org/newlayout/xml/parsererror.xml'
 
@@ -24,6 +28,89 @@ export function parseXMLDocument(R: Realm, markup: string, contentType: string, 
   mutations.append(R, binding.createText(document, `XML parsing error: ${result}`), root)
   mutations.append(R, root, document)
   return document
+}
+
+const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/'
+
+const escapeAttribute = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+
+function contextTag(context: number): [string, string] {
+  const declarations = new Map<string | null, string>()
+  for (let element = context; element !== 0 && kindOf(element) === ELEMENT_NODE; element = parentOf(element)) {
+    const prefix = binding.prefix(element)
+    if (!declarations.has(prefix)) {
+      declarations.set(prefix, binding.namespaceUri(element) ?? '')
+    }
+    for (const attribute of attributeList(element)) {
+      const declared = attribute.prefix === null ? null : attribute.localName
+      if (attribute.namespace === XMLNS_NAMESPACE && !declarations.has(declared)) {
+        declarations.set(declared, attribute.value)
+      }
+    }
+  }
+  const name = binding.qualifiedName(context)
+  let start = `<${name}`
+  for (const [prefix, namespace] of declarations) {
+    if (prefix === null) {
+      start += ` xmlns="${escapeAttribute(namespace)}"`
+    } else if (namespace !== '' && prefix !== 'xml' && prefix !== 'xmlns') {
+      start += ` xmlns:${prefix}="${escapeAttribute(namespace)}"`
+    }
+  }
+  return [`${start}>`, `</${name}>`]
+}
+
+export function parseXMLFragment(R: Realm, context: number, markup: string): number {
+  const [start, end] = contextTag(context)
+  const parsed = binding.parseXml(`${start}${markup}${end}`)
+  if (typeof parsed !== 'number') {
+    throw domException(R, 'SyntaxError', `The markup is not well-formed XML: ${parsed}`)
+  }
+  const fragment = binding.createDocumentFragment(ownerDocumentOf(context))
+  let root = firstChildOf(parsed)
+  while (root !== 0 && kindOf(root) !== ELEMENT_NODE) {
+    root = nextSiblingOf(root)
+  }
+  for (let child = firstChildOf(root); child !== 0; child = firstChildOf(root)) {
+    check(R, binding.insertBefore(fragment, child, 0))
+  }
+  binding.releaseDocuments([parsed])
+  processMutationLog()
+  return fragment
+}
+
+export function parseMarkupFragment(R: Realm, context: number, html: string, runScripts = false): number {
+  return isXMLDocument(ownerDocumentOf(context))
+    ? parseXMLFragment(R, context, html)
+    : mutations.parseFragment(context, html, false, runScripts)
+}
+
+export function setInnerMarkup(R: Realm, id: number, html: string): void {
+  const fragment = isXMLDocument(ownerDocumentOf(id))
+    ? parseXMLFragment(R, isShadowRootId(id) ? shadowHost(id) : id, html)
+    : 0
+  mutations.setInnerHTML(R, id, html, fragment)
+}
+
+export function stripDocumentElements(R: Realm, fragment: number): void {
+  for (let child = firstChildOf(fragment); child !== 0;) {
+    const next = nextSiblingOf(child)
+    if (
+      kindOf(child) === ELEMENT_NODE &&
+      namespaceOf(child) === NS_HTML &&
+      ['html', 'head', 'body'].includes(elementLocalName(child))
+    ) {
+      const first = firstChildOf(child)
+      while (firstChildOf(child) !== 0) {
+        check(R, binding.insertBefore(fragment, firstChildOf(child), child))
+      }
+      binding.removeChild(fragment, child)
+      child = first === 0 ? next : first
+    } else {
+      child = next
+    }
+  }
 }
 
 class DOMParserImpl extends StateImpl<{ document: object }> {}
