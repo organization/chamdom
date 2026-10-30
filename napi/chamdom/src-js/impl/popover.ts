@@ -12,8 +12,10 @@ import {
   focus,
   focusedElement,
   isFocusable,
+  isKeyboardActivated,
   navigateSequentially,
   notePointerInput,
+  setActivated,
   setNavigationStart,
 } from './focus.ts'
 import { embeddedImplementations } from './embedded.ts'
@@ -875,6 +877,11 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (state.type === 'mousedown' || state.type === 'pointerdown' || state.type === 'keydown') {
     notePointerInput(state.type !== 'keydown')
   }
+  if ((state.type === 'pointerdown' || state.type === 'mousedown') && node !== 0) {
+    setActivated(node, false)
+  } else if ((state.type === 'pointerup' || state.type === 'mouseup') && !isKeyboardActivated(node)) {
+    setActivated(0, false)
+  }
   const notCanceled = dispatch(R, impl, target)
   const global = node === 0 ? R : realmOfNode(node)
   if (
@@ -898,13 +905,19 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
       stepSelect(global, node, init.key === 'ArrowDown')
     } else if (state.type === 'keydown' && init.key === 'Tab') {
+      setActivated(0, false)
       navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
+    } else if (state.type === 'keydown' && init.key === ' ' && keyboardActivatable(node, true) && !isDisabled(node)) {
+      setActivated(node, true)
     } else if (
       (state.type === 'keydown' && init.key === 'Enter' && keyboardActivatable(node, false)) ||
-      (state.type === 'keyup' && init.key === ' ' && keyboardActivatable(node, true))
+      (state.type === 'keyup' && init.key === ' ' && isKeyboardActivated(node))
     ) {
       hooks.click(global, node)
     }
+  }
+  if (state.type === 'keyup' && init.key === ' ') {
+    setActivated(0, false)
   }
   return notCanceled
 }

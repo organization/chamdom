@@ -601,7 +601,7 @@ export function isDisabled(id: number): boolean {
   return false
 }
 
-function labeledControl(label: number): number {
+export function labeledControl(label: number): number {
   const target = getAttributeValue(label, 'for')
   if (target !== null) {
     let root = label
