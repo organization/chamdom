@@ -112,6 +112,11 @@ impl Tree {
         if init.clonable {
             out.push_str(" shadowrootclonable=\"\"");
         }
+        if let Some(target) = self.reference_target(root) {
+            out.push_str(" shadowrootreferencetarget=\"");
+            escape_attribute(out, target);
+            out.push('"');
+        }
         out.push('>');
         self.serialize_children(root, shadows, out);
         out.push_str("</template>");

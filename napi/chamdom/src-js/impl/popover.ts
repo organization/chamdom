@@ -12,6 +12,7 @@ import { focus, focusedElement, isFocusable, navigateSequentially, setNavigation
 import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
+import { resolveReferenceTarget } from './shadow.ts'
 import { noteStateChange } from './states.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -583,7 +584,7 @@ function popoverTargetElement(id: number): number {
   if (!isButton(id) || isDisabled(id) || (formOwner(id) !== 0 && isSubmitButton(id))) {
     return 0
   }
-  const popover = associatedElement(id, 'popovertarget')
+  const popover = resolveReferenceTarget(associatedElement(id, 'popovertarget'))
   return popover !== 0 && popoverType(popover) !== null ? popover : 0
 }
 
@@ -689,7 +690,7 @@ export function invokerActivation(R: Realm, id: number, eventTarget: number): vo
   if (formOwner(id) !== 0 && !hasButtonState(id)) {
     return
   }
-  const target = elementLocalName(id) === 'button' ? associatedElement(id, 'commandfor') : 0
+  const target = elementLocalName(id) === 'button' ? resolveReferenceTarget(associatedElement(id, 'commandfor')) : 0
   if (target !== 0) {
     runCommand(R, id, target)
   } else {
@@ -704,7 +705,7 @@ function targetPopover(id: number): number {
   if (isDisabled(id)) {
     return 0
   }
-  const target = associatedElement(id, 'commandfor')
+  const target = resolveReferenceTarget(associatedElement(id, 'commandfor'))
   if (target === 0) {
     return popoverTargetElement(id)
   }
