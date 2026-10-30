@@ -534,8 +534,8 @@ function minSize(id: number, name: string): string {
   return container !== 0 && ITEM_CONTAINERS.has(binding.computedValue(container, 'display') ?? '') ? value : '0px'
 }
 
-function usedSize(id: number, name: string): string | null {
-  const box = metrics(id)
+function usedSize(id: number, name: string, pseudo?: string): string | null {
+  const box = metrics(id, pseudo)
   if (box === null || box.inline) {
     return null
   }
@@ -543,7 +543,7 @@ function usedSize(id: number, name: string): string | null {
   if (name === 'width' || name === 'height') {
     const horizontal = name === 'width'
     value = horizontal ? box.width : box.height
-    if (binding.computedValue(id, 'box-sizing', undefined) !== 'border-box') {
+    if (binding.computedValue(id, 'box-sizing', pseudo) !== 'border-box') {
       value -= horizontal
         ? box.border[1] + box.border[3] + box.padding[1] + box.padding[3]
         : box.border[0] + box.border[2] + box.padding[0] + box.padding[2]
@@ -604,8 +604,8 @@ class ComputedValues {
     if (name === 'overlay') {
       return this.#pseudo === undefined && isModal(this.#id) ? 'auto' : 'none'
     }
-    if (this.#pseudo === undefined && USED_SIZES.has(name)) {
-      const used = usedSize(this.#id, name)
+    if (USED_SIZES.has(name)) {
+      const used = usedSize(this.#id, name, this.#pseudo)
       if (used !== null) {
         return used
       }

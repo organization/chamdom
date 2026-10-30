@@ -971,11 +971,16 @@ pub fn is_being_rendered(element: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Result<bool> {
+pub fn layout_metrics(
+    env: &Env,
+    element: u32,
+    mut buffer: Float64Array,
+    pseudo: Option<String>,
+) -> Result<bool> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
     let out = unsafe { buffer.as_mut() };
     let found = with(|tree| {
-        let Some(metrics) = tree.layout_metrics(node(element)) else {
+        let Some(metrics) = tree.layout_metrics(node(element), pseudo.as_deref()) else {
             return false;
         };
         let values = metrics
