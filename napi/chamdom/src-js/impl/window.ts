@@ -129,15 +129,16 @@ function namedProperty(R: Realm, name: string): object | undefined {
   }
   const quoted = cssString(name)
   const selector = `[id=${quoted}],:is(embed,form,img,object)[name=${quoted}]`
+  const named = (id: number): boolean => isHTMLElement(id) || getAttributeValue(id, 'id') === name
   const found = binding.querySelectorAll(document, selector)
-  const matches = found === null ? [] : Array.from(found).filter(isHTMLElement)
+  const matches = found === null ? [] : Array.from(found).filter(named)
   if (matches.length === 0) {
     return undefined
   }
   if (matches.length === 1) {
     return wrap(matches[0])!
   }
-  return createCollection(R, document, (id) => isHTMLElement(id) && binding.matches(id, selector) === 1, {
+  return createCollection(R, document, (id) => binding.matches(id, selector) === 1 && named(id), {
     attributeSensitive: true,
   })
 }
