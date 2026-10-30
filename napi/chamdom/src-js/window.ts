@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
-import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
+import { baseURL, documentState, originOf, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { fire } from './impl/events.ts'
@@ -366,6 +366,8 @@ function navigateFrame(
   const source = ownerDocumentOf(element)
   const parent = documentState(source)
   const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  const sandboxFlags = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
+  const inherits = url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url)
   const origin = new URL(url).origin
   const { text: html, encoding } =
     typeof body === 'string'
@@ -392,7 +394,13 @@ function navigateFrame(
       browsingContext: true,
       referrer: referrerFor(navigation.initiator ?? source, url),
       aboutBaseURL: baseURL(source),
-      sandbox: sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/),
+      sandbox: sandboxFlags,
+      origin:
+        sandboxFlags !== undefined && !sandboxFlags.includes('allow-same-origin')
+          ? 'about:blank'
+          : inherits
+            ? originOf(navigation.initiator ?? source)
+            : undefined,
     },
     xml ? IFACE.XMLDocument : undefined,
   )
@@ -745,7 +753,11 @@ function openFrame(parent: Realm, element: number): Realm {
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
   windowOf(R).name = getAttributeValue(element, 'name') ?? ''
   const creator = ownerDocumentOf(element)
-  Object.assign(documentState(R.document), { referrer: documentState(creator).url, aboutBaseURL: baseURL(creator) })
+  Object.assign(documentState(R.document), {
+    referrer: documentState(creator).url,
+    aboutBaseURL: baseURL(creator),
+    origin: originOf(creator),
+  })
   return R
 }
 
