@@ -304,6 +304,32 @@ impl Tree {
         self.children(node).collect()
     }
 
+    fn layout_parent(&self, node: NodeId) -> Option<NodeId> {
+        let parent = self.parent(node)?;
+        if self.node_type(parent) != NodeType::Element {
+            return self.shadow_host(parent).or(Some(parent));
+        }
+        let Some(root) = self.shadow_root(parent) else {
+            return Some(parent);
+        };
+        let name = match self.node_type(node) {
+            NodeType::Element => self
+                .element(node)
+                .and_then(|record| record.attribute(&ns!(), &local_name!("slot")))
+                .unwrap_or(""),
+            NodeType::Text => "",
+            _ => return None,
+        };
+        self.descendants(root).find(|&slot| {
+            self.is_html_element(slot, &local_name!("slot"))
+                && self
+                    .element(slot)
+                    .and_then(|record| record.attribute(&ns!(), &local_name!("name")))
+                    .unwrap_or("")
+                    == name
+        })
+    }
+
     fn collect_styles(
         &mut self,
         root: NodeId,
@@ -549,7 +575,7 @@ impl Tree {
         };
         let inside = |node: u32| {
             NodeId::new(node).is_some_and(|node| {
-                self.inclusive_ancestors(node)
+                std::iter::successors(Some(node), |&node| self.layout_parent(node))
                     .take_while(|&ancestor| ancestor != item.element)
                     .any(|ancestor| ancestor == element)
             })
@@ -677,8 +703,30 @@ impl Tree {
         {
             return None;
         }
-        let mut hit = item.element;
-        if item.text.is_some() {
+        let Some(text) = item.text.as_deref() else {
+            return Some(item.element);
+        };
+        let inset = Point {
+            x: item.origin.x + item.layout.border.left + item.layout.padding.left,
+            y: item.origin.y + item.layout.border.top + item.layout.padding.top,
+        };
+        let brush = text.lines().find_map(|line| {
+            line.items().find_map(|entry| match entry {
+                PositionedLayoutItem::GlyphRun(run) => {
+                    let metrics = run.run().font_metrics();
+                    let left = inset.x + run.offset();
+                    let top = inset.y + run.baseline() - metrics.ascent;
+                    (x >= left
+                        && y >= top
+                        && x < left + run.advance()
+                        && y < top + metrics.ascent + metrics.descent)
+                        .then(|| run.style().brush)
+                }
+                PositionedLayoutItem::InlineBox(_) => None,
+            })
+        });
+        let Some(node) = brush.and_then(NodeId::new) else {
+            let mut hit = item.element;
             for (&element, &owner) in &layout.inline_roots {
                 if owner == index
                     && self.node_type(element) == NodeType::Element
@@ -695,8 +743,17 @@ impl Tree {
                     hit = element;
                 }
             }
+            return Some(hit);
+        };
+        if self.node_type(node) != NodeType::Text {
+            return Some(node);
         }
-        Some(hit)
+        let parent = self.parent(node)?;
+        Some(if self.node_type(parent) == NodeType::Element {
+            parent
+        } else {
+            self.shadow_host(parent).unwrap_or(item.element)
+        })
     }
 
     pub(crate) fn release_layouts(&mut self, document: NodeId) {
@@ -1275,7 +1332,9 @@ impl Builder<'_> {
             Item::Text(text) => {
                 self.inline_roots.insert(text, root);
                 *content |= !self.is_collapsible(text);
+                builder.push_style_modification_span(&[StyleProperty::Brush(text.get())]);
                 builder.push_text(self.tree.data(text));
+                builder.pop_style_span();
             }
             Item::Generated(element, which) => {
                 let Some((style, text)) = self.generated(element, which).cloned() else {
