@@ -1,11 +1,9 @@
-use std::sync::Arc;
-
 use chamdom::canvas::kurbo::{Affine, BezPath, Point, Rect, Vec2};
 use chamdom::canvas::peniko::Fill;
 use chamdom::canvas::text::FontSpec;
 use chamdom::canvas::{
-    CanvasPath, Context2D, GradientShape, NumberProperty, Paint, PathError, Rgba, Shared,
-    StringProperty, TextOptions, color, encode_png,
+    Bitmap, CanvasPath, Color, Context2D, GradientShape, NumberProperty, Paint, PathError, Profile,
+    Shared, StringProperty, TextOptions, color,
 };
 use chamdom::{NodeId, Tree};
 use napi::bindgen_prelude::{Buffer, Env, Float64Array, Uint8Array, Uint8ClampedArray};
@@ -15,12 +13,12 @@ use crate::{with, write_back};
 
 const PATH_FLAG: u32 = 1 << 31;
 
-fn current_color(tree: &mut Tree, element: u32) -> Rgba {
+fn current_color(tree: &mut Tree, element: u32) -> Color {
     NodeId::new(element)
         .filter(|&element| tree.is_connected(element))
         .and_then(|element| tree.computed_value(element, "color", None))
-        .and_then(|value| color::parse(&value, Rgba::BLACK))
-        .unwrap_or(Rgba::BLACK)
+        .and_then(|value| color::parse(&value, Color::BLACK))
+        .unwrap_or(Color::BLACK)
 }
 
 #[napi(catch_unwind)]
@@ -83,8 +81,11 @@ fn device_path(context: &Context2D, shared: &Shared, path: u32) -> Option<BezPat
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_create(width: u32, height: u32) -> u32 {
-    with(|tree| tree.canvases.create(width, height))
+pub fn canvas_create(width: u32, height: u32, color_space: u32) -> u32 {
+    with(|tree| {
+        tree.canvases
+            .create(width, height, Profile::predefined(color_space))
+    })
 }
 
 #[napi(catch_unwind)]
@@ -500,21 +501,69 @@ pub fn image_from_canvas(handle: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn image_from_rgba(data: Uint8Array, width: u32, height: u32) -> u32 {
+pub fn image_from_rgba(data: Uint8Array, width: u32, height: u32, color_space: u32) -> u32 {
     let (Ok(width), Ok(height)) = (usize::try_from(width), usize::try_from(height)) else {
         return 0;
     };
     chamdom::canvas::image::from_rgba(width, height, &data).map_or(0, |pixmap| {
-        with(|tree| tree.canvases.shared.add_image(Arc::new(pixmap)))
+        let image = Bitmap::new(pixmap, Profile::predefined(color_space));
+        with(|tree| tree.canvases.shared.add_image(image))
     })
 }
 
 #[napi(catch_unwind)]
 pub fn image_decode(bytes: Uint8Array) -> Vec<u32> {
-    chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |pixmap| {
-        let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-        let handle = with(|tree| tree.canvases.shared.add_image(Arc::new(pixmap)));
+    chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |image| {
+        let width = u32::from(image.pixmap.width());
+        let height = u32::from(image.pixmap.height());
+        let handle = with(|tree| tree.canvases.shared.add_image(image));
         vec![handle, width, height]
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn image_bitmap(
+    image: u32,
+    values: Float64Array,
+    flip: bool,
+    smoothing: bool,
+    untagged: bool,
+) -> u32 {
+    if values.len() < 6 {
+        return 0;
+    }
+    let source = Rect::new(
+        values[0],
+        values[1],
+        values[0] + values[2],
+        values[1] + values[3],
+    );
+    with(|tree| {
+        let shared = &mut tree.canvases.shared;
+        let Some(image) = shared.image(image) else {
+            return 0;
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mut bitmap = image.resample(
+            source,
+            (values[4] as u32, values[5] as u32),
+            flip,
+            smoothing,
+        );
+        if untagged {
+            bitmap.profile = Profile::srgb();
+        }
+        shared.add_image(bitmap)
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn image_clone(image: u32) -> u32 {
+    with(|tree| {
+        let shared = &mut tree.canvases.shared;
+        shared
+            .image(image)
+            .map_or(0, |image| shared.add_image(image))
     })
 }
 
@@ -525,7 +574,10 @@ pub fn image_size(image: u32) -> Vec<u32> {
             .shared
             .image(image)
             .map_or_else(Vec::new, |image| {
-                vec![u32::from(image.width()), u32::from(image.height())]
+                vec![
+                    u32::from(image.pixmap.width()),
+                    u32::from(image.pixmap.height()),
+                ]
             })
     })
 }
@@ -571,12 +623,13 @@ pub fn canvas_get_image_data(
     y: f64,
     mut out: Uint8ClampedArray,
     width: u32,
+    color_space: u32,
 ) -> napi::Result<()> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
     let pixels = unsafe { out.as_mut() };
-    let height = u32::try_from(pixels.len() / 4 / (width.max(1) as usize)).unwrap_or(0);
+    let profile = Profile::predefined(color_space);
     with_context(handle, |context, _| {
-        context.get_image_data(x as i64, y as i64, width, height, pixels);
+        context.get_image_data((x as i64, y as i64), width.max(1), &profile, pixels);
     });
     write_back(env, &mut out)
 }
@@ -587,16 +640,19 @@ pub fn canvas_put_image_data(
     handle: u32,
     data: Uint8ClampedArray,
     width: u32,
+    color_space: u32,
     values: Float64Array,
 ) {
     if values.len() < 6 {
         return;
     }
     let value = |index: usize| values[index] as i64;
+    let profile = Profile::predefined(color_space);
     with_context(handle, |context, _| {
         context.put_image_data(
             &data,
             width,
+            &profile,
             (value(0), value(1)),
             (value(2), value(3), value(4), value(5)),
         );
@@ -605,12 +661,7 @@ pub fn canvas_put_image_data(
 
 #[napi(catch_unwind)]
 pub fn canvas_png(handle: u32) -> Buffer {
-    with_context(handle, |context, _| {
-        let (width, height) = (context.width(), context.height());
-        let rgba = context.rgba();
-        encode_png(&rgba, width, height)
-    })
-    .into()
+    with_context(handle, |context, _| context.png()).into()
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

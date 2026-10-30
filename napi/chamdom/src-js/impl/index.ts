@@ -108,7 +108,7 @@ import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forge
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
-import { embeddedImplementations } from './embedded.ts'
+import { embeddedImplementations, mediaAttributeChanged } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
@@ -362,6 +362,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   }
   canvasAttributeChanged(id, localName)
   imageAttributeChanged(id, localName)
+  if (namespace === null) {
+    mediaAttributeChanged(R, id, localName, value)
+  }
 }
 Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)

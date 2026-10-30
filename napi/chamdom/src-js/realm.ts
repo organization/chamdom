@@ -48,23 +48,40 @@ export interface Realm {
   top: { value: unknown } | undefined
   urlOnlyNavigation: boolean
   evaluate: (code: string) => unknown
-  intrinsics: {
-    Array: ArrayConstructor
-    Promise: PromiseConstructor
-    Object: ObjectConstructor
-    Error: ErrorConstructor
-    TypeError: TypeErrorConstructor
-    RangeError: RangeErrorConstructor
-    Reflect: typeof Reflect
-    Uint8ClampedArray: Uint8ClampedArrayConstructor
-    Uint8Array: Uint8ArrayConstructor
-    ArrayBuffer: ArrayBufferConstructor
-    Float32Array: Float32ArrayConstructor
-    Float64Array: Float64ArrayConstructor
-    SyntaxError: SyntaxErrorConstructor
-    JSON: JSON
-  }
+  intrinsics: Pick<typeof globalThis, (typeof INTRINSICS)[number]>
 }
+
+const INTRINSICS = [
+  'Array',
+  'Promise',
+  'Object',
+  'Reflect',
+  'JSON',
+  'Date',
+  'RegExp',
+  'Map',
+  'Set',
+  'Error',
+  'EvalError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+  'TypeError',
+  'URIError',
+  'ArrayBuffer',
+  'DataView',
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+  'Float32Array',
+  'Float64Array',
+  'BigInt64Array',
+  'BigUint64Array',
+] as const
 
 let script: vm.Script | undefined
 let cacheWritten = false
@@ -109,28 +126,8 @@ export function createRealm(isolated: boolean): Realm {
       )
     : undefined
   const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
-  const intrinsics =
-    context === undefined
-      ? {
-          Array,
-          Promise,
-          Object,
-          Error,
-          TypeError,
-          RangeError,
-          Reflect,
-          Uint8ClampedArray,
-          Uint8Array,
-          ArrayBuffer,
-          Float32Array,
-          Float64Array,
-          SyntaxError,
-          JSON,
-        }
-      : (vm.runInContext(
-          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Uint8Array, ArrayBuffer, Float32Array, Float64Array, SyntaxError, JSON })',
-          context,
-        ) as Realm['intrinsics'])
+  const global = (context === undefined ? globalThis : vm.runInContext('globalThis', context)) as typeof globalThis
+  const intrinsics = Object.fromEntries(INTRINSICS.map((name) => [name, global[name]])) as Realm['intrinsics']
   const realm: Realm = {
     classes: [],
     exposed: {},
