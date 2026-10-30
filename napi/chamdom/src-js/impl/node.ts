@@ -30,6 +30,7 @@ import { syncStates } from './states.ts'
 import { attrState, attrValue, isAttr } from './attr.ts'
 import { childNodesList, createCollection, staticNodeList } from './collections.ts'
 import { instructionAttributes, mutations } from './mutations.ts'
+import { liveRanges } from './observers.ts'
 import {
   firstChildOf,
   following,
@@ -749,9 +750,27 @@ export const Node = {
       for (let next = nextSiblingOf(node); next !== 0 && kindOf(next) === TEXT_NODE; next = nextSiblingOf(next)) {
         data += binding.data(next)
       }
-      if (data !== '') {
-        mutations.replaceData(R, node, length, 0, data)
-        length += data.length
+      mutations.replaceData(R, node, length, 0, data)
+      for (let next = nextSiblingOf(node); next !== 0 && kindOf(next) === TEXT_NODE; next = nextSiblingOf(next)) {
+        const parent = parentOf(next)
+        const index = indexOf(next)
+        for (const range of liveRanges(node)) {
+          if (range.start === next) {
+            range.start = node
+            range.startOffset += length
+          } else if (range.start === parent && range.startOffset === index) {
+            range.start = node
+            range.startOffset = length
+          }
+          if (range.end === next) {
+            range.end = node
+            range.endOffset += length
+          } else if (range.end === parent && range.endOffset === index) {
+            range.end = node
+            range.endOffset = length
+          }
+        }
+        length += binding.data(next).length
       }
       for (let next = nextSiblingOf(node); next !== 0 && kindOf(next) === TEXT_NODE; next = nextSiblingOf(node)) {
         mutations.remove(R, next)
