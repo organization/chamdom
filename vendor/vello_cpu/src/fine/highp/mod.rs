@@ -270,6 +270,18 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
     }
 
     fn pack(_simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
+        if region.float {
+            for y in 0..region.height {
+                let row: &mut [f32] = bytemuck::cast_slice_mut(
+                    &mut region.row_mut(y)[..width * COLOR_COMPONENTS * 4],
+                );
+                for (dx, pixel) in row.chunks_exact_mut(COLOR_COMPONENTS).enumerate() {
+                    let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
+                    pixel.copy_from_slice(&scratch[idx..idx + COLOR_COMPONENTS]);
+                }
+            }
+            return;
+        }
         for y in 0..region.height {
             let row = &mut region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify
@@ -285,6 +297,17 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
     }
 
     fn unpack(_simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
+        if region.float {
+            for y in 0..region.height {
+                let row: &[f32] =
+                    bytemuck::cast_slice(&region.row_mut(y)[..width * COLOR_COMPONENTS * 4]);
+                for (dx, pixel) in row.chunks_exact(COLOR_COMPONENTS).enumerate() {
+                    let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
+                    scratch[idx..idx + COLOR_COMPONENTS].copy_from_slice(pixel);
+                }
+            }
+            return;
+        }
         for y in 0..region.height {
             let row = &region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify + multiply by 1.0/255.0 instead.

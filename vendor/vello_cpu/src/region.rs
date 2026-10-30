@@ -9,12 +9,67 @@ use vello_common::geometry::RectU16;
 use vello_common::pixmap::PixmapMut;
 use vello_common::tile::Tile;
 
+/// The destination of a rasterization: premultiplied RGBA8 or premultiplied RGBA f32 pixels.
+#[derive(Debug)]
+pub(crate) enum Target<'a> {
+    /// A premultiplied RGBA8 pixmap.
+    Rgba8(PixmapMut<'a>),
+    /// Premultiplied RGBA f32 pixels, four values per pixel, in rows of `width` pixels.
+    RgbaF32 {
+        /// The pixel data.
+        data: &'a mut [f32],
+        /// Width in pixels.
+        width: u16,
+        /// Height in pixels.
+        height: u16,
+    },
+}
+
+impl Target<'_> {
+    pub(crate) fn width(&self) -> u16 {
+        match self {
+            Self::Rgba8(pixmap) => pixmap.width(),
+            Self::RgbaF32 { width, .. } => *width,
+        }
+    }
+
+    pub(crate) fn height(&self) -> u16 {
+        match self {
+            Self::Rgba8(pixmap) => pixmap.height(),
+            Self::RgbaF32 { height, .. } => *height,
+        }
+    }
+
+    /// The number of bytes one color component takes in the target.
+    pub(crate) fn component_size(&self) -> usize {
+        match self {
+            Self::Rgba8(_) => 1,
+            Self::RgbaF32 { .. } => 4,
+        }
+    }
+
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Rgba8(pixmap) => pixmap.data_mut(),
+            Self::RgbaF32 { data, .. } => bytemuck::cast_slice_mut(data),
+        }
+    }
+}
+
+impl<'a> From<PixmapMut<'a>> for Target<'a> {
+    fn from(pixmap: PixmapMut<'a>) -> Self {
+        Self::Rgba8(pixmap)
+    }
+}
+
 /// A view into a part of a single strip row of a pixmap.
 #[derive(Default, Debug)]
 pub struct Region<'a> {
     pub(crate) row_idx: usize,
     width: u16,
     pub(crate) height: u16,
+    /// Whether the rows hold f32 components instead of u8 ones.
+    pub(crate) float: bool,
     areas: [&'a mut [u8]; Tile::HEIGHT as usize],
 }
 
@@ -39,10 +94,14 @@ impl<'a> Region<'a> {
             row_idx,
             width,
             height,
-            row_stride,
+            (row_stride, 1),
             x_offset,
             &mut buffer[start_offset..],
         )
+    }
+
+    fn pixel_size(&self) -> usize {
+        COLOR_COMPONENTS * if self.float { 4 } else { 1 }
     }
 
     pub(crate) fn row_mut(&mut self, y: u16) -> &mut [u8] {
@@ -55,8 +114,8 @@ impl<'a> Region<'a> {
 
     /// Return a horizontal sub-span of the region.
     pub(crate) fn sub_span(&mut self, x: u16, width: u16) -> Region<'_> {
-        let x_offset = usize::from(x) * COLOR_COMPONENTS;
-        let row_width_bytes = usize::from(width) * COLOR_COMPONENTS;
+        let x_offset = usize::from(x) * self.pixel_size();
+        let row_width_bytes = usize::from(width) * self.pixel_size();
         let mut areas: [&mut [u8]; Tile::HEIGHT as usize] = [&mut [], &mut [], &mut [], &mut []];
 
         for (source, area) in self
@@ -74,6 +133,7 @@ impl<'a> Region<'a> {
             row_idx: self.row_idx,
             width,
             height: self.height,
+            float: self.float,
             areas,
         }
     }
@@ -86,11 +146,11 @@ impl<'a> Region<'a> {
         row_idx: usize,
         width: u16,
         height: u16,
-        row_stride: usize,
+        (row_stride, component_size): (usize, usize),
         x_offset: usize,
         mut rows: &'a mut [u8],
     ) -> Self {
-        let row_width_bytes = usize::from(width) * COLOR_COMPONENTS;
+        let row_width_bytes = usize::from(width) * COLOR_COMPONENTS * component_size;
         let mut areas: [&mut [u8]; Tile::HEIGHT as usize] = [&mut [], &mut [], &mut [], &mut []];
 
         for area in areas.iter_mut().take(usize::from(height)) {
@@ -105,6 +165,7 @@ impl<'a> Region<'a> {
             row_idx,
             width,
             height,
+            float: component_size != 1,
             areas,
         }
     }
@@ -117,7 +178,7 @@ pub(crate) struct Regions<'a> {
 
 impl<'a> Regions<'a> {
     pub(crate) fn new(
-        target: &'a mut PixmapMut<'_>,
+        target: &'a mut Target<'_>,
         scene_size: (u16, u16),
         offset: (u16, u16),
         row_count: usize,
@@ -135,10 +196,11 @@ impl<'a> Regions<'a> {
         }
 
         let row_count = row_count.min(usize::from(height).div_ceil(Tile::HEIGHT as usize));
-        let stride = usize::from(target.width()) * COLOR_COMPONENTS;
-        let x_offset = usize::from(dst_x) * COLOR_COMPONENTS;
+        let component_size = target.component_size();
+        let stride = usize::from(target.width()) * COLOR_COMPONENTS * component_size;
+        let x_offset = usize::from(dst_x) * COLOR_COMPONENTS * component_size;
         let render_bytes = usize::from(height) * stride;
-        let target = target.data_mut();
+        let target = target.bytes_mut();
         let mut remaining = &mut target[usize::from(dst_y) * stride..][..render_bytes];
         let mut regions = Vec::with_capacity(row_count);
 
@@ -148,7 +210,12 @@ impl<'a> Regions<'a> {
             let band_len = usize::from(row_height) * stride;
             let (buffer, rest) = remaining.split_at_mut(band_len);
             regions.push(Region::from_rows(
-                row_idx, width, row_height, stride, x_offset, buffer,
+                row_idx,
+                width,
+                row_height,
+                (stride, component_size),
+                x_offset,
+                buffer,
             ));
             remaining = rest;
         }
@@ -170,15 +237,15 @@ impl<'a> Regions<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::Regions;
+    use super::{Regions, Target};
     use vello_common::pixmap::Pixmap;
 
     #[test]
     fn regions_with_off_target_offsets_do_not_panic() {
         for offset in [(20, 0), (0, 20)] {
             let mut pixmap = Pixmap::new(10, 10);
-            let mut pixmap = pixmap.as_mut();
-            let _regions = Regions::new(&mut pixmap, (4, 4), offset, 1);
+            let mut target = Target::from(pixmap.as_mut());
+            let _regions = Regions::new(&mut target, (4, 4), offset, 1);
         }
     }
 }

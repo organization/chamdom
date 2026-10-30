@@ -14,6 +14,7 @@ use glifo::GlyphPrepCache;
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
+use crate::region::Target;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -888,7 +889,7 @@ impl RenderContext {
         }
 
         self.dispatcher.rasterize(
-            target,
+            Target::Rgba8(target),
             self.width,
             self.height,
             settings,
@@ -900,6 +901,54 @@ impl RenderContext {
         // However, if glyph caching is enabled, this method call could now evict that were previously
         // assumed to exist in `RenderContext`, meaning that if the user rasterizes the same `RenderContext`
         // again without resetting it, some of the cached glyphs might be stale and not exist anymore.
+        resources.after_render();
+    }
+
+    /// Render the current context into premultiplied RGBA f32 pixels.
+    ///
+    /// `target` holds `width * height` pixels of four components each. Unlike
+    /// [`RenderContext::render_with`], the result is not quantized, so colors can keep components
+    /// outside of `[0, 1]` and more precision than 8 bits. Rasterization always uses the f32
+    /// pipeline when it is enabled.
+    pub fn render_f32_with(
+        &self,
+        target: &mut [f32],
+        (width, height): (u16, u16),
+        resources: &mut Resources,
+        settings: RasterizerSettings,
+    ) {
+        assert!(
+            !self.dispatcher.has_layers(),
+            "some layers haven't been popped yet"
+        );
+        assert_eq!(
+            target.len(),
+            usize::from(width) * usize::from(height) * 4,
+            "the target must hold four components per pixel"
+        );
+        let settings = RasterizerSettings {
+            render_mode: RenderMode::OptimizeQuality,
+            ..settings
+        };
+        resources.before_render(settings.render_mode);
+        if let TargetInit::Clear(color) = settings.target_init {
+            let color = color.premultiply().components;
+            for pixel in target.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&color);
+            }
+        }
+        self.dispatcher.rasterize(
+            Target::RgbaF32 {
+                data: target,
+                width,
+                height,
+            },
+            self.width,
+            self.height,
+            settings,
+            &self.encoded_paints,
+            &resources.image_registry,
+        );
         resources.after_render();
     }
 
@@ -960,6 +1009,20 @@ impl Resources {
         self.image_registry.register(pixmap)
     }
 
+    /// Register an image of premultiplied RGBA f32 pixels and return its [`ImageId`].
+    ///
+    /// The f32 pipeline samples these pixels without quantizing them; `fallback` is what the
+    /// u8 pipeline and anything else that resolves the id sees.
+    pub fn register_float_image(
+        &mut self,
+        image: Arc<FloatPixmap>,
+        fallback: Arc<Pixmap>,
+    ) -> ImageId {
+        let id = self.image_registry.register(fallback);
+        self.image_registry.floats.insert(id.as_u32(), image);
+        id
+    }
+
     /// Remove an image from the registry.
     pub fn destroy_image(&mut self, id: ImageId) -> bool {
         self.image_registry.destroy(id)
@@ -982,7 +1045,44 @@ impl Resources {
 #[derive(Debug, Default)]
 pub(crate) struct ImageRegistry {
     images: HashMap<u32, Arc<Pixmap>>,
+    floats: HashMap<u32, Arc<FloatPixmap>>,
     next_id: u32,
+}
+
+/// An image of premultiplied RGBA f32 pixels.
+#[derive(Debug, Clone)]
+pub struct FloatPixmap {
+    width: u16,
+    height: u16,
+    data: Vec<[f32; 4]>,
+}
+
+impl FloatPixmap {
+    /// Create an image from `width * height` premultiplied RGBA pixels, row by row.
+    ///
+    /// Returns `None` if the pixel count does not match the size.
+    pub fn new(width: u16, height: u16, data: Vec<[f32; 4]>) -> Option<Self> {
+        (data.len() == usize::from(width) * usize::from(height)).then_some(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
+    /// Width in pixels.
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    /// The pixels, row by row.
+    pub fn data(&self) -> &[[f32; 4]] {
+        &self.data
+    }
 }
 
 impl ImageRegistry {
@@ -1007,7 +1107,12 @@ impl ImageRegistry {
     }
 
     pub(crate) fn destroy(&mut self, id: ImageId) -> bool {
+        self.floats.remove(&id.as_u32());
         self.images.remove(&id.as_u32()).is_some()
+    }
+
+    pub(crate) fn resolve_float(&self, id: ImageId) -> Option<&FloatPixmap> {
+        self.floats.get(&id.as_u32()).map(Arc::as_ref)
     }
 
     #[cfg(feature = "text")]
@@ -1015,12 +1120,13 @@ impl ImageRegistry {
         self.destroy(ImageId::new(ATLAS_IMAGE_ID_BASE + page_index))
     }
 
-    fn resolve(&self, id: ImageId) -> Option<Arc<Pixmap>> {
+    pub(crate) fn resolve(&self, id: ImageId) -> Option<Arc<Pixmap>> {
         self.images.get(&id.as_u32()).cloned()
     }
 
     fn clear(&mut self) {
         self.images.clear();
+        self.floats.clear();
         self.next_id = 0;
     }
 }

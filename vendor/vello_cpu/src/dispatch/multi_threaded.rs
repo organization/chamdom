@@ -12,7 +12,8 @@ use crate::fine::{Fine, FineKernel, FineRenderParams, FineResources, rasterize_r
 use crate::kurbo::{Affine, BezPath, PathEl, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
-use crate::region::Regions;
+use crate::region::{Regions, Target};
+use crate::render::ImageRegistry;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -31,8 +32,7 @@ use vello_common::fearless_simd::{Level, Simd, dispatch};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint, PremulColor};
-use vello_common::pixmap::PixmapMut;
+use vello_common::paint::{Paint, PremulColor};
 use vello_common::record::{CommandRecorder, LayerClip, LayerProps, PoppedLayer};
 use vello_common::strip::Strip;
 use vello_common::strip_generator::{GenerationMode, StripGenerator, StripStorage};
@@ -163,12 +163,12 @@ impl MultiThreadedDispatcher {
     #[cfg(feature = "f32_pipeline")]
     fn rasterize_f32(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         use crate::fine::F32Kernel;
         dispatch!(self.level, simd => self.rasterize_with::<_, F32Kernel>(simd, target, scene_width, scene_height, settings, encoded_paints, image_resolver));
@@ -177,12 +177,12 @@ impl MultiThreadedDispatcher {
     #[cfg(feature = "u8_pipeline")]
     fn rasterize_u8(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         use crate::fine::U8Kernel;
         dispatch!(self.level, simd => self.rasterize_with::<_, U8Kernel>(simd, target, scene_width, scene_height, settings, encoded_paints, image_resolver));
@@ -389,12 +389,12 @@ impl MultiThreadedDispatcher {
     fn rasterize_with<S: Simd, F: FineKernel<S>>(
         &self,
         simd: S,
-        mut target: PixmapMut<'_>,
+        mut target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         let mut bucketer = self.bucketer.lock().unwrap();
         let filters = FilterContext::new(0);
@@ -624,12 +624,12 @@ impl Dispatcher for MultiThreadedDispatcher {
 
     fn rasterize(
         &self,
-        target: PixmapMut<'_>,
+        target: Target<'_>,
         scene_width: u16,
         scene_height: u16,
         settings: RasterizerSettings,
         encoded_paints: &[EncodedPaint],
-        image_resolver: &dyn ImageResolver,
+        image_resolver: &ImageRegistry,
     ) {
         assert!(self.flushed, "attempted to rasterize before flushing");
 

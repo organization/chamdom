@@ -323,6 +323,20 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
 
 #[inline(always)]
 fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>) {
+    if region.float {
+        for y in 0..region.height {
+            let row: &mut [f32] =
+                cast_slice_mut(&mut region.row_mut(y)[..width * COLOR_COMPONENTS * 4]);
+            for (dx, pixel) in row.chunks_exact_mut(COLOR_COMPONENTS).enumerate() {
+                let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
+                for (target, source) in pixel.iter_mut().zip(&scratch[idx..idx + COLOR_COMPONENTS])
+                {
+                    *target = f32::from(*source) / 255.0;
+                }
+            }
+        }
+        return;
+    }
     let block_width = if region.height == Tile::HEIGHT {
         (width / Tile::WIDTH as usize) * Tile::WIDTH as usize
     } else {
@@ -391,6 +405,18 @@ fn pack_tail(scratch: &[u8], x: usize, width: usize, region: &mut Region<'_>) {
 
 #[inline(always)]
 fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [u8]) {
+    if region.float {
+        for y in 0..region.height {
+            let row: &[f32] = cast_slice(&region.row_mut(y)[..width * COLOR_COMPONENTS * 4]);
+            for (dx, pixel) in row.chunks_exact(COLOR_COMPONENTS).enumerate() {
+                let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
+                for (target, source) in scratch[idx..idx + COLOR_COMPONENTS].iter_mut().zip(pixel) {
+                    *target = (source.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            }
+        }
+        return;
+    }
     let block_width = if region.height == Tile::HEIGHT {
         width / Tile::WIDTH as usize * Tile::WIDTH as usize
     } else {
