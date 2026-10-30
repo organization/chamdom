@@ -522,7 +522,9 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
       if (image === 'broken') {
         throw domException(R, 'InvalidStateError', 'The image is in the broken state.')
       }
-      return image === null ? null : { ...image, release: false, decoded: true }
+      return image === null || image.width === 0 || image.height === 0
+        ? null
+        : { ...image, release: false, decoded: true }
     }
     return null
   }
@@ -810,6 +812,10 @@ export function createImageBitmap(R: Realm, _self: Platform, image: unknown, ...
     }
     bitmapSource(R, image).then((source) => {
       try {
+        if (source.width === 0 || source.height === 0) {
+          reject(domException(R, 'InvalidStateError', 'The image has no pixels.'))
+          return
+        }
         let [sx, sy, sw, sh] = crop ?? [0, 0, source.width, source.height]
         ;[sx, sy, sw, sh] = normalizeRect(sx, sy, sw, sh)
         let width = options.resizeWidth ?? 0
