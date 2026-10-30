@@ -1,4 +1,4 @@
-import { Buffer, Blob as HostBlob, resolveObjectURL } from 'node:buffer'
+import { Buffer, Blob as HostBlob } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { readFile, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { baseURL } from './document.ts'
 import { contentTypeOf, decodeDataUrl } from './fetch.ts'
-import { createBlob, hostBlobOf } from './file.ts'
+import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { fire, objectOf } from './events.ts'
 import { formDataEntries } from './forms.ts'
 import { queueTask } from './window.ts'
@@ -35,6 +35,7 @@ interface RawResponse {
 interface Request {
   method: string
   url: URL
+  blob: HostBlob | undefined
   headers: [string, string][]
   body: Uint8Array | null
   timeout: number
@@ -46,6 +47,7 @@ interface XHRState {
   readyState: number
   method: string
   url: URL | null
+  blob: HostBlob | undefined
   async: boolean
   headers: [string, string][]
   timeout: number
@@ -143,7 +145,7 @@ function withCookies(R: Realm, request: Request): [string, string][] {
 async function load(R: Realm, request: Request, signal: AbortSignal): Promise<RawResponse | null> {
   const { url } = request
   if (url.protocol === 'blob:') {
-    const blob = resolveObjectURL(url.href)
+    const blob = request.blob
     if (blob === undefined || request.method !== 'GET') {
       return null
     }
@@ -579,6 +581,7 @@ const XMLHttpRequest = {
       readyState: UNSENT,
       method: 'GET',
       url: null,
+      blob: undefined,
       async: true,
       headers: [],
       timeout: 0,
@@ -643,6 +646,7 @@ const XMLHttpRequest = {
     state.uploadListener = false
     state.method = NORMALIZED_METHODS.has(upper) ? upper : method
     state.url = parsed
+    state.blob = parsed.protocol === 'blob:' ? resolveObjectURL(parsed.href) : undefined
     state.async = isAsync
     state.headers = []
     state.response = null
@@ -699,6 +703,7 @@ const XMLHttpRequest = {
     const request: Request = {
       method: state.method,
       url,
+      blob: state.blob,
       headers: [...state.headers],
       body: null,
       timeout: state.timeout,
