@@ -78,7 +78,11 @@ interface DocumentPopovers {
 const popovers = new Map<number, PopoverState>()
 const documents = new Map<number, DocumentPopovers>()
 const managers = new WeakMap<Realm, Manager>()
-const explicitElements: Record<string, Map<number, number>> = { popovertarget: new Map(), commandfor: new Map() }
+const explicitElements: Record<string, Map<number, number>> = {
+  popovertarget: new Map(),
+  commandfor: new Map(),
+  interestfor: new Map(),
+}
 const changingTypes = new Map<number, PopoverType | null>()
 
 function popoverState(id: number): PopoverState {
@@ -115,6 +119,7 @@ export function forgetPopovers(ids: Iterable<number>): void {
     documents.delete(id)
     explicitElements.popovertarget.delete(id)
     explicitElements.commandfor.delete(id)
+    explicitElements.interestfor.delete(id)
     topLayerStamps.delete(id)
   }
 }
@@ -1108,8 +1113,17 @@ export function elementReferenceChanged(id: number, name: string): void {
   explicitElements[name]?.delete(id)
 }
 
+const INTEREST_INVOKER = {
+  get_interestForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'interestfor')),
+  set_interestForElement: (R: Realm, self: Platform, value: object | null) =>
+    setAssociatedElement(R, idOfSelf(self), 'interestfor', value),
+}
+
 export const popoverImplementations = {
   Element: POINTER_CAPTURE,
+  HTMLAnchorElement: INTEREST_INVOKER,
+  HTMLAreaElement: INTEREST_INVOKER,
+  SVGAElement: INTEREST_INVOKER,
   HTMLElement: POPOVER_ELEMENT,
   HTMLButtonElement: {
     ...POPOVER_TARGET,
@@ -1120,6 +1134,7 @@ export const popoverImplementations = {
     get_commandForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'commandfor')),
     set_commandForElement: (R: Realm, self: Platform, value: object | null) =>
       setAssociatedElement(R, idOfSelf(self), 'commandfor', value),
+    ...INTEREST_INVOKER,
   },
   HTMLInputElement: POPOVER_TARGET,
 }
