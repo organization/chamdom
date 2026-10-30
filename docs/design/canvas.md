@@ -37,6 +37,18 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - Gradients use peniko gradients with pad extend, and stops are interpolated in unpremultiplied space as the canvas spec requires. A conic gradient is a sweep from 0 to 2π rotated through the paint transform, because vello does not wrap sweep angles.
 - Patterns are image paints with repeat or pad extend. For `no-repeat`, `repeat-x` and `repeat-y`, the draw is clipped to the image along the axes that do not repeat.
 
+## Color spaces
+
+- Canvas contexts, `ImageData` and decoded images carry a color profile, implemented in `crates/chamdom/src/canvas/profile.rs`.
+- A decoded image takes its profile from the PNG `cICP` chunk (checked first), the PNG `iCCP` chunk, JPEG and WebP ICC data, or the PNG sRGB default.
+- `getContext` reads `colorSpace` (`"srgb"` or `"display-p3"`) and its other options in dictionary order.
+- Conversions between color spaces go through XYZ D50 as CSS Color 4 describes. They apply to `drawImage`, patterns, `putImageData`, and `getImageData` with a `colorSpace` argument.
+- CSS colors are converted into the canvas color space, and `fillStyle` and `strokeStyle` serialize them the HTML-compatible way.
+- PNGs from `toDataURL` and `toBlob` carry a `cICP` chunk for the canvas color space.
+- The bitmap stays 8 bits per channel because vello_cpu renders only into 8-bit targets, so `colorType: "float16"` is not supported.
+- EXIF orientation is applied when JPEG and PNG images are decoded.
+- CMYK and YCCK JPEGs are converted into Display P3 through their embedded ICC lookup table (`lut8` or `lut16`).
+
 ## Text
 
 - The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element, and serializes the font without `line-height`.
@@ -50,6 +62,11 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - `drawImage` and `createPattern` accept `img`, `canvas`, `OffscreenCanvas` and `ImageBitmap`. A broken image throws `InvalidStateError`, and an image that has not loaded draws nothing.
 - `createImageBitmap` also accepts `ImageData` and `Blob`, and crops, resizes and flips through a temporary context.
 - `OffscreenCanvas` uses the same context code with the `OffscreenCanvasRenderingContext2D` interface. `transferToImageBitmap` takes a snapshot of the bitmap and clears it without resetting the context state.
+- `ImageBitmap` and `ImageData` are serializable through structured cloning (`src-js/structured-clone.ts`), and `ImageBitmap` is transferable. `postMessage` with a transfer list, `structuredClone` and history state use it, and clones are created in the target window's realm.
+- `getContext('bitmaprenderer')` returns an `ImageBitmapRenderingContext` on canvas elements. `OffscreenCanvas` does not offer it.
+- SVG `<image>` elements load their `href` and can be canvas image sources.
+- Canvases, patterns and `ImageBitmap` objects track whether they are origin-clean. Reading pixels from a tainted canvas throws `SecurityError`, and cloning a tainted `ImageBitmap` throws `DataCloneError`. Images from `blob:` URLs are origin-clean.
+- Media elements run the resource selection algorithm. chamdom does not decode media, so every resource ends in the failure steps: `MediaError` code 4 and an `error` event.
 
 ## Fonts
 
@@ -61,7 +78,8 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 - `filter` functions other than a single `blur()` or `drop-shadow()`, and `CanvasFilter`
 - `beginLayer` and `endLayer`
-- `display-p3` and other wide gamut color spaces, and serializations such as `color(srgb ...)`
+- `colorType: "float16"`
+- SVG images in `img` elements, because there is no SVG rasterizer
 - The `TextMetrics` selection methods
 - Video sources
 - `toDataURL` types other than PNG
@@ -69,6 +87,6 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Tests
 
-The WPT runner includes `html/canvas`: 2918 of 4714 subtests pass in 2365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `path-objects` 201 of 203, `fill-and-stroke-styles` 239 of 257 and `text` 82 of 188.
+The WPT runner includes `html/canvas`: 3900 of 4764 subtests pass in 2365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `path-objects` 201 of 203, `fill-and-stroke-styles` 245 of 257 and `text` 82 of 188.
 
 Very wide strokes on segments shorter than the line width differ from browsers: kurbo joins the inner side of a corner with a straight line between the offset ends, while Skia goes through the corner point.
