@@ -1341,10 +1341,11 @@ impl Context2D {
         let (ascent, descent) = (shaped.ascent, shaped.descent);
         let baseline = match options.baseline {
             TextBaseline::Top => ascent,
-            TextBaseline::Hanging => ascent * 0.8,
+            TextBaseline::Hanging => shaped.hanging,
             TextBaseline::Middle => (ascent - descent) / 2.0,
             TextBaseline::Alphabetic => 0.0,
-            TextBaseline::Ideographic | TextBaseline::Bottom => -descent,
+            TextBaseline::Ideographic => shaped.ideographic,
+            TextBaseline::Bottom => -descent,
         };
         (shift, baseline)
     }
@@ -1409,6 +1410,12 @@ impl Context2D {
         let (shift, baseline) = Self::text_offsets(&shaped, options);
         let ink = shaped.ink.unwrap_or_default();
         let (ascent, descent) = (shaped.ascent, shaped.descent);
+        let em = f64::from(font.size) / (ascent + descent);
+        let (em_ascent, em_descent) = if em.is_finite() {
+            (ascent * em, descent * em)
+        } else {
+            (ascent, descent)
+        };
         [
             shaped.width,
             -(shift + ink.x0),
@@ -1417,11 +1424,11 @@ impl Context2D {
             baseline + ink.y1,
             ascent - baseline,
             descent + baseline,
-            ascent - baseline,
-            descent + baseline,
-            ascent * 0.8 - baseline,
+            em_ascent - baseline,
+            em_descent + baseline,
+            shaped.hanging - baseline,
             -baseline,
-            -(baseline + descent),
+            shaped.ideographic - baseline,
         ]
     }
 

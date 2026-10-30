@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use parley::{BaseDirection, FontFamily, FontStyle, FontWeight, FontWidth, Layout, StyleProperty};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use skrifa::raw::TableProvider;
+use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use vello_cpu::Glyph;
 use vello_cpu::kurbo::Rect;
 use vello_cpu::peniko::FontData;
@@ -41,6 +42,8 @@ pub struct Shaped {
     pub width: f64,
     pub ascent: f64,
     pub descent: f64,
+    pub hanging: f64,
+    pub ideographic: f64,
     pub ink: Option<Rect>,
     pub cluster: Option<(f64, f64)>,
     pub layout: Layout<u32>,
@@ -67,6 +70,34 @@ fn glyph_bounds(run: &GlyphRun) -> Option<Rect> {
             (rect.width() > 0.0 || rect.height() > 0.0).then_some(rect)
         })
         .reduce(|a, b| a.union(b))
+}
+
+fn font_baselines(font: &FontData, size: f32) -> (Option<f64>, Option<f64>) {
+    let read = || {
+        let font = FontRef::from_index(font.data.as_ref(), font.index).ok()?;
+        let scale = f64::from(size) / f64::from(font.head().ok()?.units_per_em());
+        let axis = font.base().ok()?.horiz_axis()?.ok()?;
+        let tags = axis.base_tag_list()?.ok()?.baseline_tags();
+        let scripts = axis.base_script_list().ok()?;
+        let records = scripts.base_script_records();
+        let record = [Tag::new(b"latn"), Tag::new(b"DFLT")]
+            .iter()
+            .find_map(|tag| records.iter().find(|record| record.base_script_tag() == *tag))
+            .or_else(|| records.first())?;
+        let values = record
+            .base_script(scripts.offset_data())
+            .ok()?
+            .base_values()?
+            .ok()?;
+        let coordinates = values.base_coords();
+        let baseline = |name: &[u8; 4]| {
+            let index = tags.iter().position(|tag| tag.get() == Tag::new(name))?;
+            let coordinate = coordinates.get(index).ok()?.coordinate();
+            Some(f64::from(coordinate) * scale)
+        };
+        Some((baseline(b"hang"), baseline(b"ideo")))
+    };
+    read().unwrap_or_default()
 }
 
 pub fn layout(text: &str, font: &FontSpec, spacing: (f32, f32), rtl: bool) -> Layout<u32> {
@@ -125,6 +156,7 @@ pub fn shape(
     let mut runs: Vec<GlyphRun> = Vec::new();
     let mut ascent = 0.0;
     let mut descent = 0.0;
+    let mut baselines = (None, None);
     let mut width = 0.0;
     let mut bounds: Option<(f32, f32)> = None;
     if let Some(line) = layout.lines().next() {
@@ -136,6 +168,7 @@ pub fn shape(
             if first {
                 ascent = placed.ascent;
                 descent = placed.descent;
+                baselines = font_baselines(cluster.run().font(), cluster.run().font_size());
                 first = false;
             }
             let advance = cluster.advance();
@@ -186,6 +219,8 @@ pub fn shape(
         width: f64::from(width),
         ascent: f64::from(ascent),
         descent: f64::from(descent),
+        hanging: baselines.0.unwrap_or(f64::from(ascent) * 0.8),
+        ideographic: baselines.1.unwrap_or(-f64::from(descent)),
         ink: None,
         cluster: bounds.map(|(left, right)| (f64::from(left), f64::from(right))),
         layout,
