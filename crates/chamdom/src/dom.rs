@@ -1080,7 +1080,32 @@ impl Tree {
         value.clone_into(self.store.data_mut(node));
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
+            if self.may_affect_auto_direction(parent) {
+                self.store.bump_attribute_version();
+            }
         }
+    }
+
+    fn may_affect_auto_direction(&self, node: NodeId) -> bool {
+        let mut current = Some(node);
+        while let Some(node) = current {
+            if let Some(element) = self.element(node)
+                && (element.shadow_root.is_some()
+                    || (element.name.ns == ns!(html)
+                        && (element.name.local == local_name!("bdi")
+                            || element
+                                .attribute(&ns!(), &local_name!("dir"))
+                                .is_some_and(|dir| dir.eq_ignore_ascii_case("auto")))))
+            {
+                return true;
+            }
+            current = if self.store.is_shadow_root(node) {
+                self.shadow_host(node)
+            } else {
+                self.parent(node)
+            };
+        }
+        false
     }
 
     pub fn clone_node(&mut self, node: NodeId, document: NodeId, deep: bool) -> NodeId {

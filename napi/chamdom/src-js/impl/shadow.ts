@@ -175,6 +175,7 @@ function assignSlottables(slot: number): void {
   const previous = assignedNodes.get(slot) ?? []
   if (!sameList(previous, slottables)) {
     signal(slot)
+    binding.setAssignedNodes(slot, slottables)
   }
   for (const node of previous) {
     if (assignedSlots.get(node) === slot) {
@@ -203,6 +204,7 @@ export function refreshSlots(): void {
     if (!isShadowRoot(rootOf(slot))) {
       if (nodes.length > 0) {
         signal(slot)
+        binding.setAssignedNodes(slot, [])
       }
       for (const node of nodes) {
         if (assignedSlots.get(node) === slot) {

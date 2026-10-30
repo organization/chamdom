@@ -183,6 +183,7 @@ pub struct Store {
     pub(crate) owner_version: AtomicU32,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
+    pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
 }
@@ -233,6 +234,7 @@ impl Default for Tree {
             owner_version: AtomicU32::new(0),
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
+            assigned_nodes: HashMap::new(),
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             shadow_roots: Vec::new(),
@@ -684,6 +686,7 @@ impl Store {
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
                 self.control_values.remove(&node);
+                self.assigned_nodes.remove(&node);
             }
             NodeType::Document => {
                 self.documents[data as usize] = DocumentRecord::default();
@@ -715,6 +718,19 @@ impl Tree {
         let changed = self.store.control_values.get(&element) != Some(&value);
         self.store.control_values.insert(element, value);
         if automatic && changed {
+            self.store.bump_attribute_version();
+        }
+    }
+}
+
+impl Tree {
+    pub fn set_assigned_nodes(&mut self, slot: NodeId, nodes: Vec<NodeId>) {
+        let changed = if nodes.is_empty() {
+            self.store.assigned_nodes.remove(&slot).is_some()
+        } else {
+            self.store.assigned_nodes.insert(slot, nodes.clone()) != Some(nodes)
+        };
+        if changed {
             self.store.bump_attribute_version();
         }
     }

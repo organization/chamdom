@@ -258,17 +258,49 @@ impl<'a> ElementRef<'a> {
             };
             return strong_direction(&value).or_else(|| (!value.is_empty()).then_some(false));
         }
+        if self.shadow_host_of_slot().is_some()
+            && let Some(nodes) = store.assigned_nodes.get(&self.node())
+        {
+            return nodes
+                .iter()
+                .find_map(|&child| match Self::new(store, child) {
+                    Some(element) => element.contained_text_auto_directionality(true),
+                    None => strong_direction(store.data(child)),
+                });
+        }
+        self.contained_text_auto_directionality(false)
+    }
+
+    fn shadow_host_of_slot(self) -> Option<Self> {
+        let store = self.store();
+        let root = store.root(self.node());
+        if !self.is_html(&local_name!("slot")) || !store.is_shadow_root(root) {
+            return None;
+        }
+        Self::new(store, NodeId::new(store.get(root, Field::Name))?)
+    }
+
+    fn contained_text_auto_directionality(self, can_exclude_root: bool) -> Option<bool> {
+        if can_exclude_root && self.skips_auto_direction() {
+            return None;
+        }
+        let store = self.store();
         let root = self.node();
         let mut node = store.first_child(root);
         while let Some(current) = node {
-            if let Some(element) = Self::new(store, current)
-                && element.skips_auto_direction()
-            {
-                node = store.following_skipping_children(current, root);
-                continue;
+            if let Some(element) = Self::new(store, current) {
+                if element.skips_auto_direction() {
+                    node = store.following_skipping_children(current, root);
+                    continue;
+                }
+                if let Some(host) = element.shadow_host_of_slot() {
+                    return Some(host.is_rtl());
+                }
             }
-            if store.node_type(current) == NodeType::Text
-                && let Some(rtl) = strong_direction(store.data(current))
+            if matches!(
+                store.node_type(current),
+                NodeType::Text | NodeType::CDataSection
+            ) && let Some(rtl) = strong_direction(store.data(current))
             {
                 return Some(rtl);
             }

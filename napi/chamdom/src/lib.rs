@@ -776,6 +776,11 @@ pub fn set_control_value(element: u32, value: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_assigned_nodes(slot: u32, nodes: Vec<u32>) {
+    with(|tree| tree.set_assigned_nodes(node(slot), nodes.into_iter().map(node).collect()));
+}
+
+#[napi(catch_unwind)]
 pub fn ensure_replace_all_validity(child: u32, parent: u32) -> i32 {
     with(|tree| status(tree.ensure_replace_all_validity(node(child), node(parent))))
 }
