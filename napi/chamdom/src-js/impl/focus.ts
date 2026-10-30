@@ -101,21 +101,27 @@ let focusChanges = 0
 
 export const focusVersion = (): number => focusChanges
 
-let pointerInput = false
+const pointerInput = new WeakSet<Realm>()
 const visibleFocus = new Set<number>()
 
-export const notePointerInput = (pointer: boolean): void => {
-  pointerInput = pointer
+export function notePointerInput(R: Realm, pointer: boolean): void {
+  if (pointer) {
+    pointerInput.add(R)
+  } else {
+    pointerInput.delete(R)
+  }
 }
 
 export const hasVisibleFocus = (id: number): boolean => visibleFocus.has(id)
 
 let activated = 0
+let activatedRealm: Realm | undefined
 let keyboardActivated = false
 
 export function setActivated(id: number, keyboard: boolean): void {
   if (activated !== id || keyboardActivated !== keyboard) {
     activated = id
+    activatedRealm = id === 0 ? undefined : realmOfNode(id)
     keyboardActivated = keyboard
     focusChanges++
   }
@@ -125,8 +131,11 @@ export const isKeyboardActivated = (id: number): boolean => keyboardActivated &&
 
 export function activeElements(): Set<number> {
   const active = new Set<number>()
+  if (activated === 0 || (read(activated, KIND) & CONNECTED) === 0 || realmOfNode(activated) !== activatedRealm) {
+    return active
+  }
   if (keyboardActivated) {
-    return (read(activated, KIND) & CONNECTED) === 0 ? active : active.add(activated)
+    return active.add(activated)
   }
   for (let node = activated; node !== 0; node = flatParentOf(node)) {
     if (kindOf(node) !== ELEMENT_NODE || (read(node, KIND) & CONNECTED) === 0) {
@@ -190,7 +199,8 @@ function setFocus(R: Realm, document: number, target: number): void {
   if (target !== 0) {
     state.activeElement = target
     visibleFocus.delete(old)
-    if (!pointerInput) {
+    visibleFocus.delete(target)
+    if (!pointerInput.has(realmOfNode(document))) {
       visibleFocus.add(target)
     }
     focusContainers(document)

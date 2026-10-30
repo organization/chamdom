@@ -878,7 +878,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     lightDismiss(R, node, state.type)
   }
   if (state.type === 'mousedown' || state.type === 'pointerdown' || state.type === 'keydown') {
-    notePointerInput(state.type !== 'keydown')
+    notePointerInput(node === 0 ? R : realmOfNode(node), state.type !== 'keydown')
   }
   if ((state.type === 'pointerdown' || state.type === 'mousedown') && node !== 0) {
     setActivated(node, false)
