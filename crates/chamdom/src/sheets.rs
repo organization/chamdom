@@ -20,6 +20,7 @@ use style::queries::{FeatureType, QueryCondition};
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
+use style::stylesheets::container_rule::ContainerCondition;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::{
@@ -370,7 +371,42 @@ fn parse_media(text: &str, mode: QuirksMode) -> MediaList {
     MediaList::parse(&mut context, &mut Parser::new(text))
 }
 
+pub(crate) fn parse_container_query(
+    text: &str,
+    mode: QuirksMode,
+) -> Option<Vec<ContainerCondition>> {
+    let context = ParserContext::new(
+        Origin::Author,
+        &URL_DATA,
+        Some(CssRuleType::Container),
+        ParsingMode::DEFAULT,
+        quirks(mode),
+        Cow::default(),
+        None,
+        None,
+        AttrTaint::default(),
+    );
+    Parser::new(text)
+        .parse_entirely(|input| {
+            input.parse_comma_separated(|input| ContainerCondition::parse(&context, input))
+        })
+        .ok()
+}
+
 impl Tree {
+    pub fn container_query_text(&self, document: NodeId, query: &str) -> String {
+        parse_container_query(query, self.document(document).quirks_mode).map_or_else(
+            String::new,
+            |conditions| {
+                conditions
+                    .iter()
+                    .map(ToCss::to_css_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+        )
+    }
+
     pub fn media_text(&self, document: NodeId, query: &str) -> String {
         parse_media(query, self.document(document).quirks_mode).to_css_string()
     }
