@@ -19,6 +19,7 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
+import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
   firstChildOf,
@@ -441,11 +442,14 @@ function stringify(state: LiveRange): string {
 }
 
 export const AbstractRange = {
-  get_startContainer: (_: Realm, self: Platform) => wrap(rangeState(self).start),
-  get_startOffset: (_: Realm, self: Platform) => rangeState(self).startOffset,
-  get_endContainer: (_: Realm, self: Platform) => wrap(rangeState(self).end),
-  get_endOffset: (_: Realm, self: Platform) => rangeState(self).endOffset,
-  get_collapsed: (_: Realm, self: Platform) => isCollapsed(rangeState(self)),
+  get_startContainer: (_: Realm, self: Platform) => (isOpaqueRange(self) ? undefined : wrap(rangeState(self).start)),
+  get_startOffset: (R: Realm, self: Platform) =>
+    isOpaqueRange(self) ? opaqueRangeAccessors.get_startOffset(R, self) : rangeState(self).startOffset,
+  get_endContainer: (_: Realm, self: Platform) => (isOpaqueRange(self) ? undefined : wrap(rangeState(self).end)),
+  get_endOffset: (R: Realm, self: Platform) =>
+    isOpaqueRange(self) ? opaqueRangeAccessors.get_endOffset(R, self) : rangeState(self).endOffset,
+  get_collapsed: (R: Realm, self: Platform) =>
+    isOpaqueRange(self) ? opaqueRangeAccessors.get_collapsed(R, self) : isCollapsed(rangeState(self)),
 }
 
 export const StaticRange = {

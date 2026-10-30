@@ -68,6 +68,7 @@ import {
 } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
 import { ObservableEventTarget, observableImplementations } from './observable.ts'
+import { OpaqueRange, ValueRangeElement } from './opaque-range.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -759,6 +760,7 @@ for (const group of [
   registryImplementations,
   embeddedImplementations,
   fontImplementations(),
+  { OpaqueRange, HTMLInputElement: ValueRangeElement, HTMLTextAreaElement: ValueRangeElement },
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {
     implementations[name] = { ...implementations[name], ...entry }
