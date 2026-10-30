@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use cssparser::ToCss as _;
 use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
 use html5ever::{local_name, ns};
+use selectors::SelectorList;
 use selectors::matching::QuirksMode as SelectorQuirksMode;
-use selectors::parser::SelectorParseErrorKind;
+use selectors::parser::{ParseRelative, SelectorParseErrorKind};
 use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
@@ -27,7 +28,7 @@ use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
     DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
 };
-use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
+use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
@@ -300,6 +301,39 @@ fn child_rules(rule: &CssRule, guard: &SharedRwLockReadGuard) -> Option<Arc<Lock
         CssRule::Style(rule) => rule.read_with(guard).rules.clone(),
         _ => None,
     }
+}
+
+type Nesting = (CssRuleTypes, Option<CssRuleType>);
+
+fn nested(context: Nesting, rule_type: CssRuleType) -> Nesting {
+    let (mut types, relative) = context;
+    types.insert(rule_type);
+    let relative = if matches!(rule_type, CssRuleType::Style | CssRuleType::Scope) {
+        Some(rule_type)
+    } else {
+        relative
+    };
+    (types, relative)
+}
+
+fn enclosing_nesting(
+    rules: &Locked<CssRules>,
+    guard: &SharedRwLockReadGuard,
+    key: usize,
+    context: Nesting,
+) -> Option<Nesting> {
+    for rule in &rules.read_with(guard).0 {
+        if rule_key(rule) == key {
+            return Some(context);
+        }
+        if let Some(children) = child_rules(rule, guard)
+            && let Some(found) =
+                enclosing_nesting(&children, guard, key, nested(context, rule.rule_type()))
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn find_rule(
@@ -967,6 +1001,28 @@ impl Tree {
         child_rules(&rule, &guard)
     }
 
+    fn nesting(&self, handle: u32, key: usize) -> Nesting {
+        let Some(record) = self.sheet(handle) else {
+            return Nesting::default();
+        };
+        let guard = self.store.style_lock.read();
+        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
+        enclosing_nesting(&root, &guard, key, Nesting::default()).unwrap_or_default()
+    }
+
+    fn ensure_rule_list(&self, handle: u32, parent: usize) -> Option<Arc<Locked<CssRules>>> {
+        if let Some(rules) = self.rule_list(handle, parent) {
+            return Some(rules);
+        }
+        let Some(CssRule::Style(rule)) = self.rule(handle, parent) else {
+            return None;
+        };
+        let lock = &self.store.style_lock;
+        let rules = CssRules::new(Vec::new(), lock);
+        rule.write_with(&mut lock.write()).rules = Some(rules.clone());
+        Some(rules)
+    }
+
     fn keyframe(&self, handle: u32, key: usize) -> Option<Arc<Locked<Keyframe>>> {
         let record = self.sheet(handle)?;
         let guard = self.store.style_lock.read();
@@ -1096,21 +1152,19 @@ impl Tree {
         text: &str,
         index: usize,
     ) -> Result<usize, DomError> {
-        let rules = self.rule_list(handle, parent).ok_or(DomError::IndexSize)?;
+        let rules = self
+            .ensure_rule_list(handle, parent)
+            .ok_or(DomError::IndexSize)?;
         let record = self.sheet(handle).ok_or(DomError::InvalidState)?;
         let lock = self.store.style_lock.clone();
         let collector = ImportCollector::new(quirks(self.document(record.document).quirks_mode));
+        let (containing, relative) = match self.rule(handle, parent) {
+            Some(rule) => nested(self.nesting(handle, parent), rule.rule_type()),
+            _ => Nesting::default(),
+        };
         let parsed = {
             let guard = lock.read();
             let contents = record.sheet.0.contents.read_with(&guard).clone();
-            let containing = if parent == 0 {
-                CssRuleTypes::default()
-            } else {
-                self.rule(handle, parent)
-                    .map_or_else(CssRuleTypes::default, |rule| {
-                        CssRuleTypes::from(rule.rule_type())
-                    })
-            };
             rules
                 .read_with(&guard)
                 .parse_rule_for_insert(
@@ -1119,7 +1173,7 @@ impl Tree {
                     &contents,
                     index,
                     containing,
-                    None,
+                    relative,
                     record
                         .owner
                         .is_some()
@@ -1173,7 +1227,20 @@ impl Tree {
             Some(_) => return false,
             None => return self.set_keyframe_selector(handle, key, text),
         };
-        let Ok(selectors) = SelectorParser::parse_author_origin_no_namespace(text, &URL_DATA)
+        let relative = match self.nesting(handle, key).1 {
+            Some(CssRuleType::Style) => ParseRelative::ForNesting,
+            Some(CssRuleType::Scope) => ParseRelative::ForScope,
+            _ => ParseRelative::No,
+        };
+        let namespaces = Namespaces::default();
+        let parser = SelectorParser {
+            stylesheet_origin: Origin::Author,
+            namespaces: &namespaces,
+            url_data: &URL_DATA,
+            for_supports_rule: false,
+        };
+        let Ok(selectors) =
+            Parser::new(text).parse_entirely(|input| SelectorList::parse(&parser, input, relative))
         else {
             return false;
         };
