@@ -110,7 +110,14 @@ import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
 import { embeddedImplementations, mediaAttributeChanged } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
-import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
+import {
+  HTMLImageElement,
+  forgetImages,
+  imageAttributeChanged,
+  imagesAdopted,
+  pictureChildInserted,
+  pictureChildRemoved,
+} from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
 import { HTMLDialogElement, forgetModal } from './dialog.ts'
@@ -322,7 +329,7 @@ hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
-hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
+hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
@@ -361,7 +368,7 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
-  imageAttributeChanged(id, localName)
+  imageAttributeChanged(id, localName, oldValue, value)
   if (namespace === null) {
     mediaAttributeChanged(R, id, localName, value)
   }
@@ -775,13 +782,20 @@ function staticNodeListLive(R: Realm, root: number, filter: (id: number) => bool
 export { namespaceOf, NS_HTML, elementLocalName }
 
 hooks.htmlConstructor = htmlConstructor
-hooks.insertedFromLog = (node) => connected(node)
-hooks.removedFromLog = (node, parent) => {
+hooks.insertedFromLog = (node) => {
+  connected(node)
+  pictureChildInserted(node)
+}
+hooks.removedFromLog = (node, parent, next) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
   }
+  pictureChildRemoved(node, parent, next)
 }
-hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
+hooks.adoptedFromLog = (node, oldDocument) => {
+  adopted(node, oldDocument)
+  imagesAdopted(node)
+}
 hooks.movedFromLog = (node) => moved(node)
 implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 

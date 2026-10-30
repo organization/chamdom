@@ -38,6 +38,7 @@ import {
   read,
   resourceCount,
   TEXT_NODE,
+  TYPE_MASK,
   write,
 } from './native.ts'
 import type { EventTargetImpl } from './objects.ts'
@@ -1126,10 +1127,14 @@ export function syncResources(): void {
   const styles = new Set<number>()
   const links = new Set<number>()
   for (const id of binding.takeResources()) {
-    if ((read(id, KIND) & CONNECTED) === 0) {
+    const kind = read(id, KIND)
+    if ((kind & TYPE_MASK) !== ELEMENT_NODE) {
       continue
     }
     const name = elementLocalName(id)
+    if ((kind & CONNECTED) === 0 && name !== 'img') {
+      continue
+    }
     if (name === 'link') {
       if (!links.has(id)) {
         links.add(id)
