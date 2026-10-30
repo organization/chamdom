@@ -5,7 +5,7 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import { isDisabled } from './forms.ts'
+import { commitUserInput, isDisabled } from './forms.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
@@ -114,6 +114,7 @@ function setFocus(R: Realm, document: number, target: number): void {
     return
   }
   if (old !== 0) {
+    commitUserInput(old)
     state.activeElement = 0
     if (namespaceOf(old) === NS_HTML && ['iframe', 'frame'].includes(elementLocalName(old))) {
       blurFrameContents(old)
