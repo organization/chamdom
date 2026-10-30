@@ -1515,6 +1515,39 @@ impl Tree {
         result
     }
 
+    pub fn match_container(&mut self, element: NodeId, query: &str) -> bool {
+        if !self.is_connected(element) {
+            return false;
+        }
+        let document = self.owner_document(element);
+        let quirks = self.document(document).quirks_mode;
+        let Some(conditions) = crate::sheets::parse_container_query(query, quirks) else {
+            return false;
+        };
+        if self.computed_style(element).is_none() {
+            return false;
+        }
+        let (Some(style), Some(target)) = (
+            self.styles.get(&document),
+            ElementRef::new(&self.store, element),
+        ) else {
+            return false;
+        };
+        thread_state::enter(ThreadState::LAYOUT);
+        let matches = conditions.iter().any(|condition| {
+            condition
+                .matches(
+                    &style.stylist,
+                    target,
+                    None,
+                    &mut ComputedValueFlags::empty(),
+                )
+                .to_bool(false)
+        });
+        thread_state::exit(ThreadState::LAYOUT);
+        matches
+    }
+
     pub fn computed_value(
         &mut self,
         element: NodeId,

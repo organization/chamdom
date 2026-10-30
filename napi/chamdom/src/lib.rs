@@ -1163,6 +1163,16 @@ pub fn source_size(document: u32, sizes: String) -> f64 {
 }
 
 #[napi(catch_unwind)]
+pub fn match_container(element: u32, query: String) -> bool {
+    with(|tree| tree.match_container(node(element), &query))
+}
+
+#[napi(catch_unwind)]
+pub fn container_query_text(document: u32, query: String) -> String {
+    with(|tree| tree.container_query_text(node(document), &query))
+}
+
+#[napi(catch_unwind)]
 pub fn media_text(document: u32, query: String) -> String {
     with(|tree| tree.media_text(node(document), &query))
 }

@@ -116,6 +116,12 @@ export function load(): Model {
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
       partial interface ShadowRoot { Element? elementFromPoint(double x, double y); sequence<Element> elementsFromPoint(double x, double y); };
+      partial interface Element { ContainerQueryList matchContainer(CSSOMString query); };
+      [Exposed=Window] interface ContainerQueryList : EventTarget {
+        readonly attribute CSSOMString query;
+        readonly attribute boolean matches;
+        attribute EventHandler onchange;
+      };
     `),
   )
   roots.push(...parse(STREAMING_METHODS))

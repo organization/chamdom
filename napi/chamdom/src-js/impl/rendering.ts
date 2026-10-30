@@ -14,6 +14,7 @@ import { isBeingRendered } from './html.ts'
 import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
+import { reportContainerChanges } from './cssom.ts'
 
 interface ResizeObservation {
   target: number
@@ -159,6 +160,7 @@ function updateRendering(R: Realm): void {
     }
   }
   reportMediaChanges(R)
+  reportContainerChanges(R)
   if (closed(R)) {
     return
   }
