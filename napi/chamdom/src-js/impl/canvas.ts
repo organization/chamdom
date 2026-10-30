@@ -874,7 +874,7 @@ const textAccessors = Object.fromEntries(
           if (name === 'letterSpacing' || name === 'wordSpacing') {
             const state = contextState(self)
             const context = state.element === 0 ? state.realm.document : state.element
-            const block = context === 0 ? null : binding.styleSet(context, '', 'letter-spacing', value, false)
+            const block = context === 0 ? null : binding.styleSet(context, 0, '', 'letter-spacing', value, false)
             const normalized = block === null ? '' : binding.styleValue(context, block, 'letter-spacing')
             if (normalized !== '' && normalized !== 'normal' && !/^(inherit|initial|unset|revert)/.test(normalized)) {
               state.styles.text[name] = normalized
@@ -1044,7 +1044,7 @@ function resolveFont(context: number, element: number, value: string): ResolvedF
   if (/^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)) {
     return null
   }
-  const block = binding.styleSet(context, '', 'font', value, false)
+  const block = binding.styleSet(context, 0, '', 'font', value, false)
   if (block === null) {
     return null
   }

@@ -366,7 +366,7 @@ function familiesOf(R: Realm, font: string): string[] | null {
   if (document === 0) {
     return null
   }
-  const block = binding.styleSet(document, '', 'font', font, false)
+  const block = binding.styleSet(document, 0, '', 'font', font, false)
   if (block === null) {
     return null
   }

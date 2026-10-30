@@ -14,6 +14,7 @@ use style::properties::{
     PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration,
     parse_one_declaration_into, parse_style_attribute, property_counts,
 };
+use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, Origin};
 use style_traits::ParsingMode;
@@ -68,10 +69,6 @@ fn property(name: &str) -> Option<PropertyId> {
     PropertyId::parse_enabled_for_all_content(name).ok()
 }
 
-fn declaration_text(css: &str, quirks: QuirksMode) -> String {
-    serialize(&parse(css, quirks))
-}
-
 fn declaration_names(css: &str, quirks: QuirksMode) -> Vec<String> {
     parse(css, quirks)
         .declarations()
@@ -96,12 +93,12 @@ fn declaration_important(css: &str, name: &str, quirks: QuirksMode) -> bool {
 }
 
 fn declaration_set(
-    css: &str,
+    mut block: PropertyDeclarationBlock,
     name: &str,
     value: &str,
     important: bool,
     quirks: QuirksMode,
-) -> Option<String> {
+) -> Option<PropertyDeclarationBlock> {
     let id = property(name)?;
     let mut declarations = SourcePropertyDeclaration::default();
     parse_one_declaration_into(
@@ -116,7 +113,6 @@ fn declaration_set(
         CssRuleType::Style,
     )
     .ok()?;
-    let mut block = parse(css, quirks);
     let importance = if important {
         Importance::Important
     } else {
@@ -126,19 +122,21 @@ fn declaration_set(
     if block.prepare_for_update(&declarations, importance, &mut updates) {
         block.update(declarations.drain(), importance, &mut updates);
     }
-    Some(serialize(&block))
+    Some(block)
 }
 
-fn declaration_remove(css: &str, name: &str, quirks: QuirksMode) -> Option<(String, String)> {
+fn declaration_remove(
+    mut block: PropertyDeclarationBlock,
+    name: &str,
+) -> Option<(PropertyDeclarationBlock, String)> {
     let id = property(name)?;
-    let mut block = parse(css, quirks);
     let first = block.first_declaration_to_remove(&id)?;
     let mut removed = String::new();
     block
         .property_value_to_css(&id, &mut removed)
         .expect("writing to a String does not fail");
     block.remove_property(&id, first);
-    Some((serialize(&block), removed))
+    Some((block, removed))
 }
 
 pub fn css_supports(text: &str) -> bool {
@@ -166,7 +164,14 @@ fn supports_condition(text: &str) -> bool {
 
 pub fn css_supports_declaration(name: &str, value: &str) -> bool {
     crate::styling::enable_preferences();
-    declaration_set("", name, value, false, QuirksMode::NoQuirks).is_some()
+    declaration_set(
+        PropertyDeclarationBlock::new(),
+        name,
+        value,
+        false,
+        QuirksMode::NoQuirks,
+    )
+    .is_some()
 }
 
 impl Tree {
@@ -178,8 +183,37 @@ impl Tree {
         }
     }
 
-    pub fn style_text(&self, context: NodeId, css: &str) -> String {
-        declaration_text(css, self.quirks_for(context))
+    pub fn style_text(&mut self, context: NodeId, inline: Option<NodeId>, css: &str) -> String {
+        let block = parse(css, self.quirks_for(context));
+        self.keep_inline_style(inline, block)
+    }
+
+    fn style_block(
+        &self,
+        context: NodeId,
+        inline: Option<NodeId>,
+        css: &str,
+    ) -> PropertyDeclarationBlock {
+        let cached = inline.and_then(|element| self.element(element)?.inline_style.as_ref());
+        match cached {
+            Some((source, block)) if source == css => {
+                block.read_with(&self.store.style_lock.read()).clone()
+            }
+            _ => parse(css, self.quirks_for(context)),
+        }
+    }
+
+    fn keep_inline_style(
+        &mut self,
+        inline: Option<NodeId>,
+        block: PropertyDeclarationBlock,
+    ) -> String {
+        let text = serialize(&block);
+        if let Some(element) = inline.filter(|&element| self.element(element).is_some()) {
+            let block = Arc::new(self.store.style_lock.wrap(block));
+            self.store.element_mut(element).inline_style = Some((text.clone(), block));
+        }
+        text
     }
 
     pub fn style_names(&self, context: NodeId, css: &str) -> Vec<String> {
@@ -195,18 +229,28 @@ impl Tree {
     }
 
     pub fn style_set(
-        &self,
+        &mut self,
         context: NodeId,
+        inline: Option<NodeId>,
         css: &str,
         name: &str,
         value: &str,
         important: bool,
     ) -> Option<String> {
-        declaration_set(css, name, value, important, self.quirks_for(context))
+        let block = self.style_block(context, inline, css);
+        let block = declaration_set(block, name, value, important, self.quirks_for(context))?;
+        Some(self.keep_inline_style(inline, block))
     }
 
-    pub fn style_remove(&self, context: NodeId, css: &str, name: &str) -> Option<(String, String)> {
-        declaration_remove(css, name, self.quirks_for(context))
+    pub fn style_remove(
+        &mut self,
+        context: NodeId,
+        inline: Option<NodeId>,
+        css: &str,
+        name: &str,
+    ) -> Option<(String, String)> {
+        let (block, removed) = declaration_remove(self.style_block(context, inline, css), name)?;
+        Some((self.keep_inline_style(inline, block), removed))
     }
 }
 

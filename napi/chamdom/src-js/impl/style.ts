@@ -46,6 +46,8 @@ const propertyName = (name: string): string => (name.startsWith('--') ? name : a
 const fontFace = (state: StyleState): { sheet: number; key: number } | null =>
   state.rule?.fontFace === true ? state.rule : null
 
+const inlineOf = (state: StyleState): number => (state.rule === null ? state.element : 0)
+
 const sourceOf = (state: StyleState): string => {
   if (state.rule?.fontFace === true) {
     return binding.fontFaceText(state.rule.sheet, state.rule.key)
@@ -111,7 +113,14 @@ function setValue(R: Realm, state: StyleState, property: string, value: string, 
     binding.setFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property), value)
     return
   }
-  const next = binding.styleSet(state.context, sourceOf(state), propertyName(property), value, priority !== '')
+  const next = binding.styleSet(
+    state.context,
+    inlineOf(state),
+    sourceOf(state),
+    propertyName(property),
+    value,
+    priority !== '',
+  )
   if (next !== null) {
     commit(R, state, next)
   }
@@ -123,7 +132,7 @@ function removeValue(R: Realm, state: StyleState, property: string): string {
   if (rule !== null) {
     return binding.removeFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
   }
-  const result = binding.styleRemove(state.context, sourceOf(state), propertyName(property))
+  const result = binding.styleRemove(state.context, inlineOf(state), sourceOf(state), propertyName(property))
   if (result === null) {
     return ''
   }
@@ -139,12 +148,12 @@ export const CSSStyleDeclaration = {
     if (state.computed !== null) {
       return ''
     }
-    return fontFace(state) !== null ? sourceOf(state) : binding.styleText(state.context, sourceOf(state))
+    return fontFace(state) !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
     checkWritable(R, state)
-    commit(R, state, fontFace(state) !== null ? value : binding.styleText(state.context, value))
+    commit(R, state, fontFace(state) !== null ? value : binding.styleText(state.context, inlineOf(state), value))
   },
   get_length(_: Realm, self: Platform): number {
     const state = styleState(self)
