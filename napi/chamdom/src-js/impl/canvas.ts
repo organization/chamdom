@@ -245,13 +245,21 @@ const HTMLCanvasElement = {
     setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value)),
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
     const extra = NodeImpl.extra(self as NodeImpl)
-    if (contextId !== '2d') {
+    const id = idOfSelf(self)
+    if (contextId === 'bitmaprenderer') {
+      if (extra.context2d !== undefined) {
+        return null
+      }
+      return (extra.bitmapContext ??= create(R, IFACE.ImageBitmapRenderingContext, BitmapContextImpl, [
+        { canvas: proxyOf(self), element: id },
+      ])) as object
+    }
+    if (contextId !== '2d' || extra.bitmapContext !== undefined) {
       return null
     }
     if (extra.context2d !== undefined) {
       return extra.context2d as object
     }
-    const id = idOfSelf(self)
     const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), contextSettings(R, options))
     extra.context2d = context
     return context
@@ -530,6 +538,7 @@ interface BitmapState {
 }
 
 class OffscreenImpl extends StateImpl<OffscreenState> {}
+class BitmapContextImpl extends StateImpl<{ canvas: object; element: number }> {}
 class BitmapImpl extends StateImpl<BitmapState> {}
 
 const offscreenState = (self: Platform): OffscreenState => StateImpl.state(self as OffscreenImpl)
@@ -669,6 +678,38 @@ const ImageBitmap = {
     state.handle = 0
     state.width = 0
     state.height = 0
+  },
+}
+
+const ImageBitmapRenderingContext = {
+  get_canvas: (_: Realm, self: Platform) => StateImpl.state(self as BitmapContextImpl).canvas,
+  transferFromImageBitmap(R: Realm, self: Platform, bitmap: object | null): void {
+    const id = StateImpl.state(self as BitmapContextImpl).element
+    let source: BitmapState = { handle: 0, width: canvasWidth(id), height: canvasHeight(id), clean: true }
+    if (bitmap !== null) {
+      const state = bitmapState(Platform.unwrap(bitmap)!)
+      if (state.handle === 0) {
+        throw domException(R, 'InvalidStateError', 'The ImageBitmap has been detached.')
+      }
+      source = { ...state }
+      state.handle = 0
+      state.width = 0
+      state.height = 0
+    }
+    const previous = contextHandles.get(id)
+    if (previous !== undefined) {
+      releaseCanvas(previous)
+    }
+    const handle = binding.canvasCreate(source.width, source.height, 0)
+    contextHandles.set(id, handle)
+    if (source.handle !== 0) {
+      const { width, height } = source
+      binding.canvasDrawImage(handle, source.handle, new Float64Array([0, 0, width, height, 0, 0, width, height]))
+      binding.imageRelease(source.handle)
+    }
+    if (!source.clean) {
+      tainted.add(handle)
+    }
   },
 }
 
@@ -1564,4 +1605,5 @@ export const canvasImplementations = (): Record<string, Record<string, unknown>>
   OffscreenCanvas,
   OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D,
   ImageBitmap,
+  ImageBitmapRenderingContext,
 })
