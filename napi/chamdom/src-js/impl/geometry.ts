@@ -384,6 +384,18 @@ function scrollElementTo(
   performScroll(R, self, wrap(id)!, id, behavior, to, current)
 }
 
+const PAGE_STEP = 0.875
+
+export function scrollByPage(R: Realm, id: number, x: number, y: number): void {
+  const self = Platform.unwrap(wrap(id)!)!
+  const step = (axis: 0 | 1): number =>
+    isViewportElement(id) ||
+    !['visible', 'clip'].includes(binding.computedValue(id, axis === 0 ? 'overflow-x' : 'overflow-y') ?? 'visible')
+      ? Math.max(1, clientSize(id, axis) * PAGE_STEP)
+      : 0
+  scrollElementTo(R, self, scrollValue(self, 'left') + x * step(0), scrollValue(self, 'top') + y * step(1))
+}
+
 const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
   axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined)
 
