@@ -343,16 +343,17 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
     refreshSlots()
   }
   if (
-    localName === 'checked' ||
-    localName === 'selected' ||
-    localName === 'size' ||
-    localName === 'multiple' ||
-    localName === 'disabled' ||
-    localName === 'type' ||
-    localName === 'name' ||
-    localName === 'form' ||
-    localName === 'alpha' ||
-    localName === 'colorspace'
+    namespace === null &&
+    (localName === 'checked' ||
+      localName === 'selected' ||
+      localName === 'size' ||
+      localName === 'multiple' ||
+      localName === 'disabled' ||
+      localName === 'type' ||
+      localName === 'name' ||
+      localName === 'form' ||
+      localName === 'alpha' ||
+      localName === 'colorspace')
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
