@@ -728,7 +728,20 @@ implementations.ShadowRoot = {
   get_adoptedStyleSheets: (_: Realm, self: Platform) => adoptedSheets(self),
   set_adoptedStyleSheets: setAdoptedSheets,
 }
-implementations.HTMLStyleElement = { ...implementations.HTMLStyleElement, get_sheet: ownerSheet }
+implementations.HTMLStyleElement = {
+  ...implementations.HTMLStyleElement,
+  get_sheet: ownerSheet,
+  get_disabled(_: Realm, self: Platform): boolean {
+    const sheet = binding.sheetForOwner(idOfSelf(self))
+    return sheet !== 0 && binding.sheetDisabled(sheet)
+  },
+  set_disabled(_: Realm, self: Platform, value: boolean): void {
+    const sheet = binding.sheetForOwner(idOfSelf(self))
+    if (sheet !== 0) {
+      binding.setSheetDisabled(sheet, value)
+    }
+  },
+}
 implementations.HTMLLinkElement = {
   ...implementations.HTMLLinkElement,
   get_sheet: ownerSheet,
