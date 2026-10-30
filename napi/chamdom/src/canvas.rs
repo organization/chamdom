@@ -6,7 +6,9 @@ use chamdom::canvas::{
     Shared, StringProperty, TextOptions, color,
 };
 use chamdom::{NodeId, Tree};
-use napi::bindgen_prelude::{Buffer, Env, Float64Array, Uint8Array, Uint8ClampedArray};
+use napi::bindgen_prelude::{
+    Buffer, Env, Float32Array, Float64Array, Uint8Array, Uint8ClampedArray,
+};
 use napi_derive::napi;
 
 use crate::{with, write_back};
@@ -81,11 +83,20 @@ fn device_path(context: &Context2D, shared: &Shared, path: u32) -> Option<BezPat
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_create(width: u32, height: u32, color_space: u32) -> u32 {
+pub fn canvas_create(width: u32, height: u32, color_space: u32, float: Option<bool>) -> u32 {
     with(|tree| {
-        tree.canvases
-            .create(width, height, Profile::predefined(color_space))
+        tree.canvases.create(
+            width,
+            height,
+            Profile::predefined(color_space),
+            float.unwrap_or(false),
+        )
     })
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_is_float(handle: u32) -> bool {
+    with_context(handle, |context, _| context.is_float())
 }
 
 #[napi(catch_unwind)]
@@ -512,6 +523,18 @@ pub fn image_from_rgba(data: Uint8Array, width: u32, height: u32, color_space: u
 }
 
 #[napi(catch_unwind)]
+pub fn image_from_rgba_f32(data: Float32Array, width: u32, height: u32, color_space: u32) -> u32 {
+    let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
+        return 0;
+    };
+    chamdom::canvas::image::from_rgba_f32(usize::from(w), usize::from(h), &data)
+        .and_then(|pixels| Bitmap::from_float(w, h, pixels, Profile::predefined(color_space)))
+        .map_or(0, |image| {
+            with(|tree| tree.canvases.shared.add_image(image))
+        })
+}
+
+#[napi(catch_unwind)]
 pub fn image_decode(bytes: Uint8Array) -> Vec<u32> {
     chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |image| {
         let width = u32::from(image.pixmap.width());
@@ -632,6 +655,51 @@ pub fn canvas_get_image_data(
         context.get_image_data((x as i64, y as i64), width.max(1), &profile, pixels);
     });
     write_back(env, &mut out)
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn canvas_get_image_data_f32(
+    env: &Env,
+    handle: u32,
+    x: f64,
+    y: f64,
+    mut out: Float32Array,
+    width: u32,
+    color_space: u32,
+) -> napi::Result<()> {
+    // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
+    let pixels = unsafe { out.as_mut() };
+    let profile = Profile::predefined(color_space);
+    with_context(handle, |context, _| {
+        context.get_image_data_f32((x as i64, y as i64), width.max(1), &profile, pixels);
+    });
+    write_back(env, &mut out)
+}
+
+#[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn canvas_put_image_data_f32(
+    handle: u32,
+    data: Float32Array,
+    width: u32,
+    color_space: u32,
+    values: Float64Array,
+) {
+    if values.len() < 6 {
+        return;
+    }
+    let value = |index: usize| values[index] as i64;
+    let profile = Profile::predefined(color_space);
+    with_context(handle, |context, _| {
+        context.put_image_data_f32(
+            &data,
+            width,
+            &profile,
+            (value(0), value(1)),
+            (value(2), value(3), value(4), value(5)),
+        );
+    });
 }
 
 #[napi(catch_unwind)]

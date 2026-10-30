@@ -17,8 +17,8 @@ use vello_cpu::peniko::{
     InterpolationAlphaSpace, Mix,
 };
 use vello_cpu::{
-    Image, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext, RenderMode, Resources,
-    TargetInit,
+    FloatPixmap, Image, ImageId, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext,
+    RenderMode, Resources, TargetInit,
 };
 
 pub use color::Color;
@@ -362,6 +362,8 @@ pub struct Context2D {
     height: u16,
     profile: Arc<Profile>,
     bitmap: Pixmap,
+    float: Option<Vec<[f32; 4]>>,
+    floating: Vec<ImageId>,
     blank: bool,
     render: Option<RenderContext>,
     complete: Option<bool>,
@@ -420,11 +422,12 @@ fn clamp_size(value: u32) -> u16 {
 }
 
 impl Canvases {
-    pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>) -> u32 {
+    pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>, float: bool) -> u32 {
         let context = Box::new(Context2D::new(
             clamp_size(width),
             clamp_size(height),
             profile,
+            float,
         ));
         if let Some(index) = self.free_contexts.pop() {
             self.contexts[index as usize - 1] = Some(context);
@@ -448,7 +451,15 @@ impl Canvases {
     pub fn snapshot(&mut self, handle: u32) -> Option<Bitmap> {
         let context = slot_mut(&mut self.contexts, handle)?;
         context.flush();
-        Some(Bitmap::new(context.bitmap.clone(), context.profile.clone()))
+        Some(match &context.float {
+            Some(float) => Bitmap::from_float(
+                context.width,
+                context.height,
+                float.clone(),
+                context.profile.clone(),
+            )?,
+            None => Bitmap::new(context.bitmap.clone(), context.profile.clone()),
+        })
     }
 }
 
@@ -539,15 +550,21 @@ impl Shared {
         paint: &Paint,
         smoothing: bool,
         profile: &Profile,
+        float: bool,
     ) -> Option<(PaintType, Option<Rect>)> {
+        let space = profile.color_space();
         match paint {
             Paint::Color(color) => Some((
-                PaintType::Solid(color.in_space(profile.color_space())),
+                PaintType::Solid(if float {
+                    color.in_space_unclamped(space)
+                } else {
+                    color.in_space(space)
+                }),
                 None,
             )),
             Paint::Gradient(handle) => {
                 let record = slot(&self.gradients, *handle)?;
-                Some((gradient_paint(record, profile.color_space())?, None))
+                Some((gradient_paint(record, space, float)?, None))
             }
             Paint::Pattern(handle) => {
                 let record = slot(&self.patterns, *handle)?;
@@ -600,7 +617,7 @@ impl Shared {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn gradient_paint(record: &GradientRecord, space: ColorSpace) -> Option<PaintType> {
+fn gradient_paint(record: &GradientRecord, space: ColorSpace, float: bool) -> Option<PaintType> {
     if record.stops.is_empty() {
         return Some(PaintType::Solid(AlphaColor::TRANSPARENT));
     }
@@ -628,7 +645,11 @@ fn gradient_paint(record: &GradientRecord, space: ColorSpace) -> Option<PaintTyp
         .iter()
         .map(|(offset, color)| ColorStop {
             offset: *offset as f32,
-            color: DynamicColor::from_alpha_color(color.in_space(space)),
+            color: DynamicColor::from_alpha_color(if float {
+                color.in_space_unclamped(space)
+            } else {
+                color.in_space(space)
+            }),
         })
         .collect();
     gradient.stops = ColorStops::from(stops.as_slice());
@@ -644,8 +665,12 @@ impl Bitmap {
         flip: bool,
         smoothing: bool,
     ) -> Self {
-        let mut context =
-            Context2D::new(clamp_size(width), clamp_size(height), self.profile.clone());
+        let mut context = Context2D::new(
+            clamp_size(width),
+            clamp_size(height),
+            self.profile.clone(),
+            self.float.is_some(),
+        );
         if flip {
             context.set_transform(Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(height)]));
         }
@@ -653,7 +678,11 @@ impl Bitmap {
         let destination = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
         context.draw_image(self, source, destination);
         context.flush();
-        Self::new(context.bitmap, context.profile)
+        match context.float {
+            Some(float) => Self::from_float(context.width, context.height, float, context.profile)
+                .expect("the pixel count matches the context size"),
+            None => Self::new(context.bitmap, context.profile),
+        }
     }
 }
 
@@ -674,12 +703,19 @@ fn settings(clear: bool) -> RasterizerSettings {
 }
 
 impl Context2D {
-    fn new(width: u16, height: u16, profile: Arc<Profile>) -> Self {
+    fn new(width: u16, height: u16, profile: Arc<Profile>, float: bool) -> Self {
+        let pixels = usize::from(width) * usize::from(height);
         Self {
             width,
             height,
             profile,
-            bitmap: Pixmap::new(width, height),
+            bitmap: if float {
+                Pixmap::new(0, 0)
+            } else {
+                Pixmap::new(width, height)
+            },
+            float: float.then(|| vec![[0.0; 4]; pixels]),
+            floating: Vec::new(),
             blank: true,
             render: None,
             complete: None,
@@ -699,17 +735,44 @@ impl Context2D {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        *self = Self::new(clamp_size(width), clamp_size(height), self.profile.clone());
+        *self = Self::new(
+            clamp_size(width),
+            clamp_size(height),
+            self.profile.clone(),
+            self.float.is_some(),
+        );
     }
 
     pub fn clear_bitmap(&mut self) {
         self.flush();
-        self.bitmap = Pixmap::new(self.width, self.height);
+        if let Some(float) = &mut self.float {
+            float.fill([0.0; 4]);
+        } else {
+            self.bitmap = Pixmap::new(self.width, self.height);
+        }
         self.blank = true;
     }
 
     pub fn reset(&mut self) {
-        *self = Self::new(self.width, self.height, self.profile.clone());
+        *self = Self::new(
+            self.width,
+            self.height,
+            self.profile.clone(),
+            self.float.is_some(),
+        );
+    }
+
+    pub fn is_float(&self) -> bool {
+        self.float.is_some()
+    }
+
+    fn float_source(&mut self, image: &Bitmap) -> ImageSource {
+        let float = image.float_in(&self.profile);
+        let id = self
+            .resources
+            .register_float_image(Arc::new(float), image.pixmap.clone());
+        self.floating.push(id);
+        ImageSource::opaque_id_with_transparency_hint(id, true)
     }
 
     fn empty(&self) -> bool {
@@ -919,11 +982,23 @@ impl Context2D {
         if self.complete.is_none() {
             let background = complete && !self.blank;
             if background {
+                let image = match &self.float {
+                    Some(float) => {
+                        let pixels = FloatPixmap::new(width, height, float.clone())
+                            .expect("the pixel count matches the context size");
+                        let id = self
+                            .resources
+                            .register_float_image(Arc::new(pixels), Arc::new(Pixmap::new(1, 1)));
+                        self.floating.push(id);
+                        ImageSource::opaque_id_with_transparency_hint(id, true)
+                    }
+                    None => ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
+                };
                 render.set_transform(Affine::IDENTITY);
                 render.set_paint_transform(Affine::IDENTITY);
                 render.set_blend_mode(BlendMode::default());
                 render.set_paint(PaintType::Image(Image {
-                    image: ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
+                    image,
                     sampler: ImageSampler {
                         x_extend: Extend::Pad,
                         y_extend: Extend::Pad,
@@ -951,8 +1026,20 @@ impl Context2D {
             return;
         };
         render.flush();
-        render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
+        if let Some(float) = &mut self.float {
+            render.render_f32_with(
+                float.as_flattened_mut(),
+                (self.width, self.height),
+                &mut self.resources,
+                settings(complete),
+            );
+        } else {
+            render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
+        }
         render.reset();
+        for id in self.floating.drain(..) {
+            self.resources.destroy_image(id);
+        }
         self.blank = false;
     }
 
@@ -988,8 +1075,12 @@ impl Context2D {
         }
         let stroke = matches!(action, Action::Stroke | Action::Text(_, true));
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
-        else {
+        let Some((paint_type, region)) = shared.paint(
+            &paint,
+            self.state.smoothing,
+            &self.profile,
+            self.float.is_some(),
+        ) else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1119,8 +1210,15 @@ impl Context2D {
         let mapping = Affine::translate((destination.x0, destination.y0))
             * Affine::scale_non_uniform(scale_x, scale_y)
             * Affine::translate((-source.x0, -source.y0));
+        let source = if self.float.is_some() {
+            let composite = self.state.composite;
+            self.render(!matches!(composite, Composite::Compose(Compose::SrcOver)));
+            self.float_source(image)
+        } else {
+            ImageSource::Pixmap(image.pixmap_in(&self.profile))
+        };
         let paint = PaintType::Image(Image {
-            image: ImageSource::Pixmap(image.pixmap_in(&self.profile)),
+            image: source,
             sampler: ImageSampler {
                 x_extend: Extend::Pad,
                 y_extend: Extend::Pad,
@@ -1201,8 +1299,12 @@ impl Context2D {
             return;
         }
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
-        else {
+        let Some((paint_type, region)) = shared.paint(
+            &paint,
+            self.state.smoothing,
+            &self.profile,
+            self.float.is_some(),
+        ) else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1440,6 +1542,50 @@ impl Context2D {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn read_float(&mut self, (x, y): (i64, i64), width: u32, profile: &Profile, out: &mut [f32]) {
+        self.flush();
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let conversion = profile::Conversion::new(&self.profile, profile);
+        let rows = out.as_chunks_mut::<4>().0.chunks_mut(width as usize);
+        for (source_y, line) in (y..).zip(rows) {
+            for (source_x, target) in (x..).zip(line) {
+                if source_x < 0
+                    || source_y < 0
+                    || source_x >= canvas_width
+                    || source_y >= canvas_height
+                {
+                    *target = [0.0; 4];
+                    continue;
+                }
+                let index = (source_y * canvas_width + source_x) as usize;
+                let pixel = match &self.float {
+                    Some(float) => image::unpremultiply_f32(float[index]),
+                    None => image::unpremultiply(self.bitmap.data()[index])
+                        .map(|channel| f32::from(channel) / 255.0),
+                };
+                let [red, green, blue, alpha] = pixel;
+                let [red, green, blue] = conversion
+                    .as_ref()
+                    .map_or([red, green, blue], |conversion| {
+                        conversion.rgb_f32([red, green, blue])
+                    });
+                *target = [red, green, blue, alpha];
+            }
+        }
+    }
+
+    pub fn get_image_data_f32(
+        &mut self,
+        origin: (i64, i64),
+        width: u32,
+        profile: &Profile,
+        out: &mut [f32],
+    ) {
+        self.read_float(origin, width, profile, out);
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn get_image_data(
         &mut self,
         (x, y): (i64, i64),
@@ -1447,6 +1593,14 @@ impl Context2D {
         profile: &Profile,
         out: &mut [u8],
     ) {
+        if self.float.is_some() {
+            let mut float = vec![0.0; out.len()];
+            self.read_float((x, y), width, profile, &mut float);
+            for (target, value) in out.iter_mut().zip(float) {
+                *target = color::channel(value);
+            }
+            return;
+        }
         self.flush();
         let canvas_width = i64::from(self.width);
         let canvas_height = i64::from(self.height);
@@ -1471,6 +1625,57 @@ impl Context2D {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn put_image_data_f32(
+        &mut self,
+        data: &[f32],
+        data_width: u32,
+        profile: &Profile,
+        origin: (i64, i64),
+        dirty: (i64, i64, i64, i64),
+    ) {
+        self.flush();
+        let (dx, dy) = origin;
+        let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
+        let canvas_width = i64::from(self.width);
+        let canvas_height = i64::from(self.height);
+        let stride = i64::from(data_width);
+        let conversion = profile::Conversion::new(profile, &self.profile);
+        for row in dirty_y..dirty_y + dirty_height {
+            for column in dirty_x..dirty_x + dirty_width {
+                let target_x = dx + column;
+                let target_y = dy + row;
+                if target_x < 0
+                    || target_y < 0
+                    || target_x >= canvas_width
+                    || target_y >= canvas_height
+                {
+                    continue;
+                }
+                let offset = ((row * stride + column) * 4) as usize;
+                let Some(&[red, green, blue, alpha]) = data.get(offset..offset + 4) else {
+                    continue;
+                };
+                let [red, green, blue] = conversion
+                    .as_ref()
+                    .map_or([red, green, blue], |conversion| {
+                        conversion.rgb_f32([red, green, blue])
+                    });
+                let index = (target_y * canvas_width + target_x) as usize;
+                match &mut self.float {
+                    Some(float) => {
+                        float[index] = image::premultiply_f32([red, green, blue, alpha]);
+                    }
+                    None => {
+                        self.bitmap.data_mut()[index] =
+                            image::premultiply([red, green, blue, alpha].map(color::channel));
+                    }
+                }
+            }
+        }
+        self.blank = false;
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn put_image_data(
         &mut self,
         data: &[u8],
@@ -1479,6 +1684,11 @@ impl Context2D {
         origin: (i64, i64),
         dirty: (i64, i64, i64, i64),
     ) {
+        if self.float.is_some() {
+            let float: Vec<f32> = data.iter().map(|&value| f32::from(value) / 255.0).collect();
+            self.put_image_data_f32(&float, data_width, profile, origin, dirty);
+            return;
+        }
         self.flush();
         let (dx, dy) = origin;
         let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
@@ -1516,6 +1726,12 @@ impl Context2D {
 
     pub fn png(&mut self) -> Vec<u8> {
         let (width, height) = (self.width, self.height);
+        if self.float.is_some() {
+            let mut float = vec![0.0; usize::from(width) * usize::from(height) * 4];
+            let profile = self.profile.clone();
+            self.read_float((0, 0), u32::from(width), &profile, &mut float);
+            return image::encode_png16(&float, width, height, &profile);
+        }
         let mut rgba = vec![0; usize::from(width) * usize::from(height) * 4];
         let profile = self.profile.clone();
         self.get_image_data((0, 0), u32::from(width), &profile, &mut rgba);
