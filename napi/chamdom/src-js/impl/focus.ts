@@ -166,12 +166,30 @@ function focusDelegate(host: number): number {
   return 0
 }
 
-export function focus(R: Realm, id: number, _options: unknown): void {
+let pointerFocus = false
+
+export function notePointerFocus(pending: boolean): void {
+  pointerFocus = pending
+}
+
+export function noteKeyboardInput(document: number): void {
+  const state = documentState(document)
+  if (!state.focusVisible) {
+    state.focusVisible = true
+    focusChanges++
+  }
+}
+
+export function focus(R: Realm, id: number, options: unknown): void {
   const target = delegatesFocus(id) ? focusDelegate(id) : isFocusable(id) ? id : 0
   if (target === 0) {
     return
   }
-  setFocus(R, ownerDocumentOf(id), target)
+  const document = ownerDocumentOf(id)
+  const state = documentState(document)
+  const requested = (options as { focusVisible?: boolean } | null | undefined)?.focusVisible
+  state.focusVisible = requested ?? (!pointerFocus && state.focusVisible)
+  setFocus(R, document, target)
   scheduleRendering(R)
 }
 

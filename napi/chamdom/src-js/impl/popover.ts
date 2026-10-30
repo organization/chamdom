@@ -8,7 +8,15 @@ import { documentState } from './document.ts'
 import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
-import { focus, focusedElement, isFocusable, navigateSequentially, setNavigationStart } from './focus.ts'
+import {
+  focus,
+  focusedElement,
+  isFocusable,
+  navigateSequentially,
+  noteKeyboardInput,
+  notePointerFocus,
+  setNavigationStart,
+} from './focus.ts'
 import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -785,6 +793,10 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (isPointer && node !== 0) {
     lightDismiss(R, node, state.type)
   }
+  notePointerFocus(false)
+  if (state.type === 'keydown' && node !== 0 && !init.ctrlKey && !init.altKey && !init.metaKey) {
+    noteKeyboardInput(ownerDocumentOf(node))
+  }
   const notCanceled = dispatch(R, impl, target)
   const global = node === 0 ? R : realmOfNode(node)
   if (
@@ -800,6 +812,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   }
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
+    notePointerFocus(notCanceled)
   }
   if (notCanceled && node !== 0) {
     if (state.type === 'keydown' && init.key === 'Tab') {
