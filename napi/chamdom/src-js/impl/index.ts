@@ -104,6 +104,7 @@ import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
+import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
 import { embeddedImplementations } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
@@ -321,6 +322,7 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
     inertFixup(id)
   } else if (namespace === null) {
     elementReferenceChanged(id, localName)
+    ariaReferenceChanged(id, localName)
   }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)
@@ -721,6 +723,7 @@ for (const group of [
   tableImplementations,
   popoverImplementations,
   elementInternalsImplementations,
+  ariaImplementations,
   embeddedImplementations,
   fontImplementations(),
 ] as Record<string, Record<string, unknown>>[]) {
