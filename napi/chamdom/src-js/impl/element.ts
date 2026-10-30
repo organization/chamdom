@@ -178,6 +178,22 @@ export function setAttributeValue(
   changed(R, id, localName, namespace, oldValue, value)
 }
 
+function replaceAttribute(
+  R: Realm,
+  id: number,
+  localName: string,
+  value: string,
+  prefix: string | null,
+  namespace: string | null,
+): void {
+  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
+  binding.replaceAttribute(id, namespace, prefix, localName, value)
+  if (namespace === null) {
+    byLocalName.set(id, localName, value)
+  }
+  changed(R, id, localName, namespace, oldValue, value)
+}
+
 export function removeAttributeValue(R: Realm, id: number, localName: string, namespace: string | null = null): void {
   const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
   if (binding.removeAttributeNs(id, namespace, localName)) {
@@ -406,7 +422,7 @@ function setAttributeNode(R: Realm, self: Platform, attr: object): object | null
   if (state.document !== ownerDocumentOf(id)) {
     state.document = ownerDocumentOf(id)
   }
-  setAttributeValue(R, id, state.localName, value, state.prefix, state.namespace)
+  replaceAttribute(R, id, state.localName, value, state.prefix, state.namespace)
   state.element = id
   attrNodes(self).set(attrKey(state.namespace, state.localName), attr)
   return old
