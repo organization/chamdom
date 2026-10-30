@@ -269,14 +269,14 @@ function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boo
 }
 
 export function retarget(target: number, against: number): number {
-  let current = target
-  for (let root = rootOf(current); current !== 0 && isShadowRoot(root); root = rootOf(current)) {
-    if (isShadowIncludingInclusiveAncestor(root, against)) {
-      break
+  for (let current = target; current !== 0;) {
+    const root = rootOf(current)
+    if (!isShadowRoot(root) || isShadowIncludingInclusiveAncestor(root, against)) {
+      return current
     }
     current = shadowHost(root)
   }
-  return current
+  return 0
 }
 
 function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): object {

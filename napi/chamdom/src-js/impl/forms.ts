@@ -1650,7 +1650,7 @@ const HTMLOptionsCollection = {
 const HTMLOptionElement = {
   get_form(_: Realm, self: Platform): object | null {
     const select = selectOf(idOfSelf(self))
-    return select === 0 ? null : wrap(formOwner(select))
+    return select === 0 ? null : wrap(retarget(formOwner(select), idOfSelf(self)))
   },
   get_label(_: Realm, self: Platform): string {
     const id = idOfSelf(self)
@@ -1963,7 +1963,7 @@ const HTMLLabelElement = {
   get_control: (_: Realm, self: Platform) => wrap(retarget(labeledControl(idOfSelf(self)), idOfSelf(self))),
   get_form(_: Realm, self: Platform): object | null {
     const control = labeledControl(idOfSelf(self))
-    return control === 0 ? null : wrap(formOwner(control))
+    return control === 0 ? null : wrap(retarget(formOwner(control), idOfSelf(self)))
   },
 }
 
@@ -2070,7 +2070,7 @@ const HTMLDataListElement = {
 const HTMLLegendElement = {
   get_form(_: Realm, self: Platform): object | null {
     const parent = parentOf(idOfSelf(self))
-    return parent !== 0 && isHTML(parent, 'fieldset') ? wrap(formOwner(parent)) : null
+    return parent !== 0 && isHTML(parent, 'fieldset') ? wrap(retarget(formOwner(parent), parent)) : null
   },
 }
 
