@@ -481,6 +481,7 @@ export function updateImageData(id: number): void {
   state.url = url.href
   clearImage(state)
   state.state = 'unavailable'
+  settleDecodes(R, state, false)
   const load = (): void => {
     if (state.generation !== generation) {
       return

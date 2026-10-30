@@ -1,8 +1,8 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
+use vello_cpu::{FloatPixmap, Pixmap};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -20,6 +20,7 @@ fn options() -> DecoderOptions {
 #[derive(Clone)]
 pub struct Bitmap {
     pub pixmap: Arc<Pixmap>,
+    pub float: Option<Arc<FloatPixmap>>,
     pub profile: Arc<Profile>,
 }
 
@@ -27,8 +28,51 @@ impl Bitmap {
     pub fn new(pixmap: Pixmap, profile: Arc<Profile>) -> Self {
         Self {
             pixmap: Arc::new(pixmap),
+            float: None,
             profile,
         }
+    }
+
+    pub fn from_float(
+        width: u16,
+        height: u16,
+        pixels: Vec<[f32; 4]>,
+        profile: Arc<Profile>,
+    ) -> Option<Self> {
+        let mut pixmap = Pixmap::new(width, height);
+        for (target, &source) in pixmap.data_mut().iter_mut().zip(&pixels) {
+            *target = premultiply(unpremultiply_f32(source).map(super::color::channel));
+        }
+        Some(Self {
+            pixmap: Arc::new(pixmap),
+            float: Some(Arc::new(FloatPixmap::new(width, height, pixels)?)),
+            profile,
+        })
+    }
+
+    pub fn float_in(&self, profile: &Profile) -> FloatPixmap {
+        let pixels: Vec<[f32; 4]> = match &self.float {
+            Some(float) => float.data().to_vec(),
+            None => self
+                .pixmap
+                .data()
+                .iter()
+                .map(|pixel| [pixel.r, pixel.g, pixel.b, pixel.a].map(|c| f32::from(c) / 255.0))
+                .collect(),
+        };
+        let pixels = match Conversion::new(&self.profile, profile) {
+            Some(conversion) => pixels
+                .into_iter()
+                .map(|pixel| {
+                    let [red, green, blue, alpha] = unpremultiply_f32(pixel);
+                    let [red, green, blue] = conversion.rgb_f32([red, green, blue]);
+                    premultiply_f32([red, green, blue, alpha])
+                })
+                .collect(),
+            None => pixels,
+        };
+        FloatPixmap::new(self.pixmap.width(), self.pixmap.height(), pixels)
+            .expect("the pixel count matches the bitmap size")
     }
 
     pub fn pixmap_in(&self, profile: &Profile) -> Arc<Pixmap> {
@@ -49,6 +93,30 @@ pub fn premultiply([red, green, blue, alpha]: [u8; 4]) -> PremulRgba8 {
         b: scale(blue),
         a: alpha,
     }
+}
+
+pub fn premultiply_f32([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
+    [red * alpha, green * alpha, blue * alpha, alpha]
+}
+
+pub fn unpremultiply_f32([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
+    if alpha == 0.0 {
+        [0.0; 4]
+    } else {
+        [red / alpha, green / alpha, blue / alpha, alpha]
+    }
+}
+
+pub fn from_rgba_f32(width: usize, height: usize, rgba: &[f32]) -> Option<Vec<[f32; 4]>> {
+    if rgba.len() < width.checked_mul(height)?.checked_mul(4)? {
+        return None;
+    }
+    Some(
+        rgba.as_chunks::<4>().0[..width * height]
+            .iter()
+            .map(|&pixel| premultiply_f32(pixel))
+            .collect(),
+    )
 }
 
 pub fn unpremultiply(pixel: PremulRgba8) -> [u8; 4] {
@@ -163,12 +231,43 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn encode_png16(rgba: &[f32], width: u16, height: u16, profile: &Profile) -> Vec<u8> {
+    let samples: Vec<u8> = rgba
+        .iter()
+        .flat_map(|value| ((value.clamp(0.0, 1.0) * 65535.0).round() as u16).to_be_bytes())
+        .collect();
+    encode(
+        &samples,
+        width,
+        height,
+        profile,
+        zune_core::bit_depth::BitDepth::Sixteen,
+    )
+}
+
 pub fn encode_png(rgba: &[u8], width: u16, height: u16, profile: &Profile) -> Vec<u8> {
+    encode(
+        rgba,
+        width,
+        height,
+        profile,
+        zune_core::bit_depth::BitDepth::Eight,
+    )
+}
+
+fn encode(
+    rgba: &[u8],
+    width: u16,
+    height: u16,
+    profile: &Profile,
+    depth: zune_core::bit_depth::BitDepth,
+) -> Vec<u8> {
     let options = zune_core::options::EncoderOptions::new(
         usize::from(width),
         usize::from(height),
         ColorSpace::RGBA,
-        zune_core::bit_depth::BitDepth::Eight,
+        depth,
     );
     let mut out = Vec::new();
     zune_png::PngEncoder::new(rgba, options)
@@ -225,7 +324,50 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
         exif.as_deref(),
     );
     let profile = png_cicp(bytes).or_else(|| icc.as_deref().and_then(Profile::from_icc));
+    let oriented = exif
+        .as_deref()
+        .and_then(exif_orientation)
+        .is_none_or(|orientation| orientation == 1);
+    if decoder.depth() == Some(zune_core::bit_depth::BitDepth::Sixteen) && oriented {
+        let mut wide = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options());
+        if let Ok(zune_core::result::DecodingResult::U16(samples)) = wide.decode() {
+            let samples: Vec<f32> = samples
+                .iter()
+                .map(|&value| f32::from(value) / 65535.0)
+                .collect();
+            if let Some(rgba) = expand_f32(&samples, colorspace)
+                && let Some(pixels) = from_rgba_f32(width, height, &rgba)
+                && let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height))
+            {
+                return Bitmap::from_float(w, h, pixels, profile.unwrap_or_else(Profile::srgb))
+                    .map(|mut bitmap| {
+                        bitmap.pixmap = Arc::new(pixmap);
+                        bitmap
+                    });
+            }
+        }
+    }
     Some(tagged(pixmap, profile))
+}
+
+fn expand_f32(samples: &[f32], colorspace: ColorSpace) -> Option<Vec<f32>> {
+    Some(match colorspace {
+        ColorSpace::RGBA => samples.to_vec(),
+        ColorSpace::RGB => samples
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|[r, g, b]| [*r, *g, *b, 1.0])
+            .collect(),
+        ColorSpace::Luma => samples.iter().flat_map(|&l| [l, l, l, 1.0]).collect(),
+        ColorSpace::LumaA => samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|[l, a]| [*l, *l, *l, *a])
+            .collect(),
+        _ => return None,
+    })
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -346,6 +488,8 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
         gif(bytes).map(|pixmap| tagged(pixmap, None))
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         webp(bytes)
+    } else if bytes.trim_ascii_start().starts_with(b"<") {
+        super::svg::decode(bytes)
     } else {
         None
     }

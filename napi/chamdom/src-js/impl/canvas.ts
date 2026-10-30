@@ -10,6 +10,7 @@ import { ownerDocumentOf, peekWrapper } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
+import { rect } from './geometry.ts'
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
 import { idOfSelf } from './node.ts'
@@ -55,7 +56,6 @@ interface TextState {
   fontStretch: string
   fontVariantCaps: string
   textRendering: string
-  filter: string
   lang: string
 }
 
@@ -70,13 +70,13 @@ const defaultText = (): TextState => ({
   fontStretch: 'normal',
   fontVariantCaps: 'normal',
   textRendering: 'auto',
-  filter: 'none',
   lang: 'inherit',
 })
 
 interface Styles {
   fill: object | null
   stroke: object | null
+  filter: string | object
   text: TextState
 }
 
@@ -86,6 +86,7 @@ interface ContextSettings {
   colorType: string
   desynchronized: boolean
   willReadFrequently: boolean
+  toneMapping: { mode: string }
 }
 
 interface ContextState {
@@ -95,6 +96,7 @@ interface ContextState {
   element: number
   styles: Styles
   stack: Styles[]
+  layers: number[]
   settings: ContextSettings
 }
 
@@ -106,9 +108,12 @@ class Path2DImpl extends StateImpl<{ handle: number }> {}
 interface ImageDataState {
   width: number
   height: number
-  data: Uint8ClampedArray
+  data: Uint8ClampedArray | Float16Array
   colorSpace: string
+  pixelFormat: string
 }
+
+const isFloat16 = (state: ImageDataState): boolean => state.pixelFormat === 'rgba-float16'
 
 class ImageDataImpl extends StateImpl<ImageDataState> {}
 
@@ -116,9 +121,11 @@ const released = new FinalizationRegistry<() => void>((release) => release())
 
 const contextHandles = new Map<number, number>()
 const tainted = new Set<number>()
+const openLayers = new Set<number>()
 
 function releaseCanvas(handle: number): void {
   tainted.delete(handle)
+  openLayers.delete(handle)
   binding.canvasRelease(handle)
 }
 
@@ -144,7 +151,7 @@ function parseDimension(value: string | null, fallback: number): number {
 const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
 const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
 
-const freshStyles = (): Styles => ({ fill: null, stroke: null, text: defaultText() })
+const freshStyles = (): Styles => ({ fill: null, stroke: null, filter: 'none', text: defaultText() })
 
 export function canvasAttributeChanged(id: number, localName: string): void {
   if ((localName !== 'width' && localName !== 'height') || !isCanvasElement(id)) {
@@ -161,9 +168,20 @@ export function canvasAttributeChanged(id: number, localName: string): void {
       ? undefined
       : (NodeImpl.extra(Platform.unwrap(element) as NodeImpl).context2d as object | undefined)
   if (context !== undefined) {
-    const state = contextState(Platform.unwrap(context)!)
-    state.styles = freshStyles()
-    state.stack = []
+    clearStack(contextState(Platform.unwrap(context)!))
+  }
+}
+
+function clearStack(state: ContextState): void {
+  state.styles = freshStyles()
+  state.stack = []
+  state.layers = []
+  openLayers.delete(state.handle)
+}
+
+function assertNoLayers(R: Realm, handle: number | undefined): void {
+  if (handle !== undefined && openLayers.has(handle)) {
+    throw domException(R, 'InvalidStateError', 'The canvas has open layers.')
   }
 }
 
@@ -189,12 +207,20 @@ function createContext(
   settings: ContextSettings,
   iface: number = IFACE.CanvasRenderingContext2D,
 ): object {
-  const handle = binding.canvasCreate(width, height, colorSpaceIndex(settings.colorSpace))
+  const handle = binding.canvasCreate(
+    width,
+    height,
+    colorSpaceIndex(settings.colorSpace),
+    settings.colorType === 'float16',
+  )
+  if (!settings.alpha) {
+    binding.canvasSetOpaque(handle)
+  }
   if (element !== 0) {
     contextHandles.set(element, handle)
   }
   const context = create(R, iface, Context2DImpl, [
-    { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], settings },
+    { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
   ])
   if (element === 0) {
     released.register(context, () => releaseCanvas(handle))
@@ -213,13 +239,16 @@ function contextSettings(R: Realm, options: unknown): ContextSettings {
     return text
   }
   const colorSpace = enumeration(value.colorSpace, 'srgb', COLOR_SPACES, 'PredefinedColorSpace')
-  enumeration(value.colorType, 'unorm8', ['unorm8', 'float16'], 'CanvasColorType')
+  const colorType = enumeration(value.colorType, 'unorm8', ['unorm8', 'float16'], 'CanvasColorType')
+  const toneMapping = (value.toneMapping ?? {}) as Record<string, unknown>
+  const mode = enumeration(toneMapping.mode, 'standard', ['standard', 'extended'], 'CanvasToneMappingMode')
   return {
     alpha: alpha === undefined ? true : Boolean(alpha),
     colorSpace,
-    colorType: 'unorm8',
+    colorType,
     desynchronized: Boolean(value.desynchronized),
     willReadFrequently: Boolean(value.willReadFrequently),
+    toneMapping: { mode },
   }
 }
 
@@ -267,6 +296,7 @@ const HTMLCanvasElement = {
   toDataURL(R: Realm, self: Platform): string {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
+    assertNoLayers(R, contextHandles.get(id))
     if (canvasWidth(id) === 0 || canvasHeight(id) === 0) {
       return 'data:,'
     }
@@ -275,6 +305,7 @@ const HTMLCanvasElement = {
   toBlob(R: Realm, self: Platform, callback: Function): void {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
+    assertNoLayers(R, contextHandles.get(id))
     const empty = canvasWidth(id) === 0 || canvasHeight(id) === 0
     const bytes = empty ? null : pngBytes(id)
     queueTask(
@@ -478,6 +509,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
         throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
       }
       const existing = contextHandles.get(id)
+      assertNoLayers(R, existing)
       const context = existing ?? binding.canvasCreate(width, height, 0)
       const handle = binding.imageFromCanvas(context)
       if (existing === undefined) {
@@ -490,7 +522,9 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
       if (image === 'broken') {
         throw domException(R, 'InvalidStateError', 'The image is in the broken state.')
       }
-      return image === null ? null : { ...image, release: false, decoded: true }
+      return image === null || image.width === 0 || image.height === 0
+        ? null
+        : { ...image, release: false, decoded: true }
     }
     return null
   }
@@ -503,6 +537,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
     if (state.width === 0 || state.height === 0) {
       throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
     }
+    assertNoLayers(R, state.handle)
     return {
       handle: snapshot(state),
       width: state.width,
@@ -572,9 +607,7 @@ function resizeOffscreen(state: OffscreenState): void {
     return
   }
   binding.canvasResize(state.handle, state.width, state.height)
-  const context = contextState(Platform.unwrap(state.context!)!)
-  context.styles = freshStyles()
-  context.stack = []
+  clearStack(contextState(Platform.unwrap(state.context!)!))
 }
 
 const OffscreenCanvas = {
@@ -638,6 +671,7 @@ const OffscreenCanvas = {
     if (state.context === null) {
       throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no rendering context.')
     }
+    assertNoLayers(R, state.handle)
     const bitmap = createBitmap(R, snapshot(state), state.width, state.height, !tainted.has(state.handle))
     binding.canvasClearBitmap(state.handle)
     return bitmap
@@ -655,6 +689,10 @@ const OffscreenCanvas = {
       }
       if (tainted.has(state.handle)) {
         reject(domException(R, 'SecurityError', 'The canvas has been tainted by cross-origin data.'))
+        return
+      }
+      if (openLayers.has(state.handle)) {
+        reject(domException(R, 'InvalidStateError', 'The canvas has open layers.'))
         return
       }
       const handle = state.handle !== 0 ? state.handle : binding.canvasCreate(state.width, state.height, 0)
@@ -729,12 +767,19 @@ async function bitmapSource(R: Realm, image: unknown): Promise<ImageSource> {
     if (state.data.length === 0) {
       throw domException(R, 'InvalidStateError', 'The image data has been detached.')
     }
-    const handle = binding.imageFromRgba(
-      new Uint8Array(state.data.buffer, state.data.byteOffset, state.data.byteLength),
-      state.width,
-      state.height,
-      colorSpaceIndex(state.colorSpace),
-    )
+    const handle = isFloat16(state)
+      ? binding.imageFromRgbaF32(
+          Float32Array.from(state.data),
+          state.width,
+          state.height,
+          colorSpaceIndex(state.colorSpace),
+        )
+      : binding.imageFromRgba(
+          new Uint8Array(state.data.buffer, state.data.byteOffset, state.data.byteLength),
+          state.width,
+          state.height,
+          colorSpaceIndex(state.colorSpace),
+        )
     return { handle, width: state.width, height: state.height, release: true, clean: true }
   }
   const blob = implOf(image, IFACE.Blob)
@@ -767,6 +812,10 @@ export function createImageBitmap(R: Realm, _self: Platform, image: unknown, ...
     }
     bitmapSource(R, image).then((source) => {
       try {
+        if (source.width === 0 || source.height === 0) {
+          reject(domException(R, 'InvalidStateError', 'The image has no pixels.'))
+          return
+        }
         let [sx, sy, sw, sh] = crop ?? [0, 0, source.width, source.height]
         ;[sx, sy, sw, sh] = normalizeRect(sx, sy, sw, sh)
         let width = options.resizeWidth ?? 0
@@ -820,19 +869,36 @@ const imageDataState = (self: Platform): ImageDataState => StateImpl.state(self 
 
 interface ImageDataSettings {
   colorSpace?: string
+  pixelFormat?: string
 }
 
 function createImageData(
   R: Realm,
   width: number,
   height: number,
-  colorSpace: string,
-  data?: Uint8ClampedArray,
+  settings: { colorSpace: string; pixelFormat: string },
+  data?: Uint8ClampedArray | Float16Array,
   newTarget?: Function,
 ): object {
-  const pixels = data ?? new R.intrinsics.Uint8ClampedArray(width * height * 4)
-  return create(R, IFACE.ImageData, ImageDataImpl, [{ width, height, data: pixels, colorSpace }], newTarget)
+  const { colorSpace, pixelFormat } = settings
+  const pixels =
+    data ??
+    (pixelFormat === 'rgba-float16'
+      ? new R.intrinsics.Float16Array(width * height * 4)
+      : new R.intrinsics.Uint8ClampedArray(width * height * 4))
+  return create(
+    R,
+    IFACE.ImageData,
+    ImageDataImpl,
+    [{ width, height, data: pixels, colorSpace, pixelFormat }],
+    newTarget,
+  )
 }
+
+const imageDataSettings = (settings: ImageDataSettings | undefined, colorSpace = 'srgb') => ({
+  colorSpace: settings?.colorSpace ?? colorSpace,
+  pixelFormat: settings?.pixelFormat ?? 'rgba-unorm8',
+})
 
 const ImageData = {
   construct(
@@ -850,13 +916,15 @@ const ImageData = {
         throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
       }
       if (width * height * 4 > 0x7fffffff) {
-        throw new R.intrinsics.RangeError('The requested image is too large.')
+        throw domException(R, 'IndexSizeError', 'The requested image is too large.')
       }
-      return createImageData(R, width, height, (third as ImageDataSettings).colorSpace ?? 'srgb', undefined, newTarget)
+      return createImageData(R, width, height, imageDataSettings(third as ImageDataSettings), undefined, newTarget)
     }
-    const data = first as Uint8ClampedArray
-    if (Object.prototype.toString.call(data) !== '[object Uint8ClampedArray]') {
-      throw typeError(R, 'The data must be a Uint8ClampedArray.')
+    const data = first as Uint8ClampedArray | Float16Array
+    const settings = imageDataSettings(fourth)
+    const float = Object.prototype.toString.call(data) === '[object Float16Array]'
+    if (float !== (settings.pixelFormat === 'rgba-float16')) {
+      throw domException(R, 'InvalidStateError', 'The data type does not match the pixel format.')
     }
     const length = data.length
     if (length === 0 || length % 4 !== 0) {
@@ -870,13 +938,13 @@ const ImageData = {
     if (typeof third === 'number' && third !== height) {
       throw domException(R, 'IndexSizeError', 'The height does not match the data length.')
     }
-    return createImageData(R, width, height, fourth?.colorSpace ?? 'srgb', data, newTarget)
+    return createImageData(R, width, height, settings, data, newTarget)
   },
   get_width: (_: Realm, self: Platform) => imageDataState(self).width,
   get_height: (_: Realm, self: Platform) => imageDataState(self).height,
   get_data: (_: Realm, self: Platform) => imageDataState(self).data,
   get_colorSpace: (_: Realm, self: Platform) => imageDataState(self).colorSpace,
-  get_pixelFormat: () => 'rgba-unorm8',
+  get_pixelFormat: (_: Realm, self: Platform) => imageDataState(self).pixelFormat,
 }
 
 function assertBitmapClean(R: Realm, state: BitmapState): void {
@@ -909,12 +977,12 @@ serializableInterfaces.set(IFACE.ImageBitmap, {
 
 serializableInterfaces.set(IFACE.ImageData, {
   serialize(_: Realm, value: Platform, serialize: (value: unknown) => Serialized): object {
-    const { width, height, data, colorSpace } = imageDataState(value)
-    return { width, height, colorSpace, data: serialize(data) }
+    const { width, height, data, colorSpace, pixelFormat } = imageDataState(value)
+    return { width, height, colorSpace, pixelFormat, data: serialize(data) }
   },
   deserialize(R: Realm, record: unknown, deserialize: (serialized: Serialized) => unknown): object {
-    const { width, height, colorSpace, data } = record as Omit<ImageDataState, 'data'> & { data: Serialized }
-    return createImageData(R, width, height, colorSpace, deserialize(data) as Uint8ClampedArray)
+    const { width, height, data, ...settings } = record as Omit<ImageDataState, 'data'> & { data: Serialized }
+    return createImageData(R, width, height, settings, deserialize(data) as Uint8ClampedArray)
   },
 })
 
@@ -1012,10 +1080,6 @@ const textAccessors = Object.fromEntries(
           if (allowed !== undefined && !allowed.includes(value)) {
             return
           }
-          if (name === 'filter') {
-            setFilter(self, value)
-            return
-          }
           if (name === 'letterSpacing' || name === 'wordSpacing') {
             const state = contextState(self)
             const context = state.element === 0 ? state.realm.document : state.element
@@ -1054,43 +1118,339 @@ function splitTopLevel(value: string): string[] {
   return current === '' ? tokens : [...tokens, current]
 }
 
-function filterSpec(value: string): [kind: number, dx: number, dy: number, blur: number, color: string] {
-  const blur = /^blur\(\s*([^()]*?)\s*\)$/i.exec(value)
-  if (blur !== null) {
-    const radius = blur[1] === '' ? 0 : filterLength(blur[1])
-    return radius === null ? [0, 0, 0, 0, ''] : [1, 0, 0, radius, '']
-  }
-  const shadow = /^drop-shadow\((.*)\)$/i.exec(value)
-  if (shadow !== null) {
-    const lengths: number[] = []
-    const color: string[] = []
-    for (const token of splitTopLevel(shadow[1])) {
-      const length = filterLength(token)
-      if (length === null) {
-        color.push(token)
-      } else {
-        lengths.push(length)
-      }
-    }
-    if (lengths.length >= 2) {
-      return [2, lengths[0], lengths[1], lengths[2] ?? 0, color.length === 0 ? 'currentcolor' : color.join(' ')]
-    }
-  }
-  return [0, 0, 0, 0, '']
+interface CompiledFilter {
+  ops: number[]
+  colors: string[]
 }
 
-function setFilter(self: Platform, value: string): void {
-  const trimmed = value.trim()
+class CanvasFilterImpl extends StateImpl<CompiledFilter> {}
+
+const LUMA = [0.2126, 0.7152, 0.0722]
+
+const colorMatrix = (rows: number[][]): number[] => [...rows.flatMap((row) => [...row, 0, 0]), 0, 0, 0, 1, 0]
+
+function grayscaleMatrix(amount: number): number[] {
+  const s = 1 - Math.min(amount, 1)
+  return colorMatrix([
+    [LUMA[0] + 0.7874 * s, LUMA[1] - LUMA[1] * s, LUMA[2] - LUMA[2] * s],
+    [LUMA[0] - LUMA[0] * s, LUMA[1] + 0.2848 * s, LUMA[2] - LUMA[2] * s],
+    [LUMA[0] - LUMA[0] * s, LUMA[1] - LUMA[1] * s, LUMA[2] + 0.9278 * s],
+  ])
+}
+
+function sepiaMatrix(amount: number): number[] {
+  const s = 1 - Math.min(amount, 1)
+  return colorMatrix([
+    [0.393 + 0.607 * s, 0.769 - 0.769 * s, 0.189 - 0.189 * s],
+    [0.349 - 0.349 * s, 0.686 + 0.314 * s, 0.168 - 0.168 * s],
+    [0.272 - 0.272 * s, 0.534 - 0.534 * s, 0.131 + 0.869 * s],
+  ])
+}
+
+function saturateMatrix(s: number): number[] {
+  return colorMatrix([
+    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+  ])
+}
+
+function hueRotateMatrix(degrees: number): number[] {
+  const cos = Math.cos((degrees * Math.PI) / 180)
+  const sin = Math.sin((degrees * Math.PI) / 180)
+  return colorMatrix([
+    [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928],
+    [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.14, 0.072 - cos * 0.072 - sin * 0.283],
+    [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072],
+  ])
+}
+
+const LUMINANCE_TO_ALPHA = [...Array(15).fill(0), 0.2125, 0.7154, 0.0721, 0, 0]
+
+const NO_TRANSFER = [0]
+const linearTransfer = (slope: number, intercept: number): number[] => [4, slope, intercept]
+const tableTransfer = (values: number[]): number[] => [2, values.length, ...values]
+const rgbTransfer = (transfer: number[]): number[] => [4, ...transfer, ...transfer, ...transfer, ...NO_TRANSFER]
+
+function filterAmount(argument: string, fallback: number): number | null {
+  if (argument === '') {
+    return fallback
+  }
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(argument)
+  return match === null ? null : Number(match[1]) / (match[2] === '' ? 1 : 100)
+}
+
+const ANGLE_UNITS: Record<string, number> = { deg: 1, rad: 180 / Math.PI, grad: 0.9, turn: 360, '': 1 }
+
+function filterAngle(argument: string): number | null {
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(argument === '' ? '0' : argument)
+  if (match === null || (match[2] === undefined && Number(match[1]) !== 0)) {
+    return null
+  }
+  return Number(match[1]) * ANGLE_UNITS[(match[2] ?? '').toLowerCase()]
+}
+
+function cssFilterFunction(name: string, argument: string, filter: CompiledFilter): boolean {
+  const amount = (fallback: number) => filterAmount(argument, fallback)
+  switch (name) {
+    case 'blur': {
+      const radius = argument === '' ? 0 : filterLength(argument)
+      return radius !== null && filter.ops.push(1, radius) > 0
+    }
+    case 'drop-shadow': {
+      const lengths: number[] = []
+      const color: string[] = []
+      for (const token of splitTopLevel(argument)) {
+        const length = filterLength(token)
+        if (length === null) {
+          color.push(token)
+        } else {
+          lengths.push(length)
+        }
+      }
+      if (lengths.length < 2) {
+        return false
+      }
+      filter.colors.push(color.length === 0 ? 'currentcolor' : color.join(' '))
+      filter.ops.push(2, lengths[0], lengths[1], (lengths[2] ?? 0) / 2, filter.colors.length - 1, 1)
+      return true
+    }
+    case 'hue-rotate': {
+      const angle = filterAngle(argument)
+      return angle !== null && filter.ops.push(3, ...hueRotateMatrix(angle)) > 0
+    }
+    default: {
+      const value = amount(1)
+      if (value === null) {
+        return false
+      }
+      const clamped = Math.min(value, 1)
+      const ops: Record<string, number[]> = {
+        grayscale: [3, ...grayscaleMatrix(value)],
+        sepia: [3, ...sepiaMatrix(value)],
+        saturate: [3, ...saturateMatrix(value)],
+        brightness: rgbTransfer(linearTransfer(value, 0)),
+        contrast: rgbTransfer(linearTransfer(value, 0.5 - 0.5 * value)),
+        invert: rgbTransfer(tableTransfer([clamped, 1 - clamped])),
+        opacity: [4, ...NO_TRANSFER, ...NO_TRANSFER, ...NO_TRANSFER, ...tableTransfer([0, clamped])],
+      }
+      const compiled = ops[name]
+      return compiled !== undefined && filter.ops.push(...compiled) > 0
+    }
+  }
+}
+
+function cssFilter(value: string): CompiledFilter {
+  const filter: CompiledFilter = { ops: [], colors: [] }
+  if (/^none$/i.test(value)) {
+    return filter
+  }
+  for (const token of splitTopLevel(value)) {
+    const match = /^([a-z-]+)\((.*)\)$/is.exec(token)
+    if (match === null || !cssFilterFunction(match[1].toLowerCase(), match[2].trim(), filter)) {
+      return { ops: [], colors: [] }
+    }
+  }
+  return filter
+}
+
+function finiteNumber(R: Realm, value: unknown, name: string): number {
+  const number = Number(value)
+  if (!Number.isFinite(number)) {
+    throw typeError(R, `The ${name} of a filter must be a finite number.`)
+  }
+  return number
+}
+
+function numberSequence(R: Realm, value: unknown, name: string): number[] {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    typeof (value as Iterable<unknown>)[Symbol.iterator] !== 'function'
+  ) {
+    throw typeError(R, `The ${name} of a filter must be a sequence.`)
+  }
+  return Array.from(value as Iterable<unknown>, (item) => finiteNumber(R, item, name))
+}
+
+function numberPair(R: Realm, value: unknown, name: string): [number, number] {
+  if (!Array.isArray(value)) {
+    const number = finiteNumber(R, value, name)
+    return [number, number]
+  }
+  if (value.length > 2) {
+    throw typeError(R, `The ${name} of a filter takes at most two numbers.`)
+  }
+  const [x = 0, y = x] = value.map((item) => finiteNumber(R, item, name))
+  return [x, y]
+}
+
+function filterEnum(R: Realm, value: unknown, values: string[], name: string): string {
+  const text = String(value)
+  if (!values.includes(text)) {
+    throw typeError(R, `'${text}' is not a valid ${name}.`)
+  }
+  return text
+}
+
+type FilterDictionary = Record<string, unknown>
+
+const option = <T>(dictionary: FilterDictionary, key: string, convert: (value: unknown) => T, fallback: T): T =>
+  key in dictionary ? convert(dictionary[key]) : fallback
+
+function transferFunction(R: Realm, value: unknown): number[] {
+  if (value === undefined) {
+    return NO_TRANSFER
+  }
+  const dictionary = (value ?? {}) as FilterDictionary
+  const number = (key: string, fallback: number) =>
+    option(dictionary, key, (item) => finiteNumber(R, item, key), fallback)
+  const type = filterEnum(R, dictionary.type, ['identity', 'table', 'discrete', 'linear', 'gamma'], 'transfer type')
+  const table = () => option(dictionary, 'tableValues', (item) => numberSequence(R, item, 'tableValues'), [])
+  switch (type) {
+    case 'table':
+      return tableTransfer(table())
+    case 'discrete': {
+      const values = table()
+      return [3, values.length, ...values]
+    }
+    case 'linear':
+      return linearTransfer(number('slope', 1), number('intercept', 0))
+    case 'gamma':
+      return [5, number('amplitude', 1), number('exponent', 1), number('offset', 0)]
+    default:
+      return [1]
+  }
+}
+
+function filterPrimitive(R: Realm, primitive: FilterDictionary, filter: CompiledFilter): void {
+  const number = (key: string, fallback: number) =>
+    option(primitive, key, (item) => finiteNumber(R, item, key), fallback)
+  switch (primitive.name) {
+    case 'gaussianBlur': {
+      if (!('stdDeviation' in primitive)) {
+        throw typeError(R, 'gaussianBlur needs a stdDeviation.')
+      }
+      const [x, y] = numberPair(R, primitive.stdDeviation, 'stdDeviation')
+      filter.ops.push(1, Math.max(x, y, 0))
+      return
+    }
+    case 'dropShadow': {
+      const [x, y] = option(primitive, 'stdDeviation', (item) => numberPair(R, item, 'stdDeviation'), [2, 2])
+      const color = option(
+        primitive,
+        'floodColor',
+        (item) => {
+          if (typeof item !== 'string' || !binding.cssSupportsDeclaration('color', item)) {
+            throw typeError(R, 'floodColor must be a CSS color.')
+          }
+          return item
+        },
+        'black',
+      )
+      filter.colors.push(color)
+      const [dx, dy, opacity] = [number('dx', 2), number('dy', 2), number('floodOpacity', 1)]
+      filter.ops.push(2, dx, dy, Math.max(x, y, 0), filter.colors.length - 1, opacity)
+      return
+    }
+    case 'colorMatrix': {
+      const type = option(
+        primitive,
+        'type',
+        (item) => filterEnum(R, item, ['matrix', 'saturate', 'hueRotate', 'luminanceToAlpha'], 'colorMatrix type'),
+        'matrix',
+      )
+      if (type === 'luminanceToAlpha') {
+        filter.ops.push(3, ...LUMINANCE_TO_ALPHA)
+      } else if (type === 'matrix') {
+        const values = numberSequence(R, primitive.values, 'values')
+        if (values.length !== 20) {
+          throw typeError(R, 'A colorMatrix needs 20 values.')
+        }
+        filter.ops.push(3, ...values)
+      } else {
+        const value = finiteNumber(R, primitive.values, 'values')
+        filter.ops.push(3, ...(type === 'saturate' ? saturateMatrix(value) : hueRotateMatrix(value)))
+      }
+      return
+    }
+    case 'componentTransfer':
+      filter.ops.push(4, ...['funcR', 'funcG', 'funcB', 'funcA'].flatMap((key) => transferFunction(R, primitive[key])))
+      return
+    case 'convolveMatrix': {
+      const matrix = primitive.kernelMatrix
+      if (typeof matrix !== 'object' || matrix === null || !(Symbol.iterator in matrix)) {
+        throw typeError(R, 'kernelMatrix must be a sequence of sequences.')
+      }
+      const kernel = Array.from(matrix as Iterable<unknown>, (row) => numberSequence(R, row, 'kernelMatrix'))
+      const width = kernel[0]?.length ?? 0
+      if (kernel.length === 0 || kernel.some((row) => row.length !== width) || (width === 0 && kernel.length > 1)) {
+        throw typeError(R, 'kernelMatrix must be a non-empty rectangular matrix.')
+      }
+      const values = kernel.flat()
+      const sum = values.reduce((total, value) => total + value, 0)
+      const divisor = number('divisor', sum === 0 ? 1 : sum)
+      const preserve = option(primitive, 'preserveAlpha', Boolean, false)
+      if (width !== 0 && width === kernel.length) {
+        filter.ops.push(5, width, divisor, number('bias', 0), preserve ? 1 : 0, ...values)
+      }
+      return
+    }
+    case 'turbulence': {
+      const [x, y] = option(primitive, 'baseFrequency', (item) => numberPair(R, item, 'baseFrequency'), [0, 0])
+      const octaves = number('numOctaves', 1)
+      if (x < 0 || y < 0 || octaves < 0) {
+        throw typeError(R, 'turbulence takes non-negative frequencies and octaves.')
+      }
+      number('seed', 0)
+      option(primitive, 'stitchTiles', (item) => filterEnum(R, item, ['stitch', 'noStitch'], 'stitchTiles'), '')
+      option(primitive, 'type', (item) => filterEnum(R, item, ['fractalNoise', 'turbulence'], 'turbulence type'), '')
+      return
+    }
+  }
+}
+
+export function compileCanvasFilter(R: Realm, input: unknown): CompiledFilter {
+  const filter: CompiledFilter = { ops: [], colors: [] }
+  const primitives = Array.isArray(input) ? input : [input]
+  for (const primitive of primitives) {
+    if (typeof primitive !== 'object' || primitive === null) {
+      throw typeError(R, 'A filter primitive must be an object.')
+    }
+    filterPrimitive(R, primitive as FilterDictionary, filter)
+  }
+  return filter
+}
+
+const CanvasFilter = {
+  construct: (R: Realm, newTarget: Function, init: unknown = {}) =>
+    create(R, IFACE.CanvasFilter, CanvasFilterImpl, [compileCanvasFilter(R, init)], newTarget),
+}
+
+function applyFilter(self: Platform, filter: CompiledFilter): void {
+  const state = contextState(self)
+  binding.canvasSetFilter(state.handle, new Float64Array(filter.ops), filter.colors, state.element)
+}
+
+function setFilter(self: Platform, value: unknown): void {
+  const object = implOf(value, IFACE.CanvasFilter)
+  const state = contextState(self)
+  if (object !== null) {
+    state.styles.filter = value as object
+    applyFilter(self, StateImpl.state(object as CanvasFilterImpl))
+    return
+  }
+  const text = String(value)
+  const trimmed = text.trim()
   if (
     trimmed === '' ||
     /^(inherit|initial|unset|revert|revert-layer)$/i.test(trimmed) ||
-    !binding.cssSupportsDeclaration('filter', value)
+    !binding.cssSupportsDeclaration('filter', text)
   ) {
     return
   }
-  const state = contextState(self)
-  state.styles.text.filter = value
-  binding.canvasSetFilter(handleOf(self), ...filterSpec(trimmed), state.element)
+  state.styles.filter = text
+  applyFilter(self, cssFilter(trimmed))
 }
 
 function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
@@ -1269,11 +1629,30 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
       rtl ? 1 : 0,
       spacing(text.letterSpacing, font.size),
       spacing(text.wordSpacing, font.size),
+      text.fontKerning === 'none' ? 1 : 0,
     ]),
   }
 }
 
-class TextMetricsImpl extends StateImpl<{ values: number[] }> {}
+interface MetricsState {
+  values: number[]
+  text: string
+  family: string
+  settings: Float64Array
+}
+
+interface ClusterState {
+  metrics: MetricsState
+  start: number
+  end: number
+  x: number
+  y: number
+  align: string
+  baseline: string
+}
+
+class TextMetricsImpl extends StateImpl<MetricsState> {}
+class TextClusterImpl extends StateImpl<ClusterState> {}
 
 const METRICS = [
   'width',
@@ -1290,12 +1669,129 @@ const METRICS = [
   'ideographicBaseline',
 ]
 
-const TextMetrics = Object.fromEntries(
-  METRICS.map((name, index) => [
+interface ClusterOptions {
+  align?: string
+  baseline?: string
+  x?: number
+  y?: number
+}
+
+const metricsState = (self: Platform): MetricsState => StateImpl.state(self as TextMetricsImpl)
+
+const queryText = (state: MetricsState, kind: number, first: number, second = 0): Float64Array | number[] =>
+  binding.canvasQueryText(state.text, state.family, state.settings, kind, first, second)
+
+function checkIndices(R: Realm, state: MetricsState, start: number, end: number, limit: number): void {
+  if (start > limit || end > state.text.length) {
+    throw domException(R, 'IndexSizeError', 'The index is outside the text.')
+  }
+}
+
+function baselineOffset(state: MetricsState, baseline: string): number {
+  const ascent = state.values[5] - state.values[10]
+  const descent = state.values[6] + state.values[10]
+  switch (baseline) {
+    case 'top':
+      return ascent
+    case 'hanging':
+      return ascent * 0.8
+    case 'middle':
+      return (ascent - descent) / 2
+    case 'ideographic':
+    case 'bottom':
+      return -descent
+    default:
+      return 0
+  }
+}
+
+function alignFraction(align: string, rtl: boolean): number {
+  if (align === 'center') {
+    return 0.5
+  }
+  const right = align === 'right' || (align === 'end' && !rtl) || (align === 'start' && rtl)
+  return right ? 1 : 0
+}
+
+const TextMetrics = {
+  ...Object.fromEntries(
+    METRICS.map((name, index) => [`get_${name}`, (_: Realm, self: Platform) => metricsState(self).values[index]]),
+  ),
+  getIndexFromOffset: (_: Realm, self: Platform, offset: number) => queryText(metricsState(self), 0, offset)[0],
+  getSelectionRects(R: Realm, self: Platform, start: number, end: number): object[] {
+    const state = metricsState(self)
+    checkIndices(R, state, start, end, state.text.length)
+    const values = queryText(state, 1, Math.min(start, end), end)
+    const rects: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      rects.push(rect(R, values[index], values[index + 1], values[index + 2], values[index + 3], IFACE.DOMRectReadOnly))
+    }
+    return rects
+  },
+  getActualBoundingBox(R: Realm, self: Platform, start: number, end: number): object {
+    const state = metricsState(self)
+    checkIndices(R, state, start, end, state.text.length - 1)
+    const [x, y, width, height] = queryText(state, 2, start, end)
+    return rect(R, x, y, width, height, IFACE.DOMRectReadOnly)
+  },
+  getTextClusters(R: Realm, self: Platform, ...args: unknown[]): object[] {
+    const state = metricsState(self)
+    const ranged = typeof args[0] === 'number'
+    const [start, end] = ranged ? (args as number[]) : [0, state.text.length]
+    const options = ((ranged ? args[2] : args[0]) ?? {}) as ClusterOptions
+    checkIndices(R, state, start, end, state.text.length - 1)
+    const align = options.align ?? ALIGN[state.settings[4]]
+    const baseline = options.baseline ?? BASELINE[state.settings[5]]
+    const rtl = state.settings[6] === 1
+    const y = -state.values[10] - baselineOffset(state, baseline) + (options.y ?? 0)
+    const values = queryText(state, 3, start, end)
+    const clusters: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const x = values[index + 2] + values[index + 3] * alignFraction(align, rtl) + (options.x ?? 0)
+      clusters.push(
+        create(R, IFACE.TextCluster, TextClusterImpl, [
+          { metrics: state, start: values[index], end: values[index + 1], x, y, align, baseline },
+        ]),
+      )
+    }
+    return clusters
+  },
+}
+
+const clusterState = (self: Platform): ClusterState => StateImpl.state(self as TextClusterImpl)
+
+const TextCluster = Object.fromEntries(
+  (['x', 'y', 'start', 'end', 'align', 'baseline'] as const).map((name) => [
     `get_${name}`,
-    (_: Realm, self: Platform) => StateImpl.state(self as TextMetricsImpl).values[index],
+    (_: Realm, self: Platform) => clusterState(self)[name],
   ]),
 )
+
+function drawCluster(
+  self: Platform,
+  cluster: object,
+  x: number,
+  y: number,
+  options: ClusterOptions,
+  stroke: boolean,
+): void {
+  const state = clusterState(Platform.unwrap(cluster)!)
+  const settings = new Float64Array(12)
+  settings.set(state.metrics.settings.subarray(0, 10))
+  settings[4] = ALIGN.indexOf(options.align ?? state.align)
+  settings[5] = BASELINE.indexOf(options.baseline ?? state.baseline)
+  settings[10] = state.start
+  settings[11] = state.end
+  const position = new Float64Array([x + (options.x ?? state.x), y + (options.y ?? state.y), Number.NaN])
+  binding.canvasFillText(
+    contextState(self).handle,
+    state.metrics.text,
+    position,
+    state.metrics.family,
+    settings,
+    stroke,
+  )
+}
 
 function drawText(
   R: Realm,
@@ -1316,15 +1812,21 @@ function drawText(
 
 const CanvasRenderingContext2D = {
   get_canvas: (_: Realm, self: Platform) => contextState(self).canvas,
-  getContextAttributes: (_: Realm, self: Platform) => ({ ...contextState(self).settings }),
+  getContextAttributes(_: Realm, self: Platform): ContextSettings {
+    const settings = contextState(self).settings
+    return { ...settings, toneMapping: { ...settings.toneMapping } }
+  },
   isContextLost: () => false,
   save(_: Realm, self: Platform): void {
     const state = contextState(self)
     state.stack.push({ ...state.styles, text: { ...state.styles.text } })
     binding.canvasSave(state.handle)
   },
-  restore(_: Realm, self: Platform): void {
+  restore(R: Realm, self: Platform): void {
     const state = contextState(self)
+    if (state.layers.at(-1) === state.stack.length) {
+      throw domException(R, 'InvalidStateError', 'restore() cannot close a layer; call endLayer().')
+    }
     const saved = state.stack.pop()
     if (saved !== undefined) {
       state.styles = saved
@@ -1333,9 +1835,35 @@ const CanvasRenderingContext2D = {
   },
   reset(_: Realm, self: Platform): void {
     const state = contextState(self)
-    state.styles = freshStyles()
-    state.stack = []
+    clearStack(state)
     binding.canvasReset(state.handle)
+  },
+  beginLayer(R: Realm, self: Platform, options: { filter?: unknown } = {}): void {
+    const state = contextState(self)
+    const input = options.filter
+    const filter =
+      input === null || input === undefined
+        ? { ops: [], colors: [] }
+        : typeof input === 'string'
+          ? cssFilter(input.trim())
+          : compileCanvasFilter(R, input)
+    state.stack.push({ ...state.styles, text: { ...state.styles.text } })
+    state.layers.push(state.stack.length)
+    state.styles.filter = 'none'
+    openLayers.add(state.handle)
+    binding.canvasBeginLayer(state.handle, new Float64Array(filter.ops), filter.colors, state.element)
+  },
+  endLayer(R: Realm, self: Platform): void {
+    const state = contextState(self)
+    if (state.layers.length === 0 || state.layers.at(-1) !== state.stack.length) {
+      throw domException(R, 'InvalidStateError', 'There is no layer to end at the top of the state stack.')
+    }
+    state.layers.pop()
+    state.styles = state.stack.pop()!
+    if (state.layers.length === 0) {
+      openLayers.delete(state.handle)
+    }
+    binding.canvasEndLayer(state.handle)
   },
   scale(_: Realm, self: Platform, x: number, y: number): void {
     if (finite(x, y)) {
@@ -1377,6 +1905,8 @@ const CanvasRenderingContext2D = {
   ...numberAccessors,
   ...stringAccessors,
   ...textAccessors,
+  get_filter: (_: Realm, self: Platform) => contextState(self).styles.filter,
+  set_filter: (_: Realm, self: Platform, value: unknown) => setFilter(self, value),
   get_font: (R: Realm, self: Platform) => currentFont(R, contextState(self)).serialized,
   set_font(R: Realm, self: Platform, value: string): void {
     const state = contextState(self)
@@ -1391,8 +1921,14 @@ const CanvasRenderingContext2D = {
     drawText(R, self, text, x, y, maxWidth, true),
   measureText(R: Realm, self: Platform, text: string): object {
     const { family, values } = textValues(R, contextState(self))
-    return create(R, IFACE.TextMetrics, TextMetricsImpl, [{ values: binding.canvasMeasureText(text, family, values) }])
+    return create(R, IFACE.TextMetrics, TextMetricsImpl, [
+      { values: binding.canvasMeasureText(text, family, values), text, family, settings: values },
+    ])
   },
+  fillTextCluster: (_: Realm, self: Platform, cluster: object, x: number, y: number, options: ClusterOptions) =>
+    drawCluster(self, cluster, x, y, options, false),
+  strokeTextCluster: (_: Realm, self: Platform, cluster: object, x: number, y: number, options: ClusterOptions) =>
+    drawCluster(self, cluster, x, y, options, true),
   get_fillStyle: (_: Realm, self: Platform) => getStyle(self, false),
   set_fillStyle: (_: Realm, self: Platform, value: unknown) => setStyle(self, false, value),
   get_strokeStyle: (_: Realm, self: Platform) => getStyle(self, true),
@@ -1521,11 +2057,11 @@ const CanvasRenderingContext2D = {
       if (first === 0 || height === 0) {
         throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
       }
-      const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
-      return createImageData(R, Math.abs(first), Math.abs(height!), colorSpace)
+      const resolved = imageDataSettings(settings, contextState(self).settings.colorSpace)
+      return createImageData(R, Math.abs(first), Math.abs(height!), resolved)
     }
     const source = imageDataState(Platform.unwrap(first as object)!)
-    return createImageData(R, source.width, source.height, source.colorSpace)
+    return createImageData(R, source.width, source.height, source)
   },
   getImageData(
     R: Realm,
@@ -1540,11 +2076,19 @@ const CanvasRenderingContext2D = {
       throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
     }
     assertOriginClean(R, handleOf(self))
+    assertNoLayers(R, handleOf(self))
     const [x, y, width, height] = normalizeRect(sx, sy, sw, sh)
-    const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
-    const imageData = createImageData(R, width, height, colorSpace)
-    const data = imageDataState(Platform.unwrap(imageData)!).data
-    binding.canvasGetImageData(handleOf(self), x, y, data, width, colorSpaceIndex(colorSpace))
+    const resolved = imageDataSettings(settings, contextState(self).settings.colorSpace)
+    const imageData = createImageData(R, width, height, resolved)
+    const state = imageDataState(Platform.unwrap(imageData)!)
+    const space = colorSpaceIndex(resolved.colorSpace)
+    if (isFloat16(state)) {
+      const pixels = new Float32Array(state.data.length)
+      binding.canvasGetImageDataF32(handleOf(self), x, y, pixels, width, space)
+      state.data.set(pixels)
+    } else {
+      binding.canvasGetImageData(handleOf(self), x, y, state.data as Uint8ClampedArray, width, space)
+    }
     return imageData
   },
   putImageData(
@@ -1559,6 +2103,7 @@ const CanvasRenderingContext2D = {
     dirtyHeight?: number,
   ): void {
     const source = imageDataState(Platform.unwrap(imageData)!)
+    assertNoLayers(R, handleOf(self))
     if (source.data.buffer.byteLength === 0 && source.data.length === 0) {
       throw domException(R, 'InvalidStateError', 'The image data has been detached.')
     }
@@ -1584,13 +2129,13 @@ const CanvasRenderingContext2D = {
     if (width <= 0 || height <= 0) {
       return
     }
-    binding.canvasPutImageData(
-      handleOf(self),
-      source.data,
-      source.width,
-      colorSpaceIndex(source.colorSpace),
-      new Float64Array([dx, dy, x, y, width, height]),
-    )
+    const rect = new Float64Array([dx, dy, x, y, width, height])
+    const space = colorSpaceIndex(source.colorSpace)
+    if (isFloat16(source)) {
+      binding.canvasPutImageDataF32(handleOf(self), Float32Array.from(source.data), source.width, space, rect)
+    } else {
+      binding.canvasPutImageData(handleOf(self), source.data as Uint8ClampedArray, source.width, space, rect)
+    }
   },
 }
 
@@ -1602,6 +2147,8 @@ export const canvasImplementations = (): Record<string, Record<string, unknown>>
   Path2D,
   ImageData,
   TextMetrics,
+  TextCluster,
+  CanvasFilter,
   OffscreenCanvas,
   OffscreenCanvasRenderingContext2D: CanvasRenderingContext2D,
   ImageBitmap,

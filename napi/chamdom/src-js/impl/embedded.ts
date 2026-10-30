@@ -430,6 +430,9 @@ const HTMLMediaElement = {
     if (state.error !== null) {
       return R.intrinsics.Promise.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
     }
+    if (state.networkState === NETWORK_EMPTY) {
+      selectResource(R, self)
+    }
     const promise = new R.intrinsics.Promise<undefined>((resolve, reject) => state.plays.push({ resolve, reject }))
     if (state.networkState === NETWORK_EMPTY) {
       selectResource(R, self)

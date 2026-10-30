@@ -1,0 +1,256 @@
+use std::collections::HashMap;
+
+use quick_xml::XmlVersion;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::reader::Reader;
+use vello_cpu::kurbo::{Affine, BezPath, Circle, Ellipse, Line, Rect, Shape};
+use vello_cpu::peniko::Fill;
+
+use super::{Bitmap, Color, Context2D, NumberProperty, Paint, Profile, Shared, color};
+
+const MAX_SIDE: f64 = 16_384.0;
+
+#[derive(Clone)]
+struct Style {
+    transform: Affine,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f64,
+    fill_rule: Fill,
+    hidden: bool,
+}
+
+const HIDDEN: [&str; 10] = [
+    "defs",
+    "clipPath",
+    "mask",
+    "pattern",
+    "symbol",
+    "marker",
+    "linearGradient",
+    "radialGradient",
+    "filter",
+    "style",
+];
+
+fn attributes(start: &BytesStart) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for attribute in start.attributes().flatten() {
+        let key = attribute.key.local_name().as_ref().to_owned();
+        if let Ok(value) = attribute.normalized_value(XmlVersion::Implicit1_0) {
+            map.insert(key, value.into_owned());
+        }
+    }
+    if let Some(style) = map.get("style").cloned() {
+        for declaration in style.split(';') {
+            if let Some((name, value)) = declaration.split_once(':') {
+                map.insert(name.trim().to_owned(), value.trim().to_owned());
+            }
+        }
+    }
+    map
+}
+
+fn number(value: Option<&String>) -> Option<f64> {
+    let value = value?.trim();
+    value
+        .strip_suffix("px")
+        .unwrap_or(value)
+        .parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())
+}
+
+fn numbers(text: &str) -> Vec<f64> {
+    text.split(|character: char| character == ',' || character.is_whitespace())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+fn transform(text: &str) -> Affine {
+    let mut affine = Affine::IDENTITY;
+    for item in text.split_inclusive(')') {
+        let Some((name, arguments)) = item.split_once('(') else {
+            continue;
+        };
+        let values = numbers(arguments.trim_end_matches(')'));
+        let value = |index: usize| values.get(index).copied().unwrap_or(0.0);
+        affine *= match name.trim().trim_start_matches(',').trim() {
+            "matrix" if values.len() == 6 => {
+                Affine::new([value(0), value(1), value(2), value(3), value(4), value(5)])
+            }
+            "translate" => Affine::translate((value(0), value(1))),
+            "scale" => {
+                Affine::scale_non_uniform(value(0), values.get(1).copied().unwrap_or(value(0)))
+            }
+            "rotate" => {
+                let center = (value(1), value(2));
+                Affine::translate(center)
+                    * Affine::rotate(value(0).to_radians())
+                    * Affine::translate((-center.0, -center.1))
+            }
+            "skewX" => Affine::skew(value(0).to_radians().tan(), 0.0),
+            "skewY" => Affine::skew(0.0, value(0).to_radians().tan()),
+            _ => Affine::IDENTITY,
+        };
+    }
+    affine
+}
+
+fn paint(value: Option<&String>, inherited: Option<Color>) -> Option<Color> {
+    match value.map(|value| value.trim()) {
+        None => inherited,
+        Some("none") => None,
+        Some(text) => color::parse(text, Color::BLACK),
+    }
+}
+
+fn shape(name: &str, attributes: &HashMap<String, String>) -> Option<BezPath> {
+    let value = |key: &str| number(attributes.get(key)).unwrap_or(0.0);
+    let path = match name {
+        "rect" => Rect::new(
+            value("x"),
+            value("y"),
+            value("x") + value("width"),
+            value("y") + value("height"),
+        )
+        .to_path(0.1),
+        "circle" => Circle::new((value("cx"), value("cy")), value("r")).to_path(0.1),
+        "ellipse" => {
+            Ellipse::new((value("cx"), value("cy")), (value("rx"), value("ry")), 0.0).to_path(0.1)
+        }
+        "line" => Line::new((value("x1"), value("y1")), (value("x2"), value("y2"))).to_path(0.1),
+        "polyline" | "polygon" => {
+            let points = numbers(attributes.get("points")?);
+            let mut path = BezPath::new();
+            for (index, &[x, y]) in points.as_chunks::<2>().0.iter().enumerate() {
+                if index == 0 {
+                    path.move_to((x, y));
+                } else {
+                    path.line_to((x, y));
+                }
+            }
+            if name == "polygon" {
+                path.close_path();
+            }
+            path
+        }
+        "path" => BezPath::from_svg(attributes.get("d")?).ok()?,
+        _ => return None,
+    };
+    Some(path)
+}
+
+fn draw(context: &mut Context2D, shared: &Shared, path: &BezPath, style: &Style) {
+    if let Some(fill) = style.fill {
+        context.set_paint(false, Paint::Color(fill));
+        context.fill_path(shared, &(style.transform * path.clone()), style.fill_rule);
+    }
+    if let Some(stroke) = style.stroke {
+        context.set_transform(style.transform);
+        context.set_paint(true, Paint::Color(stroke));
+        context.set_number(NumberProperty::LineWidth, style.stroke_width);
+        context.stroke_path(shared, &(style.transform * path.clone()));
+        context.set_transform(Affine::IDENTITY);
+    }
+}
+
+fn styled(style: &Style, name: &str, attributes: &HashMap<String, String>) -> Style {
+    Style {
+        hidden: style.hidden
+            || HIDDEN.contains(&name)
+            || attributes
+                .get("display")
+                .is_some_and(|value| value == "none"),
+        transform: style.transform
+            * attributes
+                .get("transform")
+                .map_or(Affine::IDENTITY, |text| transform(text)),
+        fill: paint(attributes.get("fill"), style.fill),
+        stroke: paint(attributes.get("stroke"), style.stroke),
+        stroke_width: number(attributes.get("stroke-width")).unwrap_or(style.stroke_width),
+        fill_rule: match attributes.get("fill-rule").map(String::as_str) {
+            Some("evenodd") => Fill::EvenOdd,
+            Some("nonzero") => Fill::NonZero,
+            _ => style.fill_rule,
+        },
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut reader = Reader::from_str(text);
+    let mut stack: Vec<Style> = Vec::new();
+    let mut context: Option<Context2D> = None;
+    let shared = Shared::default();
+    loop {
+        let (start, empty) = match reader.read_event().ok()? {
+            Event::Start(start) => (start, false),
+            Event::Empty(start) => (start, true),
+            Event::End(_) => {
+                stack.pop();
+                continue;
+            }
+            Event::Eof => break,
+            _ => continue,
+        };
+        let name = start.local_name();
+        let attributes = attributes(&start);
+        let Some(parent) = stack.last() else {
+            if name.as_ref() != "svg" {
+                return None;
+            }
+            let view_box = attributes.get("viewBox").map(|text| numbers(text));
+            let view_box = view_box.filter(|values| values.len() == 4);
+            let (width, height) = match (
+                number(attributes.get("width")),
+                number(attributes.get("height")),
+                &view_box,
+            ) {
+                (Some(width), Some(height), _) => (width, height),
+                (width, height, Some(values)) => {
+                    (width.unwrap_or(values[2]), height.unwrap_or(values[3]))
+                }
+                (width, height, None) => (width.unwrap_or(300.0), height.unwrap_or(150.0)),
+            };
+            let (width, height) = (width.clamp(0.0, MAX_SIDE), height.clamp(0.0, MAX_SIDE));
+            let transform = view_box
+                .filter(|values| values[2] > 0.0 && values[3] > 0.0)
+                .map_or(Affine::IDENTITY, |values| {
+                    Affine::scale_non_uniform(width / values[2], height / values[3])
+                        * Affine::translate((-values[0], -values[1]))
+                });
+            context = Some(Context2D::new(
+                width.ceil() as u16,
+                height.ceil() as u16,
+                Profile::srgb(),
+                false,
+            ));
+            let root = Style {
+                transform: Affine::IDENTITY,
+                fill: Some(Color::BLACK),
+                stroke: None,
+                stroke_width: 1.0,
+                fill_rule: Fill::NonZero,
+                hidden: false,
+            };
+            stack.push(styled(&Style { transform, ..root }, "svg", &attributes));
+            continue;
+        };
+        let style = styled(parent, name.as_ref(), &attributes);
+        if let (false, Some(context), Some(path)) = (
+            style.hidden,
+            context.as_mut(),
+            shape(name.as_ref(), &attributes),
+        ) {
+            draw(context, &shared, &path, &style);
+        }
+        if !empty {
+            stack.push(style);
+        }
+    }
+    let mut context = context?;
+    context.flush();
+    Some(Bitmap::new(context.bitmap, Profile::srgb()))
+}
