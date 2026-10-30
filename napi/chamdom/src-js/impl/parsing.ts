@@ -76,7 +76,8 @@ export function parseXMLFragment(R: Realm, context: number, markup: string): num
   while (root !== 0 && kindOf(root) !== ELEMENT_NODE) {
     root = nextSiblingOf(root)
   }
-  for (let child = firstChildOf(root); child !== 0; child = firstChildOf(root)) {
+  const source = binding.templateContents(root) || root
+  for (let child = firstChildOf(source); child !== 0; child = firstChildOf(source)) {
     check(R, binding.insertBefore(fragment, child, 0))
   }
   binding.releaseDocuments([parsed])
