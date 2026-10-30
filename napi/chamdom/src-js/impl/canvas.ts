@@ -87,6 +87,7 @@ interface ContextSettings {
   colorType: string
   desynchronized: boolean
   willReadFrequently: boolean
+  toneMapping: { mode: string }
 }
 
 interface ContextState {
@@ -107,9 +108,12 @@ class Path2DImpl extends StateImpl<{ handle: number }> {}
 interface ImageDataState {
   width: number
   height: number
-  data: Uint8ClampedArray
+  data: Uint8ClampedArray | Float16Array
   colorSpace: string
+  pixelFormat: string
 }
+
+const isFloat16 = (state: ImageDataState): boolean => state.pixelFormat === 'rgba-float16'
 
 class ImageDataImpl extends StateImpl<ImageDataState> {}
 
@@ -190,7 +194,12 @@ function createContext(
   settings: ContextSettings,
   iface: number = IFACE.CanvasRenderingContext2D,
 ): object {
-  const handle = binding.canvasCreate(width, height, colorSpaceIndex(settings.colorSpace))
+  const handle = binding.canvasCreate(
+    width,
+    height,
+    colorSpaceIndex(settings.colorSpace),
+    settings.colorType === 'float16',
+  )
   if (element !== 0) {
     contextHandles.set(element, handle)
   }
@@ -214,13 +223,16 @@ function contextSettings(R: Realm, options: unknown): ContextSettings {
     return text
   }
   const colorSpace = enumeration(value.colorSpace, 'srgb', COLOR_SPACES, 'PredefinedColorSpace')
-  enumeration(value.colorType, 'unorm8', ['unorm8', 'float16'], 'CanvasColorType')
+  const colorType = enumeration(value.colorType, 'unorm8', ['unorm8', 'float16'], 'CanvasColorType')
+  const toneMapping = (value.toneMapping ?? {}) as Record<string, unknown>
+  const mode = enumeration(toneMapping.mode, 'standard', ['standard', 'extended'], 'CanvasToneMappingMode')
   return {
     alpha: alpha === undefined ? true : Boolean(alpha),
     colorSpace,
-    colorType: 'unorm8',
+    colorType,
     desynchronized: Boolean(value.desynchronized),
     willReadFrequently: Boolean(value.willReadFrequently),
+    toneMapping: { mode },
   }
 }
 
@@ -730,12 +742,19 @@ async function bitmapSource(R: Realm, image: unknown): Promise<ImageSource> {
     if (state.data.length === 0) {
       throw domException(R, 'InvalidStateError', 'The image data has been detached.')
     }
-    const handle = binding.imageFromRgba(
-      new Uint8Array(state.data.buffer, state.data.byteOffset, state.data.byteLength),
-      state.width,
-      state.height,
-      colorSpaceIndex(state.colorSpace),
-    )
+    const handle = isFloat16(state)
+      ? binding.imageFromRgbaF32(
+          Float32Array.from(state.data),
+          state.width,
+          state.height,
+          colorSpaceIndex(state.colorSpace),
+        )
+      : binding.imageFromRgba(
+          new Uint8Array(state.data.buffer, state.data.byteOffset, state.data.byteLength),
+          state.width,
+          state.height,
+          colorSpaceIndex(state.colorSpace),
+        )
     return { handle, width: state.width, height: state.height, release: true, clean: true }
   }
   const blob = implOf(image, IFACE.Blob)
@@ -821,19 +840,36 @@ const imageDataState = (self: Platform): ImageDataState => StateImpl.state(self 
 
 interface ImageDataSettings {
   colorSpace?: string
+  pixelFormat?: string
 }
 
 function createImageData(
   R: Realm,
   width: number,
   height: number,
-  colorSpace: string,
-  data?: Uint8ClampedArray,
+  settings: { colorSpace: string; pixelFormat: string },
+  data?: Uint8ClampedArray | Float16Array,
   newTarget?: Function,
 ): object {
-  const pixels = data ?? new R.intrinsics.Uint8ClampedArray(width * height * 4)
-  return create(R, IFACE.ImageData, ImageDataImpl, [{ width, height, data: pixels, colorSpace }], newTarget)
+  const { colorSpace, pixelFormat } = settings
+  const pixels =
+    data ??
+    (pixelFormat === 'rgba-float16'
+      ? new R.intrinsics.Float16Array(width * height * 4)
+      : new R.intrinsics.Uint8ClampedArray(width * height * 4))
+  return create(
+    R,
+    IFACE.ImageData,
+    ImageDataImpl,
+    [{ width, height, data: pixels, colorSpace, pixelFormat }],
+    newTarget,
+  )
 }
+
+const imageDataSettings = (settings: ImageDataSettings | undefined, colorSpace = 'srgb') => ({
+  colorSpace: settings?.colorSpace ?? colorSpace,
+  pixelFormat: settings?.pixelFormat ?? 'rgba-unorm8',
+})
 
 const ImageData = {
   construct(
@@ -851,13 +887,15 @@ const ImageData = {
         throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
       }
       if (width * height * 4 > 0x7fffffff) {
-        throw new R.intrinsics.RangeError('The requested image is too large.')
+        throw domException(R, 'IndexSizeError', 'The requested image is too large.')
       }
-      return createImageData(R, width, height, (third as ImageDataSettings).colorSpace ?? 'srgb', undefined, newTarget)
+      return createImageData(R, width, height, imageDataSettings(third as ImageDataSettings), undefined, newTarget)
     }
-    const data = first as Uint8ClampedArray
-    if (Object.prototype.toString.call(data) !== '[object Uint8ClampedArray]') {
-      throw typeError(R, 'The data must be a Uint8ClampedArray.')
+    const data = first as Uint8ClampedArray | Float16Array
+    const settings = imageDataSettings(fourth)
+    const float = Object.prototype.toString.call(data) === '[object Float16Array]'
+    if (float !== (settings.pixelFormat === 'rgba-float16')) {
+      throw domException(R, 'InvalidStateError', 'The data type does not match the pixel format.')
     }
     const length = data.length
     if (length === 0 || length % 4 !== 0) {
@@ -871,13 +909,13 @@ const ImageData = {
     if (typeof third === 'number' && third !== height) {
       throw domException(R, 'IndexSizeError', 'The height does not match the data length.')
     }
-    return createImageData(R, width, height, fourth?.colorSpace ?? 'srgb', data, newTarget)
+    return createImageData(R, width, height, settings, data, newTarget)
   },
   get_width: (_: Realm, self: Platform) => imageDataState(self).width,
   get_height: (_: Realm, self: Platform) => imageDataState(self).height,
   get_data: (_: Realm, self: Platform) => imageDataState(self).data,
   get_colorSpace: (_: Realm, self: Platform) => imageDataState(self).colorSpace,
-  get_pixelFormat: () => 'rgba-unorm8',
+  get_pixelFormat: (_: Realm, self: Platform) => imageDataState(self).pixelFormat,
 }
 
 function assertBitmapClean(R: Realm, state: BitmapState): void {
@@ -910,12 +948,12 @@ serializableInterfaces.set(IFACE.ImageBitmap, {
 
 serializableInterfaces.set(IFACE.ImageData, {
   serialize(_: Realm, value: Platform, serialize: (value: unknown) => Serialized): object {
-    const { width, height, data, colorSpace } = imageDataState(value)
-    return { width, height, colorSpace, data: serialize(data) }
+    const { width, height, data, colorSpace, pixelFormat } = imageDataState(value)
+    return { width, height, colorSpace, pixelFormat, data: serialize(data) }
   },
   deserialize(R: Realm, record: unknown, deserialize: (serialized: Serialized) => unknown): object {
-    const { width, height, colorSpace, data } = record as Omit<ImageDataState, 'data'> & { data: Serialized }
-    return createImageData(R, width, height, colorSpace, deserialize(data) as Uint8ClampedArray)
+    const { width, height, data, ...settings } = record as Omit<ImageDataState, 'data'> & { data: Serialized }
+    return createImageData(R, width, height, settings, deserialize(data) as Uint8ClampedArray)
   },
 })
 
@@ -1452,7 +1490,10 @@ function drawText(
 
 const CanvasRenderingContext2D = {
   get_canvas: (_: Realm, self: Platform) => contextState(self).canvas,
-  getContextAttributes: (_: Realm, self: Platform) => ({ ...contextState(self).settings }),
+  getContextAttributes(_: Realm, self: Platform): ContextSettings {
+    const settings = contextState(self).settings
+    return { ...settings, toneMapping: { ...settings.toneMapping } }
+  },
   isContextLost: () => false,
   save(_: Realm, self: Platform): void {
     const state = contextState(self)
@@ -1663,11 +1704,11 @@ const CanvasRenderingContext2D = {
       if (first === 0 || height === 0) {
         throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
       }
-      const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
-      return createImageData(R, Math.abs(first), Math.abs(height!), colorSpace)
+      const resolved = imageDataSettings(settings, contextState(self).settings.colorSpace)
+      return createImageData(R, Math.abs(first), Math.abs(height!), resolved)
     }
     const source = imageDataState(Platform.unwrap(first as object)!)
-    return createImageData(R, source.width, source.height, source.colorSpace)
+    return createImageData(R, source.width, source.height, source)
   },
   getImageData(
     R: Realm,
@@ -1683,10 +1724,17 @@ const CanvasRenderingContext2D = {
     }
     assertOriginClean(R, handleOf(self))
     const [x, y, width, height] = normalizeRect(sx, sy, sw, sh)
-    const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
-    const imageData = createImageData(R, width, height, colorSpace)
-    const data = imageDataState(Platform.unwrap(imageData)!).data
-    binding.canvasGetImageData(handleOf(self), x, y, data, width, colorSpaceIndex(colorSpace))
+    const resolved = imageDataSettings(settings, contextState(self).settings.colorSpace)
+    const imageData = createImageData(R, width, height, resolved)
+    const state = imageDataState(Platform.unwrap(imageData)!)
+    const space = colorSpaceIndex(resolved.colorSpace)
+    if (isFloat16(state)) {
+      const pixels = new Float32Array(state.data.length)
+      binding.canvasGetImageDataF32(handleOf(self), x, y, pixels, width, space)
+      state.data.set(pixels)
+    } else {
+      binding.canvasGetImageData(handleOf(self), x, y, state.data as Uint8ClampedArray, width, space)
+    }
     return imageData
   },
   putImageData(
@@ -1726,13 +1774,13 @@ const CanvasRenderingContext2D = {
     if (width <= 0 || height <= 0) {
       return
     }
-    binding.canvasPutImageData(
-      handleOf(self),
-      source.data,
-      source.width,
-      colorSpaceIndex(source.colorSpace),
-      new Float64Array([dx, dy, x, y, width, height]),
-    )
+    const rect = new Float64Array([dx, dy, x, y, width, height])
+    const space = colorSpaceIndex(source.colorSpace)
+    if (isFloat16(source)) {
+      binding.canvasPutImageDataF32(handleOf(self), Float32Array.from(source.data), source.width, space, rect)
+    } else {
+      binding.canvasPutImageData(handleOf(self), source.data as Uint8ClampedArray, source.width, space, rect)
+    }
   },
 }
 
