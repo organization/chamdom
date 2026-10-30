@@ -233,10 +233,6 @@ const ShadowRoot = {
   set_innerHTML(R: Realm, self: Platform, html: string): void {
     mutations.setInnerHTML(R, idOfSelf(self), html)
   },
-  setHTMLUnsafe(R: Realm, self: Platform, html: string): void {
-    mutations.setHTMLUnsafe(R, idOfSelf(self), html)
-    registerParsedShadowRoots(idOfSelf(self))
-  },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   get_activeElement: (_: Realm, self: Platform) => hooks.shadowActiveElement(idOfSelf(self)),
 }

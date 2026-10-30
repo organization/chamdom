@@ -96,7 +96,9 @@ import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
-import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
+import { DOMParser, DocumentParsing, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
+import { ChildNodeHTMLInsertion, ElementHTMLInsertion, ShadowRootHTMLInsertion } from './insertion.ts'
+import { Sanitizer } from './sanitizer.ts'
 import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
@@ -500,6 +502,11 @@ implementations.XPathExpression = XPathExpression
 implementations.XPathEvaluator = XPathEvaluator
 implementations.DOMParser = DOMParser
 implementations.XMLSerializer = XMLSerializer
+implementations.Sanitizer = Sanitizer
+Object.assign(implementations.Element, ElementHTMLInsertion, ChildNodeHTMLInsertion)
+Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion)
+Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion)
+Object.assign(implementations.Document, DocumentParsing)
 Object.assign(implementations, fileImplementations, dataTransferImplementations)
 Object.assign(implementations, xhrImplementations)
 Object.assign(implementations.Document, XPathEvaluatorBase)
