@@ -1,9 +1,13 @@
 use std::io::Cursor;
+use std::sync::Arc;
 
 use vello_cpu::Pixmap;
+use vello_cpu::color::PremulRgba8;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
+
+use super::profile::{Conversion, Profile};
 
 const MAX_SIDE: usize = 16_384;
 
@@ -13,6 +17,50 @@ fn options() -> DecoderOptions {
         .set_max_height(MAX_SIDE)
 }
 
+#[derive(Clone)]
+pub struct Bitmap {
+    pub pixmap: Arc<Pixmap>,
+    pub profile: Arc<Profile>,
+}
+
+impl Bitmap {
+    pub fn new(pixmap: Pixmap, profile: Arc<Profile>) -> Self {
+        Self {
+            pixmap: Arc::new(pixmap),
+            profile,
+        }
+    }
+
+    pub fn pixmap_in(&self, profile: &Profile) -> Arc<Pixmap> {
+        Conversion::new(&self.profile, profile).map_or_else(
+            || self.pixmap.clone(),
+            |conversion| Arc::new(conversion.pixmap(&self.pixmap)),
+        )
+    }
+}
+
+pub fn premultiply([red, green, blue, alpha]: [u8; 4]) -> PremulRgba8 {
+    let scale = |channel: u8| {
+        u8::try_from((u32::from(channel) * u32::from(alpha) + 127) / 255).unwrap_or(u8::MAX)
+    };
+    PremulRgba8 {
+        r: scale(red),
+        g: scale(green),
+        b: scale(blue),
+        a: alpha,
+    }
+}
+
+pub fn unpremultiply(pixel: PremulRgba8) -> [u8; 4] {
+    let alpha = u32::from(pixel.a);
+    let scale = |channel: u8| {
+        (u32::from(channel) * 255 + alpha / 2)
+            .checked_div(alpha)
+            .map_or(0, |value| u8::try_from(value).unwrap_or(u8::MAX))
+    };
+    [scale(pixel.r), scale(pixel.g), scale(pixel.b), pixel.a]
+}
+
 pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<Pixmap> {
     let (width, height) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
     if rgba.len() < usize::from(width) * usize::from(height) * 4 {
@@ -20,15 +68,17 @@ pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<Pixmap> {
     }
     let mut pixmap = Pixmap::new(width, height);
     for (pixel, source) in pixmap.data_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
-        let alpha = u32::from(source[3]);
-        let premultiply =
-            |channel: u8| u8::try_from((u32::from(channel) * alpha + 127) / 255).unwrap_or(u8::MAX);
-        pixel.r = premultiply(source[0]);
-        pixel.g = premultiply(source[1]);
-        pixel.b = premultiply(source[2]);
-        pixel.a = source[3];
+        *pixel = premultiply(*source);
     }
     Some(pixmap)
+}
+
+fn tagged(pixmap: Pixmap, icc: Option<&[u8]>) -> Bitmap {
+    Bitmap::new(
+        pixmap,
+        icc.and_then(Profile::from_icc)
+            .unwrap_or_else(Profile::srgb),
+    )
 }
 
 fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Vec<u8>> {
@@ -51,19 +101,21 @@ fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Vec<u8>> {
     })
 }
 
-fn png(bytes: &[u8]) -> Option<Pixmap> {
+fn png(bytes: &[u8]) -> Option<Bitmap> {
     let mut decoder = zune_png::PngDecoder::new_with_options(
         ZCursor::new(bytes),
         options().png_set_strip_to_8bit(true),
     );
     decoder.decode_headers().ok()?;
     let (width, height) = decoder.dimensions()?;
+    let icc = decoder.info()?.icc_profile.clone();
     let samples = decoder.decode().ok()?.u8()?;
     let colorspace = decoder.colorspace()?;
-    from_rgba(width, height, &expand(&samples, colorspace)?)
+    let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
+    Some(tagged(pixmap, icc.as_deref()))
 }
 
-fn jpeg(bytes: &[u8]) -> Option<Pixmap> {
+fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
         ZCursor::new(bytes),
         options().jpeg_set_out_colorspace(ColorSpace::RGBA),
@@ -71,7 +123,8 @@ fn jpeg(bytes: &[u8]) -> Option<Pixmap> {
     let samples = decoder.decode().ok()?;
     let (width, height) = decoder.dimensions()?;
     let colorspace = decoder.output_colorspace()?;
-    from_rgba(width, height, &expand(&samples, colorspace)?)
+    let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
+    Some(tagged(pixmap, decoder.icc_profile().as_deref()))
 }
 
 fn gif(bytes: &[u8]) -> Option<Pixmap> {
@@ -100,8 +153,9 @@ fn gif(bytes: &[u8]) -> Option<Pixmap> {
     from_rgba(width, height, &canvas)
 }
 
-fn webp(bytes: &[u8]) -> Option<Pixmap> {
+fn webp(bytes: &[u8]) -> Option<Bitmap> {
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+    let icc = decoder.icc_profile().ok().flatten();
     let (width, height) = decoder.dimensions();
     let (width, height) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
     let mut buffer = vec![0; decoder.output_buffer_size()?];
@@ -111,16 +165,17 @@ fn webp(bytes: &[u8]) -> Option<Pixmap> {
     } else {
         ColorSpace::RGB
     };
-    from_rgba(width, height, &expand(&buffer, colorspace)?)
+    let pixmap = from_rgba(width, height, &expand(&buffer, colorspace)?)?;
+    Some(tagged(pixmap, icc.as_deref()))
 }
 
-pub fn decode(bytes: &[u8]) -> Option<Pixmap> {
+pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(bytes)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         jpeg(bytes)
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        gif(bytes)
+        gif(bytes).map(|pixmap| tagged(pixmap, None))
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         webp(bytes)
     } else {

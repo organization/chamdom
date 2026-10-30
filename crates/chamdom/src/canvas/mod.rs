@@ -1,11 +1,13 @@
 pub mod color;
 pub mod image;
 pub mod path;
+pub mod profile;
 pub mod text;
 
 use std::sync::{Arc, OnceLock};
 
-use vello_cpu::color::DynamicColor;
+use style::color::ColorSpace;
+use vello_cpu::color::{AlphaColor, DynamicColor};
 use vello_cpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_cpu::kurbo::{
     Affine, BezPath, Cap, Join, ParamCurveNearest, PathEl, Point, Rect, Shape, Stroke,
@@ -19,8 +21,10 @@ use vello_cpu::{
     TargetInit,
 };
 
-pub use color::Rgba;
+pub use color::Color;
+pub use image::Bitmap;
 pub use path::{CanvasPath, PathError};
+pub use profile::Profile;
 pub use vello_cpu::{Pixmap, kurbo, peniko};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +83,7 @@ impl Composite {
 
 #[derive(Clone, Debug)]
 pub enum Paint {
-    Color(Rgba),
+    Color(Color),
     Gradient(u32),
     Pattern(u32),
 }
@@ -93,11 +97,11 @@ pub enum GradientShape {
 
 pub struct GradientRecord {
     shape: GradientShape,
-    stops: Vec<(f64, Rgba)>,
+    stops: Vec<(f64, Color)>,
 }
 
 pub struct PatternRecord {
-    image: Arc<Pixmap>,
+    image: Bitmap,
     repeat_x: bool,
     repeat_y: bool,
     transform: Affine,
@@ -124,7 +128,7 @@ struct State {
     composite: Composite,
     shadow_offset: (f64, f64),
     shadow_blur: f64,
-    shadow_color: Rgba,
+    shadow_color: Color,
     smoothing: bool,
     smoothing_quality: &'static str,
     clip: Option<Arc<Clip>>,
@@ -135,8 +139,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             transform: Affine::IDENTITY,
-            fill: Paint::Color(Rgba::BLACK),
-            stroke: Paint::Color(Rgba::BLACK),
+            fill: Paint::Color(Color::BLACK),
+            stroke: Paint::Color(Color::BLACK),
             line_width: 1.0,
             cap: Cap::Butt,
             join: Join::Miter,
@@ -147,7 +151,7 @@ impl Default for State {
             composite: Composite::SOURCE_OVER,
             shadow_offset: (0.0, 0.0),
             shadow_blur: 0.0,
-            shadow_color: Rgba::TRANSPARENT,
+            shadow_color: Color::TRANSPARENT,
             smoothing: true,
             smoothing_quality: "low",
             clip: None,
@@ -338,6 +342,7 @@ pub enum Action<'a> {
 pub struct Context2D {
     width: u16,
     height: u16,
+    profile: Arc<Profile>,
     bitmap: Pixmap,
     blank: bool,
     render: Option<RenderContext>,
@@ -360,7 +365,7 @@ pub struct Shared {
     gradients: Vec<Option<GradientRecord>>,
     patterns: Vec<Option<PatternRecord>>,
     paths: Vec<Option<CanvasPath>>,
-    images: Vec<Option<Arc<Pixmap>>>,
+    images: Vec<Option<Bitmap>>,
 }
 
 fn insert<T>(items: &mut Vec<Option<T>>, item: T) -> u32 {
@@ -397,8 +402,12 @@ fn clamp_size(value: u32) -> u16 {
 }
 
 impl Canvases {
-    pub fn create(&mut self, width: u32, height: u32) -> u32 {
-        let context = Box::new(Context2D::new(clamp_size(width), clamp_size(height)));
+    pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>) -> u32 {
+        let context = Box::new(Context2D::new(
+            clamp_size(width),
+            clamp_size(height),
+            profile,
+        ));
         if let Some(index) = self.free_contexts.pop() {
             self.contexts[index as usize - 1] = Some(context);
             return index;
@@ -418,10 +427,10 @@ impl Canvases {
         Some((context, &mut self.shared))
     }
 
-    pub fn snapshot(&mut self, handle: u32) -> Option<Arc<Pixmap>> {
+    pub fn snapshot(&mut self, handle: u32) -> Option<Bitmap> {
         let context = slot_mut(&mut self.contexts, handle)?;
         context.flush();
-        Some(Arc::new(context.bitmap.clone()))
+        Some(Bitmap::new(context.bitmap.clone(), context.profile.clone()))
     }
 }
 
@@ -436,7 +445,7 @@ impl Shared {
         )
     }
 
-    pub fn add_stop(&mut self, gradient: u32, offset: f64, color: Rgba) {
+    pub fn add_stop(&mut self, gradient: u32, offset: f64, color: Color) {
         if let Some(record) = slot_mut(&mut self.gradients, gradient) {
             let index = record
                 .stops
@@ -451,7 +460,7 @@ impl Shared {
         release(&mut self.gradients, gradient);
     }
 
-    pub fn create_pattern(&mut self, image: Arc<Pixmap>, repetition: &str) -> u32 {
+    pub fn create_pattern(&mut self, image: Bitmap, repetition: &str) -> u32 {
         let (repeat_x, repeat_y) = match repetition {
             "repeat-x" => (true, false),
             "repeat-y" => (false, true),
@@ -495,11 +504,11 @@ impl Shared {
         release(&mut self.paths, handle);
     }
 
-    pub fn add_image(&mut self, image: Arc<Pixmap>) -> u32 {
+    pub fn add_image(&mut self, image: Bitmap) -> u32 {
         insert(&mut self.images, image)
     }
 
-    pub fn image(&self, handle: u32) -> Option<Arc<Pixmap>> {
+    pub fn image(&self, handle: u32) -> Option<Bitmap> {
         slot(&self.images, handle).cloned()
     }
 
@@ -507,18 +516,26 @@ impl Shared {
         release(&mut self.images, handle);
     }
 
-    fn paint(&self, paint: &Paint, smoothing: bool) -> Option<(PaintType, Option<Rect>)> {
+    fn paint(
+        &self,
+        paint: &Paint,
+        smoothing: bool,
+        profile: &Profile,
+    ) -> Option<(PaintType, Option<Rect>)> {
         match paint {
-            Paint::Color(color) => Some((PaintType::Solid(color.to_alpha_color()), None)),
+            Paint::Color(color) => Some((
+                PaintType::Solid(color.in_space(profile.color_space())),
+                None,
+            )),
             Paint::Gradient(handle) => {
                 let record = slot(&self.gradients, *handle)?;
-                Some((gradient_paint(record)?, None))
+                Some((gradient_paint(record, profile.color_space())?, None))
             }
             Paint::Pattern(handle) => {
                 let record = slot(&self.patterns, *handle)?;
                 let extend = |repeat| if repeat { Extend::Repeat } else { Extend::Pad };
                 let image = Image {
-                    image: ImageSource::Pixmap(record.image.clone()),
+                    image: ImageSource::Pixmap(record.image.pixmap_in(profile)),
                     sampler: ImageSampler {
                         x_extend: extend(record.repeat_x),
                         y_extend: extend(record.repeat_y),
@@ -530,8 +547,8 @@ impl Shared {
                         alpha: 1.0,
                     },
                 };
-                let width = f64::from(record.image.width());
-                let height = f64::from(record.image.height());
+                let width = f64::from(record.image.pixmap.width());
+                let height = f64::from(record.image.pixmap.height());
                 let far = 1e7;
                 let region = (!record.repeat_x || !record.repeat_y).then(|| {
                     Rect::new(
@@ -565,9 +582,9 @@ impl Shared {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn gradient_paint(record: &GradientRecord) -> Option<PaintType> {
+fn gradient_paint(record: &GradientRecord, space: ColorSpace) -> Option<PaintType> {
     if record.stops.is_empty() {
-        return Some(PaintType::Solid(Rgba::TRANSPARENT.to_alpha_color()));
+        return Some(PaintType::Solid(AlphaColor::TRANSPARENT));
     }
     let mut gradient = match record.shape {
         GradientShape::Linear(start, end) => {
@@ -593,11 +610,33 @@ fn gradient_paint(record: &GradientRecord) -> Option<PaintType> {
         .iter()
         .map(|(offset, color)| ColorStop {
             offset: *offset as f32,
-            color: DynamicColor::from_alpha_color(color.to_alpha_color()),
+            color: DynamicColor::from_alpha_color(color.in_space(space)),
         })
         .collect();
     gradient.stops = ColorStops::from(stops.as_slice());
     Some(PaintType::Gradient(gradient))
+}
+
+impl Bitmap {
+    #[must_use]
+    pub fn resample(
+        &self,
+        source: Rect,
+        (width, height): (u32, u32),
+        flip: bool,
+        smoothing: bool,
+    ) -> Self {
+        let mut context =
+            Context2D::new(clamp_size(width), clamp_size(height), self.profile.clone());
+        if flip {
+            context.set_transform(Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(height)]));
+        }
+        context.state.smoothing = smoothing;
+        let destination = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        context.draw_image(self, source, destination);
+        context.flush();
+        Self::new(context.bitmap, context.profile)
+    }
 }
 
 fn render_context(width: u16, height: u16) -> RenderContext {
@@ -617,10 +656,11 @@ fn settings(clear: bool) -> RasterizerSettings {
 }
 
 impl Context2D {
-    fn new(width: u16, height: u16) -> Self {
+    fn new(width: u16, height: u16, profile: Arc<Profile>) -> Self {
         Self {
             width,
             height,
+            profile,
             bitmap: Pixmap::new(width, height),
             blank: true,
             render: None,
@@ -641,7 +681,7 @@ impl Context2D {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        *self = Self::new(clamp_size(width), clamp_size(height));
+        *self = Self::new(clamp_size(width), clamp_size(height), self.profile.clone());
     }
 
     pub fn clear_bitmap(&mut self) {
@@ -651,8 +691,7 @@ impl Context2D {
     }
 
     pub fn reset(&mut self) {
-        let (width, height) = (self.width, self.height);
-        *self = Self::new(width, height);
+        *self = Self::new(self.width, self.height, self.profile.clone());
     }
 
     fn empty(&self) -> bool {
@@ -745,7 +784,7 @@ impl Context2D {
         offset: (f64, f64),
         blur: f64,
         color: &str,
-        current: Rgba,
+        current: Color,
     ) {
         self.state.filter = match kind {
             1 => Some(Filter::from_primitive(FilterPrimitive::GaussianBlur {
@@ -757,7 +796,7 @@ impl Context2D {
                     dx: offset.0 as f32,
                     dy: offset.1 as f32,
                     std_deviation: (blur / 2.0) as f32,
-                    color: color.to_alpha_color(),
+                    color: color.in_space(self.profile.color_space()),
                     edge_mode: EdgeMode::None,
                 })
             }),
@@ -765,7 +804,7 @@ impl Context2D {
         };
     }
 
-    pub fn set_string(&mut self, property: StringProperty, value: &str, current: Rgba) {
+    pub fn set_string(&mut self, property: StringProperty, value: &str, current: Color) {
         let state = &mut self.state;
         match property {
             StringProperty::LineCap => {
@@ -907,7 +946,7 @@ impl Context2D {
                     render.set_fill_rule(*rule);
                     render.push_clip_layer(path);
                 }
-                render.set_paint(PaintType::Solid(Rgba::BLACK.to_alpha_color()));
+                render.set_paint(PaintType::Solid(AlphaColor::BLACK));
                 render.fill_rect(&Rect::new(
                     0.0,
                     0.0,
@@ -931,7 +970,8 @@ impl Context2D {
         }
         let stroke = matches!(action, Action::Stroke | Action::Text(_, true));
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing) else {
+        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
+        else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1029,15 +1069,15 @@ impl Context2D {
             dx: dx as f32,
             dy: dy as f32,
             std_deviation: (state.shadow_blur / 2.0) as f32,
-            color: state.shadow_color.to_alpha_color(),
+            color: state.shadow_color.in_space(self.profile.color_space()),
             edge_mode: EdgeMode::None,
         }))
     }
 
     #[allow(clippy::many_single_char_names)]
-    pub fn draw_image(&mut self, image: &Arc<Pixmap>, source: Rect, destination: Rect) {
-        let width = f64::from(image.width());
-        let height = f64::from(image.height());
+    pub fn draw_image(&mut self, image: &Bitmap, source: Rect, destination: Rect) {
+        let width = f64::from(image.pixmap.width());
+        let height = f64::from(image.pixmap.height());
         if self.empty()
             || source.width() == 0.0
             || source.height() == 0.0
@@ -1062,7 +1102,7 @@ impl Context2D {
             * Affine::scale_non_uniform(scale_x, scale_y)
             * Affine::translate((-source.x0, -source.y0));
         let paint = PaintType::Image(Image {
-            image: ImageSource::Pixmap(image.clone()),
+            image: ImageSource::Pixmap(image.pixmap_in(&self.profile)),
             sampler: ImageSampler {
                 x_extend: Extend::Pad,
                 y_extend: Extend::Pad,
@@ -1140,7 +1180,8 @@ impl Context2D {
             return;
         }
         let paint = self.paint(stroke).clone();
-        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing) else {
+        let Some((paint_type, region)) = shared.paint(&paint, self.state.smoothing, &self.profile)
+        else {
             return;
         };
         let source = self.state.transform * shared.pattern_transform(&paint);
@@ -1258,7 +1299,7 @@ impl Context2D {
         );
         render.set_transform(transform);
         render.set_paint_transform(Affine::IDENTITY);
-        render.set_paint(PaintType::Solid(Rgba::BLACK.to_alpha_color()));
+        render.set_paint(PaintType::Solid(AlphaColor::BLACK));
         render.set_fill_rule(Fill::NonZero);
         render.fill_path(&path);
         render.pop_layer();
@@ -1309,41 +1350,33 @@ impl Context2D {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub fn get_image_data(&mut self, x: i64, y: i64, width: u32, height: u32, out: &mut [u8]) {
+    pub fn get_image_data(
+        &mut self,
+        (x, y): (i64, i64),
+        width: u32,
+        profile: &Profile,
+        out: &mut [u8],
+    ) {
         self.flush();
         let canvas_width = i64::from(self.width);
         let canvas_height = i64::from(self.height);
         let pixels = self.bitmap.data();
-        for row in 0..i64::from(height) {
-            for column in 0..i64::from(width) {
-                let source_x = x + column;
-                let source_y = y + row;
-                let offset = ((row * i64::from(width) + column) * 4) as usize;
-                let Some(target) = out.get_mut(offset..offset + 4) else {
-                    return;
-                };
-                if source_x < 0
+        let rows = out.as_chunks_mut::<4>().0.chunks_mut(width as usize);
+        for (source_y, line) in (y..).zip(rows) {
+            for (source_x, target) in (x..).zip(line) {
+                *target = if source_x < 0
                     || source_y < 0
                     || source_x >= canvas_width
                     || source_y >= canvas_height
                 {
-                    target.fill(0);
-                    continue;
-                }
-                let pixel = pixels[(source_y * canvas_width + source_x) as usize];
-                let alpha = u32::from(pixel.a);
-                let unpremultiply = |channel: u8| {
-                    (u32::from(channel) * 255 + alpha / 2)
-                        .checked_div(alpha)
-                        .map_or(0, |value| value.min(255) as u8)
+                    [0; 4]
+                } else {
+                    image::unpremultiply(pixels[(source_y * canvas_width + source_x) as usize])
                 };
-                target.copy_from_slice(&[
-                    unpremultiply(pixel.r),
-                    unpremultiply(pixel.g),
-                    unpremultiply(pixel.b),
-                    pixel.a,
-                ]);
             }
+        }
+        if let Some(conversion) = profile::Conversion::new(&self.profile, profile) {
+            conversion.rgba(out);
         }
     }
 
@@ -1352,6 +1385,7 @@ impl Context2D {
         &mut self,
         data: &[u8],
         data_width: u32,
+        profile: &Profile,
         origin: (i64, i64),
         dirty: (i64, i64, i64, i64),
     ) {
@@ -1361,6 +1395,7 @@ impl Context2D {
         let canvas_width = i64::from(self.width);
         let canvas_height = i64::from(self.height);
         let stride = i64::from(data_width);
+        let conversion = profile::Conversion::new(profile, &self.profile);
         let pixels = self.bitmap.data_mut();
         for row in dirty_y..dirty_y + dirty_height {
             for column in dirty_x..dirty_x + dirty_width {
@@ -1374,16 +1409,16 @@ impl Context2D {
                     continue;
                 }
                 let offset = ((row * stride + column) * 4) as usize;
-                let Some(source) = data.get(offset..offset + 4) else {
+                let Some(&[red, green, blue, alpha]) = data.get(offset..offset + 4) else {
                     continue;
                 };
-                let alpha = u32::from(source[3]);
-                let premultiply = |channel: u8| ((u32::from(channel) * alpha + 127) / 255) as u8;
-                let pixel = &mut pixels[(target_y * canvas_width + target_x) as usize];
-                pixel.r = premultiply(source[0]);
-                pixel.g = premultiply(source[1]);
-                pixel.b = premultiply(source[2]);
-                pixel.a = source[3];
+                let [red, green, blue] = conversion
+                    .as_ref()
+                    .map_or([red, green, blue], |conversion| {
+                        conversion.rgb([red, green, blue])
+                    });
+                pixels[(target_y * canvas_width + target_x) as usize] =
+                    image::premultiply([red, green, blue, alpha]);
             }
         }
         self.blank = false;
@@ -1392,7 +1427,8 @@ impl Context2D {
     pub fn rgba(&mut self) -> Vec<u8> {
         let (width, height) = (self.width, self.height);
         let mut out = vec![0; usize::from(width) * usize::from(height) * 4];
-        self.get_image_data(0, 0, u32::from(width), u32::from(height), &mut out);
+        let profile = self.profile.clone();
+        self.get_image_data((0, 0), u32::from(width), &profile, &mut out);
         out
     }
 }

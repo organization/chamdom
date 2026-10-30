@@ -20,6 +20,9 @@ import { queueTask } from './window.ts'
 
 const PATH_FLAG = 0x80000000
 const MAX_BITMAP_AREA = 268_435_456
+const COLOR_SPACES = ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear']
+
+const colorSpaceIndex = (colorSpace: string): number => Math.max(0, COLOR_SPACES.indexOf(colorSpace))
 
 const NUMBER = {
   lineWidth: 0,
@@ -76,6 +79,14 @@ interface Styles {
   text: TextState
 }
 
+interface ContextSettings {
+  alpha: boolean
+  colorSpace: string
+  colorType: string
+  desynchronized: boolean
+  willReadFrequently: boolean
+}
+
 interface ContextState {
   realm: Realm
   handle: number
@@ -83,7 +94,7 @@ interface ContextState {
   element: number
   styles: Styles
   stack: Styles[]
-  settings: Record<string, unknown>
+  settings: ContextSettings
 }
 
 class Context2DImpl extends StateImpl<ContextState> {}
@@ -162,10 +173,10 @@ function createContext(
   element: number,
   width: number,
   height: number,
-  settings: Record<string, unknown>,
+  settings: ContextSettings,
   iface: number = IFACE.CanvasRenderingContext2D,
 ): object {
-  const handle = binding.canvasCreate(width, height)
+  const handle = binding.canvasCreate(width, height, colorSpaceIndex(settings.colorSpace))
   if (element !== 0) {
     contextHandles.set(element, handle)
   }
@@ -178,11 +189,21 @@ function createContext(
   return context
 }
 
-function contextSettings(options: unknown): Record<string, unknown> {
-  const value = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>
+function contextSettings(R: Realm, options: unknown): ContextSettings {
+  const value = (options ?? {}) as Record<string, unknown>
+  const alpha = value.alpha
+  const enumeration = (member: unknown, fallback: string, values: string[], type: string): string => {
+    const text = member === undefined ? fallback : String(member)
+    if (!values.includes(text)) {
+      throw typeError(R, `'${text}' is not a valid enum value of type ${type}.`)
+    }
+    return text
+  }
+  const colorSpace = enumeration(value.colorSpace, 'srgb', COLOR_SPACES, 'PredefinedColorSpace')
+  enumeration(value.colorType, 'unorm8', ['unorm8', 'float16'], 'CanvasColorType')
   return {
-    alpha: value.alpha === undefined ? true : Boolean(value.alpha),
-    colorSpace: value.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
+    alpha: alpha === undefined ? true : Boolean(alpha),
+    colorSpace,
     colorType: 'unorm8',
     desynchronized: Boolean(value.desynchronized),
     willReadFrequently: Boolean(value.willReadFrequently),
@@ -194,7 +215,7 @@ function pngBytes(id: number): Uint8Array {
   if (handle !== undefined) {
     return binding.canvasPng(handle)
   }
-  const temporary = binding.canvasCreate(canvasWidth(id), canvasHeight(id))
+  const temporary = binding.canvasCreate(canvasWidth(id), canvasHeight(id), 0)
   try {
     return binding.canvasPng(temporary)
   } finally {
@@ -218,7 +239,7 @@ const HTMLCanvasElement = {
       return extra.context2d as object
     }
     const id = idOfSelf(self)
-    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), contextSettings(options))
+    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), contextSettings(R, options))
     extra.context2d = context
     return context
   },
@@ -416,6 +437,7 @@ interface ImageSource {
   width: number
   height: number
   release: boolean
+  decoded?: boolean
 }
 
 function imageSource(R: Realm, image: unknown): ImageSource | null {
@@ -432,7 +454,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
         throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
       }
       const existing = contextHandles.get(id)
-      const context = existing ?? binding.canvasCreate(width, height)
+      const context = existing ?? binding.canvasCreate(width, height, 0)
       const handle = binding.imageFromCanvas(context)
       if (existing === undefined) {
         binding.canvasRelease(context)
@@ -444,7 +466,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
       if (image === 'broken') {
         throw domException(R, 'InvalidStateError', 'The image is in the broken state.')
       }
-      return image === null ? null : { ...image, release: false }
+      return image === null ? null : { ...image, release: false, decoded: true }
     }
     return null
   }
@@ -494,7 +516,7 @@ function snapshot(state: OffscreenState): number {
   if (state.handle !== 0) {
     return binding.imageFromCanvas(state.handle)
   }
-  const temporary = binding.canvasCreate(state.width, state.height)
+  const temporary = binding.canvasCreate(state.width, state.height, 0)
   try {
     return binding.imageFromCanvas(temporary)
   } finally {
@@ -569,7 +591,7 @@ const OffscreenCanvas = {
         0,
         state.width,
         state.height,
-        contextSettings(options),
+        contextSettings(R, options),
         IFACE.OffscreenCanvasRenderingContext2D,
       )
       state.handle = contextState(Platform.unwrap(state.context)!).handle
@@ -599,7 +621,7 @@ const OffscreenCanvas = {
         reject(domException(R, 'IndexSizeError', 'The canvas has no pixels.'))
         return
       }
-      const handle = state.handle !== 0 ? state.handle : binding.canvasCreate(state.width, state.height)
+      const handle = state.handle !== 0 ? state.handle : binding.canvasCreate(state.width, state.height, 0)
       const bytes = binding.canvasPng(handle)
       if (state.handle === 0) {
         binding.canvasRelease(handle)
@@ -643,6 +665,7 @@ async function bitmapSource(R: Realm, image: unknown): Promise<ImageSource> {
       new Uint8Array(state.data.buffer, state.data.byteOffset, state.data.byteLength),
       state.width,
       state.height,
+      colorSpaceIndex(state.colorSpace),
     )
     return { handle, width: state.width, height: state.height, release: true }
   }
@@ -653,7 +676,7 @@ async function bitmapSource(R: Realm, image: unknown): Promise<ImageSource> {
     if (decoded.length < 3) {
       throw domException(R, 'InvalidStateError', 'The blob could not be decoded as an image.')
     }
-    return { handle: decoded[0], width: decoded[1], height: decoded[2], release: true }
+    return { handle: decoded[0], width: decoded[1], height: decoded[2], release: true, decoded: true }
   }
   const source = imageSource(R, image)
   if (source === null) {
@@ -692,14 +715,13 @@ export function createImageBitmap(R: Realm, _self: Platform, image: unknown, ...
           reject(domException(R, 'InvalidStateError', 'The image bitmap is too large.'))
           return
         }
-        const canvas = binding.canvasCreate(width, height)
-        if (options.imageOrientation === 'flipY') {
-          binding.canvasSetTransform(canvas, 1, 0, 0, -1, 0, height)
-        }
-        binding.canvasSetNumber(canvas, NUMBER.imageSmoothingEnabled, options.resizeQuality === 'pixelated' ? 0 : 1)
-        binding.canvasDrawImage(canvas, source.handle, new Float64Array([sx, sy, sw, sh, 0, 0, width, height]))
-        const handle = binding.imageFromCanvas(canvas)
-        binding.canvasRelease(canvas)
+        const handle = binding.imageBitmap(
+          source.handle,
+          new Float64Array([sx, sy, sw, sh, width, height]),
+          options.imageOrientation === 'flipY',
+          options.resizeQuality !== 'pixelated',
+          source.decoded === true && options.colorSpaceConversion === 'none',
+        )
         queueTask(R, () => resolve(createBitmap(R, handle, width, height)), 0)
       } catch (error) {
         reject(error)
@@ -728,19 +750,31 @@ function withImage<T>(R: Realm, image: unknown, use: (source: ImageSource) => T)
 
 const imageDataState = (self: Platform): ImageDataState => StateImpl.state(self as ImageDataImpl)
 
+interface ImageDataSettings {
+  colorSpace?: string
+}
+
 function createImageData(
   R: Realm,
   width: number,
   height: number,
+  colorSpace: string,
   data?: Uint8ClampedArray,
   newTarget?: Function,
 ): object {
   const pixels = data ?? new R.intrinsics.Uint8ClampedArray(width * height * 4)
-  return create(R, IFACE.ImageData, ImageDataImpl, [{ width, height, data: pixels, colorSpace: 'srgb' }], newTarget)
+  return create(R, IFACE.ImageData, ImageDataImpl, [{ width, height, data: pixels, colorSpace }], newTarget)
 }
 
 const ImageData = {
-  construct(R: Realm, newTarget: Function, first: unknown, second: number, third?: unknown): object {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    first: unknown,
+    second: number,
+    third?: unknown,
+    fourth?: ImageDataSettings,
+  ): object {
     if (typeof first === 'number') {
       const width = first
       const height = second
@@ -750,7 +784,7 @@ const ImageData = {
       if (width * height * 4 > 0x7fffffff) {
         throw new R.intrinsics.RangeError('The requested image is too large.')
       }
-      return createImageData(R, width, height, undefined, newTarget)
+      return createImageData(R, width, height, (third as ImageDataSettings).colorSpace ?? 'srgb', undefined, newTarget)
     }
     const data = first as Uint8ClampedArray
     if (Object.prototype.toString.call(data) !== '[object Uint8ClampedArray]') {
@@ -768,7 +802,7 @@ const ImageData = {
     if (typeof third === 'number' && third !== height) {
       throw domException(R, 'IndexSizeError', 'The height does not match the data length.')
     }
-    return createImageData(R, width, height, data, newTarget)
+    return createImageData(R, width, height, fourth?.colorSpace ?? 'srgb', data, newTarget)
   },
   get_width: (_: Realm, self: Platform) => imageDataState(self).width,
   get_height: (_: Realm, self: Platform) => imageDataState(self).height,
@@ -1364,23 +1398,34 @@ const CanvasRenderingContext2D = {
       binding.canvasDrawImage(handleOf(self), source.handle, new Float64Array([sx, sy, sw, sh, dx, dy, dw, dh]))
     })
   },
-  createImageData(R: Realm, _: Platform, first: unknown, height?: number): object {
+  createImageData(R: Realm, self: Platform, first: unknown, height?: number, settings: ImageDataSettings = {}): object {
     if (typeof first === 'number') {
       if (first === 0 || height === 0) {
         throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
       }
-      return createImageData(R, Math.abs(first), Math.abs(height!))
+      const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
+      return createImageData(R, Math.abs(first), Math.abs(height!), colorSpace)
     }
     const source = imageDataState(Platform.unwrap(first as object)!)
-    return createImageData(R, source.width, source.height)
+    return createImageData(R, source.width, source.height, source.colorSpace)
   },
-  getImageData(R: Realm, self: Platform, sx: number, sy: number, sw: number, sh: number): object {
+  getImageData(
+    R: Realm,
+    self: Platform,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    settings: ImageDataSettings = {},
+  ): object {
     if (sw === 0 || sh === 0) {
       throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
     }
     const [x, y, width, height] = normalizeRect(sx, sy, sw, sh)
-    const imageData = createImageData(R, width, height)
-    binding.canvasGetImageData(handleOf(self), x, y, imageDataState(Platform.unwrap(imageData)!).data, width)
+    const colorSpace = settings.colorSpace ?? contextState(self).settings.colorSpace
+    const imageData = createImageData(R, width, height, colorSpace)
+    const data = imageDataState(Platform.unwrap(imageData)!).data
+    binding.canvasGetImageData(handleOf(self), x, y, data, width, colorSpaceIndex(colorSpace))
     return imageData
   },
   putImageData(
@@ -1424,6 +1469,7 @@ const CanvasRenderingContext2D = {
       handleOf(self),
       source.data,
       source.width,
+      colorSpaceIndex(source.colorSpace),
       new Float64Array([dx, dy, x, y, width, height]),
     )
   },

@@ -7,29 +7,33 @@ use style::color::{AbsoluteColor, ColorSpace};
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::stylesheets::{CssRuleType, Origin};
-use style::values::specified::Color;
+use style::values::specified::Color as SpecifiedColor;
 use style_traits::{ParsingMode, ToCss};
 use vello_cpu::color::{AlphaColor, Srgb};
 
 use crate::select::URL_DATA;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rgba(pub [u8; 4]);
+#[derive(Clone, Copy, Debug)]
+pub struct Color(AbsoluteColor);
 
-impl Rgba {
-    pub const BLACK: Self = Self([0, 0, 0, 255]);
-    pub const TRANSPARENT: Self = Self([0, 0, 0, 0]);
+impl Color {
+    pub const BLACK: Self = Self(AbsoluteColor::BLACK);
+    pub const TRANSPARENT: Self = Self(AbsoluteColor::TRANSPARENT_BLACK);
 
-    pub fn to_alpha_color(self) -> AlphaColor<Srgb> {
-        AlphaColor::from_rgba8(self.0[0], self.0[1], self.0[2], self.0[3])
+    pub fn in_space(self, space: ColorSpace) -> AlphaColor<Srgb> {
+        let [red, green, blue, alpha] = self.0.to_color_space(space).raw_components().map(channel);
+        AlphaColor::from_rgba8(red, green, blue, alpha)
     }
 
     pub fn is_transparent(self) -> bool {
-        self.0[3] == 0
+        self.0.is_transparent()
     }
 
     pub fn serialize(self) -> String {
-        let [red, green, blue, alpha] = self.0;
+        if !self.0.is_legacy_syntax() {
+            return self.0.to_css_string();
+        }
+        let [red, green, blue, alpha] = self.0.into_srgb_legacy().raw_components().map(channel);
         let mut text = String::new();
         if alpha == 255 {
             write!(text, "#{red:02x}{green:02x}{blue:02x}").expect("writing to a String");
@@ -66,12 +70,6 @@ fn channel(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-pub fn to_rgba(color: &AbsoluteColor) -> Rgba {
-    let srgb = color.into_srgb_legacy();
-    let [red, green, blue, alpha] = *srgb.raw_components();
-    Rgba([channel(red), channel(green), channel(blue), channel(alpha)])
-}
-
 fn parse_absolute(text: &str, current: &AbsoluteColor, exact: bool) -> Option<AbsoluteColor> {
     crate::styling::enable_preferences();
     let context = ParserContext::new(
@@ -86,17 +84,15 @@ fn parse_absolute(text: &str, current: &AbsoluteColor, exact: bool) -> Option<Ab
         AttrTaint::default(),
     );
     let mut parser = Parser::new(text);
-    let computed = Color::parse_and_compute(&context, &mut parser, None).ok()?;
+    let computed = SpecifiedColor::parse_and_compute(&context, &mut parser, None).ok()?;
     if exact && parser.expect_exhausted().is_err() {
         return None;
     }
     Some(computed.resolve_to_absolute(current))
 }
 
-pub fn parse(text: &str, current: Rgba) -> Option<Rgba> {
-    let [red, green, blue, alpha] = current.0;
-    let current = AbsoluteColor::srgb_legacy(red, green, blue, f32::from(alpha) / 255.0);
-    parse_absolute(text, &current, false).map(|color| to_rgba(&color))
+pub fn parse(text: &str, current: Color) -> Option<Color> {
+    parse_absolute(text, &current.0, false).map(Color)
 }
 
 /// <https://html.spec.whatwg.org/multipage/input.html#serialize-a-color-well-control-color>
