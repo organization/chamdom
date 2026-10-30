@@ -828,6 +828,15 @@ pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Resu
 }
 
 #[napi(catch_unwind)]
+pub fn layout_transform(element: u32) -> Vec<f64> {
+    with(|tree| {
+        tree.layout_transform(node(element))
+            .map(Vec::from)
+            .unwrap_or_default()
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn layout_client_rects(element: u32) -> Vec<f64> {
     with(|tree| {
         tree.layout_client_rects(node(element))
