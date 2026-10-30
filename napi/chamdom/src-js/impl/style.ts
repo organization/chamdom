@@ -512,6 +512,11 @@ const PADDING_SIDES: Record<string, number> = {
   'padding-left': 3,
 }
 
+function hasStyle(id: number): boolean {
+  const frame = documentRealms[ownerDocumentOf(id)]?.frame
+  return binding.inFlatTree(id) && (frame === undefined || binding.isBeingRendered(frame.element))
+}
+
 const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid'])
 
 function minSize(id: number, name: string): string {
@@ -591,7 +596,7 @@ class ComputedValues {
     if (!name.startsWith('--') && !supportedProperties().has(name)) {
       return undefined
     }
-    if (this.#pseudo === null) {
+    if (this.#pseudo === null || !hasStyle(this.#id)) {
       return ''
     }
     if (name === 'overlay') {
@@ -616,7 +621,7 @@ class ComputedValues {
   }
 
   keys(): string[] {
-    return this.#pseudo === null ? [] : longhands()
+    return this.#pseudo === null || !hasStyle(this.#id) ? [] : longhands()
   }
 
   get size(): number {

@@ -1153,6 +1153,11 @@ pub fn computed_value(element: u32, property: String, pseudo: Option<String>) ->
 }
 
 #[napi(catch_unwind)]
+pub fn in_flat_tree(node_id: u32) -> bool {
+    with(|tree| tree.in_flat_tree(node(node_id)))
+}
+
+#[napi(catch_unwind)]
 pub fn containing_block(element: u32) -> u32 {
     with(|tree| found(tree.containing_block(node(element))))
 }
