@@ -3,7 +3,7 @@ import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement,
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
-import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
@@ -12,9 +12,10 @@ import { type Metrics, metrics } from './geometry.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
 import { delayLoad } from '../loader.ts'
+import { enableMutationLog } from './observers.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
-import { firstElementChildOf, nextElementSiblingOf, parentOf } from './tree.ts'
+import { firstElementChildOf, forEachDescendant, nextElementSiblingOf, nextSiblingOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
 interface Natural {
@@ -398,9 +399,10 @@ function selectSource(id: number): { url: string; density: number } | null {
 }
 
 export function updateImageData(id: number): void {
-  if (!isImage(id)) {
+  if (!isImage(id) || documentRealms[ownerDocumentOf(id)] === undefined) {
     return
   }
+  enableMutationLog()
   const R = realmOfNode(id)
   const state = imageState(id)
   const generation = ++state.generation
@@ -612,26 +614,54 @@ export function loadVisibleImages(R: Realm): void {
 
 const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height'])
 
-export function imageAttributeChanged(id: number, localName: string): void {
+const REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+])
+
+const corsState = (value: string | null): string =>
+  value === null ? 'no-cors' : asciiLowercase(value) === 'use-credentials' ? 'use-credentials' : 'anonymous'
+
+const referrerPolicyState = (value: string | null): string => {
+  const policy = asciiLowercase(value ?? '')
+  return REFERRER_POLICIES.has(policy) ? policy : ''
+}
+
+const isHTML = (id: number, name: string): boolean => isHTMLElement(id) && elementLocalName(id) === name
+
+function updateFollowingImages(source: number, picture: number): void {
+  if (!isHTML(picture, 'picture')) {
+    return
+  }
+  for (let next = nextElementSiblingOf(source); next !== 0; next = nextElementSiblingOf(next)) {
+    updateImageData(next)
+  }
+}
+
+export function imageAttributeChanged(
+  id: number,
+  localName: string,
+  oldValue: string | null,
+  value: string | null,
+): void {
   if (
     localName === 'src' ||
     localName === 'srcset' ||
-    localName === 'crossorigin' ||
     localName === 'sizes' ||
+    (localName === 'crossorigin' && corsState(oldValue) !== corsState(value)) ||
+    (localName === 'referrerpolicy' && referrerPolicyState(oldValue) !== referrerPolicyState(value)) ||
     (localName === 'href' && isSVGImage(id))
   ) {
     updateImageData(id)
   }
-  if (
-    SOURCE_ATTRIBUTES.has(localName) &&
-    isHTMLElement(id) &&
-    elementLocalName(id) === 'source' &&
-    isHTMLElement(parentOf(id)) &&
-    elementLocalName(parentOf(id)) === 'picture'
-  ) {
-    for (let next = nextElementSiblingOf(id); next !== 0; next = nextElementSiblingOf(next)) {
-      updateImageData(next)
-    }
+  if (SOURCE_ATTRIBUTES.has(localName) && isHTML(id, 'source')) {
+    updateFollowingImages(id, parentOf(id))
   } else if (localName === 'loading' && !isLazy(id)) {
     const load = deferred.get(id)
     if (load !== undefined) {
@@ -639,6 +669,39 @@ export function imageAttributeChanged(id: number, localName: string): void {
       load()
     }
   }
+}
+
+export function pictureChildInserted(id: number): void {
+  const parent = parentOf(id)
+  if (isHTML(id, 'img') && isHTML(parent, 'picture')) {
+    updateImageData(id)
+  } else if (isHTML(id, 'source')) {
+    updateFollowingImages(id, parent)
+  }
+}
+
+export function pictureChildRemoved(id: number, parent: number, next: number): void {
+  if (!isHTML(parent, 'picture')) {
+    return
+  }
+  if (isHTML(id, 'img')) {
+    updateImageData(id)
+  } else if (isHTML(id, 'source') && next !== 0 && parentOf(next) === parent) {
+    for (let child = next; child !== 0; child = nextSiblingOf(child)) {
+      updateImageData(child)
+    }
+  }
+}
+
+export function imagesAdopted(root: number): void {
+  if (isImage(root)) {
+    updateImageData(root)
+  }
+  forEachDescendant(root, (id) => {
+    if (isImage(id)) {
+      updateImageData(id)
+    }
+  })
 }
 
 export function imageInserted(id: number): void {
