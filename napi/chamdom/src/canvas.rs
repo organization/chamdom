@@ -95,6 +95,11 @@ pub fn canvas_create(width: u32, height: u32, color_space: u32, float: Option<bo
 }
 
 #[napi(catch_unwind)]
+pub fn canvas_set_opaque(handle: u32) {
+    with_context(handle, |context, _| context.set_opaque());
+}
+
+#[napi(catch_unwind)]
 pub fn canvas_is_float(handle: u32) -> bool {
     with_context(handle, |context, _| context.is_float())
 }

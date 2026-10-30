@@ -380,6 +380,7 @@ pub struct Context2D {
     state: State,
     stack: Vec<State>,
     layers: Vec<Layer>,
+    opaque: bool,
     pub path: CanvasPath,
 }
 
@@ -733,6 +734,7 @@ impl Context2D {
             state: State::default(),
             stack: Vec::new(),
             layers: Vec::new(),
+            opaque: false,
             path: CanvasPath::default(),
         }
     }
@@ -746,12 +748,16 @@ impl Context2D {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+        let opaque = self.opaque;
         *self = Self::new(
             clamp_size(width),
             clamp_size(height),
             self.profile.clone(),
             self.float.is_some(),
         );
+        if opaque {
+            self.set_opaque();
+        }
     }
 
     pub fn clear_bitmap(&mut self) {
@@ -762,15 +768,40 @@ impl Context2D {
             self.bitmap = Pixmap::new(self.width, self.height);
         }
         self.blank = true;
+        if self.opaque {
+            self.force_opaque();
+        }
     }
 
     pub fn reset(&mut self) {
+        let opaque = self.opaque;
         *self = Self::new(
             self.width,
             self.height,
             self.profile.clone(),
             self.float.is_some(),
         );
+        if opaque {
+            self.set_opaque();
+        }
+    }
+
+    pub fn set_opaque(&mut self) {
+        self.opaque = true;
+        self.clear_bitmap();
+    }
+
+    fn force_opaque(&mut self) {
+        if let Some(float) = &mut self.float {
+            for pixel in float {
+                pixel[3] = 1.0;
+            }
+        } else {
+            for pixel in self.bitmap.data_mut() {
+                pixel.a = 255;
+            }
+        }
+        self.blank = false;
     }
 
     pub fn is_float(&self) -> bool {
@@ -1093,6 +1124,9 @@ impl Context2D {
             self.resources.destroy_image(id);
         }
         self.blank = false;
+        if self.opaque && self.layers.is_empty() {
+            self.force_opaque();
+        }
     }
 
     fn clip_mask(&self, clip: &Clip) -> Option<Mask> {
@@ -1725,6 +1759,9 @@ impl Context2D {
             }
         }
         self.blank = false;
+        if self.opaque {
+            self.force_opaque();
+        }
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1774,6 +1811,9 @@ impl Context2D {
             }
         }
         self.blank = false;
+        if self.opaque {
+            self.force_opaque();
+        }
     }
 
     pub fn png(&mut self) -> Vec<u8> {
