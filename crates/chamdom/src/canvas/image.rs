@@ -77,6 +77,66 @@ fn tagged(pixmap: Pixmap, profile: Option<Arc<Profile>>) -> Bitmap {
     Bitmap::new(pixmap, profile.unwrap_or_else(Profile::srgb))
 }
 
+fn exif_orientation(exif: &[u8]) -> Option<u16> {
+    let big_endian = match exif.get(..2)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let short = |offset: usize| {
+        let bytes = *exif.get(offset..)?.first_chunk()?;
+        Some(if big_endian {
+            u16::from_be_bytes(bytes)
+        } else {
+            u16::from_le_bytes(bytes)
+        })
+    };
+    let directory = usize::try_from(if big_endian {
+        u32::from_be_bytes(*exif.get(4..)?.first_chunk()?)
+    } else {
+        u32::from_le_bytes(*exif.get(4..)?.first_chunk()?)
+    })
+    .ok()?;
+    (0..usize::from(short(directory)?)).find_map(|index| {
+        let entry = directory + 2 + index * 12;
+        if short(entry)? == 0x0112 {
+            short(entry + 8)
+        } else {
+            None
+        }
+    })
+}
+
+fn orient(pixmap: Pixmap, exif: Option<&[u8]>) -> Pixmap {
+    let orientation = exif.and_then(exif_orientation).unwrap_or(1);
+    if !(2..=8).contains(&orientation) {
+        return pixmap;
+    }
+    let (width, height) = (pixmap.width(), pixmap.height());
+    let mut oriented = if orientation >= 5 {
+        Pixmap::new(height, width)
+    } else {
+        Pixmap::new(width, height)
+    };
+    let (w, h) = (usize::from(width), usize::from(height));
+    let columns = usize::from(oriented.width());
+    let source = pixmap.data();
+    for (index, pixel) in oriented.data_mut().iter_mut().enumerate() {
+        let (x, y) = (index % columns, index / columns);
+        let (source_x, source_y) = match orientation {
+            2 => (w - 1 - x, y),
+            3 => (w - 1 - x, h - 1 - y),
+            4 => (x, h - 1 - y),
+            5 => (y, x),
+            6 => (y, h - 1 - x),
+            7 => (w - 1 - y, h - 1 - x),
+            _ => (w - 1 - y, x),
+        };
+        *pixel = source[source_y * w + source_x];
+    }
+    oriented
+}
+
 fn chunk_length(bytes: &[u8], offset: usize) -> Option<usize> {
     usize::try_from(u32::from_be_bytes(*bytes.get(offset..)?.first_chunk()?)).ok()
 }
@@ -158,8 +218,12 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
     let (width, height) = decoder.dimensions()?;
     let icc = decoder.info()?.icc_profile.clone();
     let samples = decoder.decode().ok()?.u8()?;
+    let exif = decoder.info()?.exif.clone();
     let colorspace = decoder.colorspace()?;
-    let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
+    let pixmap = orient(
+        from_rgba(width, height, &expand(&samples, colorspace)?)?,
+        exif.as_deref(),
+    );
     let profile = png_cicp(bytes).or_else(|| icc.as_deref().and_then(Profile::from_icc));
     Some(tagged(pixmap, profile))
 }
@@ -172,7 +236,10 @@ fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
     let samples = decoder.decode().ok()?;
     let (width, height) = decoder.dimensions()?;
     let colorspace = decoder.output_colorspace()?;
-    let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
+    let pixmap = orient(
+        from_rgba(width, height, &expand(&samples, colorspace)?)?,
+        decoder.exif().map(Vec::as_slice),
+    );
     let profile = decoder.icc_profile().as_deref().and_then(Profile::from_icc);
     Some(tagged(pixmap, profile))
 }
