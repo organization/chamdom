@@ -10,9 +10,11 @@ use selectors::parser::SelectorParseErrorKind;
 use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
+use style::font_face::{FontFaceRule, parse_font_face_block};
 use style::media_queries::MediaList;
 use style::parser::Parse;
 use style::parser::ParserContext;
+use style::properties::font_face::DescriptorId;
 use style::properties::{PropertyDeclarationBlock, parse_style_attribute};
 use style::queries::{FeatureType, QueryCondition};
 use style::selector_parser::SelectorParser;
@@ -1193,6 +1195,118 @@ impl Tree {
         Some(text)
     }
 
+    fn font_face_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<FontFaceRule>>> {
+        match self.rule(handle, key)? {
+            CssRule::FontFace(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
+    fn font_face_context(&self, handle: u32) -> Option<ParserContext<'static>> {
+        let mode = self.document(self.sheet(handle)?.document).quirks_mode;
+        Some(ParserContext::new(
+            Origin::Author,
+            &URL_DATA,
+            Some(CssRuleType::FontFace),
+            ParsingMode::DEFAULT,
+            quirks(mode),
+            Cow::default(),
+            None,
+            None,
+            AttrTaint::default(),
+        ))
+    }
+
+    pub fn font_face_text(&self, handle: u32, key: usize) -> String {
+        let Some(rule) = self.font_face_rule(handle, key) else {
+            return String::new();
+        };
+        let guard = self.store.style_lock.read();
+        rule.read_with(&guard)
+            .descriptors
+            .to_css_string()
+            .trim_end()
+            .to_owned()
+    }
+
+    pub fn font_face_names(&self, handle: u32, key: usize) -> Vec<String> {
+        let Some(rule) = self.font_face_rule(handle, key) else {
+            return Vec::new();
+        };
+        let guard = self.store.style_lock.read();
+        let descriptors = &rule.read_with(&guard).descriptors;
+        (0..descriptors.len())
+            .filter_map(|index| descriptors.at(index))
+            .map(|id| id.name().to_owned())
+            .collect()
+    }
+
+    pub fn font_face_descriptor(&self, handle: u32, key: usize, name: &str) -> String {
+        let (Some(rule), Some(id)) = (self.font_face_rule(handle, key), descriptor_id(name)) else {
+            return String::new();
+        };
+        let guard = self.store.style_lock.read();
+        let mut value = String::new();
+        rule.read_with(&guard)
+            .descriptors
+            .get(id, &mut value)
+            .expect("writing to a String does not fail");
+        value
+    }
+
+    pub fn set_font_face_descriptor(
+        &mut self,
+        handle: u32,
+        key: usize,
+        name: &str,
+        value: &str,
+    ) -> bool {
+        let (Some(rule), Some(id), Some(context)) = (
+            self.font_face_rule(handle, key),
+            descriptor_id(name),
+            self.font_face_context(handle),
+        ) else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        let mut parser = Parser::new(value);
+        let set = rule
+            .write_with(&mut lock.write())
+            .descriptors
+            .set(id, &context, &mut parser)
+            .is_ok();
+        if set {
+            self.touch_sheets();
+        }
+        set
+    }
+
+    pub fn remove_font_face_descriptor(&mut self, handle: u32, key: usize, name: &str) -> String {
+        let previous = self.font_face_descriptor(handle, key, name);
+        if let (Some(rule), Some(id)) = (self.font_face_rule(handle, key), descriptor_id(name)) {
+            let lock = self.store.style_lock.clone();
+            if rule.write_with(&mut lock.write()).descriptors.remove(id) {
+                self.touch_sheets();
+            }
+        }
+        previous
+    }
+
+    pub fn set_font_face_text(&mut self, handle: u32, key: usize, text: &str) {
+        let (Some(rule), Some(context)) = (
+            self.font_face_rule(handle, key),
+            self.font_face_context(handle),
+        ) else {
+            return;
+        };
+        let mut parser = Parser::new(text);
+        let parsed =
+            parse_font_face_block(&context, &mut parser, SourceLocation { line: 0, column: 0 });
+        let lock = self.store.style_lock.clone();
+        rule.write_with(&mut lock.write()).descriptors = parsed.descriptors;
+        self.touch_sheets();
+    }
+
     pub fn set_rule_declarations(&mut self, handle: u32, key: usize, css: &str) -> bool {
         let Some(record) = self.sheet(handle) else {
             return false;
@@ -1317,4 +1431,8 @@ impl Tree {
             })
             .collect()
     }
+}
+
+fn descriptor_id(name: &str) -> Option<DescriptorId> {
+    Parser::new(name).parse_entirely(DescriptorId::parse).ok()
 }

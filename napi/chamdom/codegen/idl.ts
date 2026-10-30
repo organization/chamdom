@@ -36,6 +36,7 @@ export const SPECS = [
   'resize-observer',
   'intersection-observer',
   'css-font-loading',
+  'css-fonts-5',
   'wai-aria',
 ]
 

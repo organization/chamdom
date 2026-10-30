@@ -9,7 +9,7 @@ import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
 import { baseURL, parseURL } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { idOfSelf } from './node.ts'
-import { ruleStyle } from './style.ts'
+import { fontFaceStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -63,6 +63,7 @@ const RULE_INTERFACES: Record<number, string> = {
   1: 'CSSStyleRule',
   3: 'CSSImportRule',
   4: 'CSSMediaRule',
+  5: 'CSSFontFaceRule',
   6: 'CSSPageRule',
   7: 'CSSKeyframesRule',
   8: 'CSSKeyframeRule',
@@ -458,6 +459,12 @@ export const cssomImplementations = {
   CSSConditionRule,
   CSSMediaRule,
   CSSSupportsRule: {},
+  CSSFontFaceRule: {
+    get_style(R: Realm, self: Platform): object {
+      const state = ruleState(self)
+      return (state.style ??= fontFaceStyle(R, state.sheet, state.key, self))
+    },
+  },
   CSSContainerRule: {
     get_containerName: (_: Realm, self: Platform) => containerPart(self, 0),
     get_containerQuery: (_: Realm, self: Platform) => containerPart(self, 1),
