@@ -41,6 +41,8 @@ export const SPECS = [
   'css-fonts-5',
   'wai-aria',
   'fullscreen',
+  'observable',
+  'orientation-event',
 ]
 
 const streamingMethods = (positions: string[]): string =>
@@ -180,6 +182,13 @@ export function load(): Model {
         attribute EventHandler onchange;
       };
       partial interface SVGImageElement { Promise<undefined> decode(); };
+      [Exposed=Window] interface OpaqueRange : AbstractRange {
+        DOMRectList getClientRects();
+        DOMRect getBoundingClientRect();
+        undefined disconnect();
+      };
+      partial interface HTMLInputElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
+      partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
     `),
   )
   roots.push(...parse(CANVAS_TEXT))

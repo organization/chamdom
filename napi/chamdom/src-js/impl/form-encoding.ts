@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 
+import { encodingName } from '../encoding.ts'
 import { binding } from '../native.ts'
 import { blobNameOf, hostBlobOf } from './file.ts'
 
@@ -54,8 +55,13 @@ export const textPlain = (entries: Entry[], encoding: string): Uint8Array =>
 
 const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
 
-export async function multipart(entries: Entry[], encoding: string): Promise<{ body: Uint8Array; boundary: string }> {
-  const boundary = `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
+export const formBoundary = (): string => `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
+
+export async function multipart(
+  entries: Entry[],
+  encoding: string,
+  boundary = formBoundary(),
+): Promise<{ body: Uint8Array; boundary: string }> {
   const parts: Uint8Array[] = []
   const text = (value: string): number => parts.push(encodeText(value, encoding))
   for (const [name, value] of entries) {
@@ -76,11 +82,9 @@ export async function multipart(entries: Entry[], encoding: string): Promise<{ b
 }
 
 export function outputEncoding(label: string): string {
-  let encoding: string
-  try {
-    encoding = new TextDecoder(label).encoding
-  } catch {
+  const encoding = encodingName(label)
+  if (encoding === undefined) {
     return ''
   }
-  return encoding === 'utf-8' || encoding === 'utf-16le' || encoding === 'utf-16be' ? 'UTF-8' : encoding
+  return encoding === 'replacement' || encoding === 'UTF-16LE' || encoding === 'UTF-16BE' ? 'UTF-8' : encoding
 }

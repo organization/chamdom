@@ -169,6 +169,12 @@ impl Tree {
         Ok(element)
     }
 
+    fn children_parent(&self, element: NodeId) -> NodeId {
+        self.element(element)
+            .and_then(|record| record.template_contents)
+            .unwrap_or(element)
+    }
+
     fn parse_xml_into(&mut self, document: NodeId, xml: &str) -> Result<(), String> {
         let mut reader = NsReader::from_str(xml);
         let config = reader.config_mut();
@@ -194,7 +200,7 @@ impl Tree {
                         parent,
                         &mut root_seen,
                     )?;
-                    stack.push(element);
+                    stack.push(self.children_parent(element));
                 }
                 Event::Empty(start) => {
                     self.xml_element(

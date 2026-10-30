@@ -35,6 +35,7 @@ import { createBlob, createFileList, hostBlobOf } from './file.ts'
 import { enqueueFormReset, isCustomFormAssociated, isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
 import { firstSummary } from './html.ts'
+import { opaqueRangeReplacement } from './opaque-range.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
 import { type FormRequest, hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -1472,7 +1473,7 @@ function selectionInfo(id: number): ControlState | null {
   return state
 }
 
-const controlValue = (id: number): string => (isHTML(id, 'textarea') ? textareaValue(id) : inputValue(id))
+export const controlValue = (id: number): string => (isHTML(id, 'textarea') ? textareaValue(id) : inputValue(id))
 
 function setSelectionRange(R: Realm, id: number, start: number, end: number, direction: string | undefined): void {
   const state = selectionTarget(R, id)
@@ -1538,6 +1539,7 @@ function setRangeText(
     state.value = sanitize(inputType(id), newValue, id)
     state.dirtyValue = true
   }
+  opaqueRangeReplacement(id, value, rangeStart, Math.max(0, rangeEnd - rangeStart), replacement.length)
   const newEnd = rangeStart + replacement.length
   switch (mode) {
     case 'select':
@@ -2126,7 +2128,7 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
   }
   const document = ownerDocumentOf(form)
   const encoding = formEncoding(form, document)
-  const entries = constructEntryList(R, form, submitter)
+  const entries = constructEntryList(R, form, submitter, encoding)
   if (entries === null || (read(form, KIND) & CONNECTED) === 0) {
     return
   }
@@ -2519,7 +2521,7 @@ function wrappedTextareaValue(id: number): string {
     .join('\n')
 }
 
-function constructEntryList(R: Realm, form: number, submitter: number): Entry[] | null {
+function constructEntryList(R: Realm, form: number, submitter: number, encoding = 'UTF-8'): Entry[] | null {
   if (constructing.has(form)) {
     return null
   }
@@ -2582,7 +2584,7 @@ function constructEntryList(R: Realm, form: number, submitter: number): Entry[] 
         }
       }
     } else if (type === 'hidden' && asciiLowercase(name) === '_charset_') {
-      entries.push([name, 'UTF-8'])
+      entries.push([name, encoding])
     } else if (isHTML(field, 'textarea')) {
       entries.push([name, wrappedTextareaValue(field)])
     } else if (isHTML(field, 'button')) {

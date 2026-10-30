@@ -7,10 +7,11 @@ import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { fire } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
-import { noteResize, scheduleRendering } from './impl/rendering.ts'
-import { hostBlobOf } from './impl/file.ts'
+import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
+import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
+import { appendParserError } from './impl/parsing.ts'
 import { closeWindow, installNamedProperties, newRuntime, percentDecode } from './impl/window.ts'
 import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
@@ -134,9 +135,43 @@ const JS_GLOBALS = [
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
 
-class WindowURL extends URL {
-  static override createObjectURL(object: Blob): string {
-    return URL.createObjectURL(hostBlobOf(object) as unknown as Blob)
+const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
+  fetchResource === undefined
+    ? undefined
+    : (url, element, signal) => {
+        if (!url.startsWith('blob:')) {
+          return fetchResource(url, element, signal)
+        }
+        const blob = resolveObjectURL(url)
+        return blob === undefined
+          ? Promise.resolve(null)
+          : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
+      }
+
+const realmPerformance = (R: Realm): Performance =>
+  new Proxy(performance, {
+    get(target, key) {
+      if (key === 'now') {
+        return () => now(R)
+      }
+      if (key === 'timeOrigin') {
+        return R.timeOrigin
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+
+function realmURL(R: Realm): typeof URL {
+  return class URL extends globalThis.URL {
+    static override createObjectURL(object: Blob): string {
+      const { origin, url } = documentState(R.document)
+      return createObjectURL(R, origin ?? new globalThis.URL(url).origin, object)
+    }
+
+    static override revokeObjectURL(url: string): void {
+      revokeObjectURL(String(url))
+    }
   }
 }
 
@@ -144,6 +179,17 @@ const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36
 
 hooks.registerRealm = (document, R) => {
   documentRealms[document] ??= R
+}
+
+function realmTextEncoder(R: Realm): typeof TextEncoder {
+  return class TextEncoder extends globalThis.TextEncoder {
+    override encode(input?: string): Uint8Array<ArrayBuffer> {
+      const bytes = super.encode(input)
+      const result = new R.intrinsics.Uint8Array(bytes.length)
+      result.set(bytes)
+      return result
+    }
+  }
 }
 
 function hideVisualApis(global: Record<PropertyKey, unknown>): void {
@@ -228,7 +274,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = options.fetchResource
+  R.fetchResource = blobResources(options.fetchResource)
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
@@ -273,10 +319,10 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   }
   const extras: Record<string, unknown> = {
     console: options.console ?? console,
-    performance,
-    URL: WindowURL,
+    performance: realmPerformance(R),
+    URL: realmURL(R),
     URLSearchParams,
-    TextEncoder,
+    TextEncoder: realmTextEncoder(R),
     TextDecoder,
     TextEncoderStream,
     TextDecoderStream,
@@ -385,8 +431,8 @@ function navigateFrame(
   const essence = contentType.split(';')[0].trim().toLowerCase()
   const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
-  const xml = typeof parsed === 'number'
-  const document = xml ? parsed : binding.createDocument(false)
+  const xml = parsed !== undefined
+  const document = typeof parsed === 'number' ? parsed : binding.createDocument(xml)
   registerDocument(
     R,
     document,
@@ -411,6 +457,9 @@ function navigateFrame(
   R.document = document
   windowOf(R).document = document
   resizeFrame(R)
+  if (typeof parsed === 'string') {
+    appendParserError(R, document, parsed)
+  }
   if (navigation.refresh !== undefined) {
     hooks.declarativeRefresh(document, navigation.refresh, false)
   }

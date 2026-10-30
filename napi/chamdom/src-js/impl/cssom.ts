@@ -1,7 +1,7 @@
 import { IFACE } from '../generated/ids.ts'
 import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
-import { binding, elementLocalName } from '../native.ts'
+import { binding, elementLocalName, isConnected } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -410,13 +410,16 @@ const MediaList = {
   },
 }
 
+const listedSheets = (self: Platform): ArrayLike<number> => {
+  const root = StateImpl.state(self as StyleSheetListImpl).document
+  return isConnected(root) ? binding.documentSheets(root) : []
+}
+
 const StyleSheetList = {
-  get_length: (_: Realm, self: Platform) =>
-    binding.documentSheets(StateImpl.state(self as StyleSheetListImpl).document).length,
+  get_length: (_: Realm, self: Platform) => listedSheets(self).length,
   item(R: Realm, self: Platform, index: number): object | null {
-    const document = StateImpl.state(self as StyleSheetListImpl).document
-    const sheet = binding.documentSheets(document)[index]
-    return sheet === undefined ? null : sheetObject(R, sheet, document)
+    const sheet = listedSheets(self)[index]
+    return sheet === undefined ? null : sheetObject(R, sheet, StateImpl.state(self as StyleSheetListImpl).document)
   },
   indexedGetter: (R: Realm, self: Platform, index: number) => StyleSheetList.item(R, self, index),
 }

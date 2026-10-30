@@ -18,6 +18,7 @@ import { ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
+import { now } from './rendering.ts'
 
 export const NONE = 0
 export const CAPTURING_PHASE = 1
@@ -58,8 +59,6 @@ export class EventImpl extends StateImpl<EventState> {}
 
 export const eventState = (event: Platform): EventState => StateImpl.state(event as EventImpl)
 
-const origin = performance.timeOrigin
-
 export function createEvent(
   R: Realm,
   iface: number,
@@ -78,7 +77,7 @@ export function createEvent(
     phase: NONE,
     flags: INITIALIZED,
     trusted,
-    timeStamp: performance.now() + origin - R.timeOrigin,
+    timeStamp: now(R),
     path: [],
     realm: R,
   }
@@ -494,7 +493,7 @@ function invoke(state: EventState, event: Platform, index: number, phase: 'captu
   innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)
 }
 
-function callbackRealm(callback: object): Realm | undefined {
+export function callbackRealm(callback: object): Realm | undefined {
   for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
     const realm = realmsByPrototype.get(proto as object)
     if (realm !== undefined) {
@@ -504,12 +503,33 @@ function callbackRealm(callback: object): Realm | undefined {
   return undefined
 }
 
+function inactiveWindow(realm: Realm | undefined): boolean {
+  for (let current = realm; current?.window !== undefined; current = current.frame?.parent) {
+    if (
+      EventTargetStateImpl.state(current.window).closed ||
+      (current.frame !== undefined && current.frame.parent.document !== ownerDocumentOf(current.frame.element))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function fromInactiveWindow(callback: unknown): boolean {
   if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
     return false
   }
-  const window = callbackRealm(callback)?.window
-  return window !== undefined && EventTargetStateImpl.state(window).closed === true
+  return inactiveWindow(callbackRealm(callback))
+}
+
+function targetInInactiveWindow(target: object): boolean {
+  const impl = Platform.unwrap(target)
+  if (impl === null || !NodeImpl.isNode(impl)) {
+    return inactiveWindow(callbackRealm(target))
+  }
+  const document = ownerDocumentOf(NodeImpl.id(impl))
+  const realm = realmOfNode(document)
+  return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm)
 }
 
 function innerInvoke(
@@ -530,11 +550,11 @@ function innerInvoke(
     if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
       continue
     }
-    if (fromInactiveWindow(listener.callback)) {
-      continue
-    }
     if (listener.once) {
       removeListener(target, listener)
+    }
+    if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
+      continue
     }
     const window = state.realm.window
     const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window)
@@ -838,6 +858,8 @@ const EVENT_INTERFACES = [
   'CompositionEvent',
   'PointerEvent',
   'TouchEvent',
+  'DeviceMotionEvent',
+  'DeviceOrientationEvent',
   'DragEvent',
   'ErrorEvent',
   'HashChangeEvent',
@@ -1095,7 +1117,7 @@ export interface AbortState {
 
 export class AbortSignalImpl extends EventTargetStateImpl<AbortState> {}
 
-const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl)
+export const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl)
 
 export function createAbortSignal(R: Realm): AbortSignalImpl {
   const signal = create(R, IFACE.AbortSignal, AbortSignalImpl, [
@@ -1134,6 +1156,29 @@ export function signalAbort(R: Realm, signal: AbortSignalImpl, reason: unknown):
   }
 }
 
+export function createDependentAbortSignal(R: Realm, sources: AbortSignalImpl[]): AbortSignalImpl {
+  const result = createAbortSignal(R)
+  const state = abortState(result)
+  const aborted = sources.find((signal) => abortState(signal).aborted)
+  if (aborted !== undefined) {
+    state.aborted = true
+    state.reason = abortState(aborted).reason
+    return result
+  }
+  state.dependent = true
+  for (const signal of sources) {
+    const signalState = abortState(signal)
+    const roots = signalState.dependent ? signalState.sourceSignals : [signal]
+    for (const root of roots) {
+      if (!state.sourceSignals.includes(root)) {
+        state.sourceSignals.push(root)
+        abortState(root).dependentSignals.push(result)
+      }
+    }
+  }
+  return result
+}
+
 function runAbortSteps(R: Realm, signal: AbortSignalImpl): void {
   const state = abortState(signal)
   for (const algorithm of state.algorithms.splice(0)) {
@@ -1155,29 +1200,11 @@ const AbortSignal = {
     hooks.setTimeout(R, () => signalAbort(R, signal, domException(R, 'TimeoutError', 'signal timed out')), milliseconds)
     return signal
   },
-  static_any(R: Realm, signals: object[]): object {
-    const result = createAbortSignal(R)
-    const state = abortState(result)
-    const sources = signals.map((signal) => Platform.unwrap(signal) as AbortSignalImpl)
-    const aborted = sources.find((signal) => abortState(signal).aborted)
-    if (aborted !== undefined) {
-      state.aborted = true
-      state.reason = abortState(aborted).reason
-      return result
-    }
-    state.dependent = true
-    for (const signal of sources) {
-      const signalState = abortState(signal)
-      const roots = signalState.dependent ? signalState.sourceSignals : [signal]
-      for (const root of roots) {
-        if (!state.sourceSignals.includes(root)) {
-          state.sourceSignals.push(root)
-          abortState(root).dependentSignals.push(result)
-        }
-      }
-    }
-    return result
-  },
+  static_any: (R: Realm, signals: object[]): object =>
+    createDependentAbortSignal(
+      R,
+      signals.map((signal) => Platform.unwrap(signal) as AbortSignalImpl),
+    ),
   get_aborted: (_: Realm, self: Platform) => abortState(self).aborted,
   get_reason: (_: Realm, self: Platform) => abortState(self).reason,
   throwIfAborted(_: Realm, self: Platform): void {
