@@ -2,16 +2,19 @@ import { MIMEType } from 'node:util'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
+import { delayLoad } from '../loader.ts'
 import { NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
 import { EventTargetImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { wrap } from '../wrap.ts'
+import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { deferUntilVisible, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
-import { firstElementChildOf, nextElementSiblingOf } from './tree.ts'
+import { enableMutationLog } from './observers.ts'
+import { firstChildOf, firstElementChildOf, nextElementSiblingOf, nextSiblingOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
 const NETWORK_EMPTY = 0
@@ -32,6 +35,11 @@ interface MediaState {
   lists: Record<number, object>
   networkState: number
   error: object | null
+  currentSrc: string
+  pointer: number
+  waiting: (() => void) | null
+  release: (() => void) | null
+  started: boolean
 }
 
 class MediaErrorImpl extends StateImpl<{ code: number; message: string }> {}
@@ -51,6 +59,11 @@ function mediaState(self: Platform): MediaState {
     lists: {},
     networkState: NETWORK_EMPTY,
     error: null,
+    currentSrc: '',
+    pointer: 0,
+    waiting: null,
+    release: null,
+    started: false,
   }) as MediaState
 }
 
@@ -118,29 +131,43 @@ const emptyTrackList = {
 
 const isSource = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'source'
 
-function sourceChildren(id: number): number[] {
-  const children: number[] = []
-  for (let child = firstElementChildOf(id); child !== 0; child = nextElementSiblingOf(child)) {
-    if (isSource(child)) {
-      children.push(child)
-    }
+export const isMediaElement = (id: number): boolean =>
+  namespaceOf(id) === NS_HTML && (elementLocalName(id) === 'audio' || elementLocalName(id) === 'video')
+
+const selfOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
+
+function delayLoadEvent(state: MediaState, id: number, delaying: boolean): void {
+  if (delaying) {
+    state.release ??= delayLoad(ownerDocumentOf(id))
+  } else {
+    state.release?.()
+    state.release = null
   }
-  return children
 }
 
-function failMedia(R: Realm, self: Platform): void {
+function fetchMedia(R: Realm, id: number, url: URL): Promise<unknown> {
+  if (R.fetchResource === undefined || !R.loadSubresources || !/^https?:$/.test(url.protocol)) {
+    return new Promise((resolve) => queueTask(R, () => resolve(null), 0))
+  }
+  return R.fetchResource(url.href, wrap(id), R.requests.signal).catch(() => null)
+}
+
+function sourceFailure(R: Realm, self: Platform): void {
+  const state = mediaState(self)
+  const plays = state.plays.splice(0)
+  state.error = create(R, IFACE.MediaError, MediaErrorImpl, [
+    { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: 'The media resource is not supported.' },
+  ])
+  state.networkState = NETWORK_NO_SOURCE
   queueMediaTask(R, self, (target, current) => {
-    if (!current) {
-      return
+    if (current) {
+      fire(R, target, 'error')
     }
-    const state = mediaState(self)
-    state.error = create(R, IFACE.MediaError, MediaErrorImpl, [
-      { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: 'The media resource is not supported.' },
-    ])
-    state.networkState = NETWORK_NO_SOURCE
-    fire(R, target, 'error')
-    for (const play of state.plays.splice(0)) {
+    for (const play of plays) {
       play.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
+    }
+    if (current) {
+      delayLoadEvent(state, idOfSelf(self), false)
     }
   })
 }
@@ -149,42 +176,157 @@ function selectResource(R: Realm, self: Platform): void {
   const state = mediaState(self)
   const id = idOfSelf(self)
   const tasks = state.tasks
+  const current = (): boolean => state.tasks === tasks
   state.networkState = NETWORK_NO_SOURCE
-  const select = (): void => {
-    if (state.tasks !== tasks) {
+  state.waiting = null
+  delayLoadEvent(state, id, true)
+  enableMutationLog()
+  const attribute = (): void => {
+    const src = getAttributeValue(id, 'src') ?? ''
+    const url = src === '' ? null : parseURL(ownerDocumentOf(id), src)
+    if (url === null) {
+      sourceFailure(R, self)
       return
     }
-    const children = getAttributeValue(id, 'src') === null ? sourceChildren(id) : null
-    if (children?.length === 0) {
+    state.currentSrc = url.href
+    void fetchMedia(R, id, url).then(() => current() && sourceFailure(R, self))
+  }
+  const process = (candidate: number): void => {
+    const src = getAttributeValue(candidate, 'src') ?? ''
+    const media = getAttributeValue(candidate, 'media')
+    const type = getAttributeValue(candidate, 'type')
+    const url = src === '' ? null : parseURL(ownerDocumentOf(candidate), src)
+    if (
+      url === null ||
+      (media !== null && !binding.matchMedia(ownerDocumentOf(id), media)) ||
+      (type !== null && canPlayType(type) === '')
+    ) {
+      failed(candidate)
+      return
+    }
+    state.currentSrc = url.href
+    void fetchMedia(R, id, url).then(() => current() && failed(candidate))
+  }
+  const failed = (candidate: number): void => {
+    if (parentOf(candidate) === id) {
+      queueMediaTask(R, self, (_, live) => live && fire(R, wrap(candidate)!, 'error'))
+    }
+    queueMicrotask(() => current() && next())
+  }
+  const next = (): void => {
+    for (let node = afterPointer(state, id); node !== 0; node = afterPointer(state, id)) {
+      state.pointer = node
+      if (isSource(node)) {
+        process(node)
+        return
+      }
+    }
+    state.networkState = NETWORK_NO_SOURCE
+    queueMediaTask(R, self, (_, live) => live && state.waiting !== null && delayLoadEvent(state, id, false))
+    state.waiting = () => {
+      state.waiting = null
+      queueMicrotask(() => {
+        if (current()) {
+          delayLoadEvent(state, id, true)
+          state.networkState = NETWORK_LOADING
+          next()
+        }
+      })
+    }
+  }
+  const select = (): void => {
+    if (!current()) {
+      return
+    }
+    const children = getAttributeValue(id, 'src') === null
+    const candidate = children ? firstSourceChild(id) : 0
+    if (children && candidate === 0) {
       state.networkState = NETWORK_EMPTY
+      delayLoadEvent(state, id, false)
       return
     }
     state.networkState = NETWORK_LOADING
     queueEvent(R, self, 'loadstart')
-    if (children === null) {
-      failMedia(R, self)
-      return
+    if (children) {
+      state.pointer = candidate
+      process(candidate)
+    } else {
+      attribute()
     }
-    for (const child of children) {
-      queueMediaTask(R, self, (_, current) => current && fire(R, wrap(child)!, 'error'))
-    }
-    queueMediaTask(R, self, (_, current) => {
-      if (current) {
-        state.networkState = NETWORK_NO_SOURCE
-      }
-    })
   }
   queueMicrotask(() => {
-    if (state.tasks === tasks && !deferUntilVisible(R, id, select)) {
+    if (!current()) {
+      return
+    }
+    if (deferUntilVisible(R, id, select)) {
+      delayLoadEvent(state, id, false)
+    } else {
       select()
     }
   })
 }
 
+function firstSourceChild(id: number): number {
+  for (let child = firstElementChildOf(id); child !== 0; child = nextElementSiblingOf(child)) {
+    if (isSource(child)) {
+      return child
+    }
+  }
+  return 0
+}
+
+const afterPointer = (state: MediaState, id: number): number =>
+  state.pointer === 0 ? firstChildOf(id) : nextSiblingOf(state.pointer)
+
+function sourceInserted(R: Realm, media: number): void {
+  const state = mediaState(selfOf(media))
+  if (getAttributeValue(media, 'src') === null && state.networkState === NETWORK_EMPTY) {
+    selectResource(R, selfOf(media))
+  }
+}
+
+export function mediaChildInserted(node: number): void {
+  const parent = parentOf(node)
+  if (!isMediaElement(parent)) {
+    return
+  }
+  const state = mediaState(selfOf(parent))
+  if (isSource(node)) {
+    sourceInserted(realmOfNode(parent), parent)
+  }
+  if (state.waiting !== null && afterPointer(state, parent) !== 0) {
+    state.waiting()
+  }
+}
+
+export function mediaChildRemoved(node: number, parent: number, previous: number): void {
+  if (isMediaElement(parent)) {
+    const state = mediaState(selfOf(parent))
+    if (state.pointer === node) {
+      state.pointer = previous
+    }
+  }
+}
+
+export function mediaConnected(id: number): void {
+  if (realmOfNode(id).document !== ownerDocumentOf(id)) {
+    return
+  }
+  if (isMediaElement(id)) {
+    enableMutationLog()
+    const state = mediaState(selfOf(id))
+    if (getAttributeValue(id, 'src') !== null && state.networkState === NETWORK_EMPTY && !state.started) {
+      HTMLMediaElement.load(realmOfNode(id), selfOf(id))
+    }
+  } else if (isSource(id) && isMediaElement(parentOf(id))) {
+    enableMutationLog()
+    mediaChildInserted(id)
+  }
+}
+
 export function mediaAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
-  const name = namespaceOf(id) === NS_HTML ? elementLocalName(id) : ''
-  if (localName === 'src' && value !== null && (name === 'audio' || name === 'video')) {
-    HTMLMediaElement.load(R, Platform.unwrap(wrap(id)!)!)
+  if (localName === 'src' && value !== null && isMediaElement(id)) {
+    HTMLMediaElement.load(R, selfOf(id))
   }
 }
 
@@ -225,7 +367,7 @@ const outOfRange = (R: Realm): never => {
 
 const HTMLMediaElement = {
   get_error: (_: Realm, self: Platform) => mediaState(self).error,
-  get_currentSrc: () => '',
+  get_currentSrc: (_: Realm, self: Platform) => mediaState(self).currentSrc,
   get_crossOrigin: (_: Realm, self: Platform) => enumerated(self, 'crossorigin', CORS_SETTINGS, null, 'anonymous'),
   set_crossOrigin(R: Realm, self: Platform, value: string | null): void {
     if (value === null) {
@@ -240,6 +382,7 @@ const HTMLMediaElement = {
   get_buffered: timeRanges,
   load(R: Realm, self: Platform): void {
     const state = mediaState(self)
+    state.started = true
     state.tasks++
     if (state.networkState === NETWORK_LOADING) {
       queueEvent(R, self, 'abort')
@@ -247,6 +390,10 @@ const HTMLMediaElement = {
     if (state.networkState !== NETWORK_EMPTY) {
       queueEvent(R, self, 'emptied')
       state.networkState = NETWORK_EMPTY
+      if (state.startPosition !== 0) {
+        state.startPosition = 0
+        queueEvent(R, self, 'timeupdate')
+      }
     }
     if (!state.paused) {
       state.paused = true
@@ -283,6 +430,9 @@ const HTMLMediaElement = {
       return R.intrinsics.Promise.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
     }
     const promise = new R.intrinsics.Promise<undefined>((resolve, reject) => state.plays.push({ resolve, reject }))
+    if (state.networkState === NETWORK_EMPTY) {
+      selectResource(R, self)
+    }
     if (state.paused) {
       state.paused = false
       queueEvent(R, self, 'play')
@@ -292,6 +442,9 @@ const HTMLMediaElement = {
   },
   pause(R: Realm, self: Platform): void {
     const state = mediaState(self)
+    if (state.networkState === NETWORK_EMPTY) {
+      selectResource(R, self)
+    }
     if (state.paused) {
       return
     }

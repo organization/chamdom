@@ -224,7 +224,7 @@ function readLog(log: Uint32Array, length: number): void {
         }
         addTransientObservers(node, parent)
         if (!moving) {
-          hooks.removedFromLog(node, parent, log[i + 5])
+          hooks.removedFromLog(node, parent, log[i + 4], log[i + 5])
         }
         i += 6
         break
