@@ -38,6 +38,7 @@ export const SPECS = [
   'css-font-loading',
   'css-fonts-5',
   'wai-aria',
+  'fullscreen',
 ]
 
 const streamingMethods = (positions: string[]): string =>

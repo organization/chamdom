@@ -8,6 +8,7 @@ import { formStatesVersion, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import { isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -18,6 +19,7 @@ const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
 const POPOVER_OPEN = 2 ** 47
+const FULLSCREEN = 2 ** 9
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress'
 
@@ -160,6 +162,7 @@ function flatParent(id: number): number {
 
 let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
+let fullscreenTargets = new Set<number>()
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
@@ -194,6 +197,13 @@ export function syncStates(context: number): void {
   for (const id of popoverTargets) {
     targets.add(id)
   }
+  for (const id of fullscreenTargets) {
+    targets.add(id)
+  }
+  fullscreenTargets = new Set(fullscreenElements())
+  for (const id of fullscreenTargets) {
+    targets.add(id)
+  }
   const target = targetElement(document, url)
   if (target !== 0) {
     targets.add(target)
@@ -223,6 +233,9 @@ export function syncStates(context: number): void {
     }
     if (isPopoverOpen(id)) {
       bits += POPOVER_OPEN
+    }
+    if (isFullscreen(id)) {
+      bits += FULLSCREEN
     }
     if (id === active || focusHosts.has(id)) {
       bits += FOCUS
