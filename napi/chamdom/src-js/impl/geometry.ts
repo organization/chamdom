@@ -10,7 +10,6 @@ import { hooks } from './hooks.ts'
 import { retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
-import { flatParent as flatTreeParent } from './popover.ts'
 import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
@@ -618,13 +617,9 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
     return []
   }
   syncStates(document)
-  const hit = binding.elementFromPoint(document, x + view.scrollX, y + view.scrollY)
   const target = wrap(context)
   const result: object[] = []
-  for (let id = hit; id !== 0 && kindOf(id) === ELEMENT_NODE; id = flatTreeParent(id)) {
-    if (id !== hit && metrics(id) === null) {
-      continue
-    }
+  for (const id of binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)) {
     const element = retarget(wrap(id), target)!
     if (!result.includes(element)) {
       result.push(element)
