@@ -100,7 +100,7 @@ function matchImports(R: Realm, normalized: string, asURL: URL | null, map: Spec
   return null
 }
 
-export function resolveSpecifier(R: Realm, base: string, specifier: string): URL {
+function resolveSpecifier(R: Realm, base: string, specifier: string): URL {
   const state = stateOf(R)
   const asURL = urlLike(specifier, base)
   const normalized = asURL?.href ?? specifier
@@ -336,7 +336,7 @@ function moduleRequests(R: Realm, record: vm.SourceTextModule, base: string): [s
   })
 }
 
-export function createModuleScript(
+function createModuleScript(
   R: Realm,
   type: ModuleType,
   source: string,
