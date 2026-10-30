@@ -592,6 +592,25 @@ pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
 }
 
 #[napi(catch_unwind)]
+pub fn replace_attribute(
+    element: u32,
+    namespace: Option<String>,
+    prefix: Option<String>,
+    local_name: String,
+    value: String,
+) {
+    with(|tree| {
+        tree.replace_attribute(
+            node(element),
+            namespace.as_deref(),
+            prefix.as_deref(),
+            &local_name,
+            &value,
+        );
+    });
+}
+
+#[napi(catch_unwind)]
 pub fn set_attribute_ns(
     element: u32,
     namespace: Option<String>,

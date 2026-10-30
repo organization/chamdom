@@ -983,6 +983,38 @@ impl Tree {
         Ok(())
     }
 
+    pub fn replace_attribute(
+        &mut self,
+        element: NodeId,
+        namespace: Option<&str>,
+        prefix: Option<&str>,
+        local: &str,
+        value: &str,
+    ) {
+        let name = QualName::new(
+            prefix.map(Prefix::from),
+            Namespace::from(namespace.unwrap_or_default()),
+            LocalName::from(local),
+        );
+        let record = self.store.element_mut(element);
+        match record
+            .attributes
+            .iter_mut()
+            .find(|attribute| attribute.name.ns == name.ns && attribute.name.local == name.local)
+        {
+            Some(attribute) => {
+                attribute.name = name;
+                value.clone_into(&mut attribute.value);
+            }
+            None => record.attributes.push(Attribute {
+                name,
+                value: value.to_owned(),
+            }),
+        }
+        record.refresh_selectors();
+        self.store.attribute_changed(element);
+    }
+
     pub fn remove_attribute(&mut self, element: NodeId, qualified_name: &str) -> bool {
         let qualified_name = if self.element_has_html_names(element) {
             qualified_name.to_ascii_lowercase()
