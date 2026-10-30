@@ -13,9 +13,16 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
 import { delayLoad } from '../loader.ts'
 import { enableMutationLog } from './observers.ts'
-import { parseNonNegativeInteger } from './reflect.ts'
+import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
-import { firstElementChildOf, forEachDescendant, nextElementSiblingOf, nextSiblingOf, parentOf } from './tree.ts'
+import {
+  firstElementChildOf,
+  forEachDescendant,
+  nextElementSiblingOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { queueTask } from './window.ts'
 
 interface Natural {
@@ -717,6 +724,102 @@ export function imagesAdopted(root: number): void {
       updateImageData(id)
     }
   })
+}
+
+function imageMap(id: number): number {
+  const usemap = getAttributeValue(id, 'usemap') ?? ''
+  const hash = usemap.indexOf('#')
+  if (hash === -1 || hash === usemap.length - 1) {
+    return 0
+  }
+  const name = usemap.slice(hash + 1)
+  let map = 0
+  forEachDescendant(rootOf(id), (candidate) => {
+    if (
+      isHTML(candidate, 'map') &&
+      (getAttributeValue(candidate, 'id') === name || getAttributeValue(candidate, 'name') === name)
+    ) {
+      map = candidate
+      return true
+    }
+  })
+  return map
+}
+
+const AREA_SHAPES = new Map([
+  ['circle', 'circle'],
+  ['circ', 'circle'],
+  ['default', 'default'],
+  ['poly', 'poly'],
+  ['polygon', 'poly'],
+  ['rect', 'rect'],
+  ['rectangle', 'rect'],
+])
+
+const coordinates = (value: string): number[] =>
+  value
+    .split(/[\t\n\f\r ,;]+/)
+    .filter((token) => token !== '')
+    .map((token) => parseFloatingPoint(token.replace(/^[^\d.-]+/, '')) ?? 0)
+
+function insidePolygon(points: number[], x: number, y: number): boolean {
+  let inside = false
+  const count = Math.floor(points.length / 2)
+  for (let index = 0, previous = count - 1; index < count; previous = index++) {
+    const [x1, y1, x2, y2] = [points[2 * index], points[2 * index + 1], points[2 * previous], points[2 * previous + 1]]
+    if (
+      (x - x1) * (y2 - y1) === (y - y1) * (x2 - x1) &&
+      x >= Math.min(x1, x2) &&
+      x <= Math.max(x1, x2) &&
+      y >= Math.min(y1, y2) &&
+      y <= Math.max(y1, y2)
+    ) {
+      return true
+    }
+    if (y1 > y !== y2 > y && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+function areaContains(area: number, x: number, y: number): boolean {
+  const shape = AREA_SHAPES.get(asciiLowercase(getAttributeValue(area, 'shape') ?? '')) ?? 'rect'
+  const c = coordinates(getAttributeValue(area, 'coords') ?? '')
+  switch (shape) {
+    case 'default':
+      return true
+    case 'circle':
+      return c.length >= 3 && c[2] > 0 && (x - c[0]) ** 2 + (y - c[1]) ** 2 < c[2] ** 2
+    case 'poly':
+      return c.length >= 6 && insidePolygon(c, x, y)
+    default:
+      return (
+        c.length >= 4 &&
+        x >= Math.min(c[0], c[2]) &&
+        x < Math.max(c[0], c[2]) &&
+        y >= Math.min(c[1], c[3]) &&
+        y < Math.max(c[1], c[3])
+      )
+  }
+}
+
+export function imageMapAreaAt(id: number, x: number, y: number): number {
+  const map = isHTML(id, 'img') ? imageMap(id) : 0
+  const box = map === 0 ? null : metrics(id)
+  if (box === null) {
+    return 0
+  }
+  const left = x - box.x - box.border[3] - box.padding[3]
+  const top = y - box.y - box.border[0] - box.padding[0]
+  let found = 0
+  forEachDescendant(map, (area) => {
+    if (isHTML(area, 'area') && areaContains(area, left, top)) {
+      found = area
+      return true
+    }
+  })
+  return found
 }
 
 export function imageInserted(id: number): void {
