@@ -745,7 +745,7 @@ for (const group of [
   geometryImplementations,
   canvasImplementations(),
   matrixImplementations(),
-  { HTMLImageElement, Window: { createImageBitmap } },
+  { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
   elementInternalsImplementations,
