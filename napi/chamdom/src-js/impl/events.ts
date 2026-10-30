@@ -472,7 +472,7 @@ function invoke(state: EventState, event: Platform, index: number, phase: 'captu
   innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)
 }
 
-function callbackRealm(callback: object): Realm | undefined {
+export function callbackRealm(callback: object): Realm | undefined {
   for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
     const realm = realmsByPrototype.get(proto as object)
     if (realm !== undefined) {
