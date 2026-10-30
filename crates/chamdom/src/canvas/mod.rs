@@ -1424,12 +1424,12 @@ impl Context2D {
         self.blank = false;
     }
 
-    pub fn rgba(&mut self) -> Vec<u8> {
+    pub fn png(&mut self) -> Vec<u8> {
         let (width, height) = (self.width, self.height);
-        let mut out = vec![0; usize::from(width) * usize::from(height) * 4];
+        let mut rgba = vec![0; usize::from(width) * usize::from(height) * 4];
         let profile = self.profile.clone();
-        self.get_image_data((0, 0), u32::from(width), &profile, &mut out);
-        out
+        self.get_image_data((0, 0), u32::from(width), &profile, &mut rgba);
+        image::encode_png(&rgba, width, height, &profile)
     }
 }
 
@@ -1458,18 +1458,4 @@ fn closed(path: &BezPath) -> BezPath {
 fn on_edge(path: &BezPath, point: Point) -> bool {
     path.segments()
         .any(|segment| segment.nearest(point, 1e-6).distance_sq < 1e-12)
-}
-
-pub fn encode_png(rgba: &[u8], width: u16, height: u16) -> Vec<u8> {
-    let options = zune_core::options::EncoderOptions::new(
-        usize::from(width),
-        usize::from(height),
-        zune_core::colorspace::ColorSpace::RGBA,
-        zune_core::bit_depth::BitDepth::Eight,
-    );
-    let mut out = Vec::new();
-    zune_png::PngEncoder::new(rgba, options)
-        .encode(&mut out)
-        .expect("encoding into a Vec does not fail");
-    out
 }

@@ -73,12 +73,60 @@ pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<Pixmap> {
     Some(pixmap)
 }
 
-fn tagged(pixmap: Pixmap, icc: Option<&[u8]>) -> Bitmap {
-    Bitmap::new(
-        pixmap,
-        icc.and_then(Profile::from_icc)
-            .unwrap_or_else(Profile::srgb),
-    )
+fn tagged(pixmap: Pixmap, profile: Option<Arc<Profile>>) -> Bitmap {
+    Bitmap::new(pixmap, profile.unwrap_or_else(Profile::srgb))
+}
+
+fn chunk_length(bytes: &[u8], offset: usize) -> Option<usize> {
+    usize::try_from(u32::from_be_bytes(*bytes.get(offset..)?.first_chunk()?)).ok()
+}
+
+fn png_cicp(bytes: &[u8]) -> Option<Arc<Profile>> {
+    let mut offset = 8;
+    loop {
+        let length = chunk_length(bytes, offset)?;
+        match bytes.get(offset + 4..offset + 8)? {
+            b"IDAT" => return None,
+            b"cICP" if length == 4 => {
+                return Profile::from_cicp(*bytes.get(offset + 8..)?.first_chunk()?);
+            }
+            _ => offset += 12 + length,
+        }
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
+        })
+    })
+}
+
+pub fn encode_png(rgba: &[u8], width: u16, height: u16, profile: &Profile) -> Vec<u8> {
+    let options = zune_core::options::EncoderOptions::new(
+        usize::from(width),
+        usize::from(height),
+        ColorSpace::RGBA,
+        zune_core::bit_depth::BitDepth::Eight,
+    );
+    let mut out = Vec::new();
+    zune_png::PngEncoder::new(rgba, options)
+        .encode(&mut out)
+        .expect("encoding into a Vec does not fail");
+    if let Some(code) = profile
+        .cicp()
+        .filter(|_| profile.color_space() != style::color::ColorSpace::Srgb)
+    {
+        let mut chunk = [0; 16];
+        chunk[..4].copy_from_slice(&4_u32.to_be_bytes());
+        chunk[4..8].copy_from_slice(b"cICP");
+        chunk[8..12].copy_from_slice(&code);
+        let crc = crc32(&chunk[4..12]);
+        chunk[12..].copy_from_slice(&crc.to_be_bytes());
+        out.splice(33..33, chunk);
+    }
+    out
 }
 
 fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Vec<u8>> {
@@ -112,7 +160,8 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
     let samples = decoder.decode().ok()?.u8()?;
     let colorspace = decoder.colorspace()?;
     let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
-    Some(tagged(pixmap, icc.as_deref()))
+    let profile = png_cicp(bytes).or_else(|| icc.as_deref().and_then(Profile::from_icc));
+    Some(tagged(pixmap, profile))
 }
 
 fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
@@ -124,7 +173,8 @@ fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
     let (width, height) = decoder.dimensions()?;
     let colorspace = decoder.output_colorspace()?;
     let pixmap = from_rgba(width, height, &expand(&samples, colorspace)?)?;
-    Some(tagged(pixmap, decoder.icc_profile().as_deref()))
+    let profile = decoder.icc_profile().as_deref().and_then(Profile::from_icc);
+    Some(tagged(pixmap, profile))
 }
 
 fn gif(bytes: &[u8]) -> Option<Pixmap> {
@@ -166,7 +216,7 @@ fn webp(bytes: &[u8]) -> Option<Bitmap> {
         ColorSpace::RGB
     };
     let pixmap = from_rgba(width, height, &expand(&buffer, colorspace)?)?;
-    Some(tagged(pixmap, icc.as_deref()))
+    Some(tagged(pixmap, icc.as_deref().and_then(Profile::from_icc)))
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
