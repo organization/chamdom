@@ -4,6 +4,11 @@
 
   const flatParent = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null
 
+  if (window.__chamdomComputedRole !== undefined) {
+    internal.get_computed_role = async (element) => window.__chamdomComputedRole(element)
+    internal.get_computed_label = async (element) => window.__chamdomComputedLabel(element)
+  }
+
   const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
 
   function focusFrom(target) {

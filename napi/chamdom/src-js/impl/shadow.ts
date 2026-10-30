@@ -334,7 +334,7 @@ export function registerParsedShadowRoots(root: number): void {
   }
 }
 
-export { isSlot }
+export { findSlottables, isSlot }
 
 export function forgetShadowNodes(ids: Uint32Array): void {
   if (shadowRoots.size === 0 && assignedNodes.size === 0) {

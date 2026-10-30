@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { closeWindow, createWindow } from 'chamdom'
 import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
+import { computedLabel, computedRole } from '../napi/chamdom/dist/impl/accessibility.js'
 import { dispatchTrustedEvent } from '../napi/chamdom/dist/impl/popover.js'
 
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
@@ -168,6 +169,8 @@ export async function runTest(path: string): Promise<TestResult> {
         Object.defineProperty(created, 'step_timeout_multiplier', { value: 1, writable: true })
         if (process.argv[2] !== 'jsdom') {
           Object.defineProperty(created, '__chamdomDispatchTrusted', { value: dispatchTrustedEvent })
+          Object.defineProperty(created, '__chamdomComputedRole', { value: computedRole })
+          Object.defineProperty(created, '__chamdomComputedLabel', { value: computedLabel })
         }
       })
     } catch (error) {

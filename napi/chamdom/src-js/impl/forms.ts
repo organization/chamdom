@@ -615,7 +615,7 @@ const isLabelable = (id: number): boolean =>
   (isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')) ||
   isFormAssociatedCustomElement(id)
 
-function labelsOf(id: number): number[] {
+export function labelsOf(id: number): number[] {
   if (!isLabelable(id)) {
     return []
   }
