@@ -10,6 +10,7 @@ import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
+import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted } from './impl/image.ts'
 import {
   type ModuleScript,
@@ -1137,6 +1138,8 @@ export function syncResources(): void {
       }
     } else if (name === 'img') {
       imageInserted(id)
+    } else if (name === 'selectedcontent') {
+      selectedContentConnected(id)
     } else if (name === 'style') {
       if (styles.has(id)) {
         continue

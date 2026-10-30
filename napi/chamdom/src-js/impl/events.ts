@@ -326,6 +326,11 @@ function appendToPath(
 const hasActivationBehavior = (value: object): boolean =>
   isNodeObject(value) && hooks.hasActivationBehavior(nodeIdOfObject(value))
 
+const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick'])
+
+const isDisabledFormControl = (value: object): boolean =>
+  isNodeObject(value) && hooks.disabledFormControl(nodeIdOfObject(value))
+
 export function dispatch(R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean {
   const state = eventState(event)
   state.flags |= DISPATCH
@@ -333,7 +338,11 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
   let activationTarget: object | null = null
   let relatedTarget = retarget(state.relatedTarget, target)
   let clearTargets = false
-  if (target !== relatedTarget || target === state.relatedTarget) {
+  const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event)
+  if (
+    (target !== relatedTarget || target === state.relatedTarget) &&
+    !(stopAtDisabled && isDisabledFormControl(target))
+  ) {
     const isActivationEvent = state.type === 'click' && isMouseEvent(event)
     if (isActivationEvent && hasActivationBehavior(target)) {
       activationTarget = target
@@ -345,6 +354,9 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     let parent = parentOf(target, state)
     let currentTarget = target
     while (parent !== null) {
+      if (stopAtDisabled && isDisabledFormControl(parent)) {
+        break
+      }
       if (slottable !== null) {
         slottable = null
         const parentId = isNodeObject(parent) ? nodeIdOfObject(parent) : 0
@@ -399,6 +411,11 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     if (activationTarget !== null) {
       preActivation = hooks.legacyPreActivation(R, nodeIdOfObject(activationTarget), event)
     }
+    const activationCandidates = isActivationEvent
+      ? state.path
+          .filter((entry) => state.init.bubbles || entry.shadowAdjustedTarget !== null)
+          .map((entry) => entry.invocationTarget)
+      : []
     for (let i = state.path.length - 1; i >= 0; i--) {
       const entry = state.path[i]
       state.phase = entry.shadowAdjustedTarget !== null ? AT_TARGET : CAPTURING_PHASE
@@ -424,12 +441,15 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
       state.target = null
       state.relatedTarget = null
     }
-    if (activationTarget !== null) {
-      const activationId = nodeIdOfObject(activationTarget)
-      if ((state.flags & CANCELED) === 0) {
-        hooks.activationBehavior(R, activationId, event, target)
-      } else {
-        hooks.legacyCanceledActivation(R, activationId, event, preActivation)
+    if ((state.flags & CANCELED) !== 0) {
+      if (activationTarget !== null) {
+        hooks.legacyCanceledActivation(R, nodeIdOfObject(activationTarget), event, preActivation)
+      }
+    } else {
+      for (const candidate of activationCandidates) {
+        if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeIdOfObject(candidate), event, target)) {
+          break
+        }
       }
     }
     return (state.flags & CANCELED) === 0
