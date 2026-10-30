@@ -443,17 +443,20 @@ impl Tree {
         };
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
+            let mode = layout.boxes[root_box].style.writing_mode;
+            layout.boxes[root_box].context = mode;
             let mut pass = Pass {
                 boxes: &mut layout.boxes,
             };
             compute_root_layout(
                 &mut pass,
                 taffy_id(root_box),
-                Size {
+                mode.logical_size(Size {
                     width: AvailableSpace::Definite(width),
                     height: AvailableSpace::Definite(height),
-                },
+                }),
             );
+            to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
             for item in &layout.boxes {
                 layout.extent.width = layout
@@ -1699,6 +1702,11 @@ impl Pass<'_> {
         });
         let mut outer = LayoutOutput::from_outer_size(output.size.transpose());
         outer.oof_candidates = output.oof_candidates;
+        let context = self.boxes[box_index(node)].context;
+        for candidate in outer.oof_candidates.as_mut_slice() {
+            candidate.static_position = candidate.static_position.transpose();
+            self.boxes[box_index(candidate.node)].context = context;
+        }
         outer
     }
 
