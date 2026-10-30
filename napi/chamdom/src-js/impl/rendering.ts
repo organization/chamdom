@@ -3,10 +3,11 @@ import { domException } from '../errors.ts'
 import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
+import { documentState } from './document.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { fire, reportException } from './events.ts'
-import { blur, focusedElement } from './focus.ts'
+import { blur, focus, focusedElement } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
@@ -181,6 +182,7 @@ function updateRendering(R: Realm): void {
   if (focused !== 0 && ownerDocumentOf(focused) === document && !isBeingRendered(focused)) {
     blur(R, focused)
   }
+  flushAutofocusCandidates(R)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
@@ -194,6 +196,21 @@ function updateRendering(R: Realm): void {
     return
   }
   loadVisibleImages(R)
+}
+
+function flushAutofocusCandidates(R: Realm): void {
+  const state = documentState(R.document)
+  if (R.frame !== undefined || state.autofocusProcessed === true) {
+    return
+  }
+  const candidates = binding.querySelectorAll(R.document, '[autofocus]') ?? []
+  for (const candidate of candidates) {
+    if (focusedElement(R.document) !== 0) {
+      break
+    }
+    focus(R, candidate, undefined)
+  }
+  state.autofocusProcessed = candidates.length > 0 && focusedElement(R.document) !== 0
 }
 
 const flatParent = (id: number): number => {

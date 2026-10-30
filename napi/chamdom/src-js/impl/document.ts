@@ -61,6 +61,7 @@ export interface DocumentState {
   referrer: string
   aboutBaseURL?: string
   baseURLOverride?: string
+  autofocusProcessed?: boolean
   origin?: string
   lastModified: Date
   cookie: string[]
