@@ -28,6 +28,7 @@ import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
 import { noteStateChange } from './states.ts'
+import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
@@ -168,7 +169,8 @@ function validity(id: number, expectedToBeShowing: boolean, expectedDocument: nu
   if (
     (!expectedToBeShowing && (!connected(id) || !fullyActive(document))) ||
     (expectedDocument !== 0 && document !== expectedDocument) ||
-    (elementLocalName(id) === 'dialog' && isModal(id))
+    (elementLocalName(id) === 'dialog' && isModal(id)) ||
+    isFullscreen(id)
   ) {
     return 'InvalidStateError'
   }
@@ -277,13 +279,11 @@ const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
 function closeWatcherManager(R: Realm): Manager {
   let manager = managers.get(R)
   if (manager === undefined) {
-    manager = { groups: [], allowed: 1, nextAllowsGroup: true, activation: 0, historyActivation: 0 }
+    manager = { groups: [], allowed: 1, nextAllowsGroup: true, activation: Infinity, historyActivation: Infinity }
     managers.set(R, manager)
   }
   return manager
 }
-
-let activationClock = 0
 
 const topWindow = (R: Realm): Realm => (R.frame === undefined ? R : topWindow(R.frame.parent))
 
@@ -298,6 +298,23 @@ function inclusiveDescendantWindows(R: Realm, windows: Realm[] = []): Realm[] {
 function hasHistoryActionActivation(R: Realm): boolean {
   const manager = closeWatcherManager(R)
   return manager.historyActivation !== manager.activation
+}
+
+const TRANSIENT_ACTIVATION_DURATION = 5000
+
+export function hasTransientActivation(R: Realm): boolean {
+  const activation = closeWatcherManager(R).activation
+  const now = performance.now()
+  return now >= activation && now < activation + TRANSIENT_ACTIVATION_DURATION
+}
+
+export function consumeUserActivation(R: Realm): void {
+  for (const window of inclusiveDescendantWindows(topWindow(R))) {
+    const manager = closeWatcherManager(window)
+    if (manager.activation !== Infinity) {
+      manager.activation = -Infinity
+    }
+  }
 }
 
 function consumeHistoryActionActivation(R: Realm): void {
@@ -393,10 +410,10 @@ function notifyUserActivation(R: Realm): void {
     windows.push(window)
   }
   windows.push(...inclusiveDescendantWindows(R).slice(1))
-  activationClock++
+  const now = performance.now()
   for (const window of windows) {
     const manager = closeWatcherManager(window)
-    manager.activation = activationClock
+    manager.activation = now
     if (manager.nextAllowsGroup) {
       manager.allowed++
     }
@@ -967,6 +984,13 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   const R = state.realm
   const init = state.init
   state.trusted = true
+  if (state.type === 'keydown' && init.key === 'Escape') {
+    const document = topLevelDocument(nodeId(target) === 0 ? R.document : ownerDocumentOf(nodeId(target)))
+    if (fullscreenElementOf(document) !== 0) {
+      fullyExitFullscreen(realmOfNode(document), document)
+      return true
+    }
+  }
   const pointerId = POINTER_TYPES.has(state.type) && typeof init.pointerId === 'number' ? init.pointerId : undefined
   if (pointerId !== undefined) {
     const pointer = pointerOf(pointerId)

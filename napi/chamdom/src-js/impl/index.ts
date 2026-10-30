@@ -113,6 +113,7 @@ import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
+import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen.ts'
 import {
   HTMLDialogElement,
   forgetModal,
@@ -391,6 +392,7 @@ Object.assign(implementations.Text, ShadowText)
 hooks.afterMutation = (R) => {
   syncFormAssociated()
   runInsertionSteps()
+  removeDisconnectedFullscreen()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
@@ -761,6 +763,7 @@ for (const group of [
   { HTMLImageElement, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  fullscreenImplementations,
   elementInternalsImplementations,
   ariaImplementations,
   registryImplementations,
@@ -879,6 +882,8 @@ function releaseDocuments(documents: number[]): void {
   forgetSubmissionValues(released)
   forgetPopovers(released)
   forgetOpenElements(released)
+  forgetFullscreen(documents)
+  forgetFullscreen(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)

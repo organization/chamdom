@@ -8,6 +8,7 @@ import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
+import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { isBeingRendered } from './html.ts'
@@ -163,6 +164,7 @@ function updateRendering(R: Realm): void {
     }
   }
   reportMediaChanges(R)
+  runFullscreenSteps(R, R.document)
   if (closed(R)) {
     return
   }
