@@ -227,7 +227,10 @@ export function syncStates(context: number): void {
     if (id === active || focusHosts.has(id)) {
       bits += FOCUS
     }
-    if (id === active && (readWrite || isEditingHost(id) || elementLocalName(id) === 'select')) {
+    if (
+      id === active &&
+      (documentState(document).focusVisible || readWrite || isEditingHost(id) || elementLocalName(id) === 'select')
+    ) {
       bits += FOCUS_RING
     }
     binding.setElementState(id, bits)
