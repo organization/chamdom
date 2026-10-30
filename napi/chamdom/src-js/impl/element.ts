@@ -377,6 +377,7 @@ function detachAttr(element: Platform, namespace: string | null, localName: stri
   const attr = nodes.get(key)
   if (attr !== undefined) {
     const state = attrState(Platform.unwrap(attr)!)
+    state.document = ownerDocumentOf(state.element)
     state.element = 0
     state.value = value
     nodes.delete(key)

@@ -658,7 +658,7 @@ export const Node = {
   get_ownerDocument(_: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
     if (id === 0) {
-      return wrap(attrState(self).document)
+      return wrap(nodeDocument(self))
     }
     return kindOf(id) === DOCUMENT_NODE ? null : wrap(ownerDocumentOf(id))
   },
@@ -847,7 +847,11 @@ const parentIdOrThrow = (R: Realm, self: Platform): number => {
 
 export const nodeDocument = (self: Platform): number => {
   const id = idOfSelf(self)
-  return id === 0 ? attrState(self).document : ownerDocumentOf(id)
+  if (id !== 0) {
+    return ownerDocumentOf(id)
+  }
+  const { element, document } = attrState(self)
+  return element === 0 ? document : ownerDocumentOf(element)
 }
 
 const replaceData = (R: Realm, self: Platform, offset: number, count: number, data: string): void =>
