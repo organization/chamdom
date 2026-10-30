@@ -18,7 +18,7 @@ import {
   write,
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
+import { Platform, create, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
@@ -690,7 +690,8 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
   }
   let prototype = R.intrinsics.Reflect.get(newTarget, 'prototype') as unknown
   if (!isObject(prototype)) {
-    prototype = R.classes[iface].prototype
+    const fallback = Object.getPrototypeOf(Reflect.construct(Object, [], newTarget)) as object
+    prototype = (realmsByPrototype.get(fallback) ?? R).classes[iface].prototype
   }
   if (definition.constructionStack.length === 0) {
     const id = check(R, binding.createElement(R.document, definition.localName))
