@@ -17,7 +17,7 @@ import {
   notePointerFocus,
   setNavigationStart,
 } from './focus.ts'
-import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
+import { formOwner, inputType, isDisabled, isSubmitButton, setUserValidity } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
@@ -805,6 +805,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     lightDismiss(R, node, state.type)
   }
   notePointerFocus(false)
+  if ((state.type === 'input' || state.type === 'change') && node !== 0) {
+    setUserValidity(node, true)
+  }
   const element = node !== 0 && kindOf(node) !== ELEMENT_NODE ? flatParent(node) : node
   if (element !== 0 && POINTER_STATES[state.type] !== undefined) {
     const [kind, set] = POINTER_STATES[state.type]
