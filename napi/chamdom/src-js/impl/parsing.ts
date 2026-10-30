@@ -16,10 +16,10 @@ const PARSER_ERROR_NAMESPACE = 'http://www.mozilla.org/newlayout/xml/parsererror
 export function parseXMLDocument(R: Realm, markup: string, contentType: string, url: string): number {
   const result = binding.parseXml(markup)
   if (typeof result === 'number') {
-    registerDocument(R, result, { contentType, url }, IFACE.XMLDocument)
+    registerDocument(R, result, { contentType, url })
     return result
   }
-  const document = newDocument(R, true, { contentType, url }, IFACE.XMLDocument)
+  const document = newDocument(R, true, { contentType, url })
   const root = check(R, binding.createElementNs(document, PARSER_ERROR_NAMESPACE, 'parsererror'))
   mutations.append(R, binding.createText(document, `XML parsing error: ${result}`), root)
   mutations.append(R, root, document)
