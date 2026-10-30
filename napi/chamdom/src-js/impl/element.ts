@@ -109,7 +109,37 @@ function matchesFor(selectors: string): Map<number, boolean> {
 const byLocalName = new AttributeCache((id, name) => binding.getAttributeNs(id, null, name))
 const byQualifiedName = new AttributeCache((id, name) => binding.getAttribute(id, name))
 
+export interface GetHTMLOptions {
+  serializableShadowRoots?: boolean
+  shadowRoots?: object[]
+}
+
+export const getHTML = (id: number, options: GetHTMLOptions): string =>
+  binding.getHtml(
+    id,
+    options.serializableShadowRoots === true,
+    (options.shadowRoots ?? []).map((root) => nodeId(root)),
+  )
+
 export const getAttributeValue = (id: number, localName: string): string | null => byLocalName.get(id, localName)
+
+const nonces = new Map<number, string>()
+
+export const nonceAttribute = {
+  get_nonce(_: Realm, self: Platform): string {
+    const id = idOfSelf(self)
+    return nonces.get(id) ?? getAttributeValue(id, 'nonce') ?? ''
+  },
+  set_nonce: (_: Realm, self: Platform, value: string) => nonces.set(idOfSelf(self), value),
+}
+
+export function forgetNonces(ids: Uint32Array): void {
+  if (nonces.size !== 0) {
+    for (const id of ids) {
+      nonces.delete(id)
+    }
+  }
+}
 
 const changed = (
   R: Realm,
@@ -120,6 +150,9 @@ const changed = (
   value: string | null,
 ): void => {
   bumpAttributeVersion()
+  if (localName === 'nonce' && namespace === null) {
+    nonces.delete(id)
+  }
   queueAttributeRecord(id, localName, namespace, oldValue)
   attributeChanged(id, localName, namespace, oldValue, value)
   hooks.attributeChanged(R, id, localName, namespace, oldValue, value)
@@ -731,7 +764,7 @@ export const Element = {
     }
     insertAdjacent(R, id, where, mutations.parseFragment(context, html))
   },
-  getHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
+  getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   setHTMLUnsafe(R: Realm, self: Platform, html: string): void {
     mutations.setHTMLUnsafe(R, idOfSelf(self), html)
     hooks.registerParsedShadowRoots(idOfSelf(self))

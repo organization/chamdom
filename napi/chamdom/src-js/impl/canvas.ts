@@ -13,6 +13,7 @@ import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './ma
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle } from './image.ts'
 import { idOfSelf } from './node.ts'
+import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
 import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
@@ -112,12 +113,8 @@ function parseDimension(value: string | null, fallback: number): number {
   if (value === null) {
     return fallback
   }
-  const match = /^[\t\n\f\r ]*\+?(\d+)/.exec(value)
-  if (match === null) {
-    return fallback
-  }
-  const parsed = Number(match[1])
-  return parsed > 0x7fffffff ? fallback : parsed
+  const parsed = parseNonNegativeInteger(value)
+  return parsed === null || parsed > 0x7fffffff ? fallback : parsed
 }
 
 const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
@@ -207,10 +204,11 @@ function pngBytes(id: number): Uint8Array {
 
 const HTMLCanvasElement = {
   get_width: (_: Realm, self: Platform) => canvasWidth(idOfSelf(self)),
-  set_width: (R: Realm, self: Platform, value: number) => setAttributeValue(R, idOfSelf(self), 'width', String(value)),
+  set_width: (R: Realm, self: Platform, value: number) =>
+    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 300 : value)),
   get_height: (_: Realm, self: Platform) => canvasHeight(idOfSelf(self)),
   set_height: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'height', String(value)),
+    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value)),
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
     const extra = NodeImpl.extra(self as NodeImpl)
     if (contextId !== '2d') {

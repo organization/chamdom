@@ -5,7 +5,7 @@ import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
-import { reportException } from './events.ts'
+import { fire, reportException } from './events.ts'
 import { blur, focusedElement } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
 import { hooks } from './hooks.ts'
@@ -13,7 +13,7 @@ import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { isBeingRendered } from './html.ts'
 import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
-import { queueTask } from './window.ts'
+import { queueTask, reportMediaChanges } from './window.ts'
 
 interface ResizeObservation {
   target: number
@@ -59,6 +59,13 @@ class IntersectionObserverImpl extends StateImpl<IntersectionState> {}
 class EntryImpl extends StateImpl<Record<string, unknown>> {}
 
 const renderings = new WeakMap<Realm, Rendering>()
+
+const resized = new WeakSet<Realm>()
+
+export function noteResize(R: Realm): void {
+  resized.add(R)
+  scheduleRendering(R)
+}
 
 function renderingOf(R: Realm): Rendering {
   let rendering = renderings.get(R)
@@ -126,6 +133,13 @@ function updateRendering(R: Realm): void {
     return
   }
   const rendering = renderingOf(R)
+  if (resized.delete(R)) {
+    fire(R, R.global, 'resize', {}, undefined, true)
+  }
+  reportMediaChanges(R)
+  if (closed(R)) {
+    return
+  }
   const frames = [...rendering.frames.values()]
   rendering.frames.clear()
   const time = now(R)
@@ -417,6 +431,10 @@ function containedBy(target: number, root: object | null): boolean {
   return false
 }
 
+// HACK: layout runs in f32, so edges that meet exactly in a browser can be off by a fraction of a pixel.
+// Comparing them in 1/64 px units, as browsers lay out, keeps a fully visible target at ratio 1.
+const snap = (value: number): number => Math.round(value * 64) / 64
+
 function updateIntersections(R: Realm, rendering: Rendering, time: number): void {
   let queued = false
   for (const observer of rendering.intersection) {
@@ -427,16 +445,20 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
       let intersection: Rect = { x: 0, y: 0, width: 0, height: 0 }
       let intersecting = false
       if (bounds !== null && targetRect !== null && containedBy(target, state.root)) {
-        const left = Math.max(targetRect.x, bounds.x)
-        const top = Math.max(targetRect.y, bounds.y)
-        const right = Math.min(targetRect.x + targetRect.width, bounds.x + bounds.width)
-        const bottom = Math.min(targetRect.y + targetRect.height, bounds.y + bounds.height)
+        const left = Math.max(snap(targetRect.x), snap(bounds.x))
+        const top = Math.max(snap(targetRect.y), snap(bounds.y))
+        const right = Math.min(snap(targetRect.x + targetRect.width), snap(bounds.x + bounds.width))
+        const bottom = Math.min(snap(targetRect.y + targetRect.height), snap(bounds.y + bounds.height))
         intersecting = right >= left && bottom >= top
         if (intersecting) {
           intersection = { x: left, y: top, width: right - left, height: bottom - top }
         }
       }
-      const area = targetRect === null ? 0 : targetRect.width * targetRect.height
+      const area =
+        targetRect === null
+          ? 0
+          : (snap(targetRect.x + targetRect.width) - snap(targetRect.x)) *
+            (snap(targetRect.y + targetRect.height) - snap(targetRect.y))
       const ratio = area > 0 ? (intersection.width * intersection.height) / area : intersecting ? 1 : 0
       let index = state.thresholds.findIndex((threshold) => threshold > ratio)
       if (index === -1) {

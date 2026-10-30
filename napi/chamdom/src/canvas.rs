@@ -23,6 +23,11 @@ fn current_color(tree: &mut Tree, element: u32) -> Rgba {
         .unwrap_or(Rgba::BLACK)
 }
 
+#[napi(catch_unwind)]
+pub fn color_well_value(value: String, alpha: bool, display_p3: bool) -> String {
+    color::color_well_value(&value, alpha, display_p3)
+}
+
 fn with_context<R: Default>(handle: u32, f: impl FnOnce(&mut Context2D, &mut Shared) -> R) -> R {
     with(|tree| {
         tree.canvases

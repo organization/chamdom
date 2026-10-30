@@ -12,7 +12,16 @@ import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { cancelFrame, renderingWanted, requestFrame, scheduleRendering } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
-import { addEventListener, callUserObject, fire, removeEventListener, reportException, windowObject } from './events.ts'
+import {
+  addEventListener,
+  callUserObject,
+  createEvent,
+  dispatch,
+  fire,
+  removeEventListener,
+  reportException,
+  windowObject,
+} from './events.ts'
 import { metrics } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
@@ -436,14 +445,19 @@ const Navigator = {
   unregisterProtocolHandler: () => {},
 }
 
+const topRuntime = (R: Realm): WindowRuntime => {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  return runtime(windowState(top.window!))
+}
+
 const Screen = {
-  get_availWidth: (_: Realm, self: Platform) =>
-    runtime(windowState(StateImpl.state(self as ScreenImpl).window)).innerWidth,
-  get_availHeight: (_: Realm, self: Platform) =>
-    runtime(windowState(StateImpl.state(self as ScreenImpl).window)).innerHeight,
-  get_width: (_: Realm, self: Platform) => runtime(windowState(StateImpl.state(self as ScreenImpl).window)).innerWidth,
-  get_height: (_: Realm, self: Platform) =>
-    runtime(windowState(StateImpl.state(self as ScreenImpl).window)).innerHeight,
+  get_availWidth: (R: Realm) => topRuntime(R).innerWidth,
+  get_availHeight: (R: Realm) => topRuntime(R).innerHeight,
+  get_width: (R: Realm) => topRuntime(R).innerWidth,
+  get_height: (R: Realm) => topRuntime(R).innerHeight,
   get_colorDepth: () => 24,
   get_pixelDepth: () => 24,
 }
@@ -765,10 +779,20 @@ const Window = {
   scroll: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, false)),
   scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, false)),
   scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollWindow(R, self, args, true)),
-  matchMedia: (R: Realm, self: Platform, query: string) =>
-    create(R, IFACE.MediaQueryList, MediaQueryListImpl, [
-      { window: self as WindowImpl, media: binding.mediaText(windowState(self).document, query) },
-    ]),
+  matchMedia(R: Realm, self: Platform, query: string): object {
+    const document = windowState(self).document
+    const media = binding.mediaText(document, query)
+    const list = create(R, IFACE.MediaQueryList, MediaQueryListImpl, [
+      { window: self as WindowImpl, media, matches: binding.matchMedia(document, media) },
+    ])
+    let lists = mediaLists.get(R)
+    if (lists === undefined) {
+      lists = []
+      mediaLists.set(R, lists)
+    }
+    lists.push(list)
+    return list
+  },
 }
 
 export function scrolled(R: Realm, _: void): Promise<unknown> {
@@ -805,6 +829,41 @@ export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative
 interface MediaQueryListState {
   window: WindowImpl
   media: string
+  matches: boolean
+}
+
+const mediaLists = new WeakMap<Realm, object[]>()
+
+export function reportMediaChanges(R: Realm): void {
+  const lists = mediaLists.get(R)
+  if (lists === undefined) {
+    return
+  }
+  const results = new Map<string, boolean>()
+  const changed: [object, MediaQueryListState][] = []
+  for (const list of lists) {
+    const state = mediaState(Platform.unwrap(list)!)
+    let matches = results.get(state.media)
+    if (matches === undefined) {
+      matches = binding.matchMedia(windowState(state.window).document, state.media)
+      results.set(state.media, matches)
+    }
+    if (matches !== state.matches) {
+      state.matches = matches
+      changed.push([list, state])
+    }
+  }
+  for (const [list, state] of changed) {
+    const event = createEvent(
+      R,
+      IFACE.MediaQueryListEvent,
+      'change',
+      { media: state.media, matches: state.matches },
+      undefined,
+      true,
+    )
+    dispatch(R, Platform.unwrap(event)!, list)
+  }
 }
 
 class MediaQueryListImpl extends EventTargetStateImpl<MediaQueryListState> {}

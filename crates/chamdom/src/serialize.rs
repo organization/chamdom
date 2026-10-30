@@ -2,7 +2,14 @@ use html5ever::{LocalName, local_name, ns};
 
 use crate::element::{Attribute, qualified_name};
 use crate::escape::{escape_attribute, escape_text};
+use crate::shadow::{ShadowRootMode, SlotAssignment};
 use crate::tree::{NodeId, NodeType, Tree};
+
+#[derive(Clone, Copy, Default)]
+struct ShadowRoots<'a> {
+    serializable: bool,
+    roots: &'a [NodeId],
+}
 
 const VOID: [LocalName; 18] = [
     local_name!("area"),
@@ -37,9 +44,20 @@ const RAW_TEXT: [LocalName; 7] = [
 
 impl Tree {
     pub fn inner_html(&self, node: NodeId) -> String {
+        self.get_html(node, false, &[])
+    }
+
+    pub fn get_html(&self, node: NodeId, serializable: bool, roots: &[NodeId]) -> String {
+        let shadows = ShadowRoots {
+            serializable,
+            roots,
+        };
         let mut out = String::new();
         if !self.serializes_as_void(node) {
-            self.serialize_children(node, &mut out);
+            if serializable || !roots.is_empty() {
+                self.serialize_shadow_root(node, shadows, &mut out);
+            }
+            self.serialize_children(node, shadows, &mut out);
         }
         out
     }
@@ -65,18 +83,50 @@ impl Tree {
     fn serialize_node(&self, node: NodeId, out: &mut String) {
         self.open(node, out);
         if self.node_type(node) == NodeType::Element && !self.serializes_as_void(node) {
-            self.serialize_children(node, out);
+            self.serialize_children(node, ShadowRoots::default(), out);
             self.close(node, out);
         }
     }
 
-    fn serialize_children(&self, root: NodeId, out: &mut String) {
+    fn serialize_shadow_root(&self, host: NodeId, shadows: ShadowRoots, out: &mut String) {
+        let Some(root) = self.shadow_root(host) else {
+            return;
+        };
+        let init = self.shadow_record(root).init;
+        if !(shadows.serializable && init.serializable || shadows.roots.contains(&root)) {
+            return;
+        }
+        out.push_str(match init.mode {
+            ShadowRootMode::Open => "<template shadowrootmode=\"open\"",
+            ShadowRootMode::Closed => "<template shadowrootmode=\"closed\"",
+        });
+        if init.delegates_focus {
+            out.push_str(" shadowrootdelegatesfocus=\"\"");
+        }
+        if init.serializable {
+            out.push_str(" shadowrootserializable=\"\"");
+        }
+        if init.slot_assignment == SlotAssignment::Manual {
+            out.push_str(" shadowrootslotassignment=\"manual\"");
+        }
+        if init.clonable {
+            out.push_str(" shadowrootclonable=\"\"");
+        }
+        out.push('>');
+        self.serialize_children(root, shadows, out);
+        out.push_str("</template>");
+    }
+
+    fn serialize_children(&self, root: NodeId, shadows: ShadowRoots, out: &mut String) {
         let mut open_elements = Vec::new();
         let mut next = self.first_child(self.container(root));
         loop {
             if let Some(node) = next {
                 self.open(node, out);
                 if self.node_type(node) == NodeType::Element && !self.serializes_as_void(node) {
+                    if shadows.serializable || !shadows.roots.is_empty() {
+                        self.serialize_shadow_root(node, shadows, out);
+                    }
                     if let Some(child) = self.first_child(self.container(node)) {
                         open_elements.push(node);
                         next = Some(child);
@@ -156,7 +206,9 @@ impl Tree {
                 out.push_str(&self.doctype(node).name);
                 out.push('>');
             }
-            NodeType::Document | NodeType::DocumentFragment => self.serialize_children(node, out),
+            NodeType::Document | NodeType::DocumentFragment => {
+                self.serialize_children(node, ShadowRoots::default(), out);
+            }
         }
     }
 

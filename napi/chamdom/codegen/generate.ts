@@ -445,7 +445,10 @@ function reflection(member: W.AttributeMemberType): Reflection | undefined {
   let set: string
   switch (typeKey) {
     case 'DOMString':
-      get = `H.reflect.string(self, ${content})`
+      get =
+        extAttr(member, 'ReflectURL') !== undefined
+          ? `H.reflect.url(self, ${content})`
+          : `H.reflect.string(self, ${content})`
       set = `H.reflect.setString(self, ${content}, ${convert(type, 'v', "'value'", member.extAttrs)})`
       break
     case 'DOMString?':

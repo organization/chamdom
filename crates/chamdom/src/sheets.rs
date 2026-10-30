@@ -243,6 +243,7 @@ pub(crate) struct SheetRecord {
     pub(crate) document: NodeId,
     pub(crate) owner: Option<NodeId>,
     pub(crate) source: String,
+    pub(crate) media: Option<String>,
     pub(crate) sheet: DocumentStyleSheet,
 }
 
@@ -378,7 +379,11 @@ impl Tree {
         let record = self.document(document);
         let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let mode = quirks(record.quirks_mode);
-        let device = make_device(viewport, record.quirks_mode);
+        let device = make_device(
+            viewport,
+            record.screen.unwrap_or(viewport),
+            record.quirks_mode,
+        );
         let context = ParserContext::new(
             Origin::Author,
             &URL_DATA,
@@ -429,8 +434,10 @@ impl Tree {
 
     pub fn match_media(&self, document: NodeId, query: &str) -> bool {
         let record = self.document(document);
+        let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let device = make_device(
-            record.viewport.unwrap_or(DEFAULT_VIEWPORT),
+            viewport,
+            record.screen.unwrap_or(viewport),
             record.quirks_mode,
         );
         parse_media(query, record.quirks_mode).evaluate(
@@ -480,6 +487,7 @@ impl Tree {
                     document,
                     owner: None,
                     source: String::new(),
+                    media: None,
                     sheet: DocumentStyleSheet(child),
                 })
             });
@@ -625,10 +633,19 @@ impl Tree {
         None
     }
 
-    fn owner_sheet_current(&self, owner: NodeId, source: &str, document: NodeId) -> Option<u32> {
+    fn owner_sheet_current(
+        &self,
+        owner: NodeId,
+        source: &str,
+        media: Option<&str>,
+        document: NodeId,
+    ) -> Option<u32> {
         self.owner_sheets.get(&owner).copied().filter(|&handle| {
-            self.sheet(handle)
-                .is_some_and(|record| record.source == source && record.document == document)
+            self.sheet(handle).is_some_and(|record| {
+                record.source == source
+                    && record.media.as_deref() == media
+                    && record.document == document
+            })
         })
     }
 
@@ -648,6 +665,7 @@ impl Tree {
             document,
             owner: Some(owner),
             source: source.to_owned(),
+            media: media.map(str::to_owned),
             sheet,
         });
         self.register_imports(handle, 0, requests);
@@ -665,7 +683,7 @@ impl Tree {
         };
         let document = self.owner_document(element);
         if self
-            .owner_sheet_current(element, &source, document)
+            .owner_sheet_current(element, &source, media.as_deref(), document)
             .is_some()
         {
             return update;
@@ -710,7 +728,7 @@ impl Tree {
         let mut handles = Vec::with_capacity(owners.len());
         for (owner, source, media) in &owners {
             let handle = self
-                .owner_sheet_current(*owner, source, document)
+                .owner_sheet_current(*owner, source, media.as_deref(), document)
                 .unwrap_or_else(|| {
                     self.install_owner_sheet(document, *owner, source, media.as_deref(), None)
                 });
@@ -821,6 +839,7 @@ impl Tree {
             document,
             owner: None,
             source: String::new(),
+            media: None,
             sheet,
         })
     }

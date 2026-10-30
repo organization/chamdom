@@ -14,7 +14,7 @@ import {
   TEXT_NODE,
 } from '../native.ts'
 import { mutations } from './mutations.ts'
-import { reflect } from './reflect.ts'
+import { enumeratedAttribute, reflect } from './reflect.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -50,7 +50,9 @@ import {
   DOMTokenList,
   Element,
   NamedNodeMap,
+  forgetNonces,
   getAttributeValue,
+  nonceAttribute,
   removeAttributeValue,
   setAttributeValue,
   tokenList,
@@ -95,6 +97,7 @@ import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
 import { DOMParser, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
+import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
@@ -136,6 +139,7 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
+  forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
   isFormControlDisabled,
@@ -329,7 +333,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
     localName === 'selected' ||
     localName === 'type' ||
     localName === 'name' ||
-    localName === 'form'
+    localName === 'form' ||
+    localName === 'alpha' ||
+    localName === 'colorspace'
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
@@ -338,7 +344,7 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   }
   if (localName === 'src' || localName === 'srcdoc') {
     hooks.frameAttributeChanged(id)
-  } else if (localName === 'width' || localName === 'height') {
+  } else if (localName === 'width' || localName === 'height' || localName === 'style') {
     hooks.frameResized(id)
   }
   if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
@@ -494,7 +500,7 @@ implementations.XPathExpression = XPathExpression
 implementations.XPathEvaluator = XPathEvaluator
 implementations.DOMParser = DOMParser
 implementations.XMLSerializer = XMLSerializer
-Object.assign(implementations, fileImplementations)
+Object.assign(implementations, fileImplementations, dataTransferImplementations)
 Object.assign(implementations, xhrImplementations)
 Object.assign(implementations.Document, XPathEvaluatorBase)
 implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
@@ -520,6 +526,101 @@ const loadingAttribute = {
   get_loading: (_: Realm, self: Platform) =>
     getAttributeValue(idOfSelf(self), 'loading')?.toLowerCase() === 'lazy' ? 'lazy' : 'eager',
   set_loading: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'loading', value),
+}
+const referrerPolicy = enumeratedAttribute(
+  'referrerPolicy',
+  'referrerpolicy',
+  [
+    '',
+    'no-referrer',
+    'no-referrer-when-downgrade',
+    'same-origin',
+    'origin',
+    'strict-origin',
+    'origin-when-cross-origin',
+    'strict-origin-when-cross-origin',
+    'unsafe-url',
+  ],
+  '',
+  '',
+)
+const crossOrigin = enumeratedAttribute(
+  'crossOrigin',
+  'crossorigin',
+  ['anonymous', 'use-credentials'],
+  null,
+  'anonymous',
+  {
+    '': 'anonymous',
+  },
+)
+const enumerations: Record<string, Record<string, Function>[]> = {
+  HTMLAnchorElement: [referrerPolicy],
+  HTMLAreaElement: [referrerPolicy],
+  HTMLIFrameElement: [referrerPolicy],
+  HTMLImageElement: [
+    referrerPolicy,
+    crossOrigin,
+    enumeratedAttribute('decoding', 'decoding', ['sync', 'async', 'auto'], 'auto', 'auto'),
+  ],
+  HTMLLinkElement: [
+    referrerPolicy,
+    crossOrigin,
+    enumeratedAttribute(
+      'as',
+      'as',
+      [
+        'fetch',
+        'audio',
+        'document',
+        'embed',
+        'font',
+        'image',
+        'manifest',
+        'object',
+        'report',
+        'script',
+        'sharedworker',
+        'style',
+        'track',
+        'video',
+        'worker',
+        'xslt',
+      ],
+      '',
+      '',
+    ),
+  ],
+  HTMLScriptElement: [referrerPolicy, crossOrigin],
+  HTMLInputElement: [
+    enumeratedAttribute('colorSpace', 'colorspace', ['limited-srgb', 'display-p3'], 'limited-srgb', 'limited-srgb'),
+  ],
+  HTMLTableCellElement: [enumeratedAttribute('scope', 'scope', ['row', 'col', 'rowgroup', 'colgroup'], '', '')],
+  HTMLElement: [
+    nonceAttribute,
+    enumeratedAttribute(
+      'inputMode',
+      'inputmode',
+      ['none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search'],
+      '',
+      '',
+    ),
+    enumeratedAttribute(
+      'enterKeyHint',
+      'enterkeyhint',
+      ['enter', 'done', 'go', 'next', 'previous', 'search', 'send'],
+      '',
+      '',
+    ),
+  ],
+  SVGElement: [nonceAttribute],
+  MathMLElement: [nonceAttribute],
+}
+for (const [name, entries] of Object.entries(enumerations)) {
+  const target = (implementations[name] ??= {})
+  for (const [key, value] of Object.entries(Object.assign({}, ...entries))) {
+    target[key] ??= value
+  }
 }
 implementations.HTMLImageElement = { ...implementations.HTMLImageElement, ...loadingAttribute }
 implementations.HTMLScriptElement = {
@@ -726,6 +827,8 @@ function releaseDocuments(documents: number[]): void {
     forgetSelection(document)
   }
   forgetNodes(released)
+  forgetNonces(released)
+  forgetSubmissionValues(released)
   forgetPopovers(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
@@ -736,6 +839,8 @@ function releaseDocuments(documents: number[]): void {
 
 onNodesReleased((ids) => {
   forgetReleased(ids)
+  forgetNonces(ids)
+  forgetSubmissionValues(ids)
   forgetNodes(ids)
   forgetPopovers(ids)
   forgetObservedNodes(ids)

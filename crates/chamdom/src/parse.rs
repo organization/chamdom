@@ -739,7 +739,11 @@ impl TreeSink for Sink {
         let init = ShadowRootInit {
             mode,
             delegates_focus: value("shadowrootdelegatesfocus").is_some(),
-            slot_assignment: SlotAssignment::Named,
+            slot_assignment: if value("shadowrootslotassignment").as_deref() == Some("manual") {
+                SlotAssignment::Manual
+            } else {
+                SlotAssignment::Named
+            },
             clonable: value("shadowrootclonable").is_some(),
             serializable: value("shadowrootserializable").is_some(),
         };
