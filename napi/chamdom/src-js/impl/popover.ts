@@ -9,7 +9,9 @@ import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModa
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
 import { focus, focusedElement, isFocusable, navigateSequentially, setNavigationStart } from './focus.ts'
-import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
+import { embeddedImplementations } from './embedded.ts'
+import { formOwner, inputType, isDisabled, isSteppable, isSubmitButton, stepControl } from './forms.ts'
+import { scrollByPage } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
@@ -620,9 +622,29 @@ function popoverTargetActivation(R: Realm, id: number, eventTarget: number): voi
   }
 }
 
-const COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover', 'close', 'request-close', 'show-modal']
 const POPOVER_COMMANDS = ['toggle-popover', 'show-popover', 'hide-popover']
 const DIALOG_COMMANDS = ['close', 'request-close', 'show-modal']
+const DETAILS_COMMANDS = ['toggle', 'open', 'close']
+const STEP_COMMANDS = ['step-up', 'step-down']
+const MEDIA_COMMANDS = ['play-pause', 'play', 'pause', 'toggle-muted']
+const SCROLL_COMMANDS = [
+  'page-up',
+  'page-down',
+  'page-left',
+  'page-right',
+  'page-block-start',
+  'page-block-end',
+  'page-inline-start',
+  'page-inline-end',
+]
+const COMMANDS = [
+  ...POPOVER_COMMANDS,
+  ...DIALOG_COMMANDS,
+  ...DETAILS_COMMANDS,
+  ...STEP_COMMANDS,
+  ...MEDIA_COMMANDS,
+  ...SCROLL_COMMANDS,
+]
 
 function commandState(id: number): string {
   const value = getAttributeValue(id, 'command') ?? ''
@@ -640,9 +662,43 @@ function isValidCommand(command: string, target: number): boolean {
   if (command === '' || !isHTMLElement(target)) {
     return false
   }
+  const name = elementLocalName(target)
   return (
-    POPOVER_COMMANDS.includes(command) || (elementLocalName(target) === 'dialog' && DIALOG_COMMANDS.includes(command))
+    POPOVER_COMMANDS.includes(command) ||
+    SCROLL_COMMANDS.includes(command) ||
+    (name === 'dialog' && DIALOG_COMMANDS.includes(command)) ||
+    (name === 'details' && DETAILS_COMMANDS.includes(command)) ||
+    ((name === 'audio' || name === 'video') && MEDIA_COMMANDS.includes(command)) ||
+    (isSteppable(target) && STEP_COMMANDS.includes(command))
   )
+}
+
+function scrollCommand(R: Realm, target: number, command: string): void {
+  const vertical = (binding.computedValue(target, 'writing-mode') ?? '').startsWith('vertical')
+  const block = binding.computedValue(target, 'writing-mode') === 'vertical-rl' ? -1 : 1
+  const inline = binding.computedValue(target, 'direction') === 'rtl' ? -1 : 1
+  const sign = command.endsWith('-up') || command.endsWith('-left') || command.endsWith('-start') ? -1 : 1
+  if (command === 'page-up' || command === 'page-down') {
+    scrollByPage(R, target, 0, sign)
+  } else if (command === 'page-left' || command === 'page-right') {
+    scrollByPage(R, target, sign, 0)
+  } else if (command.startsWith('page-block-')) {
+    scrollByPage(R, target, vertical ? sign * block : 0, vertical ? 0 : sign)
+  } else {
+    scrollByPage(R, target, vertical ? 0 : sign * inline, vertical ? sign * inline : 0)
+  }
+}
+
+function mediaCommand(R: Realm, target: number, command: string): void {
+  const media = embeddedImplementations.HTMLMediaElement
+  const self = platformOf(target)
+  if (command === 'toggle-muted') {
+    media.set_muted(R, self, !media.get_muted(R, self))
+  } else if (command === 'pause' || (command === 'play-pause' && !media.get_paused(R, self))) {
+    media.pause(R, self)
+  } else {
+    media.play(R, self).catch(() => {})
+  }
 }
 
 const platformOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
@@ -672,6 +728,19 @@ function runCommand(R: Realm, id: number, target: number): void {
   } else if (command === 'show-popover' || command === 'toggle-popover') {
     if (validity(target, false, 0) === true) {
       showPopover(R, target, false, id)
+    }
+  } else if (SCROLL_COMMANDS.includes(command)) {
+    scrollCommand(R, target, command)
+  } else if (MEDIA_COMMANDS.includes(command)) {
+    mediaCommand(R, target, command)
+  } else if (STEP_COMMANDS.includes(command)) {
+    stepControl(R, target, command === 'step-up')
+  } else if (elementLocalName(target) === 'details') {
+    const open = getAttributeValue(target, 'open') !== null
+    if (open && command !== 'open') {
+      removeAttributeValue(R, target, 'open')
+    } else if (!open && command !== 'close') {
+      setAttributeValue(R, target, 'open', '')
     }
   } else if (!isShowing(target)) {
     const open = getAttributeValue(target, 'open') !== null

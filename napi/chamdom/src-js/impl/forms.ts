@@ -1464,6 +1464,21 @@ const HTMLInputElement = {
   ...submitterAttributes,
 }
 
+export const isSteppable = (id: number): boolean => isHTML(id, 'input') && NUMERIC_INPUTS[inputType(id)] !== undefined
+
+export function stepControl(R: Realm, id: number, up: boolean): void {
+  const before = inputValue(id)
+  try {
+    stepBy(R, id, 1, up)
+  } catch {
+    return
+  }
+  if (inputValue(id) !== before) {
+    fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
+    fire(R, wrap(id)!, 'change', { bubbles: true })
+  }
+}
+
 function stepBy(R: Realm, id: number, n: number, up: boolean): void {
   const type = inputType(id)
   const input = NUMERIC_INPUTS[type]
