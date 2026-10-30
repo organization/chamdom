@@ -16,6 +16,7 @@ Tests are executed with `node wpt/run.ts [directories or files]`:
 - When invoked without arguments, it runs default directories: `dom`, `domparsing`, `html/dom`, `html/syntax`, `html/semantics`, `shadow-dom`, `custom-elements`, `xhr/formdata`, `FileAPI`, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer`, `html/canvas`, and the `parsing/` directory of every other CSS spec.
 - Test files include `.html`, `.htm`, `.xhtml`, or `.xht` files that load `/resources/testharness.js`, `.any.js` files whose `META` global includes `window`, and `.window.js` files.
 - Reference files (`-ref`, `-notref`), manual and crash files (`-manual`, `-crash`), `.svg`, and `.xml` files are skipped.
+- A file that declares variants with `<meta name=variant>` or `// META: variant=` runs once per variant. Results and expectations are keyed by the path with the variant's query or fragment appended.
 
 ## Server setup
 
@@ -41,9 +42,9 @@ Each worker runs in `wpt/worker.ts`:
 
 - Fetches test pages from `wptserve` over HTTP, or over HTTPS if the file name contains `.https.`.
 - For `.any.js` and `.window.js` files, requests the corresponding generated `.any.html` or `.window.html` endpoint.
-- Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option; `XMLHttpRequest` and `fetch()` connect to the network directly.
+- Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option, passing the response headers along with the body; `XMLHttpRequest` and `fetch()` connect to the network directly.
 - Runs with `--experimental-vm-modules` in `NODE_OPTIONS`, so module scripts, dynamic `import()` and import maps work.
-- Intercepts and replaces two harness files: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `get_computed_role` and `get_computed_label`.
+- Intercepts and replaces two harness files: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `action_sequence`, `get_computed_role` and `get_computed_label`. The click, key and pointer actions dispatch trusted events, which is how `:hover`, `:active`, `:focus-visible` and user activation get tested.
 
 ## Expectations and alternate engines
 
