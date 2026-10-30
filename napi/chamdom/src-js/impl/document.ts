@@ -614,6 +614,7 @@ export const Document = {
   },
   get_head: (_: Realm, self: Platform) => wrap(headOf(docOf(self))),
   get_images: (R: Realm, self: Platform) => namedElements(R, self, 'images', (id) => isHTML(id, 'img')),
+  get_applets: (R: Realm, self: Platform) => namedElements(R, self, 'applets', () => false),
   get_embeds: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
   get_plugins: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
   get_links: (R: Realm, self: Platform) =>
