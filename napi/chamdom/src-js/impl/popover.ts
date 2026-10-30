@@ -17,7 +17,16 @@ import {
   setNavigationStart,
 } from './focus.ts'
 import { embeddedImplementations } from './embedded.ts'
-import { formOwner, inputType, isDisabled, isSteppable, isSubmitButton, stepControl } from './forms.ts'
+import {
+  formOwner,
+  inputType,
+  isDisabled,
+  isSteppable,
+  isSubmitButton,
+  noteUserInput,
+  stepControl,
+  stepSelect,
+} from './forms.ts'
 import { scrollByPage } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -888,8 +897,13 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
   }
+  if (state.type === 'input' && node !== 0) {
+    noteUserInput(node)
+  }
   if (notCanceled && node !== 0) {
-    if (state.type === 'keydown' && init.key === 'Tab') {
+    if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
+      stepSelect(global, node, init.key === 'ArrowDown')
+    } else if (state.type === 'keydown' && init.key === 'Tab') {
       navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
     } else if (
       (state.type === 'keydown' && init.key === 'Enter' && keyboardActivatable(node, false)) ||
