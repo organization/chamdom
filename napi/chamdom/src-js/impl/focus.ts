@@ -101,6 +101,15 @@ let focusChanges = 0
 
 export const focusVersion = (): number => focusChanges
 
+let pointerInput = false
+const visibleFocus = new Set<number>()
+
+export const notePointerInput = (pointer: boolean): void => {
+  pointerInput = pointer
+}
+
+export const hasVisibleFocus = (id: number): boolean => visibleFocus.has(id)
+
 function setFocus(R: Realm, document: number, target: number): void {
   focusChanges++
   const state = documentState(document)
@@ -132,6 +141,10 @@ function setFocus(R: Realm, document: number, target: number): void {
   }
   if (target !== 0) {
     state.activeElement = target
+    visibleFocus.delete(old)
+    if (!pointerInput) {
+      visibleFocus.add(target)
+    }
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
     if (state.activeElement !== target) {

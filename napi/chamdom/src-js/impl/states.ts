@@ -3,7 +3,7 @@ import { ownerDocumentOf } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { isModal, modalVersion } from './dialog.ts'
-import { focusVersion, focusedElement } from './focus.ts'
+import { focusVersion, focusedElement, hasVisibleFocus } from './focus.ts'
 import { formStatesVersion, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
@@ -227,7 +227,7 @@ export function syncStates(context: number): void {
     if (id === active || focusHosts.has(id)) {
       bits += FOCUS
     }
-    if (id === active && (readWrite || isEditingHost(id) || elementLocalName(id) === 'select')) {
+    if (id === active && (readWrite || isEditingHost(id) || elementLocalName(id) === 'select' || hasVisibleFocus(id))) {
       bits += FOCUS_RING
     }
     binding.setElementState(id, bits)
