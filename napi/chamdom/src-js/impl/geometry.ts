@@ -105,11 +105,11 @@ export interface Metrics {
 
 const metricsBuffer = new Float64Array(21)
 
-export function metrics(id: number): Metrics | null {
+export function metrics(id: number, pseudo?: string): Metrics | null {
   syncStates(id)
   loadImports(id)
   const values = metricsBuffer
-  if (!binding.layoutMetrics(id, values)) {
+  if (!binding.layoutMetrics(id, values, pseudo)) {
     return null
   }
   return {
@@ -132,10 +132,28 @@ const isHTML = (id: number, name: string): boolean =>
 
 const quirks = (document: number): boolean => binding.quirksMode(document) === 2
 
-const isViewportElement = (id: number): boolean => {
-  const document = ownerDocumentOf(id)
-  return quirks(document) ? id === bodyOf(document) : id === documentElementOf(document)
+const overflows = (id: number): string[] =>
+  ['overflow-x', 'overflow-y'].map((property) => binding.computedValue(id, property) ?? 'visible')
+
+function potentiallyScrollable(body: number): boolean {
+  const parent = parentOf(body)
+  return (
+    metrics(body) !== null &&
+    kindOf(parent) === ELEMENT_NODE &&
+    overflows(parent).some((value) => value !== 'visible') &&
+    overflows(body).some((value) => value !== 'visible' && value !== 'clip')
+  )
 }
+
+function scrollingElement(document: number): number {
+  if (!quirks(document)) {
+    return documentElementOf(document)
+  }
+  const body = bodyOf(document)
+  return body !== 0 && !potentiallyScrollable(body) ? body : 0
+}
+
+const isViewportElement = (id: number): boolean => id === scrollingElement(ownerDocumentOf(id))
 
 function clientRects(id: number): number[] {
   syncStates(id)
@@ -156,18 +174,25 @@ const storedScroll = (id: number): { top: number; left: number } | undefined => 
 }
 
 export function scrollShift(id: number): { x: number; y: number } {
-  const view = viewport(ownerDocumentOf(id))
-  const shift = { x: view.scrollX, y: view.scrollY }
-  for (
-    let ancestor = flatParent(id);
-    ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-    ancestor = flatParent(ancestor)
-  ) {
-    const scroll = storedScroll(ancestor)
+  const shift = { x: 0, y: 0 }
+  let fixed = false
+  for (let node = kindOf(id) === ELEMENT_NODE ? id : flatParent(id); node !== 0 && kindOf(node) === ELEMENT_NODE;) {
+    const container = binding.containingBlock(node)
+    if (container === 0) {
+      fixed = position(node) === 'fixed'
+      break
+    }
+    const scroll = storedScroll(container)
     if (scroll !== undefined) {
       shift.x += scroll.left
       shift.y += scroll.top
     }
+    node = container
+  }
+  if (!fixed) {
+    const view = viewport(ownerDocumentOf(id))
+    shift.x += view.scrollX
+    shift.y += view.scrollY
   }
   return shift
 }
@@ -177,7 +202,7 @@ const apply = (matrix: number[], x: number, y: number): [number, number] => {
   return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
 }
 
-function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
+export function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
   const shift = scrollShift(id)
   const transform = binding.layoutTransform(id)
   if (transform.length === 0) {
@@ -194,6 +219,21 @@ function viewportRect(id: number, x: number, y: number, width: number, height: n
   const left = Math.min(...xs)
   const top = Math.min(...ys)
   return { x: left - shift.x, y: top - shift.y, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
+function nearViewport(id: number): boolean {
+  const found = metrics(id)
+  if (found === null) {
+    return false
+  }
+  const box = viewportRect(id, found.x, found.y, found.width, found.height)
+  const view = viewport(ownerDocumentOf(id))
+  return (
+    box.x + box.width >= -view.innerWidth / 2 &&
+    box.x <= view.innerWidth * 1.5 &&
+    box.y + box.height >= -view.innerHeight / 2 &&
+    box.y <= view.innerHeight * 1.5
+  )
 }
 
 function getBoundingClientRect(R: Realm, self: Platform): object {
@@ -361,6 +401,15 @@ function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
   return Math.max(min, Math.min(Number.isFinite(value) ? value : 0, max))
 }
 
+function hasScrollingBox(id: number): boolean {
+  const document = ownerDocumentOf(id)
+  const root = documentElementOf(document)
+  if (id === root || (id === bodyOf(document) && overflows(root).every((value) => value === 'visible'))) {
+    return false
+  }
+  return overflows(id).some((value) => SCROLLING.has(value))
+}
+
 function scrollElementTo(
   R: Realm,
   self: Platform,
@@ -374,6 +423,9 @@ function scrollElementTo(
       scroll(options: { left?: number; top?: number; behavior?: unknown }): void
     } | null
     view?.scroll({ left, top, behavior })
+    return
+  }
+  if (!hasScrollingBox(id)) {
     return
   }
   const current = scrollOffsets(self)
@@ -414,6 +466,9 @@ function scrollElement(R: Realm, self: Platform, args: unknown[], relative: bool
 
 function scrollValue(self: Platform, axis: 'top' | 'left'): number {
   const id = idOfSelf(self)
+  if (id === documentElementOf(ownerDocumentOf(id)) && quirks(ownerDocumentOf(id))) {
+    return 0
+  }
   if (isViewportElement(id)) {
     const view = viewport(ownerDocumentOf(id))
     return axis === 'top' ? view.scrollY : view.scrollX
@@ -430,6 +485,7 @@ const Element = {
     options: {
       checkOpacity?: boolean
       checkVisibilityCSS?: boolean
+      contentVisibilityAuto?: boolean
       opacityProperty?: boolean
       visibilityProperty?: boolean
     } = {},
@@ -438,8 +494,23 @@ const Element = {
     if (metrics(id) === null) {
       return false
     }
-    if ((options.checkOpacity || options.opacityProperty) && binding.computedValue(id, 'opacity') === '0') {
+    const opacity = options.checkOpacity || options.opacityProperty
+    if (opacity && binding.computedValue(id, 'opacity') === '0') {
       return false
+    }
+    for (
+      let ancestor = flatParent(id);
+      ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
+      ancestor = flatParent(ancestor)
+    ) {
+      const contentVisibility = binding.computedValue(ancestor, 'content-visibility')
+      if (
+        contentVisibility === 'hidden' ||
+        (contentVisibility === 'auto' && options.contentVisibilityAuto && !nearViewport(ancestor)) ||
+        (opacity && binding.computedValue(ancestor, 'opacity') === '0')
+      ) {
+        return false
+      }
     }
     return !(
       (options.checkVisibilityCSS || options.visibilityProperty) &&
@@ -532,6 +603,7 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     height: found.height + margin[0] + margin[2],
   }
   let fixed = position(id) === 'fixed'
+  const offset = { x: 0, y: 0 }
   for (
     let ancestor = flatParent(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
@@ -559,29 +631,27 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     const width = clientSize(ancestor, 0)
     const height = clientSize(ancestor, 1)
     const padding = scrollEdges(ancestor, 'scroll-padding', [width, height])
-    scrollElementTo(
-      R,
-      wrapper,
-      horizontal
-        ? align(
-            edge.x,
-            target.x - box.x - box.border[3] - padding[3],
-            target.width,
-            current.left,
-            width - padding[1] - padding[3],
-          )
-        : undefined,
-      vertical
-        ? align(
-            edge.y,
-            target.y - box.y - box.border[0] - padding[0],
-            target.height,
-            current.top,
-            height - padding[0] - padding[2],
-          )
-        : undefined,
-      options.behavior,
-    )
+    const left = horizontal
+      ? align(
+          edge.x,
+          target.x - offset.x - box.x - box.border[3] - padding[3],
+          target.width,
+          current.left,
+          width - padding[1] - padding[3],
+        )
+      : undefined
+    const top = vertical
+      ? align(
+          edge.y,
+          target.y - offset.y - box.y - box.border[0] - padding[0],
+          target.height,
+          current.top,
+          height - padding[0] - padding[2],
+        )
+      : undefined
+    scrollElementTo(R, wrapper, left, top, options.behavior)
+    offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
+    offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as
     | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): void })
@@ -589,12 +659,9 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   if (view === null || fixed) {
     return
   }
-  const shift = scrollShift(id)
-  const top = target.y - (shift.y - view.scrollY)
-  const left = target.x - (shift.x - view.scrollX)
   view.scroll({
-    left: Math.max(0, align(inline, left, target.width, view.scrollX, view.innerWidth)),
-    top: Math.max(0, align(block, top, target.height, view.scrollY, view.innerHeight)),
+    left: Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth)),
+    top: Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight)),
     behavior: options.behavior,
   })
 }
@@ -639,8 +706,7 @@ const DocumentOrShadowRoot = {
 const Document = {
   ...DocumentOrShadowRoot,
   get_scrollingElement(_: Realm, self: Platform): object | null {
-    const document = docId(self)
-    return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
+    return wrap(scrollingElement(docId(self)))
   },
 }
 
