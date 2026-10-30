@@ -22,6 +22,14 @@ const after = (R: Realm): void => {
   hooks.afterMutation(R)
 }
 
+export const instructionAttributes = new Map<number, Map<string, string>>()
+
+export function forgetInstructionAttributes(ids: Iterable<number>): void {
+  for (const id of ids) {
+    instructionAttributes.delete(id)
+  }
+}
+
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
     watchMedia(parent)
@@ -85,12 +93,17 @@ export const mutations = {
     binding.setTextContent(id, text)
     after(R)
   },
-  setInnerHTML(R: Realm, id: number, html: string): void {
+  setInnerHTML(R: Realm, id: number, html: string, fragment = 0): void {
     const registry = fragmentRegistry(id)
     watchMedia(id)
-    noteRemoval(id, binding.templateContents(id))
+    const contents = binding.templateContents(id)
+    noteRemoval(id, contents)
     noteMarkup(html)
-    binding.setInnerHtml(id, html)
+    if (fragment === 0) {
+      binding.setInnerHtml(id, html)
+    } else {
+      binding.replaceAll(contents || id, fragment)
+    }
     parsedWithRegistry(id, registry)
     parsed(id)
     after(R)
@@ -124,6 +137,7 @@ export const mutations = {
     }
     const removed = Math.min(count, current.length - offset)
     queueCharacterDataRecord(id, current)
+    instructionAttributes.delete(id)
     binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed))
     for (const range of liveRanges(id)) {
       if (range.start === id && range.startOffset > offset && range.startOffset <= offset + removed) {

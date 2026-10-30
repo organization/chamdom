@@ -20,7 +20,7 @@ import { attachShadowRegistry, useRegistries } from './custom-elements.ts'
 import { type GetHTMLOptions, getAttributeValue, getHTML } from './element.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
-import { mutations } from './mutations.ts'
+import { setInnerMarkup } from './parsing.ts'
 import { enableMutationLog, queueObserverMicrotask } from './observers.ts'
 import { idOfSelf } from './node.ts'
 import { bumpAttributeVersion, childrenOf, following, kindOf, parentOf } from './tree.ts'
@@ -241,7 +241,7 @@ const ShadowRoot = {
   get_host: (_: Realm, self: Platform) => wrap(shadowHost(idOfSelf(self))),
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
-    mutations.setInnerHTML(R, idOfSelf(self), html)
+    setInnerMarkup(R, idOfSelf(self), html)
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   get_activeElement: (_: Realm, self: Platform) => hooks.shadowActiveElement(idOfSelf(self)),

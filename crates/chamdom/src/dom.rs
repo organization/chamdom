@@ -421,7 +421,11 @@ impl Tree {
         if reference == Some(node) {
             reference = self.next_sibling(node);
         }
-        let previous = self.previous_sibling(child);
+        let mut previous = self.previous_sibling(child);
+        if previous == Some(node) {
+            previous = self.previous_sibling(node);
+        }
+        self.adopt(node, self.owner_document(parent));
         let removed = [child];
         let removed: &[NodeId] = if self.parent(child).is_some() {
             self.remove_node(child, true);
@@ -977,6 +981,38 @@ impl Tree {
         record.refresh_selectors();
         self.store.attribute_changed(element);
         Ok(())
+    }
+
+    pub fn replace_attribute(
+        &mut self,
+        element: NodeId,
+        namespace: Option<&str>,
+        prefix: Option<&str>,
+        local: &str,
+        value: &str,
+    ) {
+        let name = QualName::new(
+            prefix.map(Prefix::from),
+            Namespace::from(namespace.unwrap_or_default()),
+            LocalName::from(local),
+        );
+        let record = self.store.element_mut(element);
+        match record
+            .attributes
+            .iter_mut()
+            .find(|attribute| attribute.name.ns == name.ns && attribute.name.local == name.local)
+        {
+            Some(attribute) => {
+                attribute.name = name;
+                value.clone_into(&mut attribute.value);
+            }
+            None => record.attributes.push(Attribute {
+                name,
+                value: value.to_owned(),
+            }),
+        }
+        record.refresh_selectors();
+        self.store.attribute_changed(element);
     }
 
     pub fn remove_attribute(&mut self, element: NodeId, qualified_name: &str) -> bool {

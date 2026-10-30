@@ -2,7 +2,7 @@ import vm from 'node:vm'
 
 import { domException } from './errors.ts'
 import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
-import { cePop, cePush } from './impl/custom-elements.ts'
+import { cePop, cePush, inheritParsedRegistry, throwsOnDynamicMarkupInsertion } from './impl/custom-elements.ts'
 import { noteMarkup } from './impl/dialog.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { eraseEventListeners, fire, reportException, withIncumbent } from './impl/events.ts'
@@ -643,7 +643,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
     hooks.afterMutation(R)
     // ponytail: rescans the document for declarative shadow roots after every script, O(nodes × scripts)
     hooks.registerParsedShadowRoots(document)
-    cePop()
+    cePop(document)
     if (step <= 0) {
       return step
     }
@@ -764,6 +764,9 @@ export function documentOpen(R: Realm, document: number): void {
   if (isXMLDocument(document)) {
     throw domException(R, 'InvalidStateError', 'XML documents cannot be opened.')
   }
+  if (throwsOnDynamicMarkupInsertion(document)) {
+    throw domException(R, 'InvalidStateError', 'Markup cannot be inserted while the parser creates a custom element.')
+  }
   const state = documentState(document)
   const current = sessions.get(state)
   if (current !== undefined && current.nesting > 0 && binding.hasParser(document)) {
@@ -798,6 +801,9 @@ export function documentWrite(R: Realm, document: number, text: string): void {
   if (isXMLDocument(document)) {
     throw domException(R, 'InvalidStateError', 'XML documents do not support document.write().')
   }
+  if (throwsOnDynamicMarkupInsertion(document)) {
+    throw domException(R, 'InvalidStateError', 'Markup cannot be inserted while the parser creates a custom element.')
+  }
   const state = documentState(document)
   let session = sessions.get(state)
   if (!hasInsertionPoint(document, session)) {
@@ -817,6 +823,9 @@ export function documentWrite(R: Realm, document: number, text: string): void {
 export function documentClose(R: Realm, document: number): void {
   if (isXMLDocument(document)) {
     throw domException(R, 'InvalidStateError', 'XML documents cannot be closed.')
+  }
+  if (throwsOnDynamicMarkupInsertion(document)) {
+    throw domException(R, 'InvalidStateError', 'Markup cannot be inserted while the parser creates a custom element.')
   }
   const session = sessions.get(documentState(document))
   if (session === undefined || !session.scriptCreated || !binding.hasParser(document)) {
@@ -852,6 +861,7 @@ export function openHTMLStream(
   const document = ownerDocumentOf(parent)
   const realm = documentRealms[document]
   const scripting = isActive(realm, document) && realm.runScripts
+  inheritParsedRegistry(parent)
   return {
     R,
     parser: binding.openFragmentParser(context, parent, before, scripting, sanitizer),

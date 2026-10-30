@@ -13,7 +13,7 @@ import {
   read,
   TEXT_NODE,
 } from '../native.ts'
-import { mutations } from './mutations.ts'
+import { forgetInstructionAttributes, mutations } from './mutations.ts'
 import { enumeratedAttribute, reflect } from './reflect.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
@@ -67,6 +67,8 @@ import {
   windowObject,
 } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
+import { ObservableEventTarget, observableImplementations } from './observable.ts'
+import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -176,7 +178,7 @@ import {
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
-import { AbstractRange, Range, StaticRange } from './range.ts'
+import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range.ts'
 import { NodeIterator, TreeWalker } from './traversal.ts'
 import {
   Element as ShadowElement,
@@ -511,8 +513,13 @@ setLabelClick((R, control, event) => {
 })
 hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {
-    const { url, origin, contentType, encoding } = documentState(source)
-    registerDocument(realmOf(source), copy, { url, origin, contentType, encoding }, documentInterfaces[source])
+    const { url, origin, contentType, encoding, aboutBaseURL } = documentState(source)
+    registerDocument(
+      realmOf(source),
+      copy,
+      { url, origin, contentType, encoding, aboutBaseURL, baseURLOverride: baseURL(source) },
+      documentInterfaces[source],
+    )
   }
   clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3])
   if (!deep) {
@@ -568,7 +575,8 @@ Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion)
 Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion)
 Object.assign(implementations.Document, DocumentParsing)
 Object.assign(implementations, fileImplementations, dataTransferImplementations)
-Object.assign(implementations, xhrImplementations)
+Object.assign(implementations, xhrImplementations, observableImplementations)
+Object.assign(implementations.EventTarget, ObservableEventTarget)
 Object.assign(implementations.Document, XPathEvaluatorBase)
 implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
 implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document)
@@ -812,6 +820,7 @@ for (const group of [
   registryImplementations,
   embeddedImplementations,
   fontImplementations(),
+  { OpaqueRange, HTMLInputElement: ValueRangeElement, HTMLTextAreaElement: ValueRangeElement },
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {
     implementations[name] = { ...implementations[name], ...entry }
@@ -870,6 +879,20 @@ implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 
 let reporting = false
 
+function errorLocation(error: unknown): [string, number, number] {
+  let stack: unknown
+  try {
+    stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined
+  } catch {
+    stack = undefined
+  }
+  const match =
+    typeof stack === 'string'
+      ? /^\s+at (?:.*? \()?((?:https?|blob|data|about):[^\s()]*?):(\d+):(\d+)\)?$/m.exec(stack)
+      : null
+  return match === null ? ['', 0, 0] : [match[1], Number(match[2]), Number(match[3])]
+}
+
 hooks.reportException = (R, error) => {
   const output = (R.global.console as Console | undefined) ?? console
   if (R.window === undefined || reporting) {
@@ -882,11 +905,12 @@ hooks.reportException = (R, error) => {
       typeof error === 'object' && error !== null && 'message' in error
         ? String((error as { message: unknown }).message)
         : String(error)
+    const [filename, lineno, colno] = errorLocation(error)
     const event = createEvent(
       R,
       IFACE.ErrorEvent,
       'error',
-      { bubbles: false, cancelable: true, composed: false, message, filename: '', lineno: 0, colno: 0, error },
+      { bubbles: false, cancelable: true, composed: false, message, filename, lineno, colno, error },
       undefined,
       true,
     )
@@ -945,6 +969,7 @@ function releaseDocuments(documents: number[]): void {
   forgetCanvases(released)
   forgetImages(released)
   forgetResources(released)
+  forgetCreatedState(released)
 }
 
 onNodesReleased((ids) => {
@@ -958,7 +983,14 @@ onNodesReleased((ids) => {
   forgetCanvases(ids)
   forgetImages(ids)
   forgetResources(ids)
+  forgetCreatedState(ids)
 }, hasShadowRoots)
+
+function forgetCreatedState(ids: Uint32Array): void {
+  forgetAttrBoundaries(ids)
+  forgetOpaqueRanges(ids)
+  forgetInstructionAttributes(ids)
+}
 
 onCollected((document) => {
   if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {

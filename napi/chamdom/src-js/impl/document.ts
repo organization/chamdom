@@ -60,6 +60,7 @@ export interface DocumentState {
   readyState: 'loading' | 'interactive' | 'complete'
   referrer: string
   aboutBaseURL?: string
+  baseURLOverride?: string
   origin?: string
   lastModified?: Date
   cookie: string[]
@@ -146,7 +147,7 @@ export function baseURL(document: number): string {
   })
   const fallback = fallbackBaseURL(document)
   if (base === null) {
-    return fallback
+    return documentState(document).baseURLOverride ?? fallback
   }
   try {
     const url = new URL(base, fallback)

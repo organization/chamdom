@@ -139,7 +139,8 @@ export function renderingWanted(R: Realm): boolean {
   )
 }
 
-const now = (R: Realm): number => performance.now() + performance.timeOrigin - R.timeOrigin
+export const now = (R: Realm): number =>
+  Math.floor((performance.now() + performance.timeOrigin - R.timeOrigin) * 10) / 10
 
 const closed = (R: Realm): boolean => R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
 

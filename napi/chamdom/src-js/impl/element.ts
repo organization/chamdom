@@ -18,6 +18,7 @@ import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
+import { parseMarkupFragment, setInnerMarkup } from './parsing.ts'
 import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
@@ -174,6 +175,22 @@ export function setAttributeValue(
   const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
   const qualifiedName = prefix === null ? localName : `${prefix}:${localName}`
   check(R, binding.setAttributeNs(id, namespace, qualifiedName, value))
+  if (namespace === null) {
+    byLocalName.set(id, localName, value)
+  }
+  changed(R, id, localName, namespace, oldValue, value)
+}
+
+function replaceAttribute(
+  R: Realm,
+  id: number,
+  localName: string,
+  value: string,
+  prefix: string | null,
+  namespace: string | null,
+): void {
+  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
+  binding.replaceAttribute(id, namespace, prefix, localName, value)
   if (namespace === null) {
     byLocalName.set(id, localName, value)
   }
@@ -379,6 +396,7 @@ function detachAttr(element: Platform, namespace: string | null, localName: stri
   const attr = nodes.get(key)
   if (attr !== undefined) {
     const state = attrState(Platform.unwrap(attr)!)
+    state.document = ownerDocumentOf(state.element)
     state.element = 0
     state.value = value
     nodes.delete(key)
@@ -407,7 +425,7 @@ function setAttributeNode(R: Realm, self: Platform, attr: object): object | null
   if (state.document !== ownerDocumentOf(id)) {
     state.document = ownerDocumentOf(id)
   }
-  setAttributeValue(R, id, state.localName, value, state.prefix, state.namespace)
+  replaceAttribute(R, id, state.localName, value, state.prefix, state.namespace)
   state.element = id
   attrNodes(self).set(attrKey(state.namespace, state.localName), attr)
   return old
@@ -727,7 +745,7 @@ export const Element = {
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
     const id = idOfSelf(self)
-    mutations.setInnerHTML(R, fragmentContext(R, id), html)
+    setInnerMarkup(R, fragmentContext(R, id), html)
   },
   get_outerHTML: (_: Realm, self: Platform) => binding.outerHtml(idOfSelf(self)),
   set_outerHTML(R: Realm, self: Platform, html: string): void {
@@ -742,7 +760,7 @@ export const Element = {
     if (kindOf(parent) === DOCUMENT_FRAGMENT_NODE) {
       parent = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    const fragment = mutations.parseFragment(parent, html)
+    const fragment = parseMarkupFragment(R, parent, html)
     mutations.replace(R, id, fragment, parentOf(id))
   },
   insertAdjacentHTML(R: Realm, self: Platform, position: string, html: string): void {
@@ -767,7 +785,7 @@ export const Element = {
     ) {
       context = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    insertAdjacent(R, id, where, mutations.parseFragment(context, html))
+    insertAdjacent(R, id, where, parseMarkupFragment(R, context, html))
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   ...ParentNode,

@@ -28,6 +28,12 @@ interface TraversalState {
   active: boolean
   current: number
   pointerBeforeReference: boolean
+  candidate?: NodePointer | null
+}
+
+interface NodePointer {
+  node: number
+  before: boolean
 }
 
 class TreeWalkerImpl extends StateImpl<TraversalState> {}
@@ -79,6 +85,40 @@ export function createTreeWalker(R: Realm, root: object, whatToShow: number, fil
   )
 }
 
+function adjustPointer(
+  state: TraversalState,
+  pointer: NodePointer,
+  removed: number,
+  oldParent: number,
+  oldPrevious: number,
+  oldNext: number,
+): NodePointer {
+  if (!isInclusiveAncestor(removed, pointer.node) || isInclusiveAncestor(removed, state.root)) {
+    return pointer
+  }
+  if (pointer.before) {
+    let next = oldNext
+    for (
+      let ancestor = oldParent;
+      next === 0 && ancestor !== 0 && ancestor !== state.root;
+      ancestor = parentOf(ancestor)
+    ) {
+      next = nextSiblingOf(ancestor)
+    }
+    if (next !== 0) {
+      return { node: next, before: true }
+    }
+  }
+  if (oldPrevious === 0) {
+    return { node: oldParent, before: false }
+  }
+  let last = oldPrevious
+  for (let child = lastChildOf(last); child !== 0; child = lastChildOf(last)) {
+    last = child
+  }
+  return { node: last, before: false }
+}
+
 export function iteratorPreRemove(
   iterator: NodeIteratorImpl,
   removed: number,
@@ -87,35 +127,19 @@ export function iteratorPreRemove(
   oldNext: number,
 ): void {
   const state = traversalState(iterator)
-  if (removed === state.root || !isInclusiveAncestor(removed, state.current)) {
-    return
+  const reference = adjustPointer(
+    state,
+    { node: state.current, before: state.pointerBeforeReference },
+    removed,
+    oldParent,
+    oldPrevious,
+    oldNext,
+  )
+  state.current = reference.node
+  state.pointerBeforeReference = reference.before
+  if (state.candidate !== undefined && state.candidate !== null) {
+    state.candidate = adjustPointer(state, state.candidate, removed, oldParent, oldPrevious, oldNext)
   }
-  if (state.pointerBeforeReference) {
-    let next = oldNext
-    if (next === 0) {
-      for (let ancestor = oldParent; ancestor !== 0 && ancestor !== state.root; ancestor = parentOf(ancestor)) {
-        const sibling = nextSiblingOf(ancestor)
-        if (sibling !== 0) {
-          next = sibling
-          break
-        }
-      }
-    }
-    if (next !== 0) {
-      state.current = next
-      return
-    }
-    state.pointerBeforeReference = false
-  }
-  if (oldPrevious === 0) {
-    state.current = oldParent
-    return
-  }
-  let last = oldPrevious
-  for (let child = lastChildOf(last); child !== 0; child = lastChildOf(last)) {
-    last = child
-  }
-  state.current = last
 }
 
 const followingIn = (node: number, root: number): number => {
@@ -148,34 +172,36 @@ const precedingIn = (node: number, root: number): number => {
 
 function traverseIterator(self: Platform, forward: boolean): object | null {
   const state = traversalState(self)
-  let node = state.current
-  let beforeNode = state.pointerBeforeReference
+  state.candidate = { node: state.current, before: state.pointerBeforeReference }
+  let result = 0
   for (;;) {
-    if (forward) {
-      if (!beforeNode) {
-        node = followingIn(node, state.root)
-        if (node === 0) {
-          return null
-        }
-      } else {
-        beforeNode = false
-      }
-    } else if (beforeNode) {
-      node = precedingIn(node, state.root)
-      if (node === 0) {
-        return null
-      }
+    const candidate: NodePointer = state.candidate
+    if (forward === candidate.before) {
+      state.candidate = { node: candidate.node, before: !forward }
     } else {
-      beforeNode = true
+      const node = forward ? followingIn(candidate.node, state.root) : precedingIn(candidate.node, state.root)
+      if (node === 0) {
+        break
+      }
+      state.candidate = { node, before: !forward }
     }
-    const result = filterNode(state, node)
-    if (result === FILTER_ACCEPT) {
+    const node = state.candidate.node
+    let filterResult: number
+    try {
+      filterResult = filterNode(state, node)
+    } catch (error) {
+      state.candidate = null
+      throw error
+    }
+    if (filterResult === FILTER_ACCEPT) {
+      state.current = state.candidate.node
+      state.pointerBeforeReference = state.candidate.before
+      result = node
       break
     }
   }
-  state.current = node
-  state.pointerBeforeReference = beforeNode
-  return wrap(node)
+  state.candidate = null
+  return result === 0 ? null : wrap(result)
 }
 
 export const NodeIterator = {

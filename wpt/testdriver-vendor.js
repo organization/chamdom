@@ -99,6 +99,35 @@
     send(target, new InputEvent('input', { ...init, cancelable: false }))
   }
 
+  function remove(target, backward) {
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      return
+    }
+    const value = target.value
+    let start = target.selectionStart
+    let end = target.selectionEnd
+    if (start === null || end === null) {
+      return
+    }
+    if (start === end) {
+      if (backward) {
+        start = Math.max(0, start - (/[\uDC00-\uDFFF]/.test(value[start - 1] ?? '') && start > 1 ? 2 : 1))
+      } else {
+        end = Math.min(value.length, end + (/[\uD800-\uDBFF]/.test(value[end] ?? '') ? 2 : 1))
+      }
+    }
+    if (start === end) {
+      return
+    }
+    const inputType = backward ? 'deleteContentBackward' : 'deleteContentForward'
+    const init = { bubbles: true, cancelable: true, composed: true, inputType, data: null }
+    if (!send(target, new InputEvent('beforeinput', init))) {
+      return
+    }
+    target.setRangeText('', start, end, 'end')
+    send(target, new InputEvent('input', { ...init, cancelable: false }))
+  }
+
   const MODIFIERS = { '\uE008': 'shiftKey', '\uE009': 'ctrlKey', '\uE00A': 'altKey', '\uE03D': 'metaKey' }
   const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' }
   const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
@@ -127,6 +156,8 @@
     const proceed = send(target, keyEvent(target, 'keydown', init))
     if (proceed && key.length === 1 && send(target, keyEvent(target, 'keypress', init))) {
       insert(target, key)
+    } else if (proceed && (key === 'Backspace' || key === 'Delete')) {
+      remove(target, key === 'Backspace')
     }
   }
 

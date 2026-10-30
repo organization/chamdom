@@ -1032,4 +1032,5 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   ShadowRoot: DocumentOrShadowRoot,
   Range,
   CaretPosition,
+  OpaqueRange: Range,
 }

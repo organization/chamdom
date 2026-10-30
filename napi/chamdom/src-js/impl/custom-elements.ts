@@ -22,7 +22,7 @@ import { Platform, create, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
-import { reportException } from './events.ts'
+import { callbackRealm, reportException } from './events.ts'
 import { formOwner, isDisabled } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { HTML_ELEMENT_INTERFACES, htmlInterface, isValidCustomElementName } from './html-elements.ts'
@@ -59,7 +59,9 @@ class CustomElementRegistryImpl extends StateImpl<RegistryState> {}
 
 const ALREADY_CONSTRUCTED = Symbol('already constructed')
 
-type Reaction = { type: 'upgrade'; definition: Definition } | { type: 'callback'; callback: Function; args: unknown[] }
+type Reaction =
+  | { type: 'upgrade'; definition: Definition }
+  | { type: 'callback'; name: string; callback: Function; args: unknown[] }
 
 interface ElementState {
   state: 'undefined' | 'failed' | 'uncustomized' | 'precustomized' | 'custom'
@@ -207,14 +209,19 @@ function lookUp(
   )
 }
 
+const markupInsertionCounters = new Map<number, number>()
+
+export const throwsOnDynamicMarkupInsertion = (document: number): boolean =>
+  (markupInsertionCounters.get(document) ?? 0) > 0
+
 export const cePush = (): void => {
   reactionsStack.push(null)
 }
 
-export const cePop = (): void => {
+export const cePop = (parsing = 0): void => {
   const queue = reactionsStack.pop()
   if (queue !== null && queue !== undefined) {
-    invokeReactions(queue)
+    invokeReactions(queue, parsing)
   }
 }
 
@@ -263,7 +270,7 @@ function enqueueCallback(id: number, name: string, args: unknown[]): void {
   if (name === 'attributeChangedCallback' && !definition.observedAttributes.includes(args[0] as string)) {
     return
   }
-  state.reactions.push({ type: 'callback', callback, args })
+  state.reactions.push({ type: 'callback', name, callback, args })
   enqueueElement(id)
 }
 
@@ -272,23 +279,32 @@ function enqueueUpgrade(id: number, definition: Definition): void {
   enqueueElement(id)
 }
 
-function invokeReactions(queue: number[]): void {
+function invokeReactions(queue: number[], parsing = 0): void {
   while (queue.length > 0) {
     const id = queue.shift()!
     const state = elementState(id)
     while (state.reactions.length > 0) {
       const reaction = state.reactions.shift()!
-      if (reaction.type === 'upgrade') {
-        try {
+      const counted = parsing !== 0 && (reaction.type === 'upgrade' || reaction.name === 'attributeChangedCallback')
+      if (counted) {
+        markupInsertionCounters.set(parsing, (markupInsertionCounters.get(parsing) ?? 0) + 1)
+      }
+      try {
+        if (reaction.type === 'upgrade') {
           upgrade(reaction.definition, id)
-        } catch (error) {
-          reportException(reaction.definition.registry.realm, error)
-        }
-      } else {
-        try {
+        } else {
           Reflect.apply(reaction.callback, wrap(id), reaction.args)
-        } catch (error) {
-          reportException(realmOfNode(id), error)
+        }
+      } catch (error) {
+        reportException(
+          reaction.type === 'upgrade'
+            ? (callbackRealm(reaction.definition.constructor) ?? reaction.definition.registry.realm)
+            : (callbackRealm(reaction.callback) ?? realmOfNode(id)),
+          error,
+        )
+      } finally {
+        if (counted) {
+          markupInsertionCounters.set(parsing, markupInsertionCounters.get(parsing)! - 1)
         }
       }
     }
@@ -588,7 +604,7 @@ export function createElement(
       setRegistry(id, registry)
       return result
     } catch (error) {
-      reportException(R, error)
+      reportException(callbackRealm(definition.constructor) ?? R, error)
       const id = created || check(R, binding.createElement(document, localName))
       const state = elementState(id)
       state.state = 'failed'
@@ -613,7 +629,7 @@ export function createElement(
       try {
         upgrade(definition, id)
       } catch (error) {
-        reportException(R, error)
+        reportException(callbackRealm(definition.constructor) ?? R, error)
       }
     } else {
       enqueueUpgrade(id, definition)
@@ -1038,6 +1054,12 @@ export function attachShadowRegistry(
     throw domException(R, 'NotSupportedError', 'The custom element definition disables shadow roots.')
   }
   return (root) => setRegistry(root, registry)
+}
+
+export function inheritParsedRegistry(parent: number): void {
+  if (registriesInUse && nodeRegistries.has(parent)) {
+    write(parent, KIND, read(parent, KIND) | INHERIT_REGISTRY)
+  }
 }
 
 export function parsedWithRegistry(root: number, registry: Registry | null): void {
