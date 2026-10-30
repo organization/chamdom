@@ -184,6 +184,13 @@ pub fn set_default_language(document: u32, language: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn prescan_meta_charset(text: String) -> Option<String> {
+    chamdom::prescan_meta_charset(&text, |label| {
+        encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn parse_html(html: String, scripting: bool) -> u32 {
     with(|tree| tree.parse_html_document(&html, scripting).get())
 }
