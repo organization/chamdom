@@ -27,7 +27,7 @@ import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
-import { noteStateChange } from './states.ts'
+import { noteStateChange, setPointedElement } from './states.ts'
 import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -443,6 +443,8 @@ export function stampTopLayer(id: number, inTopLayer: boolean): void {
     topLayerStamps.delete(id)
   }
 }
+
+export const inTopLayer = (id: number): boolean => topLayerStamps.has(id)
 
 export function topLayerPosition(node: number): number {
   if (topLayerStamps.size === 0) {
@@ -917,6 +919,8 @@ interface Pointer {
 
 const pointers = new Map<number, Pointer>()
 
+const HOVER_TYPES = new Set(['pointerover', 'pointermove', 'mouseover', 'mousemove'])
+
 const POINTER_TYPES = new Set([
   'pointerover',
   'pointerenter',
@@ -1003,6 +1007,13 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     }
   }
   const node = nodeId(target)
+  if (node !== 0 && HOVER_TYPES.has(state.type)) {
+    setPointedElement('hover', ownerDocumentOf(node), node)
+  } else if (node !== 0 && state.type === 'pointerdown' && (init.button ?? 0) === 0) {
+    setPointedElement('active', ownerDocumentOf(node), node)
+  } else if (node !== 0 && (state.type === 'pointerup' || state.type === 'pointercancel')) {
+    setPointedElement('active', ownerDocumentOf(node), 0)
+  }
   const global = node === 0 ? R : realmOfNode(node)
   if (
     ACTIVATION_TYPES.has(state.type) &&
