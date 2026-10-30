@@ -603,6 +603,7 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     height: found.height + margin[0] + margin[2],
   }
   let fixed = position(id) === 'fixed'
+  const offset = { x: 0, y: 0 }
   for (
     let ancestor = flatParent(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
@@ -630,29 +631,27 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     const width = clientSize(ancestor, 0)
     const height = clientSize(ancestor, 1)
     const padding = scrollEdges(ancestor, 'scroll-padding', [width, height])
-    scrollElementTo(
-      R,
-      wrapper,
-      horizontal
-        ? align(
-            edge.x,
-            target.x - box.x - box.border[3] - padding[3],
-            target.width,
-            current.left,
-            width - padding[1] - padding[3],
-          )
-        : undefined,
-      vertical
-        ? align(
-            edge.y,
-            target.y - box.y - box.border[0] - padding[0],
-            target.height,
-            current.top,
-            height - padding[0] - padding[2],
-          )
-        : undefined,
-      options.behavior,
-    )
+    const left = horizontal
+      ? align(
+          edge.x,
+          target.x - offset.x - box.x - box.border[3] - padding[3],
+          target.width,
+          current.left,
+          width - padding[1] - padding[3],
+        )
+      : undefined
+    const top = vertical
+      ? align(
+          edge.y,
+          target.y - offset.y - box.y - box.border[0] - padding[0],
+          target.height,
+          current.top,
+          height - padding[0] - padding[2],
+        )
+      : undefined
+    scrollElementTo(R, wrapper, left, top, options.behavior)
+    offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
+    offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as
     | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): void })
@@ -660,12 +659,9 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   if (view === null || fixed) {
     return
   }
-  const shift = scrollShift(id)
-  const top = target.y - (shift.y - view.scrollY)
-  const left = target.x - (shift.x - view.scrollX)
   view.scroll({
-    left: Math.max(0, align(inline, left, target.width, view.scrollX, view.innerWidth)),
-    top: Math.max(0, align(block, top, target.height, view.scrollY, view.innerHeight)),
+    left: Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth)),
+    top: Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight)),
     behavior: options.behavior,
   })
 }
