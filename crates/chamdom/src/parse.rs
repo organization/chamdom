@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use html5ever::TokenizerResult;
 use html5ever::interface::Tracer;
@@ -17,6 +18,7 @@ use html5ever::{
 };
 
 use crate::element::Attribute;
+use crate::patch::Patch;
 use crate::sanitize::{Sanitizer, SanitizerAction};
 use crate::shadow::{ShadowRootInit, ShadowRootMode, SlotAssignment};
 use crate::tree::{Flags, NodeId, NodeType, QuirksMode, Tree};
@@ -32,6 +34,7 @@ struct Sink {
     sanitizer: Option<Sanitizer>,
     actions: RefCell<HashMap<NodeId, SanitizerAction>>,
     redirects: RefCell<HashMap<NodeId, (NodeId, Option<NodeId>)>>,
+    patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
     instruction: RefCell<Option<(String, String)>>,
 }
@@ -331,11 +334,16 @@ impl TokenSink for Recorder {
             }
             _ => sink.question.set(false),
         }
-        self.record(token, line_number)
+        let result = self.record(token, line_number);
+        if !sink.patches.borrow().is_empty() {
+            sink.close_patches(&self.held());
+        }
+        result
     }
 
     fn end(&self) {
         self.builder.end();
+        self.builder.sink.close_patches(&[]);
     }
 
     fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
@@ -403,12 +411,19 @@ impl Sink {
             sanitizer: None,
             actions: RefCell::default(),
             redirects: RefCell::default(),
+            patches: RefCell::default(),
             question: Cell::new(false),
             instruction: RefCell::default(),
         }
     }
 
     fn adjusted(&self, parent: NodeId, before: Option<NodeId>) -> (NodeId, Option<NodeId>) {
+        if let Some((_, patch, _)) = self.patches.borrow().get(&parent) {
+            let end = patch
+                .end
+                .filter(|&end| self.tree().parent(end) == Some(patch.target));
+            return (patch.target, end);
+        }
         self.redirects
             .borrow()
             .get(&parent)
@@ -423,7 +438,71 @@ impl Sink {
                 self.redirects.borrow_mut().insert(node, (parent, before));
                 false
             }
-            _ => true,
+            _ => !self.patch(node, parent),
+        }
+    }
+
+    fn patch(&self, template: NodeId, scope: NodeId) -> bool {
+        let mut tree = self.tree();
+        let Some((name, contents, sanitize)) = tree.element(template).and_then(|element| {
+            let sanitize = element
+                .attribute(&ns!(), &LocalName::from("sanitize"))
+                .is_some_and(|value| value.is_empty() || value.eq_ignore_ascii_case("sanitize"));
+            (element.name.ns == ns!(html) && element.name.local == local_name!("template"))
+                .then(|| element.attribute(&ns!(), &local_name!("for")))
+                .flatten()
+                .map(|name| (name.to_owned(), element.template_contents, sanitize))
+        }) else {
+            return false;
+        };
+        let document = tree.owner_document(scope);
+        let scope = if tree.body(document) == Some(scope) {
+            tree.parent(scope).unwrap_or(scope)
+        } else {
+            scope
+        };
+        let Some(patch) = tree.prepare_patch(scope, &name) else {
+            return false;
+        };
+        if let Some(contents) = contents {
+            self.patches
+                .borrow_mut()
+                .insert(contents, (template, patch, sanitize));
+        }
+        true
+    }
+
+    fn template_sanitizer(&self) -> Option<Rc<Sanitizer>> {
+        if self
+            .patches
+            .borrow()
+            .values()
+            .any(|&(_, _, sanitize)| sanitize)
+        {
+            self.tree().safe_sanitizer.clone()
+        } else {
+            None
+        }
+    }
+
+    fn close_patches(&self, held: &[NodeId]) {
+        let closed: Vec<NodeId> = self
+            .patches
+            .borrow()
+            .iter()
+            .filter(|(_, (template, _, _))| !held.contains(template))
+            .map(|(&contents, _)| contents)
+            .collect();
+        for contents in closed {
+            let Some((_, patch, _)) = self.patches.borrow_mut().remove(&contents) else {
+                continue;
+            };
+            let mut tree = self.tree();
+            for marker in [Some(patch.start), patch.end].into_iter().flatten() {
+                if tree.parent(marker).is_some() {
+                    tree.remove(marker);
+                }
+            }
         }
     }
 
@@ -591,10 +670,13 @@ impl TreeSink for Sink {
         attributes: Vec<ParserAttribute>,
         flags: ElementFlags,
     ) -> NodeId {
-        let action = match self
-            .sanitizer
-            .as_ref()
+        let template = self.template_sanitizer();
+        let sanitizers: Vec<&Sanitizer> =
+            self.sanitizer.iter().chain(template.as_deref()).collect();
+        let action = match sanitizers
+            .iter()
             .map(|sanitizer| sanitizer.action(&name))
+            .max()
         {
             Some(SanitizerAction::ReplaceWithChildren)
                 if name.local == local_name!("template") && name.ns == ns!(html) =>
@@ -606,7 +688,7 @@ impl TreeSink for Sink {
         let attributes = attributes
             .into_iter()
             .filter(|attribute| {
-                self.sanitizer.as_ref().is_none_or(|sanitizer| {
+                sanitizers.iter().all(|sanitizer| {
                     sanitizer.allows_attribute(&attribute.name, &attribute.value, &name)
                 })
             })
@@ -647,15 +729,13 @@ impl TreeSink for Sink {
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
+        let template = self.template_sanitizer();
+        let mut sanitizers = self.sanitizer.iter().chain(template.as_deref());
         if let Some((target, data)) = self.instruction.borrow_mut().take() {
             let instruction =
                 self.tree()
                     .create_processing_instruction(self.document, &target, &data);
-            if self
-                .sanitizer
-                .as_ref()
-                .is_some_and(|sanitizer| !sanitizer.allows_processing_instruction(&target))
-            {
+            if sanitizers.any(|sanitizer| !sanitizer.allows_processing_instruction(&target)) {
                 self.actions
                     .borrow_mut()
                     .insert(instruction, SanitizerAction::Remove);
@@ -663,11 +743,7 @@ impl TreeSink for Sink {
             return instruction;
         }
         let comment = self.tree().create_comment(self.document, &text);
-        if self
-            .sanitizer
-            .as_ref()
-            .is_some_and(|sanitizer| !sanitizer.comments)
-        {
+        if sanitizers.any(|sanitizer| !sanitizer.comments) {
             self.actions
                 .borrow_mut()
                 .insert(comment, SanitizerAction::Remove);
@@ -856,13 +932,14 @@ impl TreeSink for Sink {
         template: &NodeId,
         attributes: &[ParserAttribute],
     ) -> bool {
-        if self.sanitizer.is_some()
+        let sanitizing = self.sanitizer.is_some() || self.template_sanitizer().is_some();
+        if sanitizing
             && (self.actions.borrow().contains_key(template)
                 || self.redirects.borrow().contains_key(host))
         {
             return false;
         }
-        let sanitized = self.sanitizer.as_ref().map(|_| {
+        let sanitized = sanitizing.then(|| {
             self.tree()
                 .element(*template)
                 .map(|element| element.attributes.clone())
@@ -1053,6 +1130,10 @@ fn run_parser(builder: TreeBuilder<NodeId, Sink>, options: TokenizerOpts, html: 
 }
 
 impl Tree {
+    pub fn set_safe_sanitizer(&mut self, sanitizer: Sanitizer) {
+        self.safe_sanitizer = Some(Rc::new(sanitizer));
+    }
+
     pub fn parse_html_document(&mut self, html: &str, scripting: bool) -> NodeId {
         self.parse_html_document_with(html, scripting, None)
     }
