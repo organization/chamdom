@@ -1177,7 +1177,7 @@ const validation = {
   checkValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
   reportValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
   setCustomValidity(_: Realm, self: Platform, error: string): void {
-    controlState(idOfSelf(self)).customValidity = error
+    controlState(idOfSelf(self)).customValidity = normalizeNewlines(error)
   },
   get_form: (_: Realm, self: Platform) => wrap(formOwner(idOfSelf(self))),
   get_labels(R: Realm, self: Platform): object | null {
