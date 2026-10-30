@@ -2,7 +2,7 @@ import vm from 'node:vm'
 
 import { domException } from './errors.ts'
 import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
-import { cePop, cePush, throwsOnDynamicMarkupInsertion } from './impl/custom-elements.ts'
+import { cePop, cePush, inheritParsedRegistry, throwsOnDynamicMarkupInsertion } from './impl/custom-elements.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { eraseEventListeners, fire, reportException } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
@@ -843,6 +843,7 @@ export function openHTMLStream(
   const document = ownerDocumentOf(parent)
   const realm = documentRealms[document]
   const scripting = isActive(realm, document) && realm.runScripts
+  inheritParsedRegistry(parent)
   return {
     R,
     parser: binding.openFragmentParser(context, parent, before, scripting, sanitizer),
