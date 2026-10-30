@@ -336,11 +336,20 @@ const PSEUDOS = new Set([
 ])
 const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter'])
 
+const escapedCodePoint = (code: number): string =>
+  code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\ufffd' : String.fromCodePoint(code)
+
 function pseudoElement(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null || !value.startsWith(':')) {
     return undefined
   }
-  const name = asciiLowercase(value.replace(/^::?/, ''))
+  const name = asciiLowercase(
+    value
+      .replace(/^::?/, '')
+      .replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^0-9a-f\n\r\f]))/gi, (_, hex: string | undefined, other: string) =>
+        hex === undefined ? other : escapedCodePoint(Number.parseInt(hex, 16)),
+      ),
+  )
   const legacy = !value.startsWith('::')
   return PSEUDOS.has(name) && (!legacy || LEGACY_PSEUDOS.has(name)) ? `::${name}` : null
 }
@@ -490,16 +499,52 @@ export function loadImports(context: number): void {
   importsAttributes = attributeVersion()
 }
 
-const USED_SIZES = new Set(['width', 'height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'])
-const PADDING_SIDES: Record<string, number> = {
-  'padding-top': 0,
-  'padding-right': 1,
-  'padding-bottom': 2,
-  'padding-left': 3,
+const LAYOUT_RESOLVED = new Set([
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'grid-template-columns',
+  'grid-template-rows',
+  'transform',
+  '-webkit-transform',
+  'transform-origin',
+  '-webkit-transform-origin',
+  'perspective-origin',
+  '-webkit-perspective-origin',
+])
+const SIDES = ['top', 'right', 'bottom', 'left']
+const USED_SIZES = new Set([
+  'width',
+  'height',
+  ...SIDES.map((side) => `padding-${side}`),
+  ...SIDES.map((side) => `margin-${side}`),
+])
+
+function hasStyle(id: number): boolean {
+  const frame = documentRealms[ownerDocumentOf(id)]?.frame
+  return binding.inFlatTree(id) && (frame === undefined || binding.isBeingRendered(frame.element))
 }
 
-function usedSize(id: number, name: string): string | null {
-  const box = metrics(id)
+const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid'])
+
+function minSize(id: number, name: string): string {
+  const value = binding.computedValue(id, name) ?? ''
+  if (value !== 'auto') {
+    return value
+  }
+  if (!binding.isBeingRendered(id)) {
+    return '0px'
+  }
+  if (binding.computedValue(id, 'aspect-ratio') !== 'auto') {
+    return value
+  }
+  const container = binding.containingBlock(id)
+  return container !== 0 && ITEM_CONTAINERS.has(binding.computedValue(container, 'display') ?? '') ? value : '0px'
+}
+
+function usedSize(id: number, name: string, pseudo?: string): string | null {
+  const box = metrics(id, pseudo)
   if (box === null || box.inline) {
     return null
   }
@@ -507,15 +552,17 @@ function usedSize(id: number, name: string): string | null {
   if (name === 'width' || name === 'height') {
     const horizontal = name === 'width'
     value = horizontal ? box.width : box.height
-    if (binding.computedValue(id, 'box-sizing', undefined) !== 'border-box') {
+    if (binding.computedValue(id, 'box-sizing', pseudo) !== 'border-box') {
       value -= horizontal
         ? box.border[1] + box.border[3] + box.padding[1] + box.padding[3]
         : box.border[0] + box.border[2] + box.padding[0] + box.padding[2]
     }
+    value = Math.max(0, value)
   } else {
-    value = box.padding[PADDING_SIDES[name]]
+    const [property, side] = name.split('-')
+    value = (property === 'margin' ? box.margin : box.padding)[SIDES.indexOf(side)]
   }
-  return `${Number(Math.max(0, value).toFixed(4))}px`
+  return `${Number(value.toFixed(4))}px`
 }
 
 const computedCache = new Map<string, Map<string, string>>()
@@ -560,23 +607,32 @@ class ComputedValues {
     if (!name.startsWith('--') && !supportedProperties().has(name)) {
       return undefined
     }
-    if (this.#pseudo === null) {
+    if (this.#pseudo === null || !hasStyle(this.#id)) {
       return ''
     }
     if (name === 'overlay') {
       return this.#pseudo === undefined && isModal(this.#id) ? 'auto' : 'none'
     }
-    if (this.#pseudo === undefined && USED_SIZES.has(name)) {
-      const used = usedSize(this.#id, name)
+    if (USED_SIZES.has(name)) {
+      const used = usedSize(this.#id, name, this.#pseudo)
       if (used !== null) {
         return used
       }
+    }
+    if (this.#pseudo === undefined && LAYOUT_RESOLVED.has(name)) {
+      const resolved = binding.resolvedValue(this.#id, name)
+      if (resolved !== null) {
+        return resolved
+      }
+    }
+    if (this.#pseudo === undefined && (name === 'min-width' || name === 'min-height')) {
+      return minSize(this.#id, name)
     }
     return binding.computedValue(this.#id, name, this.#pseudo) ?? ''
   }
 
   keys(): string[] {
-    return this.#pseudo === null ? [] : longhands()
+    return this.#pseudo === null || !hasStyle(this.#id) ? [] : longhands()
   }
 
   get size(): number {

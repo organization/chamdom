@@ -971,11 +971,16 @@ pub fn is_being_rendered(element: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Result<bool> {
+pub fn layout_metrics(
+    env: &Env,
+    element: u32,
+    mut buffer: Float64Array,
+    pseudo: Option<String>,
+) -> Result<bool> {
     // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
     let out = unsafe { buffer.as_mut() };
     let found = with(|tree| {
-        let Some(metrics) = tree.layout_metrics(node(element)) else {
+        let Some(metrics) = tree.layout_metrics(node(element), pseudo.as_deref()) else {
             return false;
         };
         let values = metrics
@@ -1150,6 +1155,21 @@ pub fn css_property_names() -> Vec<&'static str> {
 #[napi(catch_unwind)]
 pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
+}
+
+#[napi(catch_unwind)]
+pub fn in_flat_tree(node_id: u32) -> bool {
+    with(|tree| tree.in_flat_tree(node(node_id)))
+}
+
+#[napi(catch_unwind)]
+pub fn containing_block(element: u32) -> u32 {
+    with(|tree| found(tree.containing_block(node(element))))
+}
+
+#[napi(catch_unwind)]
+pub fn resolved_value(element: u32, property: String) -> Option<String> {
+    with(|tree| tree.resolved_value(node(element), &property))
 }
 
 #[napi(catch_unwind)]

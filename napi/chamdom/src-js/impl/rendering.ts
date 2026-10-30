@@ -4,13 +4,15 @@ import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { bodyOf } from './document.ts'
 import { fire, reportException } from './events.ts'
 import { blur, focusedElement } from './focus.ts'
-import { metrics, rect } from './geometry.ts'
+import { metrics, rect, viewportRect } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { isBeingRendered } from './html.ts'
+import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
@@ -410,124 +412,195 @@ interface Rect {
   height: number
 }
 
-function rootBounds(state: IntersectionState): Rect | null {
-  const root = state.root === null ? null : nodeId(state.root)
-  let bounds: Rect
-  if (root === null || kindOf(root) !== ELEMENT_NODE) {
-    const document = root ?? state.realm.document
-    const view = hooks.defaultView(document) as { innerWidth: number; innerHeight: number } | null
-    if (view === null) {
-      return null
-    }
-    bounds = { x: 0, y: 0, width: view.innerWidth, height: view.innerHeight }
-  } else {
-    const found = metrics(root)
-    if (found === null) {
-      return null
-    }
-    const view = hooks.defaultView(ownerDocumentOf(root)) as { scrollX: number; scrollY: number } | null
-    bounds = {
-      x: found.x + found.border[3] - (view?.scrollX ?? 0),
-      y: found.y + found.border[0] - (view?.scrollY ?? 0),
-      width: found.width - found.border[1] - found.border[3],
-      height: found.height - found.border[0] - found.border[2],
-    }
-  }
-  const [top, right, bottom, left] = state.margin.map((part, index) =>
-    resolveMargin(part, index % 2 === 0 ? bounds.height : bounds.width),
-  )
-  return {
-    x: bounds.x - left,
-    y: bounds.y - top,
-    width: bounds.width + left + right,
-    height: bounds.height + top + bottom,
-  }
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
-function clientRect(id: number): Rect | null {
+const EMPTY: Box = { left: 0, top: 0, right: 0, bottom: 0 }
+
+const domRect = (R: Realm, box: Box): object =>
+  rect(R, box.left, box.top, box.right - box.left, box.bottom - box.top, IFACE.DOMRectReadOnly)
+
+function clientBox(id: number, padding: boolean): Box | null {
   const found = metrics(id)
   if (found === null) {
     return null
   }
-  const view = hooks.defaultView(ownerDocumentOf(id)) as { scrollX: number; scrollY: number } | null
+  const [top, right, bottom, left] = padding ? found.border : [0, 0, 0, 0]
+  const box = viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)
+  return { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height }
+}
+
+const overflow = (id: number, axis: string): string => binding.computedValue(id, `overflow-${axis}`) ?? 'visible'
+
+function contentClip(id: number): { x: boolean; y: boolean; scroll: boolean } {
+  const document = ownerDocumentOf(id)
+  const root = documentElementOf(document)
+  const propagated =
+    id === root || (id === bodyOf(document) && overflow(root, 'x') === 'visible' && overflow(root, 'y') === 'visible')
+  const x = propagated ? 'visible' : overflow(id, 'x')
+  const y = propagated ? 'visible' : overflow(id, 'y')
   return {
-    x: found.x - (view?.scrollX ?? 0),
-    y: found.y - (view?.scrollY ?? 0),
-    width: found.width,
-    height: found.height,
+    x: x !== 'visible',
+    y: y !== 'visible',
+    scroll: (x !== 'visible' && x !== 'clip') || (y !== 'visible' && y !== 'clip'),
   }
 }
 
-function containedBy(target: number, root: object | null): boolean {
-  if (root === null) {
-    return true
+function expand(box: Box, margin: string[]): Box {
+  const [top, right, bottom, left] = margin.map((part, index) =>
+    resolveMargin(part, index % 2 === 0 ? box.bottom - box.top : box.right - box.left),
+  )
+  return { left: box.left - left, top: box.top - top, right: box.right + right, bottom: box.bottom + bottom }
+}
+
+function rootBounds(state: IntersectionState): Box | null {
+  const root = state.root === null ? null : nodeId(state.root)
+  if (root === null || kindOf(root) !== ELEMENT_NODE) {
+    const view = hooks.defaultView(root ?? topRealm(state.realm).document) as {
+      innerWidth: number
+      innerHeight: number
+    } | null
+    return view === null
+      ? null
+      : expand({ left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }, state.margin)
   }
-  const id = nodeId(root)
-  if (kindOf(id) !== ELEMENT_NODE) {
-    return ownerDocumentOf(target) === id
-  }
-  for (let node = flatParent(target); node !== 0; node = flatParent(node)) {
-    if (node === id) {
-      return true
-    }
-  }
-  return false
+  const clip = contentClip(root)
+  const bounds = clientBox(root, clip.x || clip.y)
+  return bounds === null ? null : expand(bounds, state.margin)
 }
 
 // HACK: layout runs in f32, so edges that meet exactly in a browser can be off by a fraction of a pixel.
 // Comparing them in 1/64 px units, as browsers lay out, keeps a fully visible target at ratio 1.
 const snap = (value: number): number => Math.round(value * 64) / 64
 
+function intersect(box: Box, clip: Box, x = true, y = true): Box | null {
+  const result = {
+    left: x ? Math.max(snap(box.left), snap(clip.left)) : box.left,
+    top: y ? Math.max(snap(box.top), snap(clip.top)) : box.top,
+    right: x ? Math.min(snap(box.right), snap(clip.right)) : box.right,
+    bottom: y ? Math.min(snap(box.bottom), snap(clip.bottom)) : box.bottom,
+  }
+  return result.right >= result.left && result.bottom >= result.top ? result : null
+}
+
+const shift = (box: Box, x: number, y: number): Box => ({
+  left: box.left + x,
+  top: box.top + y,
+  right: box.right + x,
+  bottom: box.bottom + y,
+})
+
+const topRealm = (R: Realm): Realm => (R.frame === undefined ? R : topRealm(R.frame.parent))
+
+function containingBlockChain(target: number, root: number): number[] | null {
+  const chain: number[] = []
+  for (
+    let container = binding.containingBlock(target);
+    container !== root;
+    container = binding.containingBlock(container)
+  ) {
+    if (container === 0) {
+      return root === 0 ? chain : null
+    }
+    chain.push(container)
+  }
+  return chain
+}
+
+function computeIntersection(
+  state: IntersectionState,
+  target: number,
+  box: Box,
+  chain: number[],
+  bounds: Box,
+): Box | null {
+  let clipped: Box | null = box
+  let x = 0
+  let y = 0
+  for (let node = target; ;) {
+    for (const container of chain) {
+      const clip = contentClip(container)
+      const area = clip.x || clip.y ? clientBox(container, true) : null
+      if (area !== null) {
+        clipped = intersect(clipped, clip.scroll ? expand(area, state.scrollMargin) : area, clip.x, clip.y)
+        if (clipped === null) {
+          return null
+        }
+      }
+    }
+    const document = ownerDocumentOf(node)
+    const frame = state.root === null ? documentRealms[document]?.frame : undefined
+    const view = hooks.defaultView(document) as { innerWidth: number; innerHeight: number } | null
+    const found = frame === undefined ? null : metrics(frame.element)
+    if (frame === undefined || view === null || found === null) {
+      break
+    }
+    clipped = intersect(clipped, { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight })
+    if (clipped === null) {
+      return null
+    }
+    const origin = viewportRect(
+      frame.element,
+      found.x + found.border[3] + found.padding[3],
+      found.y + found.border[0] + found.padding[0],
+      0,
+      0,
+    )
+    clipped = shift(clipped, origin.x, origin.y)
+    x += origin.x
+    y += origin.y
+    node = frame.element
+    chain = containingBlockChain(node, 0) ?? []
+  }
+  const result = intersect(clipped, bounds)
+  return result === null ? null : shift(result, -x, -y)
+}
+
 function updateIntersections(R: Realm, rendering: Rendering, time: number): void {
   let queued = false
   for (const observer of rendering.intersection) {
     const state = intersectionState(observer)
     const bounds = rootBounds(state)
+    const root = state.root === null ? 0 : nodeId(state.root)
+    const rootElement = root !== 0 && kindOf(root) === ELEMENT_NODE ? root : 0
+    const rootDocument = root === 0 ? 0 : ownerDocumentOf(root)
     for (const [target, previous] of state.targets) {
-      const targetRect = binding.isBeingRendered(target) ? clientRect(target) : null
-      let intersection: Rect = { x: 0, y: 0, width: 0, height: 0 }
-      let intersecting = false
-      if (bounds !== null && targetRect !== null && containedBy(target, state.root)) {
-        const left = Math.max(snap(targetRect.x), snap(bounds.x))
-        const top = Math.max(snap(targetRect.y), snap(bounds.y))
-        const right = Math.min(snap(targetRect.x + targetRect.width), snap(bounds.x + bounds.width))
-        const bottom = Math.min(snap(targetRect.y + targetRect.height), snap(bounds.y + bounds.height))
-        intersecting = right >= left && bottom >= top
-        if (intersecting) {
-          intersection = { x: left, y: top, width: right - left, height: bottom - top }
+      const rendered = binding.isBeingRendered(target) && (root === 0 || ownerDocumentOf(target) === rootDocument)
+      const chain = rendered ? containingBlockChain(target, rootElement) : null
+      const targetBox = chain === null || bounds === null ? null : clientBox(target, false)
+      const intersection = targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!)
+      let intersecting = intersection !== null
+      let ratio = 0
+      let index = 0
+      if (targetBox !== null && intersecting) {
+        const area = (snap(targetBox.right) - snap(targetBox.left)) * (snap(targetBox.bottom) - snap(targetBox.top))
+        const covered =
+          intersection === null
+            ? 0
+            : (intersection.right - intersection.left) * (intersection.bottom - intersection.top)
+        ratio = area > 0 ? covered / area : intersecting ? 1 : 0
+        index = state.thresholds.findIndex((threshold) => threshold > ratio)
+        if (index === -1) {
+          index = state.thresholds.length
         }
-      }
-      const area =
-        targetRect === null
-          ? 0
-          : (snap(targetRect.x + targetRect.width) - snap(targetRect.x)) *
-            (snap(targetRect.y + targetRect.height) - snap(targetRect.y))
-      const ratio = area > 0 ? (intersection.width * intersection.height) / area : intersecting ? 1 : 0
-      let index = state.thresholds.findIndex((threshold) => threshold > ratio)
-      if (index === -1) {
-        index = state.thresholds.length
+        intersecting = index > 0
       }
       if (index === previous.index && intersecting === previous.intersecting) {
         continue
       }
       previous.index = index
       previous.intersecting = intersecting
-      const box = targetRect ?? { x: 0, y: 0, width: 0, height: 0 }
       state.queue.push(
         create(R, IFACE.IntersectionObserverEntry, EntryImpl, [
           {
             time,
-            rootBounds:
-              bounds === null ? null : rect(R, bounds.x, bounds.y, bounds.width, bounds.height, IFACE.DOMRectReadOnly),
-            boundingClientRect: rect(R, box.x, box.y, box.width, box.height, IFACE.DOMRectReadOnly),
-            intersectionRect: rect(
-              R,
-              intersection.x,
-              intersection.y,
-              intersection.width,
-              intersection.height,
-              IFACE.DOMRectReadOnly,
-            ),
+            rootBounds: bounds === null ? null : domRect(R, rendered ? bounds : EMPTY),
+            boundingClientRect: domRect(R, targetBox ?? EMPTY),
+            intersectionRect: domRect(R, intersection ?? EMPTY),
             isIntersecting: intersecting,
             isVisible: false,
             intersectionRatio: ratio,
