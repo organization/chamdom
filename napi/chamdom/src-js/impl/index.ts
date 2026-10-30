@@ -92,6 +92,7 @@ import {
   setScriptAsync,
   syncResources,
 } from '../loader.ts'
+import { modulesSupported } from '../modules.ts'
 import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
@@ -637,6 +638,8 @@ implementations.HTMLScriptElement = {
     return text
   },
   set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
+  static_supports: (_: Realm, type: string) =>
+    type === 'classic' || (modulesSupported && (type === 'module' || type === 'importmap')),
   get_async: (_: Realm, self: Platform) => scriptAsync(idOfSelf(self)),
   set_async(R: Realm, self: Platform, value: boolean): void {
     const id = idOfSelf(self)
