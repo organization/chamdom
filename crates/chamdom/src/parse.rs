@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 
 use html5ever::TokenizerResult;
@@ -15,6 +15,7 @@ use html5ever::{
 };
 
 use crate::element::Attribute;
+use crate::sanitize::{Sanitizer, SanitizerAction};
 use crate::shadow::{ShadowRootInit, ShadowRootMode, SlotAssignment};
 use crate::tree::{Flags, NodeId, NodeType, QuirksMode, Tree};
 
@@ -25,6 +26,17 @@ struct Sink {
     allow_shadow_roots: bool,
     line: Cell<u64>,
     locator: Option<Locator>,
+    run_scripts: bool,
+    sanitizer: Option<Sanitizer>,
+    actions: RefCell<HashMap<NodeId, SanitizerAction>>,
+    redirects: RefCell<HashMap<NodeId, (NodeId, Option<NodeId>)>>,
+}
+
+#[derive(Default)]
+pub struct FragmentOptions {
+    pub allow_shadow_roots: bool,
+    pub run_scripts: bool,
+    pub sanitizer: Option<Sanitizer>,
 }
 
 #[derive(Clone, Copy)]
@@ -360,6 +372,29 @@ impl Sink {
             allow_shadow_roots,
             line: Cell::new(1),
             locator: None,
+            run_scripts: false,
+            sanitizer: None,
+            actions: RefCell::default(),
+            redirects: RefCell::default(),
+        }
+    }
+
+    fn adjusted(&self, parent: NodeId, before: Option<NodeId>) -> (NodeId, Option<NodeId>) {
+        self.redirects
+            .borrow()
+            .get(&parent)
+            .copied()
+            .unwrap_or((parent, before))
+    }
+
+    fn admit(&self, node: NodeId, parent: NodeId, before: Option<NodeId>) -> bool {
+        match self.actions.borrow().get(&node) {
+            Some(SanitizerAction::Remove) => false,
+            Some(SanitizerAction::ReplaceWithChildren) => {
+                self.redirects.borrow_mut().insert(node, (parent, before));
+                false
+            }
+            _ => true,
         }
     }
 
@@ -527,8 +562,25 @@ impl TreeSink for Sink {
         attributes: Vec<ParserAttribute>,
         flags: ElementFlags,
     ) -> NodeId {
+        let action = match self
+            .sanitizer
+            .as_ref()
+            .map(|sanitizer| sanitizer.action(&name))
+        {
+            Some(SanitizerAction::ReplaceWithChildren)
+                if name.local == local_name!("template") && name.ns == ns!(html) =>
+            {
+                SanitizerAction::Remove
+            }
+            action => action.unwrap_or(SanitizerAction::Keep),
+        };
         let attributes = attributes
             .into_iter()
+            .filter(|attribute| {
+                self.sanitizer.as_ref().is_none_or(|sanitizer| {
+                    sanitizer.allows_attribute(&attribute.name, &attribute.value, &name)
+                })
+            })
             .map(|attribute| Attribute {
                 name: attribute.name,
                 value: attribute.value.into(),
@@ -538,10 +590,13 @@ impl TreeSink for Sink {
             name.local == local_name!("script") && (name.ns == ns!(html) || name.ns == ns!(svg));
         let local = name.local.clone();
         let element = self.tree().create_element(self.document, name, attributes);
-        if script {
+        if script && !self.run_scripts {
             self.tree()
                 .store
                 .set_flag(element, Flags::SCRIPT_STARTED, true);
+        }
+        if action != SanitizerAction::Keep {
+            self.actions.borrow_mut().insert(element, action);
         }
         if flags.mathml_annotation_xml_integration_point {
             self.annotation_xml_integration_points
@@ -564,6 +619,15 @@ impl TreeSink for Sink {
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
         let comment = self.tree().create_comment(self.document, &text);
+        if self
+            .sanitizer
+            .as_ref()
+            .is_some_and(|sanitizer| !sanitizer.comments)
+        {
+            self.actions
+                .borrow_mut()
+                .insert(comment, SanitizerAction::Remove);
+        }
         if let Some(span) = self
             .tracking()
             .and_then(|locator| locator.current(&TokenKind::Comment))
@@ -581,27 +645,36 @@ impl TreeSink for Sink {
     }
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
+        let (parent, before) = self.adjusted(*parent, None);
+        if let NodeOrText::AppendNode(node) = &child
+            && !self.admit(*node, parent, before)
+        {
+            return;
+        }
         let mut tree = self.tree();
         match child {
             NodeOrText::AppendNode(node) => {
-                if !tree.is_inclusive_ancestor(node, *parent) {
-                    tree.insert(node, *parent, None);
+                if !tree.is_inclusive_ancestor(node, parent) {
+                    tree.insert(node, parent, before);
                 }
             }
             NodeOrText::AppendText(text) => {
-                let last = tree.last_child(*parent);
+                let last = before.map_or_else(
+                    || tree.last_child(parent),
+                    |before| tree.previous_sibling(before),
+                );
                 if last.is_none()
                     && tree
-                        .element(*parent)
+                        .element(parent)
                         .is_some_and(|element| element.name.local == local_name!("script"))
                 {
                     let newlines = text.bytes().filter(|&byte| byte == b'\n').count() as u64;
                     let line = self.line.get().saturating_sub(newlines).max(1);
                     tree.script_lines
-                        .insert(*parent, u32::try_from(line).unwrap_or(u32::MAX));
+                        .insert(parent, u32::try_from(line).unwrap_or(u32::MAX));
                 }
                 let span = self.text_span();
-                let node = Self::append_text_after(&mut tree, *parent, last, &text, None, span);
+                let node = Self::append_text_after(&mut tree, parent, last, &text, before, span);
                 drop(tree);
                 self.note_text(node);
             }
@@ -657,8 +730,16 @@ impl TreeSink for Sink {
     }
 
     fn append_before_sibling(&self, sibling: &NodeId, child: NodeOrText<NodeId>) {
+        let parent = self
+            .tree()
+            .parent(*sibling)
+            .expect("siblings have a parent");
+        if let NodeOrText::AppendNode(node) = &child
+            && !self.admit(*node, parent, Some(*sibling))
+        {
+            return;
+        }
         let mut tree = self.tree();
-        let parent = tree.parent(*sibling).expect("siblings have a parent");
         match child {
             NodeOrText::AppendNode(node) => {
                 if !tree.is_inclusive_ancestor(node, parent) {
@@ -706,6 +787,9 @@ impl TreeSink for Sink {
     }
 
     fn reparent_children(&self, node: &NodeId, new_parent: &NodeId) {
+        if self.actions.borrow().get(new_parent) == Some(&SanitizerAction::ReplaceWithChildren) {
+            return;
+        }
         let mut tree = self.tree();
         if tree.is_inclusive_ancestor(*node, *new_parent) {
             return;
@@ -725,11 +809,27 @@ impl TreeSink for Sink {
         template: &NodeId,
         attributes: &[ParserAttribute],
     ) -> bool {
-        let value = |name: &str| {
-            attributes
+        if self.sanitizer.is_some()
+            && (self.actions.borrow().contains_key(template)
+                || self.redirects.borrow().contains_key(host))
+        {
+            return false;
+        }
+        let sanitized = self.sanitizer.as_ref().map(|_| {
+            self.tree()
+                .element(*template)
+                .map(|element| element.attributes.clone())
+                .unwrap_or_default()
+        });
+        let value = |name: &str| match &sanitized {
+            Some(sanitized) => sanitized
                 .iter()
                 .find(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == name)
-                .map(|attribute| attribute.value.to_ascii_lowercase())
+                .map(|attribute| attribute.value.to_ascii_lowercase()),
+            None => attributes
+                .iter()
+                .find(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == name)
+                .map(|attribute| attribute.value.to_ascii_lowercase()),
         };
         let mode = match value("shadowrootmode").as_deref() {
             Some("open") => ShadowRootMode::Open,
@@ -860,16 +960,26 @@ fn options(scripting: bool) -> ParseOpts {
 
 impl Tree {
     pub fn parse_html_document(&mut self, html: &str, scripting: bool) -> NodeId {
+        self.parse_html_document_with(html, scripting, None)
+    }
+
+    pub fn parse_html_document_with(
+        &mut self,
+        html: &str,
+        scripting: bool,
+        sanitizer: Option<Sanitizer>,
+    ) -> NodeId {
         let log = self.suspend_mutation_log();
         let document = self.create_document(false);
-        html5ever::parse_document(Sink::new(self, document, true), options(scripting))
-            .one(StrTendril::from(html));
+        let mut sink = Sink::new(self, document, true);
+        sink.sanitizer = sanitizer;
+        html5ever::parse_document(sink, options(scripting)).one(StrTendril::from(html));
         self.resume_mutation_log(log);
         document
     }
 
     pub fn parse_html_fragment(&mut self, context: NodeId, html: &str, scripting: bool) -> NodeId {
-        self.parse_fragment(context, html, scripting, false)
+        self.parse_fragment(context, html, scripting, FragmentOptions::default())
     }
 
     pub fn parse_fragment(
@@ -877,21 +987,23 @@ impl Tree {
         context: NodeId,
         html: &str,
         scripting: bool,
-        allow_shadow_roots: bool,
+        fragment: FragmentOptions,
     ) -> NodeId {
         let log = self.suspend_mutation_log();
         let owner = self.owner_document(context);
         let scratch = self.create_document(false);
         let quirks_mode = self.document(owner).quirks_mode;
         self.store.document_mut(scratch).quirks_mode = quirks_mode;
-        html5ever::driver::parse_fragment_for_element(
-            Sink::new(self, scratch, allow_shadow_roots),
+        let mut parser = html5ever::driver::parse_fragment_for_element(
+            Sink::new(self, scratch, fragment.allow_shadow_roots),
             options(scripting),
             context,
             scripting,
             None,
-        )
-        .one(StrTendril::from(html));
+        );
+        parser.tokenizer.sink.sink.run_scripts = fragment.run_scripts;
+        parser.tokenizer.sink.sink.sanitizer = fragment.sanitizer;
+        parser.one(StrTendril::from(html));
         let fragment = self.create_document_fragment(owner);
         if let Some(root) = self.document_element(scratch) {
             while let Some(child) = self.first_child(root) {
@@ -975,20 +1087,12 @@ impl Tree {
     }
 
     pub fn set_inner_html(&mut self, element: NodeId, html: &str) {
-        self.replace_with_markup(element, html, false);
-    }
-
-    pub fn set_html_unsafe(&mut self, element: NodeId, html: &str) {
-        self.replace_with_markup(element, html, true);
-    }
-
-    fn replace_with_markup(&mut self, element: NodeId, html: &str, allow_shadow_roots: bool) {
         let context = if self.is_shadow_root(element) {
             self.shadow_host(element).unwrap_or(element)
         } else {
             element
         };
-        let fragment = self.parse_fragment(context, html, false, allow_shadow_roots);
+        let fragment = self.parse_fragment(context, html, false, FragmentOptions::default());
         let target = self
             .element(element)
             .and_then(|element| element.template_contents)

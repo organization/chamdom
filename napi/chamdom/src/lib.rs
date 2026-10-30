@@ -7,9 +7,12 @@ use std::collections::HashMap;
 use std::mem;
 use std::rc::Rc;
 
-use chamdom::{DomError, NameContext, NodeId, Page, ParserStep, QuirksMode, Selectors, Tree};
+use chamdom::{
+    DomError, FragmentOptions, NameContext, NodeId, Page, ParserStep, QuirksMode, Sanitizer,
+    SanitizerElement, SanitizerName, Selectors, Tree,
+};
 use napi::Either;
-use napi::bindgen_prelude::{Env, Error, Float64Array, Result, Uint8Array, Uint32Array};
+use napi::bindgen_prelude::{Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array};
 use napi_derive::napi;
 
 thread_local! {
@@ -180,6 +183,101 @@ pub fn parse_html(html: String, scripting: bool) -> u32 {
     with(|tree| tree.parse_html_document(&html, scripting).get())
 }
 
+#[napi(object)]
+pub struct SanitizerNameInput {
+    pub name: String,
+    pub namespace: Either<String, Null>,
+}
+
+#[napi(object)]
+pub struct SanitizerElementInput {
+    pub name: String,
+    pub namespace: Either<String, Null>,
+    pub attributes: Option<Vec<SanitizerNameInput>>,
+    pub remove_attributes: Option<Vec<SanitizerNameInput>>,
+}
+
+#[napi(object)]
+pub struct SanitizerInput {
+    pub elements: Option<Vec<SanitizerElementInput>>,
+    pub remove_elements: Option<Vec<SanitizerNameInput>>,
+    pub replace_with_children_elements: Option<Vec<SanitizerNameInput>>,
+    pub attributes: Option<Vec<SanitizerNameInput>>,
+    pub remove_attributes: Option<Vec<SanitizerNameInput>>,
+    pub comments: Option<bool>,
+    pub data_attributes: Option<bool>,
+    #[napi(js_name = "javascriptURLs")]
+    pub javascript_urls: Option<bool>,
+}
+
+fn sanitizer_name(name: String, namespace: Either<String, Null>) -> SanitizerName {
+    SanitizerName {
+        name,
+        namespace: match namespace {
+            Either::A(namespace) => Some(namespace),
+            Either::B(_) => None,
+        },
+    }
+}
+
+fn sanitizer_names(list: Option<Vec<SanitizerNameInput>>) -> Option<Vec<SanitizerName>> {
+    list.map(|list| {
+        list.into_iter()
+            .map(|item| sanitizer_name(item.name, item.namespace))
+            .collect()
+    })
+}
+
+fn sanitizer(input: SanitizerInput) -> Sanitizer {
+    Sanitizer {
+        elements: input.elements.map(|elements| {
+            elements
+                .into_iter()
+                .map(|element| SanitizerElement {
+                    name: sanitizer_name(element.name, element.namespace),
+                    attributes: sanitizer_names(element.attributes),
+                    remove_attributes: sanitizer_names(element.remove_attributes),
+                })
+                .collect()
+        }),
+        remove_elements: sanitizer_names(input.remove_elements).unwrap_or_default(),
+        replace_with_children_elements: sanitizer_names(input.replace_with_children_elements)
+            .unwrap_or_default(),
+        attributes: sanitizer_names(input.attributes),
+        remove_attributes: sanitizer_names(input.remove_attributes).unwrap_or_default(),
+        comments: input.comments == Some(true),
+        data_attributes: input.data_attributes == Some(true),
+        javascript_urls: input.javascript_urls == Some(true),
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn parse_html_sanitized(html: String, config: Option<SanitizerInput>) -> u32 {
+    with(|tree| {
+        tree.parse_html_document_with(&html, false, config.map(sanitizer))
+            .get()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn parse_fragment(
+    context: u32,
+    html: String,
+    allow_shadow_roots: bool,
+    run_scripts: bool,
+    config: Option<SanitizerInput>,
+) -> u32 {
+    let options = FragmentOptions {
+        allow_shadow_roots,
+        run_scripts,
+        sanitizer: config.map(sanitizer),
+    };
+    with(|tree| {
+        tree.parse_fragment(node(context), &html, false, options)
+            .get()
+    })
+}
+
 #[napi(catch_unwind)]
 pub fn open_parser(document: u32, scripting: bool, locations: Option<bool>) {
     with(|tree| tree.open_parser(node(document), scripting, locations == Some(true)));
@@ -274,11 +372,6 @@ pub fn parser_step(document: u32, written_only: bool) -> i32 {
             ParserStep::Finished => -1,
         },
     )
-}
-
-#[napi(catch_unwind)]
-pub fn parse_fragment(context: u32, html: String) -> u32 {
-    with(|tree| tree.parse_html_fragment(node(context), &html, false).get())
 }
 
 #[napi(catch_unwind)]
@@ -690,11 +783,6 @@ pub fn drain_mutation_log(env: &Env, mut buffer: Uint32Array) -> Result<u32> {
 #[napi(catch_unwind)]
 pub fn move_before(parent: u32, child: u32, reference: u32) -> i32 {
     with(|tree| status(tree.move_before(node(parent), node(child), optional(reference))))
-}
-
-#[napi(catch_unwind)]
-pub fn set_html_unsafe(element: u32, html: String) {
-    with(|tree| tree.set_html_unsafe(node(element), &html));
 }
 
 #[napi(catch_unwind)]

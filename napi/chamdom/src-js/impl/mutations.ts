@@ -7,6 +7,7 @@ import { attrState } from './attr.ts'
 import { parsed } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
+import type { SanitizerConfig } from './sanitizer.ts'
 import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const after = (R: Realm): void => {
@@ -78,14 +79,14 @@ export const mutations = {
     parsed(id)
     after(R)
   },
-  setHTMLUnsafe(R: Realm, id: number, html: string): void {
-    noteRemoval(id, binding.templateContents(id))
-    binding.setHtmlUnsafe(id, html)
-    parsed(id)
-    after(R)
-  },
-  parseFragment(context: number, html: string): number {
-    const fragment = binding.parseFragment(context, html)
+  parseFragment(
+    context: number,
+    html: string,
+    allowShadowRoots = false,
+    runScripts = false,
+    sanitizer: SanitizerConfig | null = null,
+  ): number {
+    const fragment = binding.parseFragment(context, html, allowShadowRoots, runScripts, sanitizer)
     parsed(fragment)
     return fragment
   },
