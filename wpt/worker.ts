@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { closeWindow, createWindow, dispatchTrustedEvent } from 'chamdom'
+import { closeWindow, createWindow } from 'chamdom'
 import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
+
+import { dispatchTrustedEvent } from '../napi/chamdom/dist/impl/popover.js'
 
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
 const HTTP_ORIGIN = 'http://web-platform.test:8000'
