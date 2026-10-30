@@ -159,6 +159,24 @@ const firstChildElement = (parent: number, localName: string): number => {
   return 0
 }
 
+const bodyElementOf = (document: number): number => {
+  const body = bodyOf(document)
+  return body !== 0 && elementLocalName(body) === 'body' ? body : 0
+}
+
+const legacyColor = (idl: string, content: string): Record<string, Function> => ({
+  [`get_${idl}`]: (_: Realm, self: Platform) => {
+    const body = bodyElementOf(docOf(self))
+    return body === 0 ? '' : (getAttributeValue(body, content) ?? '')
+  },
+  [`set_${idl}`](R: Realm, self: Platform, value: string): void {
+    const body = bodyElementOf(docOf(self))
+    if (body !== 0) {
+      setAttributeValue(R, body, content, value)
+    }
+  },
+})
+
 export const bodyOf = (document: number): number => {
   const html = documentElementOf(document)
   if (html === 0 || namespaceOf(html) !== NS_HTML || elementLocalName(html) !== 'html') {
@@ -609,11 +627,11 @@ export const Document = {
   queryCommandValue: () => '',
   get_hidden: () => false,
   get_visibilityState: () => 'visible',
-  get_fgColor: () => '',
-  get_linkColor: () => '',
-  get_vlinkColor: () => '',
-  get_alinkColor: () => '',
-  get_bgColor: () => '',
+  ...legacyColor('fgColor', 'text'),
+  ...legacyColor('linkColor', 'link'),
+  ...legacyColor('vlinkColor', 'vlink'),
+  ...legacyColor('alinkColor', 'alink'),
+  ...legacyColor('bgColor', 'bgcolor'),
   clear: () => {},
   captureEvents: () => {},
   releaseEvents: () => {},

@@ -3,12 +3,12 @@ use std::fmt::Write;
 
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
-use style::color::AbsoluteColor;
+use style::color::{AbsoluteColor, ColorSpace};
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::stylesheets::{CssRuleType, Origin};
 use style::values::specified::Color;
-use style_traits::ParsingMode;
+use style_traits::{ParsingMode, ToCss};
 use vello_cpu::color::{AlphaColor, Srgb};
 
 use crate::select::URL_DATA;
@@ -72,7 +72,7 @@ pub fn to_rgba(color: &AbsoluteColor) -> Rgba {
     Rgba([channel(red), channel(green), channel(blue), channel(alpha)])
 }
 
-pub fn parse(text: &str, current: Rgba) -> Option<Rgba> {
+fn parse_absolute(text: &str, current: &AbsoluteColor, exact: bool) -> Option<AbsoluteColor> {
     crate::styling::enable_preferences();
     let context = ParserContext::new(
         Origin::Author,
@@ -87,7 +87,39 @@ pub fn parse(text: &str, current: Rgba) -> Option<Rgba> {
     );
     let mut parser = Parser::new(text);
     let computed = Color::parse_and_compute(&context, &mut parser, None).ok()?;
+    if exact && parser.expect_exhausted().is_err() {
+        return None;
+    }
+    Some(computed.resolve_to_absolute(current))
+}
+
+pub fn parse(text: &str, current: Rgba) -> Option<Rgba> {
     let [red, green, blue, alpha] = current.0;
     let current = AbsoluteColor::srgb_legacy(red, green, blue, f32::from(alpha) / 255.0);
-    Some(to_rgba(&computed.resolve_to_absolute(&current)))
+    parse_absolute(text, &current, false).map(|color| to_rgba(&color))
+}
+
+/// <https://html.spec.whatwg.org/multipage/input.html#serialize-a-color-well-control-color>
+pub fn color_well_value(text: &str, alpha: bool, display_p3: bool) -> String {
+    let color = parse_absolute(text, &AbsoluteColor::BLACK, true).unwrap_or(AbsoluteColor::BLACK);
+    let space = if display_p3 {
+        ColorSpace::DisplayP3
+    } else {
+        ColorSpace::Srgb
+    };
+    let [c0, c1, c2, opacity] = *color.to_color_space(space).raw_components();
+    let opacity = if alpha {
+        f32::from(channel(opacity)) / 255.0
+    } else {
+        1.0
+    };
+    if display_p3 {
+        return AbsoluteColor::new(space, c0, c1, c2, opacity).to_css_string();
+    }
+    let [red, green, blue] = [c0, c1, c2].map(channel);
+    if !alpha {
+        return format!("#{red:02x}{green:02x}{blue:02x}");
+    }
+    let [red, green, blue] = [red, green, blue].map(|value| f32::from(value) / 255.0);
+    AbsoluteColor::new(space, red, green, blue, opacity).to_css_string()
 }

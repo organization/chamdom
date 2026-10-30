@@ -15,7 +15,7 @@ import {
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, realmOfNode, wrap } from '../wrap.ts'
-import { getAttributeValue } from './element.ts'
+import { type GetHTMLOptions, getAttributeValue, getHTML } from './element.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -237,7 +237,7 @@ const ShadowRoot = {
     mutations.setHTMLUnsafe(R, idOfSelf(self), html)
     registerParsedShadowRoots(idOfSelf(self))
   },
-  getHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
+  getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   get_activeElement: (_: Realm, self: Platform) => hooks.shadowActiveElement(idOfSelf(self)),
 }
 

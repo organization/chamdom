@@ -146,6 +146,7 @@ pub struct DocumentRecord {
     pub content_type: String,
     pub template_owner: Option<NodeId>,
     pub viewport: Option<(f32, f32)>,
+    pub screen: Option<(f32, f32)>,
 }
 
 pub struct Doctype {

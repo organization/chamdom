@@ -7,7 +7,8 @@ const CONFIG = fileURLToPath(new URL('./serve.json', import.meta.url))
 const HOSTS = new URL('./hosts.ts', import.meta.url)
 const PORTS = [8000, 8001, 8443, 8444]
 const PYTHONS = ['python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10', 'python3.9', 'python3']
-const SERVE = "import sys; sys.path.insert(0, 'tools'); import localpaths; from serve import serve; sys.exit(serve.main())"
+const SERVE =
+  "import sys; sys.path.insert(0, 'tools'); import localpaths; from serve import serve; sys.exit(serve.main())"
 
 export const workerEnv: NodeJS.ProcessEnv = {
   ...process.env,

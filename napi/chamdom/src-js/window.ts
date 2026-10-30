@@ -1,17 +1,20 @@
+import { Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
 import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
+import { metrics } from './impl/geometry.ts'
+import { noteResize, scheduleRendering } from './impl/rendering.ts'
 import { hostBlobOf } from './impl/file.ts'
-import { hooks } from './impl/hooks.ts'
+import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
 import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, resourceBody } from './redirects.ts'
+import { type NetworkFetcher, fetchFollowingRedirects, resourceBody } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
@@ -214,7 +217,10 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     xml ? IFACE.XMLDocument : undefined,
   )
   R.document = document
-  binding.setViewport(document, options.width ?? 1024, options.height ?? 768)
+  const width = options.width ?? 1024
+  const height = options.height ?? 768
+  const [screenWidth, screenHeight] = frame === undefined ? [width, height] : screenSize(frame.parent)
+  binding.setViewport(document, width, height, screenWidth, screenHeight)
   R.notImplemented = options.onNotImplemented
   R.runScripts = runScripts
   R.loadResource = options.loadResource
@@ -350,6 +356,8 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
           XML_TYPES.test(contentType),
           origin !== 'null' && origin === new URL(parent.url).origin ? parent.encoding : undefined,
         )
+  const essence = contentType.split(';')[0].trim().toLowerCase()
+  const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = typeof parsed === 'number'
   const document = xml ? parsed : binding.createDocument(false)
@@ -358,7 +366,7 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
     document,
     {
       url,
-      contentType: xml ? contentType : 'text/html',
+      contentType: xml ? contentType : plain ? essence : 'text/html',
       encoding,
       readyState: 'loading',
       browsingContext: true,
@@ -371,7 +379,11 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
   windowOf(R).document = document
   resizeFrame(R)
   if (!xml) {
-    startParser(document, html, R.runScripts)
+    startParser(
+      document,
+      plain ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>` : html,
+      R.runScripts,
+    )
   }
   loadDocument(R)
 }
@@ -391,14 +403,117 @@ function frameContentType(url: string): string {
   return FRAME_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'text/html'
 }
 
-function resizeFrame(R: Realm): void {
+function resizeFrame(R: Realm, notify = false): void {
   const element = R.frame!.element
-  const width = frameSize(element, 'width', 300)
-  const height = frameSize(element, 'height', 150)
+  const box = metrics(element)
+  const width =
+    box === null
+      ? frameSize(element, 'width', 300)
+      : box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
+  const height =
+    box === null
+      ? frameSize(element, 'height', 150)
+      : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
   const runtime = windowOf(R).runtime as { innerWidth: number; innerHeight: number }
-  runtime.innerWidth = width
-  runtime.innerHeight = height
-  binding.setViewport(R.document, width, height)
+  binding.setViewport(R.document, width, height, ...screenSize(R.frame!.parent))
+  if (runtime.innerWidth !== width || runtime.innerHeight !== height) {
+    runtime.innerWidth = width
+    runtime.innerHeight = height
+    if (notify) {
+      noteResize(R)
+    } else {
+      scheduleRendering(R)
+    }
+  }
+}
+
+function loadFrame(R: Realm, url: URL, request: FormRequest | undefined): void {
+  const frame = R.frame!
+  const element = frame.element
+  const navigation = (frame.navigation = (frame.navigation ?? 0) + 1)
+  const current = (): boolean => frame.navigation === navigation
+  if (url.protocol === 'data:') {
+    const decoded = decodeDataUrl(url.href)
+    navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type)
+    return
+  }
+  if (request !== undefined) {
+    const fetcher = frame.parent.fetchNetwork ?? fetchFollowingRedirects
+    const headers = { 'content-type': request.contentType }
+    void fetcher(url.href, { method: 'POST', headers, body: Buffer.from(request.body) }, undefined).then(
+      async (response) => {
+        const body =
+          response.body === null ? new Uint8Array() : new Uint8Array(await new Response(response.body).arrayBuffer())
+        const type = [...response.headers].find(([name]) => name.toLowerCase() === 'content-type')?.[1]
+        if (current()) {
+          navigateFrame(R, response.url === '' ? url.href : response.url, body, type)
+        }
+      },
+      () => fire(frame.parent, wrap(element)!, 'error'),
+    )
+    return
+  }
+  if (R.fetchResource === undefined) {
+    navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
+    return
+  }
+  const signal = R.requests.signal
+  void R.fetchResource(url.href, wrap(element), signal).then(
+    (result) => signal.aborted || !current() || navigateFrame(R, url.href, resourceBody(result) ?? ''),
+    () => {
+      if (!signal.aborted) {
+        fire(frame.parent, wrap(element)!, 'error')
+      }
+      frame.release?.()
+    },
+  )
+}
+
+function topRealm(R: Realm): Realm {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  return top
+}
+
+function chooseNavigable(R: Realm, target: string): Realm | null {
+  const name = target.toLowerCase()
+  if (name === '' || name === '_self') {
+    return R
+  }
+  if (name === '_parent') {
+    return R.frame?.parent ?? R
+  }
+  if (name === '_top') {
+    return topRealm(R)
+  }
+  if (name === '_blank') {
+    return null
+  }
+  const top = topRealm(R)
+  for (const child of frames.values()) {
+    if (!windowOf(child).closed && windowOf(child).name === target && topRealm(child) === top) {
+      return child
+    }
+  }
+  return null
+}
+
+hooks.navigateForm = (document, target, url, request) => {
+  const R = documentRealms[document]
+  if (R === undefined || !isActive(R, document)) {
+    return
+  }
+  const navigable = chooseNavigable(R, target)
+  if (navigable === null || navigable.frame === undefined) {
+    R.notImplemented?.(navigable === null ? 'opening a new window' : 'navigating a top-level window')
+    return
+  }
+  if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
+    navigable.frame.release?.()
+    loadFrame(navigable, new URL(url), request)
+  }
 }
 
 function processFrameAttributes(element: number, R: Realm, initial: boolean): void {
@@ -430,26 +545,11 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
       release()
     }
   }
+  const navigation = frame.navigation
   const load = (): void => {
-    if (url.protocol === 'data:') {
-      const decoded = decodeDataUrl(url.href)
-      navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type)
-      return
+    if (frame.navigation === navigation) {
+      loadFrame(R, url, undefined)
     }
-    if (R.fetchResource === undefined) {
-      navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
-      return
-    }
-    const signal = R.requests.signal
-    void R.fetchResource(url.href, wrap(element), signal).then(
-      (result) => signal.aborted || navigateFrame(R, url.href, resourceBody(result) ?? ''),
-      () => {
-        if (!signal.aborted) {
-          fire(parent, wrap(element)!, 'error')
-        }
-        frame.release?.()
-      },
-    )
   }
   hooks.setTimeout(
     parent,
@@ -462,6 +562,15 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     },
     0,
   )
+}
+
+function screenSize(R: Realm): [number, number] {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  const runtime = windowOf(top).runtime as { innerWidth: number; innerHeight: number }
+  return [runtime.innerWidth, runtime.innerHeight]
 }
 
 const frameSize = (element: number, name: string, fallback: number): number => {
@@ -529,6 +638,7 @@ hooks.reconcileFrames = () => {
   seenFrames = version
   const connected = new Set(binding.connectedFrames())
   const touched = new Set<Realm>()
+  const opened: Realm[] = []
   for (const [element, child] of frames) {
     if (!connected.has(element)) {
       frames.delete(element)
@@ -547,6 +657,12 @@ hooks.reconcileFrames = () => {
     touched.add(parent)
     refreshFrameIndices(parent)
     processFrameAttributes(element, child, true)
+    opened.push(child)
+  }
+  for (const child of opened) {
+    if (!windowOf(child).closed) {
+      resizeFrame(child)
+    }
   }
   for (const R of touched) {
     if (R.window !== undefined && !windowOf(R).closed) {
@@ -570,7 +686,7 @@ hooks.frameAttributeChanged = (element) => {
 hooks.frameResized = (element) => {
   const child = frames.get(element)
   if (child !== undefined && !windowOf(child).closed) {
-    resizeFrame(child)
+    resizeFrame(child, true)
   }
 }
 

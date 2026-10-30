@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 chamdom.workspace = true
+encoding_rs.workspace = true
 napi.workspace = true
 napi-derive.workspace = true
 

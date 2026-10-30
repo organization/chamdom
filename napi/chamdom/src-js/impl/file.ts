@@ -41,6 +41,11 @@ function toParts(parts: unknown[] | undefined): (HostBlob | ArrayBufferView | Ar
   })
 }
 
+export const blobNameOf = (value: object): string => {
+  const target = Platform.unwrap(value)
+  return target !== null && target instanceof BlobImpl ? blobState(target).name : ''
+}
+
 export function createBlob(R: Realm, blob: HostBlob, name?: string, lastModified?: number): object {
   if (name !== undefined) {
     return create(R, IFACE.File, BlobImpl, [{ blob, name, lastModified: lastModified ?? Date.now() }])

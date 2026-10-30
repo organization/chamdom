@@ -5,7 +5,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
-import { formOwner, labelsList } from './forms.ts'
+import { formOwner, labelsList, setSubmissionValue } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { shadowHost } from './shadow.ts'
@@ -121,6 +121,8 @@ const ElementInternals = {
   },
   get_form: (R: Realm, self: Platform) => wrap(formOwner(formAssociatedTarget(R, self))),
   get_labels: (R: Realm, self: Platform) => labelsList(R, formAssociatedTarget(R, self)),
+  setFormValue: (R: Realm, self: Platform, value: string | object | null) =>
+    setSubmissionValue(formAssociatedTarget(R, self), value),
 }
 
 const HTMLElement = {

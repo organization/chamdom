@@ -792,6 +792,7 @@ pub(crate) struct ShadowStyle {
 pub(crate) struct DocumentStyle {
     stylist: Stylist,
     viewport: (f32, f32),
+    screen: (f32, f32),
     author: Vec<u32>,
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
@@ -810,14 +811,14 @@ impl DocumentStyle {
     }
 }
 
-pub(crate) fn make_device(viewport: (f32, f32), quirks: QuirksMode) -> Device {
+pub(crate) fn make_device(viewport: (f32, f32), screen: (f32, f32), quirks: QuirksMode) -> Device {
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DefaultFontMetrics),
         MediaData {
             media_type: MediaType::screen(),
             viewport_size: Size2D::new(viewport.0, viewport.1),
-            device_size: Size2D::new(viewport.0, viewport.1),
+            device_size: Size2D::new(screen.0, screen.1),
             device_pixel_ratio: Scale::new(1.0),
             quirks_mode: selector_quirks_mode(quirks),
             prefers_color_scheme: PrefersColorScheme::Light,
@@ -999,6 +1000,7 @@ impl Tree {
         }
         let quirks = self.document(document).quirks_mode;
         let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
+        let screen = self.document(document).screen.unwrap_or(viewport);
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
         let sheets_version = self.sheets_version;
@@ -1013,8 +1015,10 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let user_agent = &*USER_AGENT;
         let style = self.styles.entry(document).or_insert_with(|| {
-            let mut stylist =
-                Stylist::new(make_device(viewport, quirks), selector_quirks_mode(quirks));
+            let mut stylist = Stylist::new(
+                make_device(viewport, screen, quirks),
+                selector_quirks_mode(quirks),
+            );
             let guard = user_agent.lock.read();
             for sheet in &user_agent.common {
                 stylist.append_stylesheet(sheet.clone(), &guard);
@@ -1028,6 +1032,7 @@ impl Tree {
             Box::new(DocumentStyle {
                 stylist,
                 viewport,
+                screen,
                 author: Vec::new(),
                 author_sheets: Vec::new(),
                 sheets_version: sheets_version.wrapping_sub(1),
@@ -1165,13 +1170,16 @@ impl Tree {
         }
     }
 
-    pub fn set_viewport(&mut self, document: NodeId, width: f32, height: f32) {
-        self.store.document_mut(document).viewport = Some((width, height));
+    pub fn set_viewport(&mut self, document: NodeId, viewport: (f32, f32), screen: (f32, f32)) {
+        let record = self.store.document_mut(document);
+        record.viewport = Some(viewport);
+        record.screen = Some(screen);
         let quirks = self.document(document).quirks_mode;
         if let Some(style) = self.styles.get_mut(&document)
-            && style.viewport != (width, height)
+            && (style.viewport, style.screen) != (viewport, screen)
         {
-            style.viewport = (width, height);
+            style.viewport = viewport;
+            style.screen = screen;
             let author = self.store.style_lock.read();
             let ua = USER_AGENT.lock.read();
             let guards = StylesheetGuards {
@@ -1180,7 +1188,7 @@ impl Tree {
             };
             style
                 .stylist
-                .set_device(make_device((width, height), quirks), &guards);
+                .set_device(make_device(viewport, screen, quirks), &guards);
             style.invalidate();
         }
     }

@@ -4,7 +4,7 @@ import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, realmOfNode } from '../wrap.ts'
 import { parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
-import { idOfSelf } from './node.ts'
+import { asciiLowercase, idOfSelf } from './node.ts'
 
 const WHITESPACE = new Set(['\t', '\n', '\f', '\r', ' '])
 
@@ -164,3 +164,24 @@ export const reflect = {
 }
 
 const realmFor = (self: Platform): Realm => realmOfNode(idOfSelf(self))
+
+export function enumeratedAttribute(
+  idl: string,
+  content: string,
+  keywords: readonly string[],
+  missing: string | null,
+  invalid: string | null,
+  aliases: Record<string, string> = {},
+): Record<string, Function> {
+  const states = new Map<string, string>([
+    ...keywords.map((keyword) => [keyword, keyword] as const),
+    ...Object.entries(aliases),
+  ])
+  return {
+    [`get_${idl}`](_: Realm, self: Platform): string | null {
+      const value = getAttributeValue(idOfSelf(self), content)
+      return value === null ? missing : (states.get(asciiLowercase(value)) ?? invalid)
+    },
+    [`set_${idl}`]: (_: Realm, self: Platform, value: string | null) => reflect.setNullableString(self, content, value),
+  }
+}

@@ -33,7 +33,8 @@ import { File as HostFile } from 'node:buffer'
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
 import { isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
-import { hooks } from './hooks.ts'
+import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
+import { type FormRequest, hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseFloatingPoint, parseNonNegativeInteger, reflect } from './reflect.ts'
@@ -46,6 +47,7 @@ import {
   kindOf,
   parentOf,
 } from './tree.ts'
+import { queueTask } from './window.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -413,7 +415,11 @@ function sanitize(type: string, value: string, id: number): string {
     case 'range':
       return rangeValue(id, value)
     case 'color':
-      return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : '#000000'
+      return binding.colorWellValue(
+        value,
+        getAttributeValue(id, 'alpha') !== null,
+        asciiLowercase(getAttributeValue(id, 'colorspace') ?? '') === 'display-p3',
+      )
     case 'date':
     case 'month':
     case 'week':
@@ -536,7 +542,7 @@ const LISTED = ['button', 'fieldset', 'input', 'object', 'output', 'select', 'te
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea']
 const RESETTABLE = ['input', 'output', 'select', 'textarea']
 
-const isListed = (id: number): boolean => isHTML(id, ...LISTED)
+const isListed = (id: number): boolean => isHTML(id, ...LISTED) || isFormAssociatedCustomElement(id)
 
 export function formOwner(id: number): number {
   const formId = getAttributeValue(id, 'form')
@@ -1734,27 +1740,45 @@ export function submitForm(R: Realm, form: number, submitter: number, fromMethod
     return
   }
   if (!fromMethod) {
-    const novalidate =
-      getAttributeValue(form, 'novalidate') !== null ||
-      (submitter !== form && getAttributeValue(submitter, 'formnovalidate') !== null)
-    if (!novalidate) {
-      const invalid = submittableElements(form).filter((id) => !checkValidity(R, id))
-      if (invalid.length > 0) {
-        return
-      }
-    }
-    const event = createEvent(
-      R,
-      IFACE.SubmitEvent,
-      'submit',
-      { bubbles: true, cancelable: true, composed: false, submitter: submitter === form ? null : wrap(submitter) },
-      undefined,
-      true,
-    )
-    if (!dispatch(R, Platform.unwrap(event)!, wrap(form)!)) {
+    if (firingSubmissionEvents.has(form)) {
       return
     }
+    firingSubmissionEvents.add(form)
+    try {
+      if (!fireSubmissionEvents(R, form, submitter)) {
+        return
+      }
+    } finally {
+      firingSubmissionEvents.delete(form)
+    }
   }
+  submitWithoutEvents(R, form, submitter)
+}
+
+const firingSubmissionEvents = new Set<number>()
+
+function fireSubmissionEvents(R: Realm, form: number, submitter: number): boolean {
+  const novalidate =
+    getAttributeValue(form, 'novalidate') !== null ||
+    (submitter !== form && getAttributeValue(submitter, 'formnovalidate') !== null)
+  if (!novalidate) {
+    const invalid = submittableElements(form).filter((id) => !checkValidity(R, id))
+    if (invalid.length > 0) {
+      return false
+    }
+  }
+  const event = createEvent(
+    R,
+    IFACE.SubmitEvent,
+    'submit',
+    { bubbles: true, cancelable: true, composed: false, submitter: submitter === form ? null : wrap(submitter) },
+    undefined,
+    true,
+  )
+  return dispatch(R, Platform.unwrap(event)!, wrap(form)!)
+}
+
+function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
   const override = submitter !== form ? getAttributeValue(submitter, 'formmethod') : null
   if (formMethod(override ?? getAttributeValue(form, 'method')) === 'dialog') {
     let dialog = parentOf(form)
@@ -1767,7 +1791,88 @@ export function submitForm(R: Realm, form: number, submitter: number, fromMethod
     }
     return
   }
-  R.notImplemented?.('HTMLFormElement form submission navigation')
+  const document = ownerDocumentOf(form)
+  const encoding = formEncoding(form, document)
+  const entries = constructEntryList(R, form, submitter)
+  if (entries === null || (read(form, KIND) & CONNECTED) === 0) {
+    return
+  }
+  const attribute = (name: string): string | null =>
+    (submitter !== form ? getAttributeValue(submitter, `form${name}`) : null) ?? getAttributeValue(form, name)
+  const action = attribute('action') ?? ''
+  const url = action === '' ? new URL(documentState(document).url) : parseURL(document, action)
+  if (url === null) {
+    return
+  }
+  const target = attribute('target') ?? baseTarget(document)
+  const post = formMethod(attribute('method')) === 'post'
+  if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'data:') {
+    R.notImplemented?.(`HTMLFormElement form submission to ${url.protocol} URLs`)
+    return
+  }
+  if (!post || url.protocol === 'data:') {
+    if (!post) {
+      const fragment = url.hash
+      url.hash = ''
+      url.href = `${url.href.replace(/\?.*$/, '')}?${urlencoded(entries, encoding)}${fragment}`
+    }
+    planNavigation(R, form, target, url.href, undefined)
+    return
+  }
+  const enctype = formEnctype(attribute('enctype'))
+  if (enctype === 'multipart/form-data') {
+    const token = {}
+    plannedNavigations.set(form, token)
+    void multipart(entries, encoding).then(({ body, boundary }) => {
+      if (plannedNavigations.get(form) === token) {
+        planNavigation(R, form, target, url.href, { body, contentType: `multipart/form-data; boundary=${boundary}` })
+      }
+    })
+    return
+  }
+  const body =
+    enctype === 'text/plain' ? textPlain(entries, encoding) : new TextEncoder().encode(urlencoded(entries, encoding))
+  planNavigation(R, form, target, url.href, { body, contentType: enctype })
+}
+
+const plannedNavigations = new Map<number, object>()
+
+function planNavigation(R: Realm, form: number, target: string, url: string, request: FormRequest | undefined): void {
+  const token = {}
+  plannedNavigations.set(form, token)
+  queueTask(
+    R,
+    () => {
+      if (plannedNavigations.get(form) !== token) {
+        return
+      }
+      plannedNavigations.delete(form)
+      hooks.navigateForm(ownerDocumentOf(form), target, url, request)
+    },
+    0,
+  )
+}
+
+function formEncoding(form: number, document: number): string {
+  for (const label of (getAttributeValue(form, 'accept-charset') ?? '').split(/[\t\n\f\r ]+/)) {
+    const encoding = label === '' ? '' : outputEncoding(label)
+    if (encoding !== '') {
+      return encoding
+    }
+  }
+  return outputEncoding(documentState(document).encoding) || 'UTF-8'
+}
+
+function baseTarget(document: number): string {
+  for (let id = document; id !== 0; id = following(id, document)) {
+    if (isHTML(id, 'base')) {
+      const target = getAttributeValue(id, 'target')
+      if (target !== null) {
+        return target
+      }
+    }
+  }
+  return ''
 }
 
 export function resetForm(R: Realm, form: number): void {
@@ -2005,7 +2110,33 @@ export const isSubmitButton = (id: number): boolean =>
 
 type Entry = [string, string | object]
 
-class FormDataImpl extends StateImpl<{ entries: Entry[] }> {}
+class FormDataImpl extends StateImpl<{ entries: Entry[] }> {
+  #formData = true
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && #formData in value && value.#formData
+  }
+}
+
+const submissionValues = new Map<number, Entry[] | string | object | null>()
+
+export function setSubmissionValue(id: number, value: string | object | null): void {
+  const target = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+  submissionValues.set(
+    id,
+    target instanceof FormDataImpl
+      ? StateImpl.state(target).entries.map((entry): Entry => [entry[0], entry[1]])
+      : value,
+  )
+}
+
+export function forgetSubmissionValues(ids: Uint32Array): void {
+  if (submissionValues.size !== 0) {
+    for (const id of ids) {
+      submissionValues.delete(id)
+    }
+  }
+}
 
 const entriesOf = (self: Platform): Entry[] => StateImpl.state(self as FormDataImpl).entries
 
@@ -2054,6 +2185,19 @@ function constructEntryList(R: Realm, form: number, submitter: number): Entry[] 
   constructing.add(form)
   const entries: Entry[] = []
   for (const field of submittableElements(form)) {
+    if (isFormAssociatedCustomElement(field)) {
+      const value = submissionValues.get(field)
+      const name = getAttributeValue(field, 'name') ?? ''
+      if (isDisabled(field) || value === undefined || value === null) {
+        continue
+      }
+      if (Array.isArray(value)) {
+        entries.push(...value.map((entry): Entry => [entry[0], entry[1]]))
+      } else if (name !== '') {
+        entries.push([name, value])
+      }
+      continue
+    }
     if (!isHTML(field, 'button', 'input', 'select', 'textarea') || isDisabled(field)) {
       continue
     }
@@ -2600,6 +2744,11 @@ function inputTypeChanged(R: Realm, id: number): void {
 export function controlAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
   if (localName === 'type' && isHTML(id, 'input')) {
     inputTypeChanged(R, id)
+  } else if ((localName === 'alpha' || localName === 'colorspace') && isHTML(id, 'input')) {
+    const state = peekState(id)
+    if (state !== undefined && state.dirtyValue && inputType(id) === 'color') {
+      state.value = sanitize('color', state.value, id)
+    }
   } else if (localName === 'name' || localName === 'form') {
     if (isHTML(id, 'input') && inputType(id) === 'radio' && isChecked(id)) {
       setChecked(id, true, peekState(id)?.dirtyChecked ?? false)

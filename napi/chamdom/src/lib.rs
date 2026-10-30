@@ -292,6 +292,18 @@ pub fn inner_html(target: u32) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn encode_text(text: String, label: String) -> Uint8Array {
+    let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::UTF_8);
+    Uint8Array::new(encoding.encode(&text).0.into_owned())
+}
+
+#[napi(catch_unwind)]
+pub fn get_html(target: u32, serializable: bool, roots: Vec<u32>) -> String {
+    let roots: Vec<NodeId> = roots.into_iter().filter_map(NodeId::new).collect();
+    with(|tree| tree.get_html(node(target), serializable, &roots))
+}
+
+#[napi(catch_unwind)]
 pub fn outer_html(target: u32) -> String {
     with(|tree| tree.outer_html(node(target)))
 }
@@ -970,9 +982,15 @@ pub fn media_text(document: u32, query: String) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn set_viewport(document: u32, width: f64, height: f64) {
-    #[allow(clippy::cast_possible_truncation)]
-    with(|tree| tree.set_viewport(node(document), width as f32, height as f32));
+#[allow(clippy::cast_possible_truncation)]
+pub fn set_viewport(document: u32, width: f64, height: f64, screen_width: f64, screen_height: f64) {
+    with(|tree| {
+        tree.set_viewport(
+            node(document),
+            (width as f32, height as f32),
+            (screen_width as f32, screen_height as f32),
+        );
+    });
 }
 
 #[napi(catch_unwind)]

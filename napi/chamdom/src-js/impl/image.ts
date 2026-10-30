@@ -574,10 +574,11 @@ export const HTMLImageElement = {
     return wrap(id)!
   },
   get_width: (_: Realm, self: Platform) => dimension(self, 'width'),
-  set_width: (R: Realm, self: Platform, value: number) => setAttributeValue(R, idOfSelf(self), 'width', String(value)),
+  set_width: (R: Realm, self: Platform, value: number) =>
+    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 0 : value)),
   get_height: (_: Realm, self: Platform) => dimension(self, 'height'),
   set_height: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'height', String(value)),
+    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 0 : value)),
   get_naturalWidth: (_: Realm, self: Platform) => {
     const state = images.get(idOfSelf(self))
     return state?.state === 'available' ? state.width : 0

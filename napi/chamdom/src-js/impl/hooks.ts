@@ -5,6 +5,11 @@ const unset = (name: string) => (): never => {
   throw new Error(`chamdom: hook ${name} is not installed`)
 }
 
+export interface FormRequest {
+  body: Uint8Array
+  contentType: string
+}
+
 export const hooks = {
   isRootOrBody: (_id: number): boolean => false,
   renderBlocked: (_document: number): boolean => false,
@@ -89,5 +94,6 @@ export const hooks = {
   contentWindow: (_element: number): object | null => null,
   frameAttributeChanged: (_element: number): void => {},
   frameResized: (_element: number): void => {},
+  navigateForm: (_document: number, _target: string, _url: string, _request: FormRequest | undefined): void => {},
   forgetFrames: (_R: Realm): void => {},
 }
