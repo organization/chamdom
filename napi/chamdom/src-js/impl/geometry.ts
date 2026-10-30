@@ -8,6 +8,7 @@ import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
 import { bodyOf } from './document.ts'
 import { isInert } from './focus.ts'
+import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
 import { retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
@@ -622,7 +623,12 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
   const target = wrap(context)
   const result: object[] = []
   const blocker = blockingDialog(document)
-  const hits = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY).filter((id) => !isInert(id))
+  const hits = binding
+    .elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    .filter((id) => !isInert(id))
+    .map((id) => ({ id, layer: topLayerPosition(id) }))
+    .sort((a, b) => b.layer - a.layer)
+    .map((hit) => hit.id)
   if (blocker !== 0 && !hits.includes(blocker) && binding.computedValue(blocker, 'display', '::backdrop') !== 'none') {
     hits.push(blocker)
   }
