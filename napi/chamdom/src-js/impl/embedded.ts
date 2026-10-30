@@ -1,3 +1,5 @@
+import { MIMEType } from 'node:util'
+
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
@@ -186,6 +188,37 @@ export function mediaAttributeChanged(R: Realm, id: number, localName: string, v
   }
 }
 
+const MEDIA_CODECS = new Map([
+  ['audio/flac', /^flac$/],
+  ['audio/mp4', /^(?:mp4a\.40\.(?:2|5|29)|mp4a\.6[9b]|opus|flac|iamf\.\d{3}\.\d{3}\.(?:opus|mp4a\.40\.2|flac|ipcm))$/i],
+  ['audio/mpeg', /^(?:mp3|mp4a\.6[9b])$/],
+  ['audio/ogg', /^(?:opus|vorbis|flac)$/],
+  ['audio/wav', /^1$/],
+  ['audio/webm', /^(?:opus|vorbis)$/],
+  ['video/3gpp', /^(?:samr|mp4v\.20\.8|mp4a\.40\.2|avc1\.[\da-f]{6})$/i],
+  ['video/mp4', /^(?:mp4a\.40\.(?:2|5|29)|avc[13]\.[\da-f]{6}|mp4v\.20\.(?:8|240)|opus|flac)$/i],
+  ['video/ogg', /^(?:opus|vorbis|theora)$/],
+  ['video/webm', /^(?:opus|vorbis|vp8(?:\.0)?|vp9(?:\.0)?)$/],
+])
+
+function canPlayType(type: string): string {
+  let mime: MIMEType
+  try {
+    mime = new MIMEType(type)
+  } catch {
+    return ''
+  }
+  const codecs = MEDIA_CODECS.get(mime.essence)
+  const parameter = mime.params.get('codecs')
+  if (codecs === undefined) {
+    return ''
+  }
+  if (parameter === null) {
+    return 'maybe'
+  }
+  return parameter.split(',').every((codec) => codecs.test(codec.trim())) ? 'probably' : ''
+}
+
 const outOfRange = (R: Realm): never => {
   throw domException(R, 'IndexSizeError', 'The index is not in the allowed range.')
 }
@@ -225,7 +258,7 @@ const HTMLMediaElement = {
     state.error = null
     selectResource(R, self)
   },
-  canPlayType: () => '',
+  canPlayType: (_: Realm, _self: Platform, type: string) => canPlayType(type),
   get_readyState: () => 0,
   get_seeking: () => false,
   get_currentTime: (_: Realm, self: Platform) => mediaState(self).startPosition,
