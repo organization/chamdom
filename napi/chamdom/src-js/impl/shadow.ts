@@ -246,6 +246,39 @@ const ShadowRoot = {
   },
 }
 
+export function resolveReferenceTarget(id: number): number {
+  let element = id
+  while (element !== 0 && kindOf(element) === ELEMENT_NODE) {
+    const root = binding.shadowRoot(element)
+    const target = root === 0 ? null : binding.shadowReferenceTarget(root)
+    if (target === null) {
+      return element
+    }
+    element = target === '' ? 0 : binding.elementById(root, target)
+  }
+  return element
+}
+
+function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let id = node; id !== 0; id = isShadowRoot(id) ? shadowHost(id) : parentOf(id)) {
+    if (id === ancestor) {
+      return true
+    }
+  }
+  return false
+}
+
+export function retarget(target: number, against: number): number {
+  let current = target
+  for (let root = rootOf(current); current !== 0 && isShadowRoot(root); root = rootOf(current)) {
+    if (isShadowIncludingInclusiveAncestor(root, against)) {
+      break
+    }
+    current = shadowHost(root)
+  }
+  return current
+}
+
 function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): object {
   const host = idOfSelf(self)
   if (hooks.shadowDisabled(host)) {

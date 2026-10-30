@@ -2,6 +2,7 @@ import { IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
 import {
   CONNECTED,
+  DOCUMENT_NODE,
   ELEMENT_NODE,
   KIND,
   NS_HTML,
@@ -46,7 +47,9 @@ import {
   isInclusiveAncestor,
   kindOf,
   parentOf,
+  rootOf,
 } from './tree.ts'
+import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
 import { queueTask } from './window.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
@@ -551,7 +554,7 @@ export function formOwner(id: number): number {
     for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
       root = parent
     }
-    const candidate = binding.elementById(root, formId)
+    const candidate = resolveReferenceTarget(binding.elementById(root, formId))
     return candidate !== 0 && isHTML(candidate, 'form') ? candidate : 0
   }
   for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
@@ -600,12 +603,13 @@ function labeledControl(label: number): number {
     for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
       root = parent
     }
-    const candidate = binding.elementById(root, target)
+    const candidate = resolveReferenceTarget(binding.elementById(root, target))
     return candidate !== 0 && isLabelable(candidate) ? candidate : 0
   }
   for (let node = following(label, label); node !== 0; node = following(node, label)) {
-    if (isLabelable(node)) {
-      return node
+    const candidate = resolveReferenceTarget(node)
+    if (candidate !== 0 && isLabelable(candidate)) {
+      return candidate
     }
   }
   return 0
@@ -619,17 +623,28 @@ export function labelsOf(id: number): number[] {
   if (!isLabelable(id)) {
     return []
   }
-  let root = id
-  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
-    root = parent
+  return [...referenceScope(id)].filter((node) => isHTML(node, 'label') && labeledControl(node) === id)
+}
+
+function* referenceScope(id: number): Generator<number> {
+  const scopes = new Set<number>()
+  let root = rootOf(id)
+  for (let host = shadowHost(root); host !== 0; host = shadowHost(root)) {
+    scopes.add(root)
+    root = rootOf(host)
   }
-  const labels: number[] = []
-  for (let node = root; node !== 0; node = following(node, root)) {
-    if (isHTML(node, 'label') && labeledControl(node) === id) {
-      labels.push(node)
+  function* walk(tree: number, include: boolean): Generator<number> {
+    for (let node = tree; node !== 0; node = following(node, tree)) {
+      if (include) {
+        yield node
+      }
+      const shadow = scopes.size > 0 && kindOf(node) === ELEMENT_NODE ? binding.shadowRoot(node) : 0
+      if (scopes.has(shadow)) {
+        yield* walk(shadow, true)
+      }
     }
   }
-  return labels
+  yield* walk(root, scopes.size === 0 || kindOf(root) === DOCUMENT_NODE)
 }
 
 export function labelsList(R: Realm, id: number): object {
@@ -825,19 +840,8 @@ export function resetControl(R: Realm, id: number): void {
   }
 }
 
-function submittableElements(form: number): number[] {
-  let root = form
-  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
-    root = parent
-  }
-  const elements: number[] = []
-  for (let node = root; node !== 0; node = following(node, root)) {
-    if (isListed(node) && formOwner(node) === form) {
-      elements.push(node)
-    }
-  }
-  return elements
-}
+const submittableElements = (form: number): number[] =>
+  [...referenceScope(form)].filter((node) => isListed(node) && formOwner(node) === form)
 
 function isCandidateForValidation(id: number): boolean {
   if (isDisabled(id) || !isHTML(id, 'input', 'select', 'textarea', 'button')) {
@@ -1142,7 +1146,7 @@ const validation = {
   setCustomValidity(_: Realm, self: Platform, error: string): void {
     controlState(idOfSelf(self)).customValidity = error
   },
-  get_form: (_: Realm, self: Platform) => wrap(formOwner(idOfSelf(self))),
+  get_form: (_: Realm, self: Platform) => wrap(retarget(formOwner(idOfSelf(self)), idOfSelf(self))),
   get_labels(R: Realm, self: Platform): object | null {
     const id = idOfSelf(self)
     return isLabelable(id) ? labelsList(R, id) : null
@@ -1407,8 +1411,8 @@ const HTMLInputElement = {
     for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
       root = parent
     }
-    const candidate = binding.elementById(root, list)
-    return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(candidate) : null
+    const candidate = resolveReferenceTarget(binding.elementById(root, list))
+    return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(retarget(candidate, id)) : null
   },
   showPicker: () => {},
   get_width: (_: Realm, self: Platform) => imageDimension(self, 'width'),
@@ -1727,12 +1731,13 @@ const formEnctype = (value: string | null): string => {
 }
 
 function formElements(R: Realm, form: number): object {
-  return createCollection(
-    R,
-    form,
-    (id) => isListed(id) && !(isHTML(id, 'input') && inputType(id) === 'image') && formOwner(id) === form,
-    { iface: IFACE.HTMLFormControlsCollection, attributeSensitive: true, treeRoot: true },
-  )
+  const filter = (id: number): boolean =>
+    isListed(id) && !(isHTML(id, 'input') && inputType(id) === 'image') && formOwner(id) === form
+  return createCollection(R, form, filter, {
+    iface: IFACE.HTMLFormControlsCollection,
+    attributeSensitive: true,
+    source: () => [...referenceScope(form)].filter(filter),
+  })
 }
 
 export function submitForm(R: Realm, form: number, submitter: number, fromMethod: boolean): void {
@@ -1955,7 +1960,7 @@ const HTMLFormElement = {
 }
 
 const HTMLLabelElement = {
-  get_control: (_: Realm, self: Platform) => wrap(labeledControl(idOfSelf(self))),
+  get_control: (_: Realm, self: Platform) => wrap(retarget(labeledControl(idOfSelf(self)), idOfSelf(self))),
   get_form(_: Realm, self: Platform): object | null {
     const control = labeledControl(idOfSelf(self))
     return control === 0 ? null : wrap(formOwner(control))
