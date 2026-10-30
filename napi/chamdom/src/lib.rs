@@ -983,9 +983,16 @@ pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Resu
             .iter()
             .chain(&metrics.border)
             .chain(&metrics.padding)
+            .chain(&metrics.margin)
             .chain(&metrics.scroll)
             .map(|&value| f64::from(value))
-            .chain([if metrics.inline { 1.0 } else { 0.0 }]);
+            .chain(
+                metrics
+                    .scroll_from_end
+                    .iter()
+                    .chain([&metrics.inline])
+                    .map(|&flag| if flag { 1.0 } else { 0.0 }),
+            );
         for (slot, value) in out.iter_mut().zip(values) {
             *slot = value;
         }
@@ -993,6 +1000,15 @@ pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Resu
     });
     write_back(env, &mut buffer)?;
     Ok(found)
+}
+
+#[napi(catch_unwind)]
+pub fn layout_transform(element: u32) -> Vec<f64> {
+    with(|tree| {
+        tree.layout_transform(node(element))
+            .map(Vec::from)
+            .unwrap_or_default()
+    })
 }
 
 #[napi(catch_unwind)]
@@ -1007,11 +1023,13 @@ pub fn layout_client_rects(element: u32) -> Vec<f64> {
 }
 
 #[napi(catch_unwind)]
-pub fn element_from_point(document: u32, x: f64, y: f64) -> u32 {
+pub fn elements_from_point(document: u32, x: f64, y: f64) -> Vec<u32> {
     #[allow(clippy::cast_possible_truncation)]
     with(|tree| {
-        tree.element_from_point(node(document), x as f32, y as f32)
-            .map_or(0, NodeId::get)
+        tree.elements_from_point(node(document), x as f32, y as f32)
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
     })
 }
 

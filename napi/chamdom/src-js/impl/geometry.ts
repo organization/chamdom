@@ -1,16 +1,20 @@
 import { IFACE } from '../generated/ids.ts'
-import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { domException } from '../errors.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { hooks } from './hooks.ts'
+import { retarget } from './events.ts'
+import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
+import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
-import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface RectState {
   x: number
@@ -92,12 +96,14 @@ export interface Metrics {
   height: number
   border: [number, number, number, number]
   padding: [number, number, number, number]
+  margin: [number, number, number, number]
   scrollWidth: number
   scrollHeight: number
+  scrollFromEnd: [boolean, boolean]
   inline: boolean
 }
 
-const metricsBuffer = new Float64Array(15)
+const metricsBuffer = new Float64Array(21)
 
 export function metrics(id: number): Metrics | null {
   syncStates(id)
@@ -113,9 +119,11 @@ export function metrics(id: number): Metrics | null {
     height: values[3],
     border: [values[4], values[5], values[6], values[7]],
     padding: [values[8], values[9], values[10], values[11]],
-    scrollWidth: values[12],
-    scrollHeight: values[13],
-    inline: values[14] === 1,
+    margin: [values[12], values[13], values[14], values[15]],
+    scrollWidth: values[16],
+    scrollHeight: values[17],
+    scrollFromEnd: [values[18] === 1, values[19] === 1],
+    inline: values[20] === 1,
   }
 }
 
@@ -164,23 +172,47 @@ export function scrollShift(id: number): { x: number; y: number } {
   return shift
 }
 
+const apply = (matrix: number[], x: number, y: number): [number, number] => {
+  const w = matrix[3] * x + matrix[7] * y + matrix[15]
+  return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
+}
+
+function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
+  const shift = scrollShift(id)
+  const transform = binding.layoutTransform(id)
+  if (transform.length === 0) {
+    return { x: x - shift.x, y: y - shift.y, width, height }
+  }
+  const corners = [
+    apply(transform, x, y),
+    apply(transform, x + width, y),
+    apply(transform, x + width, y + height),
+    apply(transform, x, y + height),
+  ]
+  const xs = corners.map(([cx]) => cx)
+  const ys = corners.map(([, cy]) => cy)
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+  return { x: left - shift.x, y: top - shift.y, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
 function getBoundingClientRect(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
   const found = metrics(id)
   if (found === null) {
     return rect(R, 0, 0, 0, 0)
   }
-  const shift = scrollShift(id)
-  return rect(R, found.x - shift.x, found.y - shift.y, found.width, found.height)
+  const box = viewportRect(id, found.x, found.y, found.width, found.height)
+  return rect(R, box.x, box.y, box.width, box.height)
 }
 
 function getClientRects(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
-  const shift = scrollShift(id)
   const values = clientRects(id)
   const rects: object[] = []
   for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(rect(R, values[index] - shift.x, values[index + 1] - shift.y, values[index + 2], values[index + 3]))
+    const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
+    rects.push(rect(R, box.x, box.y, box.width, box.height))
   }
   return create(R, IFACE.DOMRectList, RectListImpl, [{ rects }])
 }
@@ -223,7 +255,8 @@ function offsetEdge(id: number, axis: 0 | 1): number {
   }
   const own = axis === 0 ? found.x : found.y
   const parent = offsetParent(id)
-  const parentMetrics = parent === 0 ? null : metrics(parent)
+  const parentMetrics =
+    parent === 0 || (parent === bodyOf(document) && position(parent) === 'static') ? null : metrics(parent)
   if (parentMetrics === null) {
     return Math.round(own)
   }
@@ -260,39 +293,123 @@ function scrollSize(id: number, axis: 0 | 1): number {
   return isViewportElement(id) ? Math.max(size, clientSize(id, axis)) : size
 }
 
-function setScroll(self: Platform, axis: 'top' | 'left', value: number): void {
+interface ScrollPosition {
+  left: number
+  top: number
+}
+
+const SMOOTH_FRAMES = 10
+const smoothScrolls = new WeakMap<object, { frame: number; to: ScrollPosition }>()
+
+export function performScroll(
+  R: Realm,
+  key: object,
+  target: object,
+  element: number,
+  behavior: unknown,
+  to: ScrollPosition,
+  position: ScrollPosition,
+): void {
+  const smooth =
+    behavior === 'smooth' ||
+    (behavior !== 'instant' && element !== 0 && binding.computedValue(element, 'scroll-behavior') === 'smooth')
+  const pending = smoothScrolls.get(key)
+  let moved = pending !== undefined
+  if (pending !== undefined) {
+    if (smooth && pending.to.left === to.left && pending.to.top === to.top) {
+      return
+    }
+    cancelFrame(R, pending.frame)
+    smoothScrolls.delete(key)
+  }
+  const move = (left: number, top: number): void => {
+    if (position.left !== left || position.top !== top) {
+      position.left = left
+      position.top = top
+      moved = true
+      noteScroll(R, target, false)
+    }
+  }
+  const from = { left: position.left, top: position.top }
+  if (!smooth || (from.left === to.left && from.top === to.top)) {
+    move(to.left, to.top)
+    if (moved) {
+      noteScroll(R, target, true)
+    }
+    return
+  }
+  let frame = 0
+  const step = (): void => {
+    frame++
+    const progress = frame / SMOOTH_FRAMES
+    if (frame < SMOOTH_FRAMES) {
+      move(from.left + (to.left - from.left) * progress, from.top + (to.top - from.top) * progress)
+      smoothScrolls.set(key, { frame: requestFrame(R, step), to })
+    } else {
+      move(to.left, to.top)
+      smoothScrolls.delete(key)
+      noteScroll(R, target, true)
+    }
+  }
+  smoothScrolls.set(key, { frame: requestFrame(R, step), to })
+}
+
+function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
+  const index = axis === 'top' ? 1 : 0
+  const limit = Math.max(0, scrollSize(id, index) - clientSize(id, index))
+  const [min, max] = metrics(id)?.scrollFromEnd[index] ? [-limit, 0] : [0, limit]
+  return Math.max(min, Math.min(Number.isFinite(value) ? value : 0, max))
+}
+
+function scrollElementTo(
+  R: Realm,
+  self: Platform,
+  left: number | undefined,
+  top: number | undefined,
+  behavior?: unknown,
+): void {
   const id = idOfSelf(self)
   if (isViewportElement(id)) {
     const view = hooks.defaultView(ownerDocumentOf(id)) as {
-      scrollTo(x: number, y: number): void
-      scrollX: number
-      scrollY: number
+      scroll(options: { left?: number; top?: number; behavior?: unknown }): void
     } | null
-    view?.scrollTo(axis === 'left' ? value : view.scrollX, axis === 'top' ? value : view.scrollY)
+    view?.scroll({ left, top, behavior })
     return
   }
-  const limit = axis === 'top' ? scrollSize(id, 1) - clientSize(id, 1) : scrollSize(id, 0) - clientSize(id, 0)
-  scrollOffsets(self)[axis] = Math.max(0, Math.min(Number.isFinite(value) ? value : 0, Math.max(0, limit)))
+  const current = scrollOffsets(self)
+  const to = {
+    left: left === undefined ? current.left : clampScroll(id, 'left', left),
+    top: top === undefined ? current.top : clampScroll(id, 'top', top),
+  }
+  performScroll(R, self, wrap(id)!, id, behavior, to, current)
 }
 
-function scrollElement(self: Platform, args: unknown[], relative: boolean): void {
+const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
+  axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined)
+
+function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
   let left: number | undefined
   let top: number | undefined
+  let behavior: unknown
   if (args.length >= 2) {
     left = Number(args[0])
     top = Number(args[1])
   } else if (typeof args[0] === 'object' && args[0] !== null) {
-    const options = args[0] as { left?: number; top?: number }
+    const options = args[0] as { left?: number; top?: number; behavior?: unknown }
     left = options.left === undefined ? undefined : Number(options.left)
     top = options.top === undefined ? undefined : Number(options.top)
+    behavior = options.behavior
   }
-  const current = scrollOffsets(self)
-  if (left !== undefined) {
-    setScroll(self, 'left', (relative ? current.left : 0) + left)
-  }
-  if (top !== undefined) {
-    setScroll(self, 'top', (relative ? current.top : 0) + top)
-  }
+  const current = isViewportElement(idOfSelf(self))
+    ? { left: scrollValue(self, 'left'), top: scrollValue(self, 'top') }
+    : scrollOffsets(self)
+  scrollElementTo(
+    R,
+    self,
+    left === undefined ? undefined : (relative ? current.left : 0) + left,
+    top === undefined ? undefined : (relative ? current.top : 0) + top,
+    behavior,
+  )
 }
 
 function scrollValue(self: Platform, axis: 'top' | 'left'): number {
@@ -329,14 +446,14 @@ const Element = {
       binding.computedValue(id, 'visibility') !== 'visible'
     )
   },
-  scrollIntoView: (R: Realm, self: Platform, arg: unknown) => scrolled(R, scrollIntoView(idOfSelf(self), arg)),
-  scroll: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(self, args, false)),
-  scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(self, args, false)),
-  scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(self, args, true)),
+  scrollIntoView: (R: Realm, self: Platform, arg: unknown) => scrolled(R, scrollIntoView(R, idOfSelf(self), arg)),
+  scroll: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(R, self, args, false)),
+  scrollTo: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(R, self, args, false)),
+  scrollBy: (R: Realm, self: Platform, ...args: unknown[]) => scrolled(R, scrollElement(R, self, args, true)),
   get_scrollTop: (_: Realm, self: Platform) => scrollValue(self, 'top'),
-  set_scrollTop: (_: Realm, self: Platform, value: number) => setScroll(self, 'top', value),
+  set_scrollTop: (R: Realm, self: Platform, value: number) => setScroll(R, self, 'top', value),
   get_scrollLeft: (_: Realm, self: Platform) => scrollValue(self, 'left'),
-  set_scrollLeft: (_: Realm, self: Platform, value: number) => setScroll(self, 'left', value),
+  set_scrollLeft: (R: Realm, self: Platform, value: number) => setScroll(R, self, 'left', value),
   get_scrollWidth: (_: Realm, self: Platform) => scrollSize(idOfSelf(self), 0),
   get_scrollHeight: (_: Realm, self: Platform) => scrollSize(idOfSelf(self), 1),
   get_clientTop: (_: Realm, self: Platform) => {
@@ -370,13 +487,49 @@ function align(position: string, start: number, size: number, current: number, c
   }
 }
 
-function scrollIntoView(id: number, arg: unknown): void {
-  const options = typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string }) : {}
+const reverse = (position: string, reversed: boolean): string =>
+  reversed && position === 'start' ? 'end' : reversed && position === 'end' ? 'start' : position
+
+function physicalAlignment(id: number, block: string, inline: string): { x: string; y: string } {
+  const mode = binding.computedValue(id, 'writing-mode') ?? 'horizontal-tb'
+  const rtl = binding.computedValue(id, 'direction') === 'rtl'
+  if (mode === 'horizontal-tb') {
+    return { x: reverse(inline, rtl), y: block }
+  }
+  return {
+    x: reverse(block, mode === 'vertical-rl' || mode === 'sideways-rl'),
+    y: reverse(inline, (mode === 'sideways-lr') !== rtl),
+  }
+}
+
+const SIDES = ['top', 'right', 'bottom', 'left'] as const
+
+function scrollEdges(id: number, property: string, basis: [number, number]): number[] {
+  return SIDES.map((side, index) => {
+    const value = binding.computedValue(id, `${property}-${side}`) ?? ''
+    const length = Number.parseFloat(value)
+    if (!Number.isFinite(length)) {
+      return 0
+    }
+    return value.endsWith('%') ? (length * basis[index % 2 === 0 ? 1 : 0]) / 100 : length
+  })
+}
+
+function scrollIntoView(R: Realm, id: number, arg: unknown): void {
+  const options =
+    typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
   const inline = options.inline ?? 'nearest'
-  const target = metrics(id)
-  if (target === null) {
+  const found = metrics(id)
+  if (found === null) {
     return
+  }
+  const margin = scrollEdges(id, 'scroll-margin', [0, 0])
+  const target = {
+    x: found.x - margin[3],
+    y: found.y - margin[0],
+    width: found.width + margin[1] + margin[3],
+    height: found.height + margin[0] + margin[2],
   }
   let fixed = position(id) === 'fixed'
   for (
@@ -388,34 +541,62 @@ function scrollIntoView(id: number, arg: unknown): void {
       break
     }
     fixed ||= position(ancestor) === 'fixed'
-    const vertical = SCROLLING.has(binding.computedValue(ancestor, 'overflow-y') ?? '')
-    const horizontal = SCROLLING.has(binding.computedValue(ancestor, 'overflow-x') ?? '')
+    const document = ownerDocumentOf(ancestor)
+    const propagated =
+      ancestor === bodyOf(document) &&
+      ['overflow-x', 'overflow-y'].every(
+        (property) => binding.computedValue(documentElementOf(document), property) === 'visible',
+      )
+    const vertical = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-y') ?? '')
+    const horizontal = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-x') ?? '')
     const box = metrics(ancestor)
     if ((!vertical && !horizontal) || box === null) {
       continue
     }
     const wrapper = Platform.unwrap(wrap(ancestor)!)!
     const current = scrollOffsets(wrapper)
-    if (vertical) {
-      const top = target.y - box.y - box.border[0]
-      setScroll(wrapper, 'top', align(block, top, target.height, current.top, clientSize(ancestor, 1)))
-    }
-    if (horizontal) {
-      const left = target.x - box.x - box.border[3]
-      setScroll(wrapper, 'left', align(inline, left, target.width, current.left, clientSize(ancestor, 0)))
-    }
+    const edge = physicalAlignment(ancestor, block, inline)
+    const width = clientSize(ancestor, 0)
+    const height = clientSize(ancestor, 1)
+    const padding = scrollEdges(ancestor, 'scroll-padding', [width, height])
+    scrollElementTo(
+      R,
+      wrapper,
+      horizontal
+        ? align(
+            edge.x,
+            target.x - box.x - box.border[3] - padding[3],
+            target.width,
+            current.left,
+            width - padding[1] - padding[3],
+          )
+        : undefined,
+      vertical
+        ? align(
+            edge.y,
+            target.y - box.y - box.border[0] - padding[0],
+            target.height,
+            current.top,
+            height - padding[0] - padding[2],
+          )
+        : undefined,
+      options.behavior,
+    )
   }
-  const view = hooks.defaultView(ownerDocumentOf(id)) as (Viewport & { scrollTo(x: number, y: number): void }) | null
+  const view = hooks.defaultView(ownerDocumentOf(id)) as
+    | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): void })
+    | null
   if (view === null || fixed) {
     return
   }
   const shift = scrollShift(id)
   const top = target.y - (shift.y - view.scrollY)
   const left = target.x - (shift.x - view.scrollX)
-  view.scrollTo(
-    Math.max(0, align(inline, left, target.width, view.scrollX, view.innerWidth)),
-    Math.max(0, align(block, top, target.height, view.scrollY, view.innerHeight)),
-  )
+  view.scroll({
+    left: Math.max(0, align(inline, left, target.width, view.scrollX, view.innerWidth)),
+    top: Math.max(0, align(block, top, target.height, view.scrollY, view.innerHeight)),
+    behavior: options.behavior,
+  })
 }
 
 const HTMLElement = {
@@ -426,33 +607,224 @@ const HTMLElement = {
   get_offsetHeight: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.height ?? 0),
 }
 
-function hitTest(document: number, x: number, y: number): number {
-  const view = viewport(document)
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
-    return 0
-  }
-  syncStates(document)
-  let hit = binding.elementFromPoint(document, x + view.scrollX, y + view.scrollY)
-  while (hit !== 0 && rootOf(hit) !== document) {
-    hit = hooks.shadowHost(rootOf(hit))
-  }
-  return hit
-}
-
 const docId = (self: Platform): number => NodeImpl.id(self as NodeImpl)
 
-const Document = {
-  elementFromPoint: (_: Realm, self: Platform, x: number, y: number) => wrap(hitTest(docId(self), x, y)),
-  elementsFromPoint(_: Realm, self: Platform, x: number, y: number): object[] {
-    const result: object[] = []
-    for (let id = hitTest(docId(self), x, y); id !== 0 && kindOf(id) === ELEMENT_NODE; id = parentOf(id)) {
-      result.push(wrap(id)!)
+function elementsAt(self: Platform, x: number, y: number, all: boolean): object[] {
+  const context = docId(self)
+  const document = isShadowRootId(context) ? ownerDocumentOf(context) : context
+  const view = viewport(document)
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+    return []
+  }
+  syncStates(document)
+  const target = wrap(context)
+  const result: object[] = []
+  for (const id of binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)) {
+    const element = retarget(wrap(id), target)!
+    if (!result.includes(element)) {
+      result.push(element)
+      if (!all) {
+        break
+      }
     }
-    return result
-  },
+  }
+  return result
+}
+
+const DocumentOrShadowRoot = {
+  elementFromPoint: (_: Realm, self: Platform, x: number, y: number) => elementsAt(self, x, y, false)[0] ?? null,
+  elementsFromPoint: (_: Realm, self: Platform, x: number, y: number) => elementsAt(self, x, y, true),
+}
+
+const Document = {
+  ...DocumentOrShadowRoot,
   get_scrollingElement(_: Realm, self: Platform): object | null {
     const document = docId(self)
     return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
+  },
+}
+
+interface PointInit {
+  x?: number
+  y?: number
+  z?: number
+  w?: number
+}
+
+interface QuadInit {
+  p1?: PointInit
+  p2?: PointInit
+  p3?: PointInit
+  p4?: PointInit
+}
+
+class QuadImpl extends StateImpl<{ points: object[] }> {}
+
+const pointOf = (R: Realm, init: PointInit = {}): object =>
+  createPoint(R, { x: init.x ?? 0, y: init.y ?? 0, z: init.z ?? 0, w: init.w ?? 1 })
+
+const quad = (R: Realm, points: PointInit[], newTarget?: Function): object =>
+  create(R, IFACE.DOMQuad, QuadImpl, [{ points: points.map((point) => pointOf(R, point)) }], newTarget)
+
+const rectQuad = (x: number, y: number, width: number, height: number): PointInit[] => [
+  { x, y },
+  { x: x + width, y },
+  { x: x + width, y: y + height },
+  { x, y: y + height },
+]
+
+const DOMQuad = {
+  construct: (R: Realm, newTarget: Function, p1?: PointInit, p2?: PointInit, p3?: PointInit, p4?: PointInit) =>
+    quad(R, [p1 ?? {}, p2 ?? {}, p3 ?? {}, p4 ?? {}], newTarget),
+  static_fromRect: (R: Realm, other: Partial<RectState> = {}) =>
+    quad(R, rectQuad(other.x ?? 0, other.y ?? 0, other.width ?? 0, other.height ?? 0)),
+  static_fromQuad: (R: Realm, other: QuadInit = {}) =>
+    quad(R, [other.p1 ?? {}, other.p2 ?? {}, other.p3 ?? {}, other.p4 ?? {}]),
+  get_p1: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[0],
+  get_p2: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[1],
+  get_p3: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[2],
+  get_p4: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[3],
+  getBounds(R: Realm, self: Platform): object {
+    const points = StateImpl.state(self as QuadImpl).points.map((point) => pointValues(point))
+    const xs = points.map((point) => point.x)
+    const ys = points.map((point) => point.y)
+    const left = Math.min(...xs)
+    const top = Math.min(...ys)
+    return rect(R, left, top, Math.max(...xs) - left, Math.max(...ys) - top)
+  },
+}
+
+type BoxType = 'margin' | 'border' | 'padding' | 'content'
+
+const IDENTITY = translation(0, 0, 0)
+
+function textParent(id: number): number {
+  const parent = parentOf(id)
+  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+}
+
+function localToViewport(id: number): { matrix: number[]; box: Metrics | null } | null {
+  if (kindOf(id) === DOCUMENT_NODE) {
+    return { matrix: IDENTITY, box: null }
+  }
+  if (kindOf(id) !== ELEMENT_NODE) {
+    const parent = textParent(id)
+    const local = parent === 0 || kindOf(parent) !== ELEMENT_NODE ? null : localToViewport(parent)
+    return local === null ? null : { matrix: local.matrix, box: null }
+  }
+  const found = metrics(id)
+  if (found === null) {
+    return null
+  }
+  const shift = scrollShift(id)
+  const transform = binding.layoutTransform(id)
+  const placed = translation(found.x, found.y, 0)
+  return {
+    matrix: multiply(translation(-shift.x, -shift.y, 0), transform.length === 0 ? placed : multiply(transform, placed)),
+    box: found,
+  }
+}
+
+function boxOffset(box: Metrics | null, type: BoxType = 'border'): [number, number] {
+  if (box === null || type === 'border') {
+    return [0, 0]
+  }
+  if (type === 'margin') {
+    return [-box.margin[3], -box.margin[0]]
+  }
+  if (type === 'padding') {
+    return [box.border[3], box.border[0]]
+  }
+  return [box.border[3] + box.padding[3], box.border[0] + box.padding[0]]
+}
+
+interface ConvertOptions {
+  fromBox?: BoxType
+  toBox?: BoxType
+}
+
+function converter(R: Realm, self: Platform, from: object, options: ConvertOptions = {}) {
+  const source = localToViewport(nodeId(from))
+  const target = localToViewport(docId(self))
+  if (source === null || target === null) {
+    throw domException(R, 'NotFoundError', 'The node has no box.')
+  }
+  const inverse = invert(target.matrix) ?? IDENTITY
+  const [fromX, fromY] = boxOffset(source.box, options.fromBox)
+  const [toX, toY] = boxOffset(target.box, options.toBox)
+  return (point: PointInit): PointInit => {
+    const [x, y] = apply(inverse, ...apply(source.matrix, (point.x ?? 0) + fromX, (point.y ?? 0) + fromY))
+    return { x: x - toX, y: y - toY }
+  }
+}
+
+function convertQuad(R: Realm, self: Platform, points: PointInit[], from: object, options?: ConvertOptions): object {
+  const convert = converter(R, self, from, options)
+  return quad(R, points.map(convert))
+}
+
+function getBoxQuads(R: Realm, self: Platform, options: { box?: BoxType; relativeTo?: object } = {}): object[] {
+  const id = docId(self)
+  const document = kindOf(id) === DOCUMENT_NODE ? id : ownerDocumentOf(id)
+  const relativeTo = options.relativeTo ?? wrap(document)!
+  const target = Platform.unwrap(relativeTo)!
+  if (kindOf(id) === DOCUMENT_NODE) {
+    const view = viewport(document)
+    return [convertQuad(R, target, rectQuad(0, 0, view.innerWidth, view.innerHeight), wrap(document)!)]
+  }
+  if (kindOf(id) !== ELEMENT_NODE) {
+    const values = clientRects(id)
+    const result: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
+      result.push(convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!))
+    }
+    return result
+  }
+  const found = metrics(id)
+  if (found === null) {
+    return []
+  }
+  const node = wrap(id)!
+  if (found.inline) {
+    const values = clientRects(id)
+    const result: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const points = rectQuad(
+        values[index] - found.x,
+        values[index + 1] - found.y,
+        values[index + 2],
+        values[index + 3],
+      )
+      result.push(convertQuad(R, target, points, node))
+    }
+    return result
+  }
+  const [x, y] = boxOffset(found, options.box)
+  const [border, padding, margin] = [found.border, found.padding, found.margin]
+  const inset =
+    options.box === 'margin'
+      ? [-margin[0], -margin[1], -margin[2], -margin[3]]
+      : options.box === 'padding'
+        ? border
+        : options.box === 'content'
+          ? border.map((value, side) => value + padding[side])
+          : [0, 0, 0, 0]
+  return [
+    convertQuad(R, target, rectQuad(x, y, found.width - inset[1] - inset[3], found.height - inset[0] - inset[2]), node),
+  ]
+}
+
+const GeometryUtils = {
+  getBoxQuads,
+  convertQuadFromNode: (R: Realm, self: Platform, init: QuadInit, from: object, options?: ConvertOptions) =>
+    convertQuad(R, self, [init.p1 ?? {}, init.p2 ?? {}, init.p3 ?? {}, init.p4 ?? {}], from, options),
+  convertRectFromNode: (R: Realm, self: Platform, other: object, from: object, options?: ConvertOptions) => {
+    const state = rectState(Platform.unwrap(other)!)
+    return convertQuad(R, self, rectQuad(state.x, state.y, state.width, state.height), from, options)
+  },
+  convertPointFromNode(R: Realm, self: Platform, point: PointInit, from: object, options?: ConvertOptions): object {
+    return pointOf(R, converter(R, self, from, options)(point))
   },
 }
 
@@ -465,8 +837,11 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   DOMRectReadOnly: rectReadOnly(IFACE.DOMRectReadOnly),
   DOMRect,
   DOMRectList,
-  Element,
+  DOMQuad,
+  Element: { ...Element, ...GeometryUtils },
+  Text: GeometryUtils,
   HTMLElement,
-  Document,
+  Document: { ...Document, ...GeometryUtils },
+  ShadowRoot: DocumentOrShadowRoot,
   Range,
 }

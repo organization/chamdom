@@ -285,7 +285,7 @@ const isShadowIncludingInclusiveAncestor = (ancestor: number, node: number): boo
   return false
 }
 
-function retarget(a: object | null, b: object | null): object | null {
+export function retarget(a: object | null, b: object | null): object | null {
   let current = a
   for (;;) {
     if (current === null || !isNodeObject(current)) {
