@@ -179,6 +179,11 @@ pub fn set_content_type(document: u32, content_type: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_default_language(document: u32, language: String) {
+    with(|tree| tree.set_default_language(node(document), &language));
+}
+
+#[napi(catch_unwind)]
 pub fn parse_html(html: String, scripting: bool) -> u32 {
     with(|tree| tree.parse_html_document(&html, scripting).get())
 }
