@@ -309,6 +309,7 @@ hooks.setTimeout = queueTask
 hooks.anyShadowRoots = hasShadowRoots
 hooks.shadowHost = shadowHost
 hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
+hooks.delegatesFocus = (root) => shadowInfo(root).delegatesFocus
 hooks.assignedSlot = assignedSlot
 hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
