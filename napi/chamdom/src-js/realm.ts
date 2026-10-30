@@ -8,7 +8,7 @@ import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
 import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
-import { scriptOptions } from './modules.ts'
+import { contextOptions, scriptOptions } from './modules.ts'
 import { realmsByPrototype } from './platform.ts'
 import type { FetchedResource, NetworkFetcher } from './redirects.ts'
 
@@ -102,7 +102,12 @@ function writeCache(): void {
 type Factory = (I: unknown, host: unknown, realm: Realm) => Realm
 
 export function createRealm(isolated: boolean): Realm {
-  const context = isolated ? vm.createContext(vm.constants.DONT_CONTEXTIFY) : undefined
+  const context = isolated
+    ? vm.createContext(
+        vm.constants.DONT_CONTEXTIFY,
+        contextOptions(() => realm),
+      )
+    : undefined
   const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
   const intrinsics =
     context === undefined
