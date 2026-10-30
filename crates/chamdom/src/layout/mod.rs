@@ -670,14 +670,21 @@ impl Tree {
         rects
     }
 
-    pub fn element_from_point(&mut self, document: NodeId, x: f32, y: f32) -> Option<NodeId> {
-        let root = self.document_element(document)?;
-        self.document_layout(document)?;
-        let layout = self.layouts.get(&document)?;
-        let Some(&start) = layout.principal.get(&root) else {
-            return Some(root);
+    pub fn elements_from_point(&mut self, document: NodeId, x: f32, y: f32) -> Vec<NodeId> {
+        let mut hits = Vec::new();
+        let Some(root) = self.document_element(document) else {
+            return hits;
         };
-        Some(self.hit_context(layout, start, x, y).unwrap_or(root))
+        if self.document_layout(document).is_some()
+            && let Some(layout) = self.layouts.get(&document)
+            && let Some(&start) = layout.principal.get(&root)
+        {
+            self.hit_context(layout, start, x, y, &mut hits);
+        }
+        if hits.last() != Some(&root) {
+            hits.push(root);
+        }
+        hits
     }
 
     fn hit_context(
@@ -686,7 +693,8 @@ impl Tree {
         context: usize,
         x: f32,
         y: f32,
-    ) -> Option<NodeId> {
+        hits: &mut Vec<NodeId>,
+    ) {
         let mut negative = Vec::new();
         let mut flow = Vec::new();
         let mut positioned = Vec::new();
@@ -713,26 +721,31 @@ impl Tree {
         }
         negative.sort_by_key(|&(z, _)| z);
         positive.sort_by_key(|&(z, _)| z);
-        positive
+        for index in positive
             .iter()
             .rev()
             .map(|&(_, index)| index)
             .chain(positioned.iter().rev().copied())
-            .find_map(|index| ensure_sufficient_stack(|| self.hit_context(layout, index, x, y)))
-            .or_else(|| {
-                flow.iter()
-                    .rev()
-                    .find_map(|&index| self.hit_box(layout, index, x, y))
-            })
-            .or_else(|| {
-                negative.iter().rev().find_map(|&(_, index)| {
-                    ensure_sufficient_stack(|| self.hit_context(layout, index, x, y))
-                })
-            })
-            .or_else(|| self.hit_box(layout, context, x, y))
+        {
+            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+        }
+        for &index in flow.iter().rev() {
+            self.hit_box(layout, index, x, y, hits);
+        }
+        for &(_, index) in negative.iter().rev() {
+            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+        }
+        self.hit_box(layout, context, x, y, hits);
     }
 
-    fn hit_box(&self, layout: &DocumentLayout, index: usize, x: f32, y: f32) -> Option<NodeId> {
+    fn hit_box(
+        &self,
+        layout: &DocumentLayout,
+        index: usize,
+        x: f32,
+        y: f32,
+        hits: &mut Vec<NodeId>,
+    ) {
         let item = &layout.boxes[index];
         let size = item.layout.size;
         let inside = x >= item.origin.x
@@ -744,11 +757,26 @@ impl Tree {
             || item.style.get_inherited_ui().pointer_events
                 == style::computed_values::pointer_events::T::None
         {
-            return None;
+            return;
         }
-        let Some(text) = item.text.as_deref() else {
-            return Some(item.element);
-        };
+        if let Some(hit) = self.hit_text(layout, index, x, y) {
+            hits.push(hit);
+            let mut ancestor = self.layout_parent(hit);
+            while let Some(current) = ancestor
+                && current != item.element
+            {
+                if layout.inline_roots.get(&current) == Some(&index) {
+                    hits.push(current);
+                }
+                ancestor = self.layout_parent(current);
+            }
+        }
+        hits.push(item.element);
+    }
+
+    fn hit_text(&self, layout: &DocumentLayout, index: usize, x: f32, y: f32) -> Option<NodeId> {
+        let item = &layout.boxes[index];
+        let text = item.text.as_deref()?;
         let brush = text.lines().find_map(|line| {
             line.items().find_map(|entry| match entry {
                 PositionedLayoutItem::GlyphRun(run) => {
@@ -784,17 +812,18 @@ impl Tree {
                     hit = element;
                 }
             }
-            return Some(hit);
+            return (hit != item.element).then_some(hit);
         };
         if self.node_type(node) != NodeType::Text {
-            return Some(node);
+            return (node != item.element).then_some(node);
         }
         let parent = self.parent(node)?;
-        Some(if self.node_type(parent) == NodeType::Element {
+        let hit = if self.node_type(parent) == NodeType::Element {
             parent
         } else {
-            self.shadow_host(parent).unwrap_or(item.element)
-        })
+            self.shadow_host(parent)?
+        };
+        (hit != item.element).then_some(hit)
     }
 
     pub(crate) fn release_layouts(&mut self, document: NodeId) {

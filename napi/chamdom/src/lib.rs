@@ -855,11 +855,13 @@ pub fn layout_client_rects(element: u32) -> Vec<f64> {
 }
 
 #[napi(catch_unwind)]
-pub fn element_from_point(document: u32, x: f64, y: f64) -> u32 {
+pub fn elements_from_point(document: u32, x: f64, y: f64) -> Vec<u32> {
     #[allow(clippy::cast_possible_truncation)]
     with(|tree| {
-        tree.element_from_point(node(document), x as f32, y as f32)
-            .map_or(0, NodeId::get)
+        tree.elements_from_point(node(document), x as f32, y as f32)
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
     })
 }
 
