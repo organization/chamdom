@@ -26,6 +26,23 @@ use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, T
 
 pub(crate) const STATE_KNOWN: u64 = 1 << 63;
 
+static HEADING_OFFSET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingoffset"));
+static HEADING_RESET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingreset"));
+
+fn heading_offset_value(value: &str) -> u64 {
+    let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
+    if value.starts_with('-') {
+        return 0;
+    }
+    let value = value.strip_prefix('+').unwrap_or(value);
+    let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    match value[..digits].parse::<u64>() {
+        Ok(number) => number.min(9),
+        Err(_) if digits > 0 => 9,
+        Err(_) => 0,
+    }
+}
+
 impl Store {
     pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
         let name = match self.node_type(node) {
@@ -202,7 +219,34 @@ impl<'a> ElementRef<'a> {
             local_name!("h6") => 6,
             _ => return ElementState::empty(),
         };
+        let level = (level + self.heading_offset()).min(9);
         ElementState::from_bits_retain(level << style_dom::HEADING_LEVEL_OFFSET)
+    }
+
+    fn heading_offset(self) -> u64 {
+        let store = self.store();
+        let mut offset: u64 = 0;
+        let mut current = Some(self.node());
+        while let Some(node) = current {
+            if let Some(element) = store.element(node)
+                && element.name.ns == ns!(html)
+            {
+                offset += element
+                    .attribute(&ns!(), &HEADING_OFFSET)
+                    .map_or(0, heading_offset_value);
+                if offset >= 9 || element.attribute(&ns!(), &HEADING_RESET).is_some() {
+                    break;
+                }
+            }
+            current = store.parent(node).map(|parent| {
+                if store.is_shadow_root(parent) {
+                    NodeId::new(store.get(parent, Field::Name)).unwrap_or(parent)
+                } else {
+                    parent
+                }
+            });
+        }
+        offset
     }
 
     pub(crate) fn direction_state(self) -> ElementState {
