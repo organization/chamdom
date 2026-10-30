@@ -336,11 +336,20 @@ const PSEUDOS = new Set([
 ])
 const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter'])
 
+const escapedCodePoint = (code: number): string =>
+  code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\ufffd' : String.fromCodePoint(code)
+
 function pseudoElement(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null || !value.startsWith(':')) {
     return undefined
   }
-  const name = asciiLowercase(value.replace(/^::?/, ''))
+  const name = asciiLowercase(
+    value
+      .replace(/^::?/, '')
+      .replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^0-9a-f\n\r\f]))/gi, (_, hex: string | undefined, other: string) =>
+        hex === undefined ? other : escapedCodePoint(Number.parseInt(hex, 16)),
+      ),
+  )
   const legacy = !value.startsWith('::')
   return PSEUDOS.has(name) && (!legacy || LEGACY_PSEUDOS.has(name)) ? `::${name}` : null
 }
