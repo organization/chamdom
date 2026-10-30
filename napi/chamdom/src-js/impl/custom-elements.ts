@@ -1051,6 +1051,12 @@ export function attachShadowRegistry(
   return (root) => setRegistry(root, registry)
 }
 
+export function inheritParsedRegistry(parent: number): void {
+  if (registriesInUse && nodeRegistries.has(parent)) {
+    write(parent, KIND, read(parent, KIND) | INHERIT_REGISTRY)
+  }
+}
+
 export function parsedWithRegistry(root: number, registry: Registry | null): void {
   if (!registriesInUse) {
     return
