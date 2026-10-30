@@ -368,6 +368,17 @@ function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
   return Math.max(min, Math.min(Number.isFinite(value) ? value : 0, max))
 }
 
+function hasScrollingBox(id: number): boolean {
+  const document = ownerDocumentOf(id)
+  const root = documentElementOf(document)
+  const overflows = (element: number): string[] =>
+    ['overflow-x', 'overflow-y'].map((property) => binding.computedValue(element, property) ?? 'visible')
+  if (id === root || (id === bodyOf(document) && overflows(root).every((value) => value === 'visible'))) {
+    return false
+  }
+  return overflows(id).some((value) => SCROLLING.has(value))
+}
+
 function scrollElementTo(
   R: Realm,
   self: Platform,
@@ -381,6 +392,9 @@ function scrollElementTo(
       scroll(options: { left?: number; top?: number; behavior?: unknown }): void
     } | null
     view?.scroll({ left, top, behavior })
+    return
+  }
+  if (!hasScrollingBox(id)) {
     return
   }
   const current = scrollOffsets(self)
@@ -421,6 +435,9 @@ function scrollElement(R: Realm, self: Platform, args: unknown[], relative: bool
 
 function scrollValue(self: Platform, axis: 'top' | 'left'): number {
   const id = idOfSelf(self)
+  if (id === documentElementOf(ownerDocumentOf(id)) && quirks(ownerDocumentOf(id))) {
+    return 0
+  }
   if (isViewportElement(id)) {
     const view = viewport(ownerDocumentOf(id))
     return axis === 'top' ? view.scrollY : view.scrollX
