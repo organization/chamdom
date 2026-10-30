@@ -8,12 +8,12 @@ chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The
 
 Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `chamdom` branch of [organization/stylo](https://github.com/organization/stylo), a fork of `servo/stylo` that starts from its `main` branch. The workspace `Cargo.toml` patches every Stylo crate to that branch, and `Cargo.lock` pins the commit. `stylo_taffy` is copied into `vendor/stylo_taffy` from its 0.3.0-beta.4 release, with Blitz's changes for that Stylo applied. Each document gets one `Stylist`, created on its first style query.
 
-The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on.
+The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on. It also builds the standard properties and values that upstream compiles only for Gecko, such as scroll snapping, column rules, the `break-*` values, motion path, `contain-intrinsic-*`, SVG presentation properties and the ruby `display` types, each behind a `layout.css.*.enabled` pref.
 
 ### Stylesheets and CSSOM
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
-- Preferences that Servo leaves off, such as `:has()`, `:nth-child(of)`, container queries, `@page` and `writing-mode`, are turned on at start.
+- Preferences that Servo leaves off, such as `:has()`, `:nth-child(of)`, container queries, `@page`, `writing-mode`, counters, columns, masks and the fork's properties above, are turned on at start. `zoom` stays off because layout and the geometry APIs do not apply it.
 - Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
 - `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
 - The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.
@@ -99,9 +99,9 @@ The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elemen
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 190,063 / 221,348 | 156,208 / 219,494 |
-| The 2,576 CSS and observer files | 38,291 / 48,941   | 28,391 / 47,890   |
-| The 1,186 CSS `parsing/` files   | 24,749 / 31,972   | 18,423 / 31,882   |
+| All 9,153 files                  | 192,914 / 221,865 | 156,208 / 219,494 |
+| The 2,576 CSS and observer files | 41,114 / 49,458   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 27,190 / 31,982   | 18,423 / 31,882   |
 
 The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
