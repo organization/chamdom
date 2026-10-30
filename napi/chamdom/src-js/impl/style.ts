@@ -512,6 +512,23 @@ const PADDING_SIDES: Record<string, number> = {
   'padding-left': 3,
 }
 
+const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid'])
+
+function minSize(id: number, name: string): string {
+  const value = binding.computedValue(id, name) ?? ''
+  if (value !== 'auto') {
+    return value
+  }
+  if (!binding.isBeingRendered(id)) {
+    return '0px'
+  }
+  if (binding.computedValue(id, 'aspect-ratio') !== 'auto') {
+    return value
+  }
+  const container = binding.containingBlock(id)
+  return container !== 0 && ITEM_CONTAINERS.has(binding.computedValue(container, 'display') ?? '') ? value : '0px'
+}
+
 function usedSize(id: number, name: string): string | null {
   const box = metrics(id)
   if (box === null || box.inline) {
@@ -591,6 +608,9 @@ class ComputedValues {
       if (resolved !== null) {
         return resolved
       }
+    }
+    if (this.#pseudo === undefined && (name === 'min-width' || name === 'min-height')) {
+      return minSize(this.#id, name)
     }
     return binding.computedValue(this.#id, name, this.#pseudo) ?? ''
   }
