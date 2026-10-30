@@ -169,6 +169,9 @@ function selectResource(R: Realm, self: Platform): void {
     queueMediaTask(R, self, (_, current) => {
       if (current) {
         state.networkState = NETWORK_NO_SOURCE
+        for (const play of state.plays.splice(0)) {
+          play.reject(domException(R, 'NotSupportedError', 'The element has no supported sources.'))
+        }
       }
     })
   }
@@ -248,6 +251,9 @@ const HTMLMediaElement = {
     const state = mediaState(self)
     if (state.error !== null) {
       return R.intrinsics.Promise.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
+    }
+    if (state.networkState === NETWORK_EMPTY) {
+      selectResource(R, self)
     }
     const promise = new R.intrinsics.Promise<undefined>((resolve, reject) => state.plays.push({ resolve, reject }))
     if (state.paused) {
