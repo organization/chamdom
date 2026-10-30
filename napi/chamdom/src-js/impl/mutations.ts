@@ -15,6 +15,8 @@ const after = (R: Realm): void => {
   hooks.afterMutation(R)
 }
 
+export const instructionAttributes = new Map<number, Map<string, string>>()
+
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
     noteRemoval(parentOf(node))
@@ -109,6 +111,7 @@ export const mutations = {
     }
     const removed = Math.min(count, current.length - offset)
     queueCharacterDataRecord(id, current)
+    instructionAttributes.delete(id)
     binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed))
     for (const range of liveRanges(id)) {
       if (range.start === id && range.startOffset > offset && range.startOffset <= offset + removed) {

@@ -29,7 +29,7 @@ import { nodeId, ownerDocumentOf, registerWrapper, wrap } from '../wrap.ts'
 import { syncStates } from './states.ts'
 import { attrState, attrValue, isAttr } from './attr.ts'
 import { childNodesList, createCollection, staticNodeList } from './collections.ts'
-import { mutations } from './mutations.ts'
+import { instructionAttributes, mutations } from './mutations.ts'
 import {
   firstChildOf,
   following,
@@ -906,8 +906,129 @@ export const Comment = {
   construct: createCharacterData(IFACE.Comment, (document, data) => binding.createComment(document, data)),
 }
 
+const XML_NAME_START =
+  ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}'
+const PSEUDO_REFERENCE = '&#[0-9]+;|&#x[0-9a-fA-F]+;|&(?:amp|lt|gt|quot|apos);'
+const PSEUDO_ATTRIBUTE = new RegExp(
+  `([${XML_NAME_START}][${XML_NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F\\u2040]*)[\\t\\n\\r ]*=[\\t\\n\\r ]*(?:"((?:[^"<&]|${PSEUDO_REFERENCE})*)"|'((?:[^'<&]|${PSEUDO_REFERENCE})*)')`,
+  'uy',
+)
+const PSEUDO_SPACE = /[\t\n\r ]+/y
+const PREDEFINED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+const isXMLChar = (code: number): boolean =>
+  code === 0x9 ||
+  code === 0xa ||
+  code === 0xd ||
+  (code >= 0x20 && code <= 0xd7ff) ||
+  (code >= 0xe000 && code <= 0xfffd) ||
+  (code >= 0x10000 && code <= 0x10ffff)
+
+function decodePseudoAttributeValue(value: string): string | null {
+  let legal = true
+  const decoded = value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (_, reference: string) => {
+    if (reference[0] !== '#') {
+      return PREDEFINED_ENTITIES[reference]
+    }
+    const code = reference[1] === 'x' ? parseInt(reference.slice(2), 16) : parseInt(reference.slice(1), 10)
+    if (!isXMLChar(code)) {
+      legal = false
+      return ''
+    }
+    return String.fromCodePoint(code)
+  })
+  return legal ? decoded : null
+}
+
+function parsePseudoAttributes(data: string): Map<string, string> | null {
+  const result = new Map<string, string>()
+  let index = 0
+  let separated = true
+  for (;;) {
+    PSEUDO_SPACE.lastIndex = index
+    if (PSEUDO_SPACE.test(data)) {
+      index = PSEUDO_SPACE.lastIndex
+      separated = true
+    }
+    if (index === data.length) {
+      return result
+    }
+    PSEUDO_ATTRIBUTE.lastIndex = index
+    const match = separated ? PSEUDO_ATTRIBUTE.exec(data) : null
+    if (match === null) {
+      return null
+    }
+    const value = decodePseudoAttributeValue(match[2] ?? match[3])
+    if (value === null || result.has(match[1])) {
+      return null
+    }
+    result.set(match[1], value)
+    index = PSEUDO_ATTRIBUTE.lastIndex
+    separated = false
+  }
+}
+
+const instructionAttributeMap = (id: number): Map<string, string> =>
+  instructionAttributes.get(id) ?? parsePseudoAttributes(binding.data(id)) ?? new Map()
+
+function updateDataFromAttributes(R: Realm, id: number, attributes: Map<string, string>): void {
+  const data = [...attributes]
+    .map(
+      ([name, value]) =>
+        `${name}="${value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')}"`,
+    )
+    .join(' ')
+  mutations.replaceData(R, id, 0, binding.data(id).length, data)
+  instructionAttributes.set(id, attributes)
+}
+
+const validAttributeName = (R: Realm, name: string): void => {
+  if (!binding.isValidAttributeLocalName(name)) {
+    throw domException(R, 'InvalidCharacterError', `'${name}' is not a valid attribute name.`)
+  }
+}
+
 export const ProcessingInstruction = {
+  construct(R: Realm, newTarget: Function, target: string, data: string): object {
+    const id = check(R, binding.createProcessingInstruction(R.document, target, data))
+    const object = create(R, IFACE.ProcessingInstruction, NodeImpl, [id], newTarget)
+    registerWrapper(id, object)
+    return object
+  },
   get_target: (_: Realm, self: Platform) => binding.processingInstructionTarget(idOfSelf(self)),
+  hasAttributes: (_: Realm, self: Platform) => instructionAttributeMap(idOfSelf(self)).size > 0,
+  getAttributeNames: (_: Realm, self: Platform) => [...instructionAttributeMap(idOfSelf(self)).keys()],
+  getAttribute: (_: Realm, self: Platform, name: string) => instructionAttributeMap(idOfSelf(self)).get(name) ?? null,
+  hasAttribute: (_: Realm, self: Platform, name: string) => instructionAttributeMap(idOfSelf(self)).has(name),
+  setAttribute(R: Realm, self: Platform, name: string, value: string): void {
+    validAttributeName(R, name)
+    const id = idOfSelf(self)
+    updateDataFromAttributes(R, id, new Map(instructionAttributeMap(id)).set(name, value))
+  },
+  removeAttribute(R: Realm, self: Platform, name: string): void {
+    const id = idOfSelf(self)
+    const attributes = new Map(instructionAttributeMap(id))
+    attributes.delete(name)
+    updateDataFromAttributes(R, id, attributes)
+  },
+  toggleAttribute(R: Realm, self: Platform, name: string, force?: boolean): boolean {
+    validAttributeName(R, name)
+    const id = idOfSelf(self)
+    const attributes = new Map(instructionAttributeMap(id))
+    if (!attributes.has(name)) {
+      if (force === false) {
+        return false
+      }
+      updateDataFromAttributes(R, id, attributes.set(name, ''))
+      return true
+    }
+    if (force !== true) {
+      attributes.delete(name)
+      updateDataFromAttributes(R, id, attributes)
+      return false
+    }
+    return true
+  },
 }
 
 export const CDATASection = {}
