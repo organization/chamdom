@@ -503,14 +503,34 @@ function physicalAlignment(id: number, block: string, inline: string): { x: stri
   }
 }
 
+const SIDES = ['top', 'right', 'bottom', 'left'] as const
+
+function scrollEdges(id: number, property: string, basis: [number, number]): number[] {
+  return SIDES.map((side, index) => {
+    const value = binding.computedValue(id, `${property}-${side}`) ?? ''
+    const length = Number.parseFloat(value)
+    if (!Number.isFinite(length)) {
+      return 0
+    }
+    return value.endsWith('%') ? (length * basis[index % 2 === 0 ? 1 : 0]) / 100 : length
+  })
+}
+
 function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   const options =
     typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
   const inline = options.inline ?? 'nearest'
-  const target = metrics(id)
-  if (target === null) {
+  const found = metrics(id)
+  if (found === null) {
     return
+  }
+  const margin = scrollEdges(id, 'scroll-margin', [0, 0])
+  const target = {
+    x: found.x - margin[3],
+    y: found.y - margin[0],
+    width: found.width + margin[1] + margin[3],
+    height: found.height + margin[0] + margin[2],
   }
   let fixed = position(id) === 'fixed'
   for (
@@ -531,14 +551,29 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     const wrapper = Platform.unwrap(wrap(ancestor)!)!
     const current = scrollOffsets(wrapper)
     const edge = physicalAlignment(ancestor, block, inline)
+    const width = clientSize(ancestor, 0)
+    const height = clientSize(ancestor, 1)
+    const padding = scrollEdges(ancestor, 'scroll-padding', [width, height])
     scrollElementTo(
       R,
       wrapper,
       horizontal
-        ? align(edge.x, target.x - box.x - box.border[3], target.width, current.left, clientSize(ancestor, 0))
+        ? align(
+            edge.x,
+            target.x - box.x - box.border[3] - padding[3],
+            target.width,
+            current.left,
+            width - padding[1] - padding[3],
+          )
         : undefined,
       vertical
-        ? align(edge.y, target.y - box.y - box.border[0], target.height, current.top, clientSize(ancestor, 1))
+        ? align(
+            edge.y,
+            target.y - box.y - box.border[0] - padding[0],
+            target.height,
+            current.top,
+            height - padding[0] - padding[2],
+          )
         : undefined,
       options.behavior,
     )
