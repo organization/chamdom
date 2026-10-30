@@ -1,8 +1,12 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer'
+import { isAnyArrayBuffer } from 'node:util/types'
 
+import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentState } from './document.ts'
 import { createBlob, hostBlobOf } from './file.ts'
+import { formBoundary, multipart } from './form-encoding.ts'
+import { formDataEntries } from './forms.ts'
 import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 import { queueTask } from './window.ts'
 
@@ -52,20 +56,46 @@ interface ResponseInit {
   headers?: HeadersInit
 }
 
-async function bodyBytes(body: unknown): Promise<Uint8Array> {
+interface ExtractedBody {
+  bytes: Promise<Uint8Array>
+  type: string | null
+}
+
+const extracted = (bytes: Uint8Array, type: string | null = null): ExtractedBody => ({
+  bytes: Promise.resolve(bytes),
+  type,
+})
+
+function extractBody(body: unknown): ExtractedBody {
   if (body === null || body === undefined) {
-    return new Uint8Array()
+    return extracted(new Uint8Array())
   }
   if (typeof body === 'string') {
-    return Buffer.from(body, 'utf8')
+    return extracted(Buffer.from(body, 'utf8'), 'text/plain;charset=UTF-8')
   }
-  if (body instanceof ArrayBuffer) {
-    return new Uint8Array(body.slice(0))
+  if (isAnyArrayBuffer(body)) {
+    return extracted(new Uint8Array(body.slice(0)))
   }
   if (ArrayBuffer.isView(body)) {
-    return new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength))
+    return extracted(new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)))
   }
-  return new Uint8Array(await hostBlobOf(body as object).arrayBuffer())
+  if (body instanceof URLSearchParams) {
+    return extracted(Buffer.from(body.toString(), 'utf8'), 'application/x-www-form-urlencoded;charset=UTF-8')
+  }
+  const target = typeof body === 'object' ? Platform.unwrap(body) : null
+  const entries = target === null ? null : formDataEntries(target)
+  if (entries !== null) {
+    const boundary = formBoundary()
+    return {
+      bytes: multipart(entries, 'UTF-8', boundary).then((encoded) => encoded.body),
+      type: `multipart/form-data; boundary=${boundary}`,
+    }
+  }
+  const blob = hostBlobOf(body as object)
+  return {
+    bytes: blob.arrayBuffer().then((buffer) => new Uint8Array(buffer)),
+    type: blob.type === '' ? null : blob.type,
+  }
 }
 
 export function fetchGlobals(R: Realm): Record<string, unknown> {
@@ -84,7 +114,8 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
       if (status < 200 || status > 599) {
         throw new R.intrinsics.RangeError(`The status ${status} is outside the range [200, 599].`)
       }
-      this.#body = bodyBytes(body)
+      const extractedBody = extractBody(body)
+      this.#body = extractedBody.bytes
       this.#stream =
         body === null || body === undefined
           ? null
@@ -98,7 +129,10 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
               { highWaterMark: 0 },
             )
       this.#headers = new Headers(init.headers)
-      this.#type = this.#headers.get('content-type') ?? (typeof body === 'string' ? 'text/plain;charset=UTF-8' : '')
+      if (extractedBody.type !== null && !this.#headers.has('content-type')) {
+        this.#headers.set('content-type', extractedBody.type)
+      }
+      this.#type = this.#headers.get('content-type') ?? ''
       this.#status = status
       this.#statusText = init.statusText ?? ''
       this.#url = url
@@ -186,13 +220,18 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
 
   async function fetchNetwork(url: URL, init: RequestInit | undefined): Promise<Response> {
     const fetcher: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
+    const headers = new Headers(init?.headers)
+    let requestBody: Buffer | undefined
+    if (init?.body !== undefined && init.body !== null) {
+      const extractedBody = extractBody(init.body)
+      if (extractedBody.type !== null && !headers.has('content-type')) {
+        headers.set('content-type', extractedBody.type)
+      }
+      requestBody = Buffer.from(await extractedBody.bytes)
+    }
     const response = await fetcher(
       url.href,
-      {
-        method: init?.method ?? 'GET',
-        headers: init?.headers,
-        body: init?.body === undefined || init.body === null ? undefined : Buffer.from(await bodyBytes(init.body)),
-      },
+      { method: init?.method ?? 'GET', headers, body: requestBody as BodyInit | undefined },
       undefined,
     )
     const body =
