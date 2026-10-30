@@ -24,6 +24,7 @@ use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithG
 use style::stylesheets::container_rule::ContainerCondition;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
+use style::stylesheets::scope_rule::ScopeBounds;
 use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaCondition,
     CustomMediaEvaluator, DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet,
@@ -223,6 +224,7 @@ impl StylesheetLoader for ImportCollector {
         media: Arc<Locked<MediaList>>,
         supports: Option<ImportSupportsCondition>,
         layer: ImportLayer,
+        scope: Option<ScopeBounds>,
     ) -> Arc<Locked<ImportRule>> {
         let refused = supports
             .as_ref()
@@ -248,6 +250,7 @@ impl StylesheetLoader for ImportCollector {
             stylesheet,
             supports,
             layer,
+            scope,
             source_location: location,
         }));
         if !refused {
