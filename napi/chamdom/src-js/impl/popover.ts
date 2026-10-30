@@ -5,6 +5,7 @@ import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
+import { stopAutofocus } from './rendering.ts'
 import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
@@ -324,6 +325,7 @@ function popoverFocusingSteps(R: Realm, id: number): void {
   const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id)
   if (control !== 0) {
     focus(R, control, {})
+    stopAutofocus(id)
   }
 }
 

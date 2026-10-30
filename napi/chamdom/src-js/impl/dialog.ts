@@ -11,6 +11,7 @@ import { blur, focus, focusedElement, isFocusable } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { hidePopoversForTopLayer, isShowing } from './popover.ts'
+import { stopAutofocus } from './rendering.ts'
 import { forEachDescendant, isInclusiveAncestor } from './tree.ts'
 
 interface DialogState {
@@ -136,6 +137,7 @@ export function dialogFocusingSteps(R: Realm, id: number): void {
   } else if (isModal(id) && focused !== 0 && !isInclusiveAncestor(id, focused)) {
     blur(R, focused)
   }
+  stopAutofocus(id)
 }
 
 export function closeDialog(R: Realm, self: Platform, result: string | undefined): void {
