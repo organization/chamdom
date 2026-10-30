@@ -45,6 +45,7 @@ export interface WindowRuntime {
   location?: object
   history?: object
   navigator?: object
+  userActivation?: object
   screen?: object
   localStorage?: object
   sessionStorage?: object
@@ -218,6 +219,7 @@ class HistoryImpl extends StateImpl<{ window: WindowImpl }> {}
 class NavigatorImpl extends StateImpl<{ window: WindowImpl }> {}
 class ScreenImpl extends StateImpl<{ window: WindowImpl }> {}
 class BarPropImpl extends StateImpl<{ window: WindowImpl }> {}
+class UserActivationImpl extends StateImpl<{ window: WindowImpl }> {}
 
 const ownerWindow = (self: Platform): WindowState => windowState(StateImpl.state(self as LocationImpl).window)
 
@@ -448,6 +450,77 @@ const Navigator = {
   get_maxTouchPoints: () => 0,
   registerProtocolHandler: () => {},
   unregisterProtocolHandler: () => {},
+  get_userActivation: (R: Realm, self: Platform) =>
+    cached(runtime(navigatorWindow(self)), 'userActivation', () =>
+      create(R, IFACE.UserActivation, UserActivationImpl, [StateImpl.state(self as NavigatorImpl)]),
+    ),
+}
+
+const TRANSIENT_ACTIVATION_DURATION = 5000
+const lastActivation = new WeakMap<Realm, number>()
+
+const activationTimestamp = (R: Realm): number => lastActivation.get(R) ?? Infinity
+
+export function notifyActivation(R: Realm): void {
+  const now = performance.now()
+  for (let ancestor: Realm | undefined = R; ancestor !== undefined; ancestor = ancestor.frame?.parent) {
+    lastActivation.set(ancestor, now)
+  }
+  if (R.window === undefined) {
+    return
+  }
+  const origin = storageOrigin(windowState(R.window))
+  const visit = (parent: Realm): void => {
+    for (const child of parent.children) {
+      if (child.window !== undefined && storageOrigin(windowState(child.window)) === origin) {
+        lastActivation.set(child, now)
+      }
+      visit(child)
+    }
+  }
+  visit(R)
+}
+
+export function hasTransientActivation(R: Realm): boolean {
+  const now = performance.now()
+  const last = activationTimestamp(R)
+  return now >= last && now < last + TRANSIENT_ACTIVATION_DURATION
+}
+
+export function consumeUserActivation(R: Realm): void {
+  if (R.window === undefined) {
+    return
+  }
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  const visit = (realm: Realm): void => {
+    if (activationTimestamp(realm) !== Infinity) {
+      lastActivation.set(realm, -Infinity)
+    }
+    realm.children.forEach(visit)
+  }
+  visit(top)
+}
+
+export function sameOriginWithTop(R: Realm): boolean {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  return (
+    R.window === undefined ||
+    top.window === undefined ||
+    storageOrigin(windowState(R.window)) === storageOrigin(windowState(top.window))
+  )
+}
+
+const activationRealm = (self: Platform): Realm => windowState(StateImpl.state(self as UserActivationImpl).window).realm
+
+const UserActivation = {
+  get_hasBeenActive: (_: Realm, self: Platform) => activationTimestamp(activationRealm(self)) !== Infinity,
+  get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationRealm(self)),
 }
 
 const topRuntime = (R: Realm): WindowRuntime => {
@@ -607,7 +680,7 @@ const Storage = {
 
 const cached = <T extends object>(
   data: WindowRuntime,
-  key: 'location' | 'history' | 'navigator' | 'screen' | 'bars' | 'localStorage' | 'sessionStorage',
+  key: 'location' | 'history' | 'navigator' | 'userActivation' | 'screen' | 'bars' | 'localStorage' | 'sessionStorage',
   build: () => T,
 ): T => (data[key] ??= build()) as T
 
@@ -915,7 +988,17 @@ const bar = (R: Realm, self: Platform): object =>
     create(R, IFACE.BarProp, BarPropImpl, [{ window: self as WindowImpl }]),
   )
 
-export const windowImplementations = { Window, Location, History, Navigator, Screen, BarProp, Storage, MediaQueryList }
+export const windowImplementations = {
+  Window,
+  Location,
+  History,
+  Navigator,
+  UserActivation,
+  Screen,
+  BarProp,
+  Storage,
+  MediaQueryList,
+}
 
 export function newRuntime(url: string, userAgent: string, width: number, height: number): WindowRuntime {
   return {

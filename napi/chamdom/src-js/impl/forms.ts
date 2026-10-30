@@ -15,7 +15,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, tie, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
 import {
   HTMLCollection,
   HTMLCollectionImpl,
@@ -50,7 +50,8 @@ import {
   rootOf,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
-import { queueTask } from './window.ts'
+import { consumeUserActivation, hasTransientActivation, queueTask, sameOriginWithTop } from './window.ts'
+import { isBeingRendered } from './html.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -927,7 +928,9 @@ const isRequired = (id: number): boolean => getAttributeValue(id, 'required') !=
 
 const isMutable = (id: number): boolean =>
   !isDisabled(id) &&
-  (getAttributeValue(id, 'readonly') === null || (isHTML(id, 'input') && !TEXT_ENTRY.has(inputType(id))))
+  (getAttributeValue(id, 'readonly') === null ||
+    isHTML(id, 'select') ||
+    (isHTML(id, 'input') && !TEXT_ENTRY.has(inputType(id))))
 
 function patternRegExp(id: number): RegExp | null {
   const pattern = getAttributeValue(id, 'pattern')
@@ -1451,7 +1454,7 @@ const HTMLInputElement = {
     const candidate = resolveReferenceTarget(binding.elementById(root, list))
     return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(retarget(candidate, id)) : null
   },
-  showPicker: () => {},
+  showPicker: (R: Realm, self: Platform) => showPicker(R, idOfSelf(self)),
   get_width: (_: Realm, self: Platform) => imageDimension(self, 'width'),
   get_height: (_: Realm, self: Platform) => imageDimension(self, 'height'),
   get_size: (_: Realm, self: Platform) => reflect.unsignedLong(self, 'size', 20, true, undefined),
@@ -1656,7 +1659,7 @@ const HTMLSelectElement = {
       }
     }
   },
-  showPicker: () => {},
+  showPicker: (R: Realm, self: Platform) => showPicker(R, idOfSelf(self)),
 }
 
 const HTMLOptionsCollection = {
@@ -2617,10 +2620,53 @@ function isInteractive(id: number): boolean {
 
 const unchangedRadios = new Set<number>()
 
+const PICKER_TYPES = new Set(['color', 'date', 'datetime-local', 'file', 'month', 'time', 'week'])
+
+function showPickerIfApplicable(id: number): void {
+  const global = realmOfNode(id)
+  if (!hasTransientActivation(global) || !isMutable(id)) {
+    return
+  }
+  consumeUserActivation(global)
+}
+
+function skippedOrNotRendered(id: number): boolean {
+  if (!isBeingRendered(id)) {
+    return true
+  }
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (kindOf(ancestor) === ELEMENT_NODE && binding.computedValue(ancestor, 'content-visibility') === 'hidden') {
+      return true
+    }
+  }
+  return false
+}
+
+function showPicker(R: Realm, id: number): void {
+  if (!isMutable(id)) {
+    throw domException(R, 'InvalidStateError', 'The element is not mutable.')
+  }
+  const global = realmOfNode(id)
+  if (!sameOriginWithTop(global) && (isHTML(id, 'select') || !['file', 'color'].includes(inputType(id)))) {
+    throw domException(R, 'SecurityError', 'showPicker() is not allowed in a cross-origin iframe.')
+  }
+  if (!hasTransientActivation(global)) {
+    throw domException(R, 'NotAllowedError', 'showPicker() requires a user gesture.')
+  }
+  if (isHTML(id, 'select') && skippedOrNotRendered(id)) {
+    throw domException(R, 'NotSupportedError', 'The select element is not being rendered.')
+  }
+  showPickerIfApplicable(id)
+}
+
 export function activationBehavior(R: Realm, id: number, event: Platform): void {
   if (isHTML(id, 'input')) {
     const type = inputType(id)
     if (isDisabled(id) && type !== 'checkbox' && type !== 'radio') {
+      return
+    }
+    if (PICKER_TYPES.has(type)) {
+      showPickerIfApplicable(id)
       return
     }
     if (type === 'checkbox' || type === 'radio') {
