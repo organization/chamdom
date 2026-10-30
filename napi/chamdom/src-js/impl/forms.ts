@@ -2139,6 +2139,10 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
   }
   const target = attribute('target') ?? baseTarget(document)
   const post = formMethod(attribute('method')) === 'post'
+  if (url.protocol === 'javascript:') {
+    planNavigation(R, form, target, url.href, undefined)
+    return
+  }
   if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'data:') {
     R.notImplemented?.(`HTMLFormElement form submission to ${url.protocol} URLs`)
     return

@@ -45,7 +45,7 @@ use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::ensure_sufficient_stack;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
-use crate::tree::{Header, NodeId, NodeType, Tree};
+use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
 pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
     FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -86,6 +86,7 @@ struct LayoutBox {
     out_of_flow: bool,
     text: Option<Box<TextLayout<u32>>>,
     intrinsic: Size<f32>,
+    fills_width: bool,
     cache: Cache,
     layout: Layout,
     origin: Point<f32>,
@@ -179,6 +180,69 @@ fn integer_attribute(tree: &Tree, element: NodeId, name: &html5ever::LocalName) 
     unsigned_attribute(tree, element, name).map(|number| number as f32)
 }
 
+fn natural_size(tree: &Tree, element: NodeId) -> NaturalSize {
+    tree.image_sizes
+        .get(&element)
+        .copied()
+        .unwrap_or(NaturalSize {
+            width: Some(0.0),
+            height: Some(0.0),
+            ratio: None,
+        })
+}
+
+fn concrete_size(natural: NaturalSize, width: Option<f32>, height: Option<f32>) -> Size<f32> {
+    let ratio = natural.ratio;
+    match (width, height) {
+        (Some(width), Some(height)) => Size { width, height },
+        (Some(width), None) => Size {
+            width,
+            height: ratio.map_or(natural.height.unwrap_or(150.0), |ratio| width / ratio),
+        },
+        (None, Some(height)) => Size {
+            width: ratio.map_or(natural.width.unwrap_or(300.0), |ratio| height * ratio),
+            height,
+        },
+        (None, None) => match (natural.width, natural.height, ratio) {
+            (Some(width), Some(height), _) => Size { width, height },
+            (Some(width), None, Some(ratio)) => Size {
+                width,
+                height: width / ratio,
+            },
+            (None, Some(height), Some(ratio)) => Size {
+                width: height * ratio,
+                height,
+            },
+            (None, None, Some(ratio)) if ratio > 2.0 => Size {
+                width: 300.0,
+                height: 300.0 / ratio,
+            },
+            (None, None, Some(ratio)) => Size {
+                width: 150.0 * ratio,
+                height: 150.0,
+            },
+            (width, height, None) => Size {
+                width: width.unwrap_or(300.0),
+                height: height.unwrap_or(150.0),
+            },
+        },
+    }
+}
+
+fn fills_width(tree: &Tree, element: NodeId) -> bool {
+    tree.is_html_element(element, &local_name!("img"))
+        && matches!(
+            natural_size(tree, element),
+            NaturalSize {
+                width: None,
+                height: None,
+                ratio: Some(_),
+            }
+        )
+        && number_attribute(tree, element, &local_name!("width")).is_none()
+        && number_attribute(tree, element, &local_name!("height")).is_none()
+}
+
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
@@ -198,29 +262,11 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         return None;
     }
     Some(match record.name.local {
-        local_name!("img") => {
-            let (natural_width, natural_height) = tree
-                .image_sizes
-                .get(&element)
-                .copied()
-                .unwrap_or((0.0, 0.0));
-            let width = number_attribute(tree, element, &local_name!("width"));
-            let height = number_attribute(tree, element, &local_name!("height"));
-            match (width, height) {
-                (Some(width), None) if natural_width > 0.0 => Size {
-                    width,
-                    height: width * natural_height / natural_width,
-                },
-                (None, Some(height)) if natural_height > 0.0 => Size {
-                    width: height * natural_width / natural_height,
-                    height,
-                },
-                _ => Size {
-                    width: width.unwrap_or(natural_width),
-                    height: height.unwrap_or(natural_height),
-                },
-            }
-        }
+        local_name!("img") => concrete_size(
+            natural_size(tree, element),
+            number_attribute(tree, element, &local_name!("width")),
+            number_attribute(tree, element, &local_name!("height")),
+        ),
         local_name!("canvas") => Size {
             width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
             height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
@@ -1583,6 +1629,7 @@ impl Builder<'_> {
             out_of_flow,
             text: None,
             intrinsic,
+            fills_width: kind == Kind::Replaced && fills_width(self.tree, element),
             cache: Cache::new(),
             layout: Layout::default(),
             origin: Point::ZERO,
@@ -2063,10 +2110,21 @@ impl Pass<'_> {
             Kind::Replaced => {
                 let item = &self.boxes[box_index(node)];
                 let intrinsic = item.style.writing_mode.logical_size(item.intrinsic);
+                let fills_width = item.fills_width;
                 let style = self.style(node);
-                compute_leaf_layout(inputs, &style, resolve_calc, |known, _| Size {
-                    width: known.width.unwrap_or(intrinsic.width),
-                    height: known.height.unwrap_or(intrinsic.height),
+                compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
+                    match (known.width, available.width) {
+                        (None, AvailableSpace::Definite(width)) if fills_width => Size {
+                            width,
+                            height: known
+                                .height
+                                .unwrap_or(width * intrinsic.height / intrinsic.width),
+                        },
+                        _ => Size {
+                            width: known.width.unwrap_or(intrinsic.width),
+                            height: known.height.unwrap_or(intrinsic.height),
+                        },
+                    }
                 })
             }
             Kind::Inline => self.inline_layout(node, inputs),

@@ -108,9 +108,16 @@ import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forge
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
-import { embeddedImplementations, mediaAttributeChanged } from './embedded.ts'
+import { embeddedImplementations, mediaAttributeChanged, mediaChildInserted, mediaChildRemoved } from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
-import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
+import {
+  HTMLImageElement,
+  forgetImages,
+  imageAttributeChanged,
+  imagesAdopted,
+  pictureChildInserted,
+  pictureChildRemoved,
+} from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
 import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen.ts'
@@ -390,7 +397,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
-  imageAttributeChanged(id, localName)
+  imageAttributeChanged(id, localName, oldValue, value)
   if (namespace === null) {
     mediaAttributeChanged(R, id, localName, value)
   }
@@ -609,6 +616,7 @@ const crossOrigin = enumeratedAttribute(
     '': 'anonymous',
   },
 )
+const fetchPriority = enumeratedAttribute('fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto', 'auto')
 const enumerations: Record<string, Record<string, Function>[]> = {
   HTMLAnchorElement: [referrerPolicy],
   HTMLAreaElement: [referrerPolicy],
@@ -616,11 +624,13 @@ const enumerations: Record<string, Record<string, Function>[]> = {
   HTMLImageElement: [
     referrerPolicy,
     crossOrigin,
+    fetchPriority,
     enumeratedAttribute('decoding', 'decoding', ['sync', 'async', 'auto'], 'auto', 'auto'),
   ],
   HTMLLinkElement: [
     referrerPolicy,
     crossOrigin,
+    fetchPriority,
     enumeratedAttribute(
       'as',
       'as',
@@ -646,7 +656,7 @@ const enumerations: Record<string, Record<string, Function>[]> = {
       '',
     ),
   ],
-  HTMLScriptElement: [referrerPolicy, crossOrigin],
+  HTMLScriptElement: [referrerPolicy, crossOrigin, fetchPriority],
   HTMLInputElement: [
     enumeratedAttribute('colorSpace', 'colorspace', ['limited-srgb', 'display-p3'], 'limited-srgb', 'limited-srgb'),
   ],
@@ -774,7 +784,7 @@ for (const group of [
   geometryImplementations,
   canvasImplementations(),
   matrixImplementations(),
-  { HTMLImageElement, Window: { createImageBitmap } },
+  { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
   fullscreenImplementations,
@@ -816,17 +826,25 @@ hooks.insertedFromLog = (node) => {
   connected(node)
   selectedContentInserted(node)
   noteInsertedNode(node)
+  pictureChildInserted(node)
+  mediaChildInserted(node)
 }
-hooks.removedFromLog = (node, parent) => {
+hooks.removedFromLog = (node, parent, previous, next) => {
   selectedContentRemoved(node, parent)
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
     noteRemovedNode(node)
   }
+  pictureChildRemoved(node, parent, next)
+  mediaChildRemoved(node, parent, previous)
 }
-hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
+hooks.adoptedFromLog = (node, oldDocument) => {
+  adopted(node, oldDocument)
+  imagesAdopted(node)
+}
 hooks.movedFromLog = (node) => {
   moved(node)
+  mediaChildInserted(node)
   selectedContentMoved(node)
 }
 implementations.Window.get_customElements = (R: Realm) => registryFor(R)

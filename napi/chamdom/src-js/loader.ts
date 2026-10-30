@@ -13,6 +13,7 @@ import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted } from './impl/image.ts'
+import { mediaConnected } from './impl/embedded.ts'
 import {
   type ModuleScript,
   fetchExternalModule,
@@ -40,6 +41,7 @@ import {
   read,
   resourceCount,
   TEXT_NODE,
+  TYPE_MASK,
   write,
 } from './native.ts'
 import type { EventTargetImpl } from './objects.ts'
@@ -328,14 +330,15 @@ function childText(id: number): string {
   return text
 }
 
-export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): void {
+export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): unknown {
   if (R.context === undefined) {
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
+    return vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
   } catch (error) {
     reportException(R, error)
+    return undefined
   }
 }
 
@@ -1131,10 +1134,14 @@ export function syncResources(): void {
   const styles = new Set<number>()
   const links = new Set<number>()
   for (const id of binding.takeResources()) {
-    if ((read(id, KIND) & CONNECTED) === 0) {
+    const kind = read(id, KIND)
+    if ((kind & TYPE_MASK) !== ELEMENT_NODE) {
       continue
     }
     const name = elementLocalName(id)
+    if ((kind & CONNECTED) === 0 && name !== 'img') {
+      continue
+    }
     if (name === 'link') {
       if (!links.has(id)) {
         links.add(id)
@@ -1144,6 +1151,8 @@ export function syncResources(): void {
       imageInserted(id)
     } else if (name === 'selectedcontent') {
       selectedContentConnected(id)
+    } else if (name === 'audio' || name === 'video' || name === 'source') {
+      mediaConnected(id)
     } else if (name === 'style') {
       if (styles.has(id)) {
         continue

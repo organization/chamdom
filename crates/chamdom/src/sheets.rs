@@ -39,6 +39,19 @@ use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
 use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFit {
+    Contain,
+    Cover,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SourceSize {
+    pub width: f32,
+    pub height: Option<f32>,
+    pub fit: Option<SourceFit>,
+}
+
 pub(crate) struct ImportRecord {
     sheet: u32,
     parent: u32,
@@ -446,7 +459,7 @@ impl Tree {
         parse_media(query, self.document(document).quirks_mode).to_css_string()
     }
 
-    pub fn source_size(&self, document: NodeId, sizes: &str) -> f32 {
+    pub fn source_size(&self, document: NodeId, sizes: &str) -> SourceSize {
         let record = self.document(document);
         let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let mode = quirks(record.quirks_mode);
@@ -462,23 +475,41 @@ impl Tree {
             None,
             AttrTaint::default(),
         );
+        let value = |input: &mut Parser| -> Result<_, ParseError> {
+            let fit = input
+                .try_parse(|input| {
+                    input
+                        .expect_ident_matching("contain")
+                        .map(|()| SourceFit::Contain)
+                })
+                .or_else(|_| {
+                    input.try_parse(|input| {
+                        input
+                            .expect_ident_matching("cover")
+                            .map(|()| SourceFit::Cover)
+                    })
+                })
+                .ok();
+            let width = Length::parse_non_negative(&context, input)?;
+            let height = match fit {
+                Some(_) => Some(Length::parse_non_negative(&context, input)?),
+                None => None,
+            };
+            Ok((fit, width, height))
+        };
         let mut input = Parser::new(sizes);
         Context::for_media_query_evaluation(&device, mode, |computed| {
             loop {
                 let size = input.parse_until_before(Delimiter::Comma, |input| {
                     let conditional = input.try_parse(|input| {
                         let condition = QueryCondition::parse(&context, input, FeatureType::Media)?;
-                        Ok((
-                            Some(condition),
-                            Length::parse_non_negative(&context, input)?,
-                        ))
+                        Ok((Some(condition), value(input)?))
                     });
-                    conditional.or_else(|_: ParseError| {
-                        Ok((None, Length::parse_non_negative(&context, input)?))
-                    })
+                    conditional.or_else(|_: ParseError| Ok((None, value(input)?)))
                 });
-                if let Ok((condition, length)) = size {
-                    let px = length.to_computed_value(computed).px();
+                if let Ok((condition, (fit, width, height))) = size {
+                    let width = width.to_computed_value(computed).px();
+                    let height = height.map(|height| height.to_computed_value(computed).px());
                     let matches = condition.is_none_or(|condition| {
                         condition
                             .matches(
@@ -488,12 +519,16 @@ impl Tree {
                             )
                             .to_bool(false)
                     });
-                    if matches && px >= 0.0 {
-                        return px;
+                    if matches && width >= 0.0 && height.is_none_or(|height| height >= 0.0) {
+                        return SourceSize { width, height, fit };
                     }
                 }
                 if input.next().is_err() {
-                    return viewport.0;
+                    return SourceSize {
+                        width: viewport.0,
+                        height: None,
+                        fit: None,
+                    };
                 }
             }
         })

@@ -1,5 +1,3 @@
-import { Buffer } from 'node:buffer'
-
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { attributeVersion, binding, treeVersion } from '../native.ts'
@@ -9,6 +7,7 @@ import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { documentRealms } from '../wrap.ts'
 import { documentState } from './document.ts'
+import { decodeDataUrl } from './fetch.ts'
 import { idOfSelf } from './node.ts'
 import { queueTask } from './window.ts'
 
@@ -108,16 +107,7 @@ function sourceUrls(source: string): string[] {
 }
 
 function readBytes(R: Realm, url: string): Uint8Array | null {
-  if (url.startsWith('data:')) {
-    const comma = url.indexOf(',')
-    if (comma === -1) {
-      return null
-    }
-    const header = url.slice(5, comma)
-    const body = url.slice(comma + 1)
-    return /;base64$/i.test(header) ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1')
-  }
-  return R.loadBinary?.(url) ?? null
+  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
 }
 
 async function fetchFont(R: Realm, url: string): Promise<Uint8Array | null> {
