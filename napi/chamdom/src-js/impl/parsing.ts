@@ -24,10 +24,14 @@ export function parseXMLDocument(R: Realm, markup: string, contentType: string, 
     return result
   }
   const document = newDocument(R, true, { contentType, url })
-  const root = check(R, binding.createElementNs(document, PARSER_ERROR_NAMESPACE, 'parsererror'))
-  mutations.append(R, binding.createText(document, `XML parsing error: ${result}`), root)
-  mutations.append(R, root, document)
+  appendParserError(R, document, result)
   return document
+}
+
+export function appendParserError(R: Realm, document: number, message: string): void {
+  const root = check(R, binding.createElementNs(document, PARSER_ERROR_NAMESPACE, 'parsererror'))
+  mutations.append(R, binding.createText(document, `XML parsing error: ${message}`), root)
+  mutations.append(R, root, document)
 }
 
 const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/'

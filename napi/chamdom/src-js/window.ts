@@ -9,6 +9,7 @@ import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
 import { createObjectURL, hostBlobOf, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
+import { appendParserError } from './impl/parsing.ts'
 import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
 import { binding, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
@@ -409,8 +410,8 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
   const essence = contentType.split(';')[0].trim().toLowerCase()
   const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
-  const xml = typeof parsed === 'number'
-  const document = xml ? parsed : binding.createDocument(false)
+  const xml = parsed !== undefined
+  const document = typeof parsed === 'number' ? parsed : binding.createDocument(xml)
   registerDocument(
     R,
     document,
@@ -428,6 +429,9 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
   R.document = document
   windowOf(R).document = document
   resizeFrame(R)
+  if (typeof parsed === 'string') {
+    appendParserError(R, document, parsed)
+  }
   if (!xml) {
     startParser(
       document,
