@@ -11,7 +11,7 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { isModal } from './dialog.ts'
+import { inTopLayer } from './popover.ts'
 import { baseURL, documentState, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 
@@ -564,7 +564,7 @@ class ComputedValues {
       return ''
     }
     if (name === 'overlay') {
-      return this.#pseudo === undefined && isModal(this.#id) ? 'auto' : 'none'
+      return this.#pseudo === undefined && inTopLayer(this.#id) ? 'auto' : 'none'
     }
     if (this.#pseudo === undefined && USED_SIZES.has(name)) {
       const used = usedSize(this.#id, name)
