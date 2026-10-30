@@ -908,10 +908,17 @@ function emitInterface(iface: Interface): string {
       )
       const destination = isStatic ? 'X' : unforgeableMember ? 'U' : target
       const prefix = isStatic ? '' : `${receiver(iface, global, member.name, false)}\n    `
+      const rejects = overloads.every(
+        (operation) => operation.idlType !== null && resolve(operation.idlType).generic === 'Promise',
+      )
       lines.push(
         `  if (typeof ${impl}[${json(implName)}] === 'function') $method(${destination}, ${json(member.name)}, { ${json(member.name)}(${params}) {`,
       )
-      lines.push(`    ${prefix}${ceWrap(member, body)}`)
+      lines.push(
+        rejects
+          ? `    try {\n    ${prefix}${ceWrap(member, body)}\n    } catch (error) {\n      return Promise.reject(error)\n    }`
+          : `    ${prefix}${ceWrap(member, body)}`,
+      )
       lines.push(`  } }[${json(member.name)}])`)
       continue
     }
