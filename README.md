@@ -68,7 +68,7 @@ console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
 
 ## Status
 
-As of 2026-10-29, 190,063 of 221,348 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
+As of 2026-10-30, 192,914 of 221,865 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |

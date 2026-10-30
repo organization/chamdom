@@ -71,36 +71,12 @@
     "pass": 16,
     "total": 18
   },
-  "css/css-anchor-position/parsing/anchor-scope-computed.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "css/css-anchor-position/parsing/anchor-scope-parsing.html": {
-    "pass": 6,
-    "total": 17
-  },
-  "css/css-anchor-position/parsing/position-try-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-anchor-position/parsing/position-try-order-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-anchor-position/parsing/position-try-order-parsing.html": {
-    "pass": 3,
-    "total": 12
-  },
-  "css/css-anchor-position/parsing/position-try-parsing.html": {
-    "pass": 4,
-    "total": 35
-  },
   "css/css-anchor-position/parsing/position-visibility-computed.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 19
   },
   "css/css-anchor-position/parsing/position-visibility-parsing.html": {
-    "pass": 10,
+    "pass": 16,
     "total": 30
   },
   "css/css-animations/parsing/animation-delay-computed.html": {
@@ -108,43 +84,15 @@
     "total": 4
   },
   "css/css-animations/parsing/animation-duration-computed.html": {
-    "pass": 5,
+    "pass": 14,
     "total": 15
   },
   "css/css-animations/parsing/animation-iteration-count-computed.html": {
     "pass": 1,
     "total": 2
   },
-  "css/css-animations/parsing/animation-range-end-computed.html": {
-    "pass": 0,
-    "total": 29
-  },
-  "css/css-animations/parsing/animation-range-end-valid.html": {
-    "pass": 0,
-    "total": 24
-  },
-  "css/css-animations/parsing/animation-range-shorthand-end-zero-offset.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-animations/parsing/animation-range-shorthand.html": {
-    "pass": 23,
-    "total": 133
-  },
-  "css/css-animations/parsing/animation-range-start-computed.html": {
-    "pass": 0,
-    "total": 30
-  },
-  "css/css-animations/parsing/animation-range-start-valid.html": {
-    "pass": 0,
-    "total": 26
-  },
-  "css/css-animations/parsing/animation-shorthand.html": {
-    "pass": 25,
-    "total": 36
-  },
   "css/css-animations/parsing/keyframe-selectors.html": {
-    "pass": 7,
+    "pass": 9,
     "total": 14
   },
   "css/css-animations/parsing/keyframes-allowed-properties.html": {
@@ -160,19 +108,19 @@
     "total": 2
   },
   "css/css-backgrounds/parsing/background-clip-computed.html": {
-    "pass": 6,
+    "pass": 8,
     "total": 11
   },
   "css/css-backgrounds/parsing/background-clip-valid.html": {
-    "pass": 3,
+    "pass": 5,
     "total": 9
   },
   "css/css-backgrounds/parsing/background-computed.html": {
-    "pass": 31,
+    "pass": 32,
     "total": 39
   },
   "css/css-backgrounds/parsing/background-image-valid.html": {
-    "pass": 8,
+    "pass": 9,
     "total": 15
   },
   "css/css-backgrounds/parsing/background-position-x-computed.html": {
@@ -192,11 +140,11 @@
     "total": 15
   },
   "css/css-backgrounds/parsing/background-shorthand-serialization.html": {
-    "pass": 6,
+    "pass": 7,
     "total": 11
   },
   "css/css-backgrounds/parsing/background-valid.html": {
-    "pass": 17,
+    "pass": 24,
     "total": 46
   },
   "css/css-backgrounds/parsing/border-image-outset-computed.html": {
@@ -215,41 +163,9 @@
     "pass": 7,
     "total": 8
   },
-  "css/css-box/parsing/margin-trim-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-box/parsing/margin-trim.html": {
-    "pass": 15,
-    "total": 21
-  },
   "css/css-box/parsing/padding-computed.html": {
     "pass": 11,
     "total": 13
-  },
-  "css/css-break/parsing/break-after-computed.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-break/parsing/break-after-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-break/parsing/break-before-computed.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-break/parsing/break-before-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-break/parsing/break-inside-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-break/parsing/break-inside-valid.html": {
-    "pass": 0,
-    "total": 5
   },
   "css/css-break/parsing/orphans-computed.html": {
     "pass": 0,
@@ -268,8 +184,8 @@
     "total": 2
   },
   "css/css-cascade/all-prop-initial-xml.html": {
-    "pass": 241,
-    "total": 242
+    "pass": 390,
+    "total": 391
   },
   "css/css-cascade/at-scope-relative-syntax.html": {
     "pass": 4,
@@ -435,17 +351,9 @@
     "pass": 9,
     "total": 16
   },
-  "css/css-color-adjust/parsing/print-color-adjust.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/css-color/parsing/alpha-color-computed.html": {
     "pass": 29,
     "total": 33
-  },
-  "css/css-color/parsing/alpha-color-parsing-valid.html": {
-    "pass": 42,
-    "total": 45
   },
   "css/css-color/parsing/color-computed-color-function.html": {
     "pass": 466,
@@ -476,7 +384,7 @@
     "total": 570
   },
   "css/css-color/parsing/color-computed-relative-color.html": {
-    "pass": 1092,
+    "pass": 1093,
     "total": 1169
   },
   "css/css-color/parsing/color-computed-rgb.html": {
@@ -758,7 +666,7 @@
     "total": 8
   },
   "css/css-conditional/container-queries/pseudo-elements-004.html": {
-    "pass": 0,
+    "pass": 10,
     "total": 12
   },
   "css/css-conditional/container-queries/pseudo-elements-006.html": {
@@ -766,7 +674,7 @@
     "total": 8
   },
   "css/css-conditional/container-queries/pseudo-elements-007.html": {
-    "pass": 0,
+    "pass": 5,
     "total": 12
   },
   "css/css-conditional/container-queries/pseudo-elements-008.html": {
@@ -802,78 +710,52 @@
     "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/at-container-scrollable-parsing.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 5,
+    "total": 23
   },
   "css/css-conditional/container-queries/scroll-state/at-container-scrollable-serialization.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 2,
+    "total": 5
   },
   "css/css-conditional/container-queries/scroll-state/at-container-scrolled-parsing.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 5,
+    "total": 23
   },
   "css/css-conditional/container-queries/scroll-state/at-container-scrolled-serialization.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 2,
+    "total": 5
   },
   "css/css-conditional/container-queries/scroll-state/at-container-snapped-parsing.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 5,
+    "total": 16
   },
   "css/css-conditional/container-queries/scroll-state/at-container-snapped-serialization.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 2,
+    "total": 5
   },
   "css/css-conditional/container-queries/scroll-state/at-container-stuck-parsing.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 6,
+    "total": 20
   },
   "css/css-conditional/container-queries/scroll-state/at-container-stuck-serialization.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-containment.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/css-conditional/container-queries/scroll-state/container-type-scroll-state-parsing.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "pass": 2,
+    "total": 5
   },
   "css/css-conditional/container-queries/scroll-state/multiple-scroll-state-containers-comma-separated-queries.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-initially-scrollable.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 8
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-initially-snapped.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-initially-stuck.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-query-with-var.html": {
     "pass": 0,
@@ -882,188 +764,140 @@
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-axis.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-001.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-002.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-container-type-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change-002.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-pseudo.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-root.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-wm.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 12
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-arrow-key-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-home-end-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-hv.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-body.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1,
+    "status": "TIMEOUT"
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-root.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-mouse-drag-scroll.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multiple-scrollers.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-absolute-scrolls.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 3
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-relative-scrolls.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 7
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-pu-pd-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-scrollbar-button-clicks.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-scrollbar-track-clicks.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-spacebar-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wheel-scroll.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wm.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 12
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-both.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-container-type-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 4
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-layout-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-none.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-pseudo.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-changing.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-snapped-wm.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-container-type-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 1
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-layout-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-pseudo.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html": {
     "pass": 0,
@@ -1075,13 +909,11 @@
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-direction.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 6
   },
   "css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html": {
     "pass": 0,
-    "total": 0,
-    "status": "ERROR"
+    "total": 2
   },
   "css/css-conditional/container-queries/style-container-for-shadow-dom.html": {
     "pass": 2,
@@ -1180,7 +1012,7 @@
     "total": 1
   },
   "css/css-conditional/js/CSS-supports-details-content-pseudo-parsing.html": {
-    "pass": 5,
+    "pass": 6,
     "total": 8
   },
   "css/css-conditional/js/CSS-supports-L5.html": {
@@ -1203,44 +1035,32 @@
     "pass": 0,
     "total": 30
   },
-  "css/css-contain/parsing/contain-computed-children.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/css-contain/parsing/contain-computed.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 15
   },
   "css/css-contain/parsing/contain-valid.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 13
-  },
-  "css/css-content/parsing/content-computed.html": {
-    "pass": 27,
-    "total": 51
   },
   "css/css-content/parsing/content-counter-valid.html": {
     "pass": 0,
     "total": 3
   },
-  "css/css-content/parsing/content-valid.html": {
-    "pass": 33,
-    "total": 64
-  },
   "css/css-display/parsing/display-computed.html": {
-    "pass": 64,
+    "pass": 85,
     "total": 112
   },
   "css/css-display/parsing/display-valid.html": {
-    "pass": 60,
+    "pass": 81,
     "total": 108
   },
   "css/css-display/parsing/tentative/display-computed.html": {
-    "pass": 0,
+    "pass": 8,
     "total": 10
   },
   "css/css-display/parsing/tentative/display-valid.html": {
-    "pass": 0,
+    "pass": 4,
     "total": 6
   },
   "css/css-flexbox/parsing/flex-computed.html": {
@@ -1251,53 +1071,13 @@
     "pass": 14,
     "total": 16
   },
-  "css/css-fonts/parsing/font-face-metric-overrides.html": {
-    "pass": 0,
-    "total": 21
-  },
-  "css/css-fonts/parsing/font-face-size-adjust.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-fonts/parsing/font-face-src-format.html": {
-    "pass": 0,
-    "total": 35
-  },
-  "css/css-fonts/parsing/font-face-src-list.html": {
-    "pass": 0,
-    "total": 17
-  },
-  "css/css-fonts/parsing/font-face-src-local.html": {
-    "pass": 0,
-    "total": 18
-  },
-  "css/css-fonts/parsing/font-face-src-tech.html": {
-    "pass": 0,
-    "total": 39
-  },
   "css/css-fonts/parsing/font-face-width.html": {
-    "pass": 0,
+    "pass": 17,
     "total": 19
   },
   "css/css-fonts/parsing/font-feature-settings-computed.html": {
     "pass": 8,
     "total": 10
-  },
-  "css/css-fonts/parsing/font-optical-sizing-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-fonts/parsing/font-optical-sizing-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-fonts/parsing/font-palette-computed.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-fonts/parsing/font-palette-valid.html": {
-    "pass": 0,
-    "total": 5
   },
   "css/css-fonts/parsing/font-palette-values-invalid.html": {
     "pass": 3,
@@ -1307,16 +1087,12 @@
     "pass": 16,
     "total": 36
   },
-  "css/css-fonts/parsing/font-shorthand-variant.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/css-fonts/parsing/font-size-adjust-computed.html": {
-    "pass": 1,
+    "pass": 17,
     "total": 20
   },
   "css/css-fonts/parsing/font-size-adjust-valid.html": {
-    "pass": 0,
+    "pass": 18,
     "total": 19
   },
   "css/css-fonts/parsing/font-size-computed.html": {
@@ -1330,54 +1106,6 @@
   "css/css-fonts/parsing/font-style-valid.html": {
     "pass": 15,
     "total": 17
-  },
-  "css/css-fonts/parsing/font-synthesis-computed.html": {
-    "pass": 0,
-    "total": 21
-  },
-  "css/css-fonts/parsing/font-synthesis-position-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-fonts/parsing/font-synthesis-small-caps-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-fonts/parsing/font-synthesis-style-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-fonts/parsing/font-synthesis-valid.html": {
-    "pass": 0,
-    "total": 23
-  },
-  "css/css-fonts/parsing/font-variant-caps-computed.html": {
-    "pass": 2,
-    "total": 7
-  },
-  "css/css-fonts/parsing/font-variant-caps-valid.html": {
-    "pass": 2,
-    "total": 7
-  },
-  "css/css-fonts/parsing/font-variant-emoji-computed.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-fonts/parsing/font-variant-emoji-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-fonts/parsing/font-variant-valid.html": {
-    "pass": 40,
-    "total": 46
-  },
-  "css/css-fonts/parsing/font-variation-settings-computed.html": {
-    "pass": 0,
-    "total": 8
-  },
-  "css/css-fonts/parsing/font-variation-settings-valid.html": {
-    "pass": 0,
-    "total": 7
   },
   "css/css-fonts/parsing/font-weight-computed.html": {
     "pass": 57,
@@ -1404,11 +1132,11 @@
     "total": 69
   },
   "css/css-forced-color-adjust/parsing/forced-color-adjust-computed.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "css/css-forced-color-adjust/parsing/forced-color-adjust-valid.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "css/css-forms/parsing/checkmark-pseudo-element.html": {
@@ -1428,51 +1156,47 @@
     "total": 14
   },
   "css/css-gaps/parsing/gap-decorations-col-rule-width.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 3
   },
   "css/css-gaps/parsing/gap-decorations-color-computed.html": {
-    "pass": 0,
+    "pass": 5,
     "total": 33
   },
   "css/css-gaps/parsing/gap-decorations-color-valid.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 45
   },
-  "css/css-gaps/parsing/gap-decorations-important.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/css-gaps/parsing/gap-decorations-rule-shorthand-computed.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 39
   },
   "css/css-gaps/parsing/gap-decorations-rule-shorthand-from-longhands.tentative.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 16
   },
   "css/css-gaps/parsing/gap-decorations-rule-shorthand-valid.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 75
   },
   "css/css-gaps/parsing/gap-decorations-rule-shorthand.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 240
   },
   "css/css-gaps/parsing/gap-decorations-style-computed.html": {
-    "pass": 0,
+    "pass": 9,
     "total": 63
   },
   "css/css-gaps/parsing/gap-decorations-style-valid.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 45
   },
   "css/css-gaps/parsing/gap-decorations-width-computed.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 24
   },
   "css/css-gaps/parsing/gap-decorations-width-valid.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 45
   },
   "css/css-gaps/parsing/rule-break-computed.html": {
@@ -1568,12 +1292,8 @@
     "total": 12
   },
   "css/css-grid/parsing/grid-area-computed.html": {
-    "pass": 33,
+    "pass": 34,
     "total": 35
-  },
-  "css/css-grid/parsing/grid-area-valid.html": {
-    "pass": 59,
-    "total": 60
   },
   "css/css-grid/parsing/grid-columns-rows-get-set-multiple.html": {
     "pass": 17,
@@ -1663,18 +1383,6 @@
     "pass": 0,
     "total": 6
   },
-  "css/css-images/parsing/image-function-valid.html": {
-    "pass": 10,
-    "total": 13
-  },
-  "css/css-images/parsing/image-orientation-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-images/parsing/image-orientation-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-images/parsing/image-rendering-computed.html": {
     "pass": 3,
     "total": 5
@@ -1703,14 +1411,6 @@
     "pass": 4,
     "total": 9
   },
-  "css/css-inline/parsing/dominant-baseline-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-inline/parsing/dominant-baseline-valid.html": {
-    "pass": 0,
-    "total": 9
-  },
   "css/css-inline/parsing/line-height-computed.html": {
     "pass": 10,
     "total": 13
@@ -1724,27 +1424,27 @@
     "total": 30
   },
   "css/css-lists/parsing/counter-increment-computed.html": {
-    "pass": 0,
+    "pass": 8,
     "total": 10
   },
   "css/css-lists/parsing/counter-increment-valid.html": {
-    "pass": 0,
+    "pass": 9,
     "total": 10
   },
   "css/css-lists/parsing/counter-reset-computed.html": {
-    "pass": 0,
+    "pass": 8,
     "total": 10
   },
   "css/css-lists/parsing/counter-reset-valid.html": {
-    "pass": 0,
+    "pass": 15,
     "total": 16
   },
   "css/css-lists/parsing/counter-set-computed.html": {
-    "pass": 0,
+    "pass": 8,
     "total": 10
   },
   "css/css-lists/parsing/counter-set-valid.html": {
-    "pass": 0,
+    "pass": 9,
     "total": 10
   },
   "css/css-logical/parsing/block-size-computed.html": {
@@ -1775,84 +1475,24 @@
     "pass": 17,
     "total": 21
   },
-  "css/css-masking/parsing/clip-path-shape-parsing.html": {
-    "pass": 22,
-    "total": 44
-  },
   "css/css-masking/parsing/clip-path-valid.html": {
     "pass": 49,
     "total": 54
   },
-  "css/css-masking/parsing/clip-rule-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-masking/parsing/clip-rule-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-masking/parsing/mask-composite-computed.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-masking/parsing/mask-composite-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
   "css/css-masking/parsing/mask-computed.html": {
-    "pass": 0,
+    "pass": 25,
     "total": 32
   },
-  "css/css-masking/parsing/mask-image-computed.html": {
-    "pass": 0,
-    "total": 47
-  },
-  "css/css-masking/parsing/mask-position-valid.html": {
-    "pass": 0,
-    "total": 23
-  },
-  "css/css-masking/parsing/mask-repeat-computed.html": {
-    "pass": 0,
-    "total": 22
-  },
-  "css/css-masking/parsing/mask-repeat-valid.html": {
-    "pass": 0,
-    "total": 22
-  },
-  "css/css-masking/parsing/mask-size-computed.html": {
-    "pass": 0,
-    "total": 16
-  },
-  "css/css-masking/parsing/mask-size-valid.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-masking/parsing/mask-type-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-masking/parsing/mask-type-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-masking/parsing/mask-valid.sub.html": {
-    "pass": 0,
+    "pass": 30,
     "total": 55
   },
-  "css/css-multicol/parsing/column-count-computed.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-multicol/parsing/column-count-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
   "css/css-multicol/parsing/column-fill-computed.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "css/css-multicol/parsing/column-fill-valid.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "css/css-multicol/parsing/column-pseudo-computed.html": {
@@ -1863,64 +1503,24 @@
     "pass": 0,
     "total": 4
   },
-  "css/css-multicol/parsing/column-rule-color-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-multicol/parsing/column-rule-color-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-multicol/parsing/column-rule-computed.html": {
-    "pass": 0,
+    "pass": 4,
     "total": 6
-  },
-  "css/css-multicol/parsing/column-rule-shorthand.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-multicol/parsing/column-rule-style-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-multicol/parsing/column-rule-style-valid.html": {
-    "pass": 0,
-    "total": 9
   },
   "css/css-multicol/parsing/column-rule-valid.html": {
     "pass": 0,
     "total": 5
   },
-  "css/css-multicol/parsing/column-rule-width-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-multicol/parsing/column-rule-width-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-multicol/parsing/column-span-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-multicol/parsing/column-span-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-multicol/parsing/column-width-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-multicol/parsing/column-width-valid.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
   "css/css-multicol/parsing/columns-computed.html": {
-    "pass": 0,
+    "pass": 9,
     "total": 27
   },
   "css/css-multicol/parsing/columns-valid.html": {
-    "pass": 0,
+    "pass": 15,
     "total": 24
   },
   "css/css-nesting/cssom.html": {
@@ -1956,7 +1556,7 @@
     "total": 5
   },
   "css/css-overflow/parsing/line-clamp-valid.html": {
-    "pass": 0,
+    "pass": 18,
     "total": 20
   },
   "css/css-overflow/parsing/max-lines-valid.html": {
@@ -2007,37 +1607,9 @@
     "pass": 0,
     "total": 6
   },
-  "css/css-overflow/parsing/scrollbar-gutter-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-overflow/parsing/text-overflow-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-overflow/parsing/text-overflow-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
   "css/css-overflow/parsing/webkit-box-computed.html": {
-    "pass": 4,
-    "total": 16
-  },
-  "css/css-overflow/parsing/webkit-line-clamp-computed.html": {
-    "pass": 3,
-    "total": 5
-  },
-  "css/css-overflow/parsing/webkit-line-clamp-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-overscroll-behavior/parsing/overscroll-behavior-computed.html": {
-    "pass": 0,
-    "total": 28
-  },
-  "css/css-overscroll-behavior/parsing/overscroll-behavior-valid.html": {
-    "pass": 0,
-    "total": 28
+    "pass": 20,
+    "total": 26
   },
   "css/css-page/parsing/margin-rules-001.html": {
     "pass": 16,
@@ -2077,11 +1649,11 @@
     "total": 40
   },
   "css/css-pseudo/parsing/marker-supported-properties-in-animation.html": {
-    "pass": 30,
+    "pass": 40,
     "total": 98
   },
   "css/css-pseudo/parsing/marker-supported-properties.html": {
-    "pass": 46,
+    "pass": 60,
     "total": 68
   },
   "css/css-pseudo/parsing/tree-abiding-pseudo-elements.html": {
@@ -2128,10 +1700,6 @@
     "pass": 0,
     "total": 34
   },
-  "css/css-ruby/parsing/ruby-align-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/css-ruby/parsing/ruby-merge-valid.html": {
     "pass": 0,
     "total": 3
@@ -2141,115 +1709,19 @@
     "total": 3
   },
   "css/css-ruby/parsing/ruby-position-valid.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
-  },
-  "css/css-scroll-anchoring/parsing/overflow-anchor-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-scroll-anchoring/parsing/overflow-anchor-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-block-inline-computed.html": {
-    "pass": 0,
-    "total": 14
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-block-inline-shorthand.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-block-inline-valid.html": {
-    "pass": 0,
-    "total": 14
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-computed.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-shorthand.html": {
-    "pass": 0,
-    "total": 20
-  },
-  "css/css-scroll-snap/parsing/scroll-margin-valid.html": {
-    "pass": 0,
-    "total": 19
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-block-inline-computed.html": {
-    "pass": 0,
-    "total": 42
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-block-inline-shorthand.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-block-inline-valid.html": {
-    "pass": 0,
-    "total": 36
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-computed.html": {
-    "pass": 0,
-    "total": 40
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-shorthand.html": {
-    "pass": 0,
-    "total": 20
-  },
-  "css/css-scroll-snap/parsing/scroll-padding-valid.html": {
-    "pass": 0,
-    "total": 35
-  },
-  "css/css-scroll-snap/parsing/scroll-snap-align-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-scroll-snap/parsing/scroll-snap-align-valid.html": {
-    "pass": 0,
-    "total": 7
   },
   "css/css-scroll-snap/parsing/scroll-snap-stop-before.html": {
     "pass": 0,
     "total": 1
   },
-  "css/css-scroll-snap/parsing/scroll-snap-stop-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-scroll-snap/parsing/scroll-snap-stop-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-scroll-snap/parsing/scroll-snap-type-computed.html": {
-    "pass": 0,
-    "total": 8
-  },
   "css/css-scroll-snap/parsing/scroll-snap-type-pair.html": {
     "pass": 0,
     "total": 3
   },
-  "css/css-scroll-snap/parsing/scroll-snap-type-valid.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-shapes/parsing/shape-image-threshold-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-shapes/parsing/shape-image-threshold-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-shapes/parsing/shape-margin-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-shapes/parsing/shape-margin-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/css-shapes/parsing/shape-outside-computed.html": {
-    "pass": 0,
+    "pass": 19,
     "total": 32
   },
   "css/css-shapes/parsing/shape-outside-path-valid.html": {
@@ -2259,10 +1731,6 @@
   "css/css-shapes/parsing/shape-outside-shape-valid.html": {
     "pass": 0,
     "total": 12
-  },
-  "css/css-shapes/parsing/shape-outside-valid-position.html": {
-    "pass": 0,
-    "total": 20
   },
   "css/css-size-adjust/parsing/text-size-adjust-computed.html": {
     "pass": 0,
@@ -2285,20 +1753,8 @@
     "total": 14
   },
   "css/css-text-decor/parsing/text-decoration-inset-computed.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 16
-  },
-  "css/css-text-decor/parsing/text-decoration-inset-valid.html": {
-    "pass": 0,
-    "total": 16
-  },
-  "css/css-text-decor/parsing/text-decoration-skip-ink-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-text-decor/parsing/text-decoration-skip-ink-valid.html": {
-    "pass": 0,
-    "total": 3
   },
   "css/css-text-decor/parsing/text-decoration-skip-spaces-computed.html": {
     "pass": 0,
@@ -2308,67 +1764,15 @@
     "pass": 0,
     "total": 6
   },
-  "css/css-text-decor/parsing/text-emphasis-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-text-decor/parsing/text-emphasis-position-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-text-decor/parsing/text-emphasis-position-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-text-decor/parsing/text-emphasis-style-computed-vertical-lr.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-text-decor/parsing/text-emphasis-style-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-text-decor/parsing/text-underline-position-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-text-decor/parsing/text-underline-position-valid.html": {
-    "pass": 0,
-    "total": 9
-  },
   "css/css-text/parsing/hanging-punctuation-valid.html": {
     "pass": 0,
     "total": 18
-  },
-  "css/css-text/parsing/hyphenate-character-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-text/parsing/hyphenate-character-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-text/parsing/hyphenate-limit-chars-computed.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-text/parsing/hyphenate-limit-chars-valid.html": {
-    "pass": 0,
-    "total": 11
   },
   "css/css-text/parsing/hyphenate-limit-lines-computed.html": {
     "pass": 0,
     "total": 5
   },
   "css/css-text/parsing/hyphenate-limit-lines-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-text/parsing/hyphens-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-text/parsing/hyphens-valid.html": {
     "pass": 0,
     "total": 3
   },
@@ -2393,11 +1797,11 @@
     "total": 8
   },
   "css/css-text/parsing/text-autospace-computed.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 32
   },
   "css/css-text/parsing/text-autospace-valid.html": {
-    "pass": 0,
+    "pass": 12,
     "total": 31
   },
   "css/css-text/parsing/text-fit-computed.html": {
@@ -2411,14 +1815,6 @@
   "css/css-text/parsing/text-group-align-valid.html": {
     "pass": 0,
     "total": 11
-  },
-  "css/css-text/parsing/text-indent-computed.html": {
-    "pass": 6,
-    "total": 10
-  },
-  "css/css-text/parsing/text-indent-valid.html": {
-    "pass": 6,
-    "total": 14
   },
   "css/css-text/parsing/text-spacing-computed.html": {
     "pass": 0,
@@ -2436,36 +1832,12 @@
     "pass": 0,
     "total": 15
   },
-  "css/css-text/parsing/text-wrap-computed.html": {
-    "pass": 12,
-    "total": 17
-  },
-  "css/css-text/parsing/text-wrap-pretty.html": {
-    "pass": 2,
-    "total": 14
-  },
-  "css/css-text/parsing/text-wrap-style-computed.html": {
-    "pass": 2,
-    "total": 3
-  },
-  "css/css-text/parsing/text-wrap-style-valid.html": {
-    "pass": 7,
-    "total": 8
-  },
-  "css/css-text/parsing/text-wrap-valid.html": {
-    "pass": 17,
-    "total": 22
-  },
-  "css/css-text/parsing/white-space-shorthand-text-wrap.html": {
-    "pass": 0,
-    "total": 6
-  },
   "css/css-text/parsing/word-break-computed.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 5
   },
   "css/css-text/parsing/word-break-valid.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 6
   },
   "css/css-text/parsing/word-space-transform-computed.html": {
@@ -2481,11 +1853,11 @@
     "total": 21
   },
   "css/css-transforms/parsing/transform-box-computed.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 5
   },
   "css/css-transforms/parsing/transform-box-valid.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 5
   },
   "css/css-transforms/parsing/transform-computed.html": {
@@ -2528,14 +1900,6 @@
     "pass": 42,
     "total": 46
   },
-  "css/css-ui/parsing/field-sizing-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-ui/parsing/field-sizing-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-ui/parsing/interactivity-computed.html": {
     "pass": 29,
     "total": 46
@@ -2555,18 +1919,6 @@
   "css/css-ui/parsing/outline-offset-valid.html": {
     "pass": 4,
     "total": 5
-  },
-  "css/css-ui/parsing/resize-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-ui/parsing/resize-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-ui/parsing/webkit-appearance-alias.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/css-variables/revert-layer-in-fallback.html": {
     "pass": 3,
@@ -2650,7 +2002,7 @@
     "total": 4
   },
   "css/css-variables/variable-presentation-attribute.html": {
-    "pass": 24,
+    "pass": 30,
     "total": 48
   },
   "css/css-variables/variable-reference-name-substitution-attr-taint.html": {
@@ -2699,41 +2051,9 @@
     "pass": 0,
     "total": 132
   },
-  "css/css-view-transitions/parsing/view-transition-class-computed.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-view-transitions/parsing/view-transition-class-valid.html": {
-    "pass": 0,
-    "total": 6
-  },
   "css/css-view-transitions/parsing/view-transition-group-valid.tentative.html": {
     "pass": 0,
     "total": 7
-  },
-  "css/css-view-transitions/parsing/view-transition-name-computed.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-view-transitions/parsing/view-transition-name-valid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-writing-modes/parsing/text-combine-upright-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-writing-modes/parsing/text-combine-upright-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-writing-modes/parsing/text-orientation-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-writing-modes/parsing/text-orientation-valid.html": {
-    "pass": 0,
-    "total": 3
   },
   "css/cssom-view/checkVisibility.html": {
     "pass": 10,
@@ -2796,7 +2116,7 @@
     "total": 2
   },
   "css/cssom-view/cssom-geometryutils-transforms.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 10
   },
   "css/cssom-view/cssom-getBoundingClientRect-003.html": {
@@ -2986,10 +2306,6 @@
     "pass": 1,
     "total": 2
   },
-  "css/cssom-view/inheritance.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/cssom-view/interrupt-hidden-smooth-scroll.html": {
     "pass": 0,
     "total": 2,
@@ -3074,14 +2390,6 @@
   },
   "css/cssom-view/outer-svg.html": {
     "pass": 1,
-    "total": 2
-  },
-  "css/cssom-view/parsing/scroll-behavior-computed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/cssom-view/parsing/scroll-behavior-valid.html": {
-    "pass": 0,
     "total": 2
   },
   "css/cssom-view/position-sticky-root-scroller-with-scroll-behavior.html": {
@@ -3486,25 +2794,13 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/cssom-fontfacerule-constructors.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/cssom/cssom-fontfacerule.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/cssom-getPropertyValue-common-checks.html": {
     "pass": 10,
     "total": 11
   },
   "css/cssom/CSSRule-type.html": {
-    "pass": 12,
+    "pass": 13,
     "total": 14
-  },
-  "css/cssom/cssstyledeclaration-cssfontrule.tentative.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/cssom/cssstyledeclaration-custom-properties.html": {
     "pass": 0,
@@ -3517,10 +2813,6 @@
   "css/cssom/CSSStyleRule-set-selectorText-namespace.html": {
     "pass": 0,
     "total": 5
-  },
-  "css/cssom/CSSStyleRule-set-selectorText.html": {
-    "pass": 80,
-    "total": 82
   },
   "css/cssom/CSSStyleSheet-constructable-baseURL.html": {
     "pass": 2,
@@ -3661,10 +2953,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/insertRule-font-face.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/insertRule-namespace-after-import.html": {
     "pass": 0,
     "total": 2
@@ -3685,10 +2973,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/property-accessors.html": {
-    "pass": 0,
-    "total": 9
-  },
   "css/cssom/rule-restrictions.html": {
     "pass": 0,
     "total": 2
@@ -3706,7 +2990,7 @@
     "total": 12
   },
   "css/cssom/serialize-values.html": {
-    "pass": 673,
+    "pass": 688,
     "total": 697
   },
   "css/cssom/style-attr-stray-braces.tentative.html": {
@@ -3742,20 +3026,12 @@
     "total": 6
   },
   "css/filter-effects/parsing/backdrop-filter-computed.html": {
-    "pass": 0,
+    "pass": 27,
     "total": 28
   },
   "css/filter-effects/parsing/backdrop-filter-parsing-valid.html": {
-    "pass": 0,
+    "pass": 34,
     "total": 37
-  },
-  "css/filter-effects/parsing/color-interpolation-filters-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/filter-effects/parsing/color-interpolation-filters-parsing-valid.html": {
-    "pass": 0,
-    "total": 4
   },
   "css/filter-effects/parsing/filter-computed.html": {
     "pass": 65,
@@ -3764,22 +3040,6 @@
   "css/filter-effects/parsing/filter-parsing-valid.html": {
     "pass": 67,
     "total": 87
-  },
-  "css/filter-effects/parsing/flood-color-computed.html": {
-    "pass": 0,
-    "total": 8
-  },
-  "css/filter-effects/parsing/flood-color-valid.html": {
-    "pass": 0,
-    "total": 8
-  },
-  "css/filter-effects/parsing/lighting-color-computed.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/filter-effects/parsing/lighting-color-parsing-valid.html": {
-    "pass": 0,
-    "total": 5
   },
   "css/mediaqueries/at-custom-media-cssom.html": {
     "pass": 0,
@@ -3894,61 +3154,17 @@
     "pass": 8,
     "total": 14
   },
-  "css/motion/parsing/offset-anchor-computed.html": {
-    "pass": 0,
-    "total": 14
-  },
-  "css/motion/parsing/offset-anchor-parsing-valid.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/motion/parsing/offset-distance-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/motion/parsing/offset-distance-parsing-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/motion/parsing/offset-parsing-valid.html": {
-    "pass": 0,
-    "total": 29
-  },
   "css/motion/parsing/offset-path-computed.html": {
-    "pass": 0,
+    "pass": 61,
     "total": 65
   },
   "css/motion/parsing/offset-path-parsing-valid.html": {
-    "pass": 0,
+    "pass": 65,
     "total": 70
   },
-  "css/motion/parsing/offset-path-shape-computed.html": {
-    "pass": 0,
-    "total": 12
-  },
   "css/motion/parsing/offset-path-shape-parsing.html": {
-    "pass": 15,
+    "pass": 32,
     "total": 35
-  },
-  "css/motion/parsing/offset-position-computed.html": {
-    "pass": 0,
-    "total": 15
-  },
-  "css/motion/parsing/offset-position-parsing-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/motion/parsing/offset-rotate-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/motion/parsing/offset-rotate-parsing-valid.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/motion/parsing/offset-shorthand.html": {
-    "pass": 0,
-    "total": 18
   },
   "css/selectors/active-after-relayouts.html": {
     "pass": 0,
@@ -4296,7 +3512,7 @@
     "total": 23
   },
   "css/selectors/parsing/parse-part.html": {
-    "pass": 30,
+    "pass": 31,
     "total": 32
   },
   "css/selectors/selectors-4/lang-singleton-subtag-matching.html": {
@@ -5484,14 +4700,6 @@
   "dom/nodes/node-realm-preserved-across-frameless-adoption.html": {
     "pass": 0,
     "total": 4
-  },
-  "dom/nodes/ParentNode-querySelector-All-xht.xht": {
-    "pass": 1959,
-    "total": 1975
-  },
-  "dom/nodes/ParentNode-querySelector-All.html": {
-    "pass": 1959,
-    "total": 1975
   },
   "dom/nodes/ParentNode-querySelector-escapes.html": {
     "pass": 66,
@@ -7154,7 +6362,7 @@
     "status": "TIMEOUT"
   },
   "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage.https.html": {
-    "pass": 72,
+    "pass": 68,
     "total": 240,
     "status": "TIMEOUT"
   },
@@ -10254,6 +9462,10 @@
     "pass": 18,
     "total": 19
   },
+  "html/semantics/embedded-content/the-img-element/list-of-available-images-does-not-coalesce-in-flight-requests.sub.tentative.html": {
+    "pass": 0,
+    "total": 1
+  },
   "html/semantics/embedded-content/the-img-element/list-of-available-images-matching.https.html": {
     "pass": 0,
     "total": 0,
@@ -11112,7 +10324,7 @@
     "total": 2
   },
   "html/semantics/forms/the-select-element/customizable-select/select-disabled.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "html/semantics/forms/the-select-element/customizable-select/select-events-2.optional.html": {
@@ -12527,10 +11739,6 @@
     "total": 1
   },
   "html/semantics/scripting-1/the-script-element/execution-timing/085.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/102.html": {
     "pass": 0,
     "total": 1
   },
