@@ -71,10 +71,18 @@ pub(crate) const fn alignment(input: TextAlignKeyword) -> Alignment {
 pub(crate) fn vertical_align(style: &ComputedValues) -> VerticalAlign {
     let box_style = style.get_box();
     let baseline = match box_style.slow_clone_alignment_baseline() {
-        StyloAlignmentBaseline::Baseline => AlignmentBaseline::Baseline,
-        StyloAlignmentBaseline::TextTop => AlignmentBaseline::TextTop,
-        StyloAlignmentBaseline::TextBottom => AlignmentBaseline::TextBottom,
-        StyloAlignmentBaseline::Middle => AlignmentBaseline::Middle,
+        StyloAlignmentBaseline::Baseline
+        | StyloAlignmentBaseline::Alphabetic
+        | StyloAlignmentBaseline::Mathematical => AlignmentBaseline::Baseline,
+        StyloAlignmentBaseline::TextTop | StyloAlignmentBaseline::Hanging => {
+            AlignmentBaseline::TextTop
+        }
+        StyloAlignmentBaseline::TextBottom | StyloAlignmentBaseline::Ideographic => {
+            AlignmentBaseline::TextBottom
+        }
+        StyloAlignmentBaseline::Middle | StyloAlignmentBaseline::Central => {
+            AlignmentBaseline::Middle
+        }
     };
     let shift = match box_style.get_baseline_shift() {
         StyloBaselineShift::Keyword(BaselineShiftKeyword::Sub) => BaselineShift::Sub,

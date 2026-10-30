@@ -1446,7 +1446,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "selectors"
 version = "0.41.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -1510,7 +1510,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.5.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -1648,7 +1648,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -1706,7 +1706,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -1715,7 +1715,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -1727,7 +1727,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "bitflags",
  "stylo_malloc_size_of",
@@ -1736,7 +1736,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "app_units",
  "cssparser",
@@ -1755,7 +1755,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "toml",
 ]
@@ -1773,7 +1773,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.22.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "app_units",
  "bitflags",
@@ -1908,7 +1908,7 @@ dependencies = [
 [[package]]
 name = "to_shmem"
 version = "0.6.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "cssparser",
  "hashbrown",
@@ -1922,7 +1922,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.2.0"
-source = "git+https://github.com/organization/stylo?branch=chamdom#eee676cfed33186efdd22249d3344db76ee2d4d3"
+source = "git+https://github.com/organization/stylo?branch=chamdom#2cf1baa06a375e86a115e991e7550df3afc55068"
 dependencies = [
  "darling",
  "proc-macro2",
