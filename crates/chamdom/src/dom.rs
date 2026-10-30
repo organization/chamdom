@@ -1109,6 +1109,8 @@ impl Tree {
                         && let Ok(copied) =
                             self.attach_shadow(copy, record.init, record.declarative)
                     {
+                        let target = self.reference_target(shadow).map(str::to_owned);
+                        self.set_reference_target(copied, target);
                         let children: Vec<NodeId> = self.children(shadow).collect();
                         for child in children {
                             let cloned =

@@ -723,6 +723,16 @@ pub fn shadow_root(host: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
+pub fn shadow_reference_target(root: u32) -> Option<String> {
+    with(|tree| tree.reference_target(node(root)).map(str::to_owned))
+}
+
+#[napi(catch_unwind)]
+pub fn set_shadow_reference_target(root: u32, value: Option<String>) {
+    with(|tree| tree.set_reference_target(node(root), value));
+}
+
+#[napi(catch_unwind)]
 pub fn shadow_info(root: u32) -> Vec<u32> {
     with(|tree| {
         let record = tree.shadow_record(node(root));

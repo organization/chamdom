@@ -754,6 +754,13 @@ impl TreeSink for Sink {
         let Ok(shadow) = tree.attach_shadow(*host, init, true) else {
             return false;
         };
+        let reference_target = attributes.iter().find(|attribute| {
+            attribute.name.ns == ns!() && &*attribute.name.local == "shadowrootreferencetarget"
+        });
+        tree.set_reference_target(
+            shadow,
+            reference_target.map(|attribute| attribute.value.to_string()),
+        );
         let previous = tree
             .store
             .element_mut(*template)
