@@ -23,10 +23,12 @@ import type { Realm } from '../realm.ts'
 import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
 import { attributeList } from './element.ts'
 import { reportException } from './events.ts'
+import { formOwner, isDisabled } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { HTML_ELEMENT_INTERFACES, htmlInterface, isValidCustomElementName } from './html-elements.ts'
 import { enableMutationLog } from './observers.ts'
-import { firstChildOf, following, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { noteStateChange } from './states.ts'
+import { bumpAttributeVersion, firstChildOf, following, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 type Callback = Function | null
 
@@ -74,6 +76,7 @@ const nodeRegistries = new Map<number, Registry | null>()
 const documentRegistries = new Map<number, Registry | null>()
 const activeConstructors = new Map<Function, Registry | null>()
 let registriesInUse = false
+const formAssociated = new Map<number, { form: number; disabled: boolean }>()
 const reactionsStack: (number[] | null)[] = []
 const backupQueue: number[] = []
 let processingBackup = false
@@ -333,7 +336,38 @@ function upgrade(definition: Definition, id: number): void {
   }
   state.state = 'custom'
   setDefined(id, true)
+  if (definition.formAssociated) {
+    formAssociated.set(id, { form: 0, disabled: false })
+    const form = formOwner(id)
+    const disabled = isDisabled(id)
+    formAssociated.set(id, { form, disabled })
+    bumpAttributeVersion()
+    noteStateChange()
+    if (form !== 0) {
+      enqueueCallback(id, 'formAssociatedCallback', [wrap(form)])
+    }
+    if (disabled) {
+      enqueueCallback(id, 'formDisabledCallback', [true])
+    }
+  }
 }
+
+export function syncFormAssociated(): void {
+  for (const [id, last] of formAssociated) {
+    const form = formOwner(id)
+    if (form !== last.form) {
+      last.form = form
+      enqueueCallback(id, 'formAssociatedCallback', [form === 0 ? null : wrap(form)])
+    }
+    const disabled = isDisabled(id)
+    if (disabled !== last.disabled) {
+      last.disabled = disabled
+      enqueueCallback(id, 'formDisabledCallback', [disabled])
+    }
+  }
+}
+
+export const enqueueFormReset = (id: number): void => enqueueCallback(id, 'formResetCallback', [])
 
 function activate(constructor: Function, registry: Registry | null): () => void {
   const previous = activeConstructors.get(constructor)
@@ -515,6 +549,9 @@ export function attributeChanged(
   if (isCustom(id)) {
     enqueueCallback(id, 'attributeChangedCallback', [localName, oldValue, value, namespace])
   }
+  if (formAssociated.size > 0) {
+    syncFormAssociated()
+  }
 }
 
 export function createElement(
@@ -666,6 +703,9 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     state.definition = definition
     state.is = isValue
     setDefined(id, true)
+    if (definition.formAssociated) {
+      formAssociated.set(id, { form: 0, disabled: false })
+    }
     if (isValue !== null) {
       binding.setIsValue(id, isValue)
     }
@@ -923,6 +963,7 @@ export function forgetNodes(ids: Uint32Array): void {
   }
   for (const id of ids) {
     elementStates.delete(id)
+    formAssociated.delete(id)
     nodeRegistries.delete(id)
     documentRegistries.delete(id)
     registries.delete(id)
@@ -952,18 +993,12 @@ export const isPrecustomizedOrCustom = (id: number): boolean => {
   return state === 'precustomized' || state === 'custom'
 }
 
-export function* formAssociatedCustomElements(): Generator<number> {
-  for (const [id, state] of elementStates) {
-    if (state.state === 'custom' && state.definition?.formAssociated === true) {
-      yield id
-    }
-  }
-}
+export const formAssociatedCustomElements = (): Iterable<number> => formAssociated.keys()
 
-export const isFormAssociatedCustomElement = (id: number): boolean => {
-  const state = elementStates.get(id)
-  return state !== undefined && state.state === 'custom' && state.definition?.formAssociated === true
-}
+export const isFormAssociatedCustomElement = (id: number): boolean =>
+  elementStates.get(id)?.definition?.formAssociated === true
+
+export const isCustomFormAssociated = (id: number): boolean => formAssociated.has(id) && isCustom(id)
 
 export function registryAttributeRoots(id: number): number[] {
   const roots: number[] = []

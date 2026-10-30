@@ -179,6 +179,7 @@ import {
   moved,
   registryFor,
   registryImplementations,
+  syncFormAssociated,
 } from './custom-elements.ts'
 
 const DOMException = {
@@ -358,6 +359,7 @@ Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
+  syncFormAssociated()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
