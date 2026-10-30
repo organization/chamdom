@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use chamdom::{
     DomError, FragmentOptions, NameContext, NaturalSize, NodeId, Page, ParserStep, QuirksMode,
-    Sanitizer, SanitizerElement, SanitizerName, Selectors, Tree,
+    Sanitizer, SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
 };
 use napi::Either;
 use napi::bindgen_prelude::{Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array};
@@ -1171,8 +1171,17 @@ pub fn match_media(document: u32, query: String) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn source_size(document: u32, sizes: String) -> f64 {
-    with(|tree| f64::from(tree.source_size(node(document), &sizes)))
+pub fn source_size(document: u32, sizes: String) -> Vec<f64> {
+    let size = with(|tree| tree.source_size(node(document), &sizes));
+    vec![
+        f64::from(size.width),
+        size.height.map_or(f64::NAN, f64::from),
+        match size.fit {
+            None => 0.0,
+            Some(SourceFit::Contain) => 1.0,
+            Some(SourceFit::Cover) => 2.0,
+        },
+    ]
 }
 
 #[napi(catch_unwind)]

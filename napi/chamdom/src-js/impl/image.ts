@@ -203,8 +203,17 @@ function readBytes(R: Realm, url: string): Uint8Array | null {
 interface ImageSource {
   url: string
   width?: number
+  height?: number
   density?: number
 }
+
+interface SourceSize {
+  width: number
+  height: number
+  fit: number
+}
+
+const CONTAIN = 1
 
 const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
 
@@ -283,7 +292,7 @@ function parseDescriptors(url: string, descriptors: string[]): ImageSource | nul
   if (error || (height !== undefined && width === undefined)) {
     return null
   }
-  return { url, width, density }
+  return { url, width, height, density }
 }
 
 function parseSrcset(input: string): ImageSource[] {
@@ -332,19 +341,27 @@ function autoSizes(id: number): string {
   return AUTO_SIZES.test(sizes) ? sizes : ''
 }
 
-function sourceSize(id: number, sizes: string): number {
+function sourceSize(id: number, sizes: string): SourceSize {
   if (lazyAttribute(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
     const state = imageState(id)
     const box = metrics(id)
     if (box !== null) {
       state.autoWidth = contentSize(box, 'width')
-      return state.autoWidth
     }
-    if (isConnected(id) && state.autoWidth !== undefined) {
-      return state.autoWidth
+    if (box !== null || (isConnected(id) && state.autoWidth !== undefined)) {
+      return { width: state.autoWidth!, height: Number.NaN, fit: 0 }
     }
   }
-  return binding.sourceSize(ownerDocumentOf(id), sizes)
+  const [width, height, fit] = binding.sourceSize(ownerDocumentOf(id), sizes)
+  return { width, height, fit }
+}
+
+function displayedWidth(size: SourceSize, width: number, height: number | undefined): number {
+  if (size.fit === 0 || height === undefined) {
+    return size.width
+  }
+  const fitted = (size.height * width) / height
+  return size.fit === CONTAIN ? Math.min(size.width, fitted) : Math.max(size.width, fitted)
 }
 
 function sourceSet(id: number): { url: string; density: number }[] {
@@ -382,10 +399,10 @@ function sourceSet(id: number): { url: string; density: number }[] {
     }
     const size = candidates.some((candidate) => candidate.width !== undefined)
       ? sourceSize(id, getAttributeValue(child, 'sizes') ?? autoSizes(id))
-      : 0
-    return candidates.map(({ url, width, density }) => ({
+      : null
+    return candidates.map(({ url, width, height, density }) => ({
       url,
-      density: density ?? (width === undefined ? 1 : width / size),
+      density: density ?? (width === undefined ? 1 : width / displayedWidth(size!, width, height)),
     }))
   }
   return []
