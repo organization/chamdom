@@ -911,7 +911,12 @@ function emitInterface(iface: Interface): string {
       lines.push(
         `  if (typeof ${impl}[${json(implName)}] === 'function') $method(${destination}, ${json(member.name)}, { ${json(member.name)}(${params}) {`,
       )
-      lines.push(`    ${prefix}${ceWrap(member, body)}`)
+      const steps = `${prefix}${ceWrap(member, body)}`
+      lines.push(
+        resolve(member.idlType!).generic === 'Promise'
+          ? `    try {\n    ${steps}\n    } catch (error) {\n      return Promise.reject(error)\n    }`
+          : `    ${steps}`,
+      )
       lines.push(`  } }[${json(member.name)}])`)
       continue
     }
