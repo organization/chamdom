@@ -1377,6 +1377,17 @@ pub fn rule_condition(sheet: u32, key: f64) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn set_rule_property(
+    sheet: u32,
+    key: f64,
+    name: String,
+    value: String,
+    important: bool,
+) -> bool {
+    with(|tree| tree.set_rule_property(sheet, rule_key(key), &name, &value, important))
+}
+
+#[napi(catch_unwind)]
 pub fn rule_matches(sheet: u32, key: f64) -> bool {
     with(|tree| tree.rule_matches(sheet, rule_key(key)))
 }

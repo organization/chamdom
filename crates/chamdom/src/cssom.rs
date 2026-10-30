@@ -16,7 +16,7 @@ use style::properties::{
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
-use style::stylesheets::{CssRuleType, Origin};
+use style::stylesheets::{CssRuleType, CssRuleTypes, Origin};
 use style_traits::ParsingMode;
 
 use crate::select::URL_DATA;
@@ -92,14 +92,24 @@ fn declaration_important(css: &str, name: &str, quirks: QuirksMode) -> bool {
     property(name).is_some_and(|id| parse(css, quirks).property_priority(&id).important())
 }
 
-fn declaration_set(
+pub(crate) fn declaration_set(
     mut block: PropertyDeclarationBlock,
     name: &str,
     value: &str,
     important: bool,
     quirks: QuirksMode,
+    rule_type: CssRuleType,
 ) -> Option<PropertyDeclarationBlock> {
     let id = property(name)?;
+    if rule_type != CssRuleType::Style
+        && !id
+            .non_custom_id()
+            .map_or(rule_type != CssRuleType::PositionTry, |id| {
+                id.allowed_in_rule(CssRuleTypes::from(rule_type))
+            })
+    {
+        return None;
+    }
     let mut declarations = SourcePropertyDeclaration::default();
     parse_one_declaration_into(
         &mut declarations,
@@ -110,7 +120,7 @@ fn declaration_set(
         None,
         ParsingMode::DEFAULT,
         quirks,
-        CssRuleType::Style,
+        rule_type,
     )
     .ok()?;
     let importance = if important {
@@ -170,6 +180,7 @@ pub fn css_supports_declaration(name: &str, value: &str) -> bool {
         value,
         false,
         QuirksMode::NoQuirks,
+        CssRuleType::Style,
     )
     .is_some()
 }
@@ -238,7 +249,14 @@ impl Tree {
         important: bool,
     ) -> Option<String> {
         let block = self.style_block(context, inline, css);
-        let block = declaration_set(block, name, value, important, self.quirks_for(context))?;
+        let block = declaration_set(
+            block,
+            name,
+            value,
+            important,
+            self.quirks_for(context),
+            CssRuleType::Style,
+        )?;
         Some(self.keep_inline_style(inline, block))
     }
 

@@ -25,8 +25,9 @@ use style::stylesheets::container_rule::ContainerCondition;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::{
-    AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
-    DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
+    AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaCondition,
+    CustomMediaEvaluator, DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet,
+    StylesheetLoader,
 };
 use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
@@ -973,6 +974,10 @@ impl Tree {
             let guard = self.store.style_lock.read();
             match self.rule(handle, key) {
                 Some(CssRule::Media(rule)) => Some(rule.media_queries.clone()),
+                Some(CssRule::CustomMedia(rule)) => match &rule.condition {
+                    CustomMediaCondition::MediaList(list) => Some(list.clone()),
+                    _ => None,
+                },
                 Some(CssRule::Import(rule)) => match &rule.read_with(&guard).stylesheet {
                     ImportSheet::Sheet(child) => Some(child.media.clone()),
                     _ => None,
@@ -1304,6 +1309,7 @@ impl Tree {
             Some(CssRule::Style(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::NestedDeclarations(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::Page(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::PositionTry(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(_) => None,
             None => self
                 .keyframe(handle, key)
@@ -1434,6 +1440,41 @@ impl Tree {
         self.touch_sheets();
     }
 
+    fn declarations_rule_type(&self, handle: u32, key: usize) -> CssRuleType {
+        match self.rule(handle, key) {
+            Some(CssRule::Page(_)) => CssRuleType::Page,
+            Some(CssRule::PositionTry(_)) => CssRuleType::PositionTry,
+            Some(_) => CssRuleType::Style,
+            None => CssRuleType::Keyframe,
+        }
+    }
+
+    pub fn set_rule_property(
+        &mut self,
+        handle: u32,
+        key: usize,
+        name: &str,
+        value: &str,
+        important: bool,
+    ) -> bool {
+        let (Some(record), Some(block)) = (self.sheet(handle), self.declaration_block(handle, key))
+        else {
+            return false;
+        };
+        let mode = quirks(self.document(record.document).quirks_mode);
+        let current = block.read_with(&self.store.style_lock.read()).clone();
+        let rule_type = self.declarations_rule_type(handle, key);
+        let Some(updated) =
+            crate::cssom::declaration_set(current, name, value, important, mode, rule_type)
+        else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        *block.write_with(&mut lock.write()) = updated;
+        self.touch_sheets();
+        true
+    }
+
     pub fn set_rule_declarations(&mut self, handle: u32, key: usize, css: &str) -> bool {
         let Some(record) = self.sheet(handle) else {
             return false;
@@ -1442,7 +1483,8 @@ impl Tree {
         let Some(block) = self.declaration_block(handle, key) else {
             return false;
         };
-        let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), CssRuleType::Style);
+        let rule_type = self.declarations_rule_type(handle, key);
+        let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), rule_type);
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = parsed;
         self.touch_sheets();
@@ -1518,6 +1560,16 @@ impl Tree {
             }
             CssRule::LayerStatement(rule) => rule.names.iter().map(ToCss::to_css_string).collect(),
             CssRule::Keyframes(rule) => vec![rule.read_with(&guard).name.as_atom().to_string()],
+            CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
+            CssRule::CustomMedia(rule) => vec![
+                rule.name.to_css_string(),
+                match rule.condition {
+                    CustomMediaCondition::True => "true",
+                    CustomMediaCondition::False => "false",
+                    CustomMediaCondition::MediaList(_) => "",
+                }
+                .to_owned(),
+            ],
             _ => Vec::new(),
         }
     }
@@ -1529,6 +1581,10 @@ impl Tree {
         let guard = self.store.style_lock.read();
         match rule {
             CssRule::Media(rule) => rule.media_queries.read_with(&guard).to_css_string(),
+            CssRule::CustomMedia(rule) => match &rule.condition {
+                CustomMediaCondition::MediaList(list) => list.read_with(&guard).to_css_string(),
+                _ => String::new(),
+            },
             CssRule::Supports(rule) => rule.condition.to_css_string(),
             CssRule::Container(rule) => rule.conditions.to_css_string(),
             _ => String::new(),
