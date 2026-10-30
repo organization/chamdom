@@ -488,6 +488,8 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
         gif(bytes).map(|pixmap| tagged(pixmap, None))
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         webp(bytes)
+    } else if bytes.trim_ascii_start().starts_with(b"<") {
+        super::svg::decode(bytes)
     } else {
         None
     }
