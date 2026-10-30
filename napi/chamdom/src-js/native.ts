@@ -37,6 +37,8 @@ export const XML_DOCUMENT = 1 << 10
 export const NOT_DEFINED = 1 << 11
 export const SCRIPT_STARTED = 1 << 12
 export const GROUP_ROOT = 1 << 13
+export const NULL_REGISTRY = 1 << 14
+export const INHERIT_REGISTRY = 1 << 15
 
 export const NS_OTHER = 0
 export const NS_HTML = 1

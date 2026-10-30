@@ -32,6 +32,12 @@ impl Attribute {
     }
 }
 
+pub fn has_registry_attribute(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.name.ns == ns!() && &*attribute.name.local == "customelementregistry"
+    })
+}
+
 pub fn qualified_name(name: &QualName) -> String {
     match &name.prefix {
         Some(prefix) => format!("{prefix}:{}", name.local),

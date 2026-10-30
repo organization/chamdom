@@ -8,7 +8,7 @@ import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom 
 import { formOwner, labelsList, setSubmissionValue } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
-import { shadowHost } from './shadow.ts'
+import { shadowHost, shadowInfo } from './shadow.ts'
 import { rootOf } from './tree.ts'
 
 interface InternalsState {
@@ -117,7 +117,9 @@ const ElementInternals = {
   ...ariaMembers,
   get_shadowRoot(_: Realm, self: Platform): object | null {
     const root = hooks.shadowRootOf(targetOf(self))
-    return root !== 0 && extraOf(root).availableToInternals === true ? wrap(root) : null
+    return root !== 0 && (extraOf(root).availableToInternals === true || shadowInfo(root).declarative)
+      ? wrap(root)
+      : null
   },
   get_form: (R: Realm, self: Platform) => wrap(formOwner(formAssociatedTarget(R, self))),
   get_labels: (R: Realm, self: Platform) => labelsList(R, formAssociatedTarget(R, self)),

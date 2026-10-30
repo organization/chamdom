@@ -6,7 +6,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
-use crate::element::Attribute;
+use crate::element::{Attribute, has_registry_attribute};
 use crate::ensure_sufficient_stack;
 use crate::tree::{DomError, Flags, NodeId, NodeType, Tree};
 
@@ -158,6 +158,13 @@ impl Tree {
         if script {
             self.set_flag(element, Flags::SCRIPT_STARTED, true);
         }
+        if self
+            .element(element)
+            .is_some_and(|record| has_registry_attribute(&record.attributes))
+        {
+            self.set_flag(element, Flags::NULL_REGISTRY, true);
+        }
+        self.inherit_registry(parent, element);
         self.insert(element, parent, None);
         Ok(element)
     }

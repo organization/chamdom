@@ -298,9 +298,15 @@ pub fn encode_text(text: String, label: String) -> Uint8Array {
 }
 
 #[napi(catch_unwind)]
-pub fn get_html(target: u32, serializable: bool, roots: Vec<u32>) -> String {
+pub fn get_html(
+    target: u32,
+    serializable: bool,
+    roots: Vec<u32>,
+    registry_roots: Vec<u32>,
+) -> String {
     let roots: Vec<NodeId> = roots.into_iter().filter_map(NodeId::new).collect();
-    with(|tree| tree.get_html(node(target), serializable, &roots))
+    let registry_roots: Vec<NodeId> = registry_roots.into_iter().filter_map(NodeId::new).collect();
+    with(|tree| tree.get_html(node(target), serializable, &roots, &registry_roots))
 }
 
 #[napi(catch_unwind)]
