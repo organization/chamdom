@@ -6,7 +6,7 @@ import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
 import { noteResize, scheduleRendering } from './impl/rendering.ts'
-import { hostBlobOf } from './impl/file.ts'
+import { createObjectURL, hostBlobOf, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
@@ -131,9 +131,29 @@ const JS_GLOBALS = [
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
 
-class WindowURL extends URL {
-  static override createObjectURL(object: Blob): string {
-    return URL.createObjectURL(hostBlobOf(object) as unknown as Blob)
+const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
+  fetchResource === undefined
+    ? undefined
+    : (url, element, signal) => {
+        if (!url.startsWith('blob:')) {
+          return fetchResource(url, element, signal)
+        }
+        const blob = resolveObjectURL(url)
+        return blob === undefined
+          ? Promise.resolve(null)
+          : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
+      }
+
+function realmURL(R: Realm): typeof URL {
+  return class URL extends globalThis.URL {
+    static override createObjectURL(object: Blob): string {
+      const { origin, url } = documentState(R.document)
+      return createObjectURL(R, origin ?? new globalThis.URL(url).origin, object)
+    }
+
+    static override revokeObjectURL(url: string): void {
+      revokeObjectURL(String(url))
+    }
   }
 }
 
@@ -236,7 +256,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = options.fetchResource
+  R.fetchResource = blobResources(options.fetchResource)
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
@@ -279,7 +299,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   const extras: Record<string, unknown> = {
     console: options.console ?? console,
     performance,
-    URL: WindowURL,
+    URL: realmURL(R),
     URLSearchParams,
     TextEncoder: realmTextEncoder(R),
     TextDecoder,

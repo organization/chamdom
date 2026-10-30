@@ -1,4 +1,5 @@
 import { Blob as HostBlob, File as HostFile } from 'node:buffer'
+import { randomUUID } from 'node:crypto'
 import { TextDecoderStream } from 'node:stream/web'
 
 import { IFACE } from '../generated/ids.ts'
@@ -45,6 +46,32 @@ function toParts(parts: unknown[] | undefined): (HostBlob | ArrayBufferView | Ar
 export const blobNameOf = (value: object): string => {
   const target = Platform.unwrap(value)
   return target !== null && target instanceof BlobImpl ? blobState(target).name : ''
+}
+
+const blobURLStore = new Map<string, HostBlob>()
+
+export function createObjectURL(R: Realm, origin: string, object: object): string {
+  if (!(Platform.unwrap(object) instanceof BlobImpl)) {
+    throw new R.intrinsics.TypeError('The object is not a Blob.')
+  }
+  const url = `blob:${origin}/${randomUUID()}`
+  blobURLStore.set(url, hostBlobOf(object))
+  return url
+}
+
+export function revokeObjectURL(url: string): void {
+  if (URL.canParse(url)) {
+    blobURLStore.delete(new URL(url).href)
+  }
+}
+
+export function resolveObjectURL(url: string): HostBlob | undefined {
+  if (!URL.canParse(url)) {
+    return undefined
+  }
+  const parsed = new URL(url)
+  parsed.hash = ''
+  return blobURLStore.get(parsed.href)
 }
 
 export function createBlob(R: Realm, blob: HostBlob, name?: string, lastModified?: number): object {

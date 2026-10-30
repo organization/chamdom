@@ -4,7 +4,7 @@ import { isAnyArrayBuffer } from 'node:util/types'
 import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentState } from './document.ts'
-import { createBlob, hostBlobOf } from './file.ts'
+import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { formBoundary, multipart } from './form-encoding.ts'
 import { formDataEntries } from './forms.ts'
 import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
@@ -256,6 +256,7 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
         reject(new R.intrinsics.TypeError(`Failed to parse URL from ${source}`))
         return
       }
+      const blob = url.protocol === 'blob:' ? resolveObjectURL(url.href) : undefined
       queueTask(
         R,
         () => {
@@ -269,7 +270,14 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
             return
           }
           if (url.protocol === 'blob:') {
-            reject(new R.intrinsics.TypeError('Failed to fetch'))
+            if (blob === undefined || (init?.method ?? 'GET').toUpperCase() !== 'GET') {
+              reject(new R.intrinsics.TypeError('Failed to fetch'))
+              return
+            }
+            const headers = { 'content-type': blob.type, 'content-length': String(blob.size) }
+            void blob
+              .arrayBuffer()
+              .then((buffer) => resolve(new Response(new Uint8Array(buffer), { headers }, url.href)))
             return
           }
           if (R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
