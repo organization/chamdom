@@ -846,13 +846,17 @@ export function syncResources(): void {
     return
   }
   const styles = new Set<number>()
+  const links = new Set<number>()
   for (const id of binding.takeResources()) {
     if ((read(id, KIND) & CONNECTED) === 0) {
       continue
     }
     const name = elementLocalName(id)
     if (name === 'link') {
-      loadLink(id)
+      if (!links.has(id)) {
+        links.add(id)
+        loadLink(id)
+      }
     } else if (name === 'img') {
       imageInserted(id)
     } else if (name === 'style') {
