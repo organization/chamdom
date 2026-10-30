@@ -483,12 +483,33 @@ function callbackRealm(callback: object): Realm | undefined {
   return undefined
 }
 
+function inactiveWindow(realm: Realm | undefined): boolean {
+  for (let current = realm; current?.window !== undefined; current = current.frame?.parent) {
+    if (
+      EventTargetStateImpl.state(current.window).closed ||
+      (current.frame !== undefined && current.frame.parent.document !== ownerDocumentOf(current.frame.element))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function fromInactiveWindow(callback: unknown): boolean {
   if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
     return false
   }
-  const window = callbackRealm(callback)?.window
-  return window !== undefined && EventTargetStateImpl.state(window).closed === true
+  return inactiveWindow(callbackRealm(callback))
+}
+
+function targetInInactiveWindow(target: object): boolean {
+  const impl = Platform.unwrap(target)
+  if (impl === null || !NodeImpl.isNode(impl)) {
+    return inactiveWindow(callbackRealm(target))
+  }
+  const document = ownerDocumentOf(NodeImpl.id(impl))
+  const realm = realmOfNode(document)
+  return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm)
 }
 
 function innerInvoke(
@@ -509,11 +530,11 @@ function innerInvoke(
     if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
       continue
     }
-    if (fromInactiveWindow(listener.callback)) {
-      continue
-    }
     if (listener.once) {
       removeListener(target, listener)
+    }
+    if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
+      continue
     }
     const window = state.realm.window
     const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window)
