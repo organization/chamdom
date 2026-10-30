@@ -96,6 +96,7 @@ interface ContextState {
   element: number
   styles: Styles
   stack: Styles[]
+  layers: number[]
   settings: ContextSettings
 }
 
@@ -120,9 +121,11 @@ const released = new FinalizationRegistry<() => void>((release) => release())
 
 const contextHandles = new Map<number, number>()
 const tainted = new Set<number>()
+const openLayers = new Set<number>()
 
 function releaseCanvas(handle: number): void {
   tainted.delete(handle)
+  openLayers.delete(handle)
   binding.canvasRelease(handle)
 }
 
@@ -165,9 +168,20 @@ export function canvasAttributeChanged(id: number, localName: string): void {
       ? undefined
       : (NodeImpl.extra(Platform.unwrap(element) as NodeImpl).context2d as object | undefined)
   if (context !== undefined) {
-    const state = contextState(Platform.unwrap(context)!)
-    state.styles = freshStyles()
-    state.stack = []
+    clearStack(contextState(Platform.unwrap(context)!))
+  }
+}
+
+function clearStack(state: ContextState): void {
+  state.styles = freshStyles()
+  state.stack = []
+  state.layers = []
+  openLayers.delete(state.handle)
+}
+
+function assertNoLayers(R: Realm, handle: number | undefined): void {
+  if (handle !== undefined && openLayers.has(handle)) {
+    throw domException(R, 'InvalidStateError', 'The canvas has open layers.')
   }
 }
 
@@ -203,7 +217,7 @@ function createContext(
     contextHandles.set(element, handle)
   }
   const context = create(R, iface, Context2DImpl, [
-    { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], settings },
+    { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
   ])
   if (element === 0) {
     released.register(context, () => releaseCanvas(handle))
@@ -279,6 +293,7 @@ const HTMLCanvasElement = {
   toDataURL(R: Realm, self: Platform): string {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
+    assertNoLayers(R, contextHandles.get(id))
     if (canvasWidth(id) === 0 || canvasHeight(id) === 0) {
       return 'data:,'
     }
@@ -287,6 +302,7 @@ const HTMLCanvasElement = {
   toBlob(R: Realm, self: Platform, callback: Function): void {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
+    assertNoLayers(R, contextHandles.get(id))
     const empty = canvasWidth(id) === 0 || canvasHeight(id) === 0
     const bytes = empty ? null : pngBytes(id)
     queueTask(
@@ -490,6 +506,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
         throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
       }
       const existing = contextHandles.get(id)
+      assertNoLayers(R, existing)
       const context = existing ?? binding.canvasCreate(width, height, 0)
       const handle = binding.imageFromCanvas(context)
       if (existing === undefined) {
@@ -515,6 +532,7 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
     if (state.width === 0 || state.height === 0) {
       throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
     }
+    assertNoLayers(R, state.handle)
     return {
       handle: snapshot(state),
       width: state.width,
@@ -584,9 +602,7 @@ function resizeOffscreen(state: OffscreenState): void {
     return
   }
   binding.canvasResize(state.handle, state.width, state.height)
-  const context = contextState(Platform.unwrap(state.context!)!)
-  context.styles = freshStyles()
-  context.stack = []
+  clearStack(contextState(Platform.unwrap(state.context!)!))
 }
 
 const OffscreenCanvas = {
@@ -650,6 +666,7 @@ const OffscreenCanvas = {
     if (state.context === null) {
       throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no rendering context.')
     }
+    assertNoLayers(R, state.handle)
     const bitmap = createBitmap(R, snapshot(state), state.width, state.height, !tainted.has(state.handle))
     binding.canvasClearBitmap(state.handle)
     return bitmap
@@ -667,6 +684,10 @@ const OffscreenCanvas = {
       }
       if (tainted.has(state.handle)) {
         reject(domException(R, 'SecurityError', 'The canvas has been tainted by cross-origin data.'))
+        return
+      }
+      if (openLayers.has(state.handle)) {
+        reject(domException(R, 'InvalidStateError', 'The canvas has open layers.'))
         return
       }
       const handle = state.handle !== 0 ? state.handle : binding.canvasCreate(state.width, state.height, 0)
@@ -1377,8 +1398,6 @@ function filterPrimitive(R: Realm, primitive: FilterDictionary, filter: Compiled
       option(primitive, 'type', (item) => filterEnum(R, item, ['fractalNoise', 'turbulence'], 'turbulence type'), '')
       return
     }
-    default:
-      throw typeError(R, `'${String(primitive.name)}' is not a filter primitive.`)
   }
 }
 
@@ -1793,8 +1812,11 @@ const CanvasRenderingContext2D = {
     state.stack.push({ ...state.styles, text: { ...state.styles.text } })
     binding.canvasSave(state.handle)
   },
-  restore(_: Realm, self: Platform): void {
+  restore(R: Realm, self: Platform): void {
     const state = contextState(self)
+    if (state.layers.at(-1) === state.stack.length) {
+      throw domException(R, 'InvalidStateError', 'restore() cannot close a layer; call endLayer().')
+    }
     const saved = state.stack.pop()
     if (saved !== undefined) {
       state.styles = saved
@@ -1803,9 +1825,35 @@ const CanvasRenderingContext2D = {
   },
   reset(_: Realm, self: Platform): void {
     const state = contextState(self)
-    state.styles = freshStyles()
-    state.stack = []
+    clearStack(state)
     binding.canvasReset(state.handle)
+  },
+  beginLayer(R: Realm, self: Platform, options: { filter?: unknown } = {}): void {
+    const state = contextState(self)
+    const input = options.filter
+    const filter =
+      input === null || input === undefined
+        ? { ops: [], colors: [] }
+        : typeof input === 'string'
+          ? cssFilter(input.trim())
+          : compileCanvasFilter(R, input)
+    state.stack.push({ ...state.styles, text: { ...state.styles.text } })
+    state.layers.push(state.stack.length)
+    state.styles.filter = 'none'
+    openLayers.add(state.handle)
+    binding.canvasBeginLayer(state.handle, new Float64Array(filter.ops), filter.colors, state.element)
+  },
+  endLayer(R: Realm, self: Platform): void {
+    const state = contextState(self)
+    if (state.layers.length === 0 || state.layers.at(-1) !== state.stack.length) {
+      throw domException(R, 'InvalidStateError', 'There is no layer to end at the top of the state stack.')
+    }
+    state.layers.pop()
+    state.styles = state.stack.pop()!
+    if (state.layers.length === 0) {
+      openLayers.delete(state.handle)
+    }
+    binding.canvasEndLayer(state.handle)
   },
   scale(_: Realm, self: Platform, x: number, y: number): void {
     if (finite(x, y)) {
@@ -2018,6 +2066,7 @@ const CanvasRenderingContext2D = {
       throw domException(R, 'IndexSizeError', 'The source width and height must be non-zero.')
     }
     assertOriginClean(R, handleOf(self))
+    assertNoLayers(R, handleOf(self))
     const [x, y, width, height] = normalizeRect(sx, sy, sw, sh)
     const resolved = imageDataSettings(settings, contextState(self).settings.colorSpace)
     const imageData = createImageData(R, width, height, resolved)
@@ -2044,6 +2093,7 @@ const CanvasRenderingContext2D = {
     dirtyHeight?: number,
   ): void {
     const source = imageDataState(Platform.unwrap(imageData)!)
+    assertNoLayers(R, handleOf(self))
     if (source.data.buffer.byteLength === 0 && source.data.length === 0) {
       throw domException(R, 'InvalidStateError', 'The image data has been detached.')
     }

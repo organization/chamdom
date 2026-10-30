@@ -83,6 +83,13 @@ typedef (CanvasFilterPrimitive or sequence<CanvasFilterPrimitive>) CanvasFilterI
 interface CanvasFilter {
   constructor(optional CanvasFilterInput init = {});
 };
+dictionary BeginLayerOptions {
+  (CanvasFilterInput or DOMString)? filter = null;
+};
+partial interface mixin CanvasState {
+  undefined beginLayer(optional BeginLayerOptions options = {});
+  undefined endLayer();
+};
 partial interface mixin CanvasText {
   undefined fillTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
   undefined strokeTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});

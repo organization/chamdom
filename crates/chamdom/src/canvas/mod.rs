@@ -359,6 +359,13 @@ pub enum Action<'a> {
     Text(&'a [text::GlyphRun], bool),
 }
 
+struct Layer {
+    bitmap: Pixmap,
+    float: Option<Vec<[f32; 4]>>,
+    blank: bool,
+    filter: Option<Filter>,
+}
+
 pub struct Context2D {
     width: u16,
     height: u16,
@@ -372,6 +379,7 @@ pub struct Context2D {
     resources: Resources,
     state: State,
     stack: Vec<State>,
+    layers: Vec<Layer>,
     pub path: CanvasPath,
 }
 
@@ -724,6 +732,7 @@ impl Context2D {
             resources: Resources::new(),
             state: State::default(),
             stack: Vec::new(),
+            layers: Vec::new(),
             path: CanvasPath::default(),
         }
     }
@@ -789,6 +798,70 @@ impl Context2D {
         if let Some(state) = self.stack.pop() {
             self.state = state;
         }
+    }
+
+    pub fn begin_layer(&mut self, ops: &[f64], colors: &[String], current: Color) {
+        self.flush();
+        let pixels = usize::from(self.width) * usize::from(self.height);
+        let layer = Layer {
+            bitmap: std::mem::replace(
+                &mut self.bitmap,
+                if self.float.is_some() {
+                    Pixmap::new(0, 0)
+                } else {
+                    Pixmap::new(self.width, self.height)
+                },
+            ),
+            float: self
+                .float
+                .as_mut()
+                .map(|float| std::mem::replace(float, vec![[0.0; 4]; pixels])),
+            blank: std::mem::replace(&mut self.blank, true),
+            filter: filter_graph(ops, colors, current, self.profile.color_space()),
+        };
+        self.layers.push(layer);
+        self.save();
+        let state = &mut self.state;
+        state.alpha = 1.0;
+        state.composite = Composite::SOURCE_OVER;
+        state.shadow_offset = (0.0, 0.0);
+        state.shadow_blur = 0.0;
+        state.shadow_color = Color::TRANSPARENT;
+        state.filter = None;
+    }
+
+    pub fn end_layer(&mut self) {
+        let Some(layer) = self.layers.pop() else {
+            return;
+        };
+        self.flush();
+        let pixels = Bitmap::new(
+            std::mem::replace(&mut self.bitmap, layer.bitmap),
+            self.profile.clone(),
+        );
+        let pixels = match (&mut self.float, layer.float) {
+            (Some(float), Some(parent)) => Bitmap::from_float(
+                self.width,
+                self.height,
+                std::mem::replace(float, parent),
+                self.profile.clone(),
+            )
+            .expect("the pixel count matches the context size"),
+            _ => pixels,
+        };
+        self.blank = layer.blank;
+        self.restore();
+        let (transform, filter) = (self.state.transform, self.state.filter.clone());
+        self.state.transform = Affine::IDENTITY;
+        self.state.filter = chain(layer.filter, filter.clone());
+        let size = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
+        self.draw_image(&pixels, size, size);
+        self.state.transform = transform;
+        self.state.filter = filter;
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
     }
 
     pub fn transform(&self) -> Affine {
@@ -1800,6 +1873,21 @@ fn filter_graph(
             _ => return None,
         };
         output = Some(graph.add(primitive, None));
+    }
+    graph.set_output(output?);
+    Some(Filter {
+        graph: Arc::new(graph),
+    })
+}
+
+fn chain(first: Option<Filter>, second: Option<Filter>) -> Option<Filter> {
+    let (Some(first), Some(second)) = (&first, &second) else {
+        return first.or(second);
+    };
+    let mut graph = FilterGraph::new();
+    let mut output = None;
+    for primitive in first.graph.primitives.iter().chain(&second.graph.primitives) {
+        output = Some(graph.add(primitive.clone(), None));
     }
     graph.set_output(output?);
     Some(Filter {

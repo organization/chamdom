@@ -188,6 +188,21 @@ pub fn canvas_set_filter(handle: u32, ops: Float64Array, colors: Vec<String>, el
 }
 
 #[napi(catch_unwind)]
+pub fn canvas_begin_layer(handle: u32, ops: Float64Array, colors: Vec<String>, element: u32) {
+    with(|tree| {
+        let current = current_color(tree, element);
+        if let Some((context, _)) = tree.canvases.context(handle) {
+            context.begin_layer(&ops, &colors, current);
+        }
+    });
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_end_layer(handle: u32) {
+    with_context(handle, |context, _| context.end_layer());
+}
+
+#[napi(catch_unwind)]
 pub fn canvas_set_string(handle: u32, property: u32, value: String, element: u32) {
     let Some(property) = StringProperty::from_index(property) else {
         return;
