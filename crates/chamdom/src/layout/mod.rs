@@ -17,6 +17,7 @@ use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
 use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::{ComputedValues, LonghandId, PropertyId};
+use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
@@ -43,7 +44,7 @@ use taffy::{
 use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::ensure_sufficient_stack;
-use crate::styling::DEFAULT_VIEWPORT;
+use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NodeId, NodeType, Tree};
 
 pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
@@ -107,6 +108,7 @@ pub(crate) struct DocumentLayout {
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
+    generated: HashMap<(NodeId, usize), usize>,
     key: LayoutKey,
     extent: Size<f32>,
 }
@@ -435,6 +437,7 @@ impl Tree {
             boxes: Vec::new(),
             principal: HashMap::new(),
             inline_roots: HashMap::new(),
+            generated_boxes: HashMap::new(),
             blocks: HashMap::new(),
             queue: Vec::new(),
             texts: Vec::new(),
@@ -453,6 +456,7 @@ impl Tree {
             boxes: builder.boxes,
             principal: builder.principal,
             inline_roots: builder.inline_roots,
+            generated: builder.generated_boxes,
             key,
             extent: Size::ZERO,
         };
@@ -511,14 +515,26 @@ impl Tree {
         (layout, sizes)
     }
 
-    pub fn layout_metrics(&mut self, element: NodeId) -> Option<Metrics> {
+    pub fn layout_metrics(&mut self, element: NodeId, pseudo: Option<&str>) -> Option<Metrics> {
         if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
             return None;
         }
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
-        if let Some(&index) = layout.principal.get(&element) {
+        let principal = match pseudo.map(parse_pseudo) {
+            Some(Some(PseudoElement::Before)) => Some(*layout.generated.get(&(element, 0))?),
+            Some(Some(PseudoElement::After)) => Some(*layout.generated.get(&(element, 1))?),
+            Some(_) => return None,
+            None => layout.principal.get(&element).copied(),
+        };
+        if pseudo.is_some()
+            && principal
+                .is_some_and(|index| layout.boxes[index].style.get_box().display.is_contents())
+        {
+            return None;
+        }
+        if let Some(index) = principal {
             let item = &layout.boxes[index];
             let size = item.layout.size;
             let border = item.layout.border;
@@ -527,7 +543,7 @@ impl Tree {
             let own = padding_box(item);
             let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
             let end = scroll_origin_is_end(item);
-            let extent = if self.document_element(document) == Some(element) {
+            let extent = if pseudo.is_none() && self.document_element(document) == Some(element) {
                 layout.extent
             } else {
                 Size::ZERO
@@ -1473,6 +1489,7 @@ struct Builder<'a> {
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
+    generated_boxes: HashMap<(NodeId, usize), usize>,
     blocks: HashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
     texts: Vec<(usize, String)>,
@@ -1629,6 +1646,7 @@ impl Builder<'_> {
             _ => Kind::Flow,
         };
         let index = self.push(element, false, style, kind);
+        self.generated_boxes.insert((element, which), index);
         if !text.is_empty() {
             self.texts.push((index, text));
         }

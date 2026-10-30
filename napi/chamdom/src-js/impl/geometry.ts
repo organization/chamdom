@@ -105,11 +105,11 @@ export interface Metrics {
 
 const metricsBuffer = new Float64Array(21)
 
-export function metrics(id: number): Metrics | null {
+export function metrics(id: number, pseudo?: string): Metrics | null {
   syncStates(id)
   loadImports(id)
   const values = metricsBuffer
-  if (!binding.layoutMetrics(id, values)) {
+  if (!binding.layoutMetrics(id, values, pseudo)) {
     return null
   }
   return {
