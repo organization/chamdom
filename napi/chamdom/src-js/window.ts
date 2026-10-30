@@ -10,7 +10,7 @@ import { noteResize, scheduleRendering } from './impl/rendering.ts'
 import { hostBlobOf } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
-import { closeWindow, installNamedProperties, newRuntime } from './impl/window.ts'
+import { closeWindow, installNamedProperties, newRuntime, percentDecode } from './impl/window.ts'
 import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
@@ -20,6 +20,7 @@ import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
   loadDocument,
+  runScript,
   startParser,
   syncResources,
   whenLoaded,
@@ -659,6 +660,10 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     }
     return
   }
+  if (url.protocol === 'javascript:') {
+    hooks.setTimeout(parent, () => runJavascriptURL(R, url), 0)
+    return
+  }
   if (!parent.loadSubresources) {
     return
   }
@@ -688,6 +693,17 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     },
     0,
   )
+}
+
+function runJavascriptURL(R: Realm, url: URL): void {
+  const document = R.document
+  if (!isActive(R, document) || !R.runScripts) {
+    return
+  }
+  const result = runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
+  if (typeof result === 'string' && isActive(R, document)) {
+    navigateFrame(R, documentState(document).url, result, 'text/html')
+  }
 }
 
 function screenSize(R: Realm): [number, number] {

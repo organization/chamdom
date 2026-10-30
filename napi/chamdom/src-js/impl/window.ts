@@ -232,7 +232,7 @@ function setDocumentURL(state: WindowState, url: URL): void {
   noteStateChange()
 }
 
-function percentDecode(value: string): string {
+export function percentDecode(value: string): string {
   const input = Buffer.from(value)
   const bytes: number[] = []
   for (let index = 0; index < input.length; index++) {
