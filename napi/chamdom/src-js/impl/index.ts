@@ -219,6 +219,8 @@ const LEGACY_CODES: Record<string, number> = {
 }
 
 const HTMLTemplateElement = {
+  ...enumeratedAttribute('shadowRootMode', 'shadowrootmode', ['open', 'closed'], '', ''),
+  ...enumeratedAttribute('shadowRootSlotAssignment', 'shadowrootslotassignment', ['named', 'manual'], 'named', 'named'),
   get_content(R: Realm, self: Platform): object {
     const id = NodeImpl.id(self as NodeImpl)
     const contents = binding.templateContents(id)
