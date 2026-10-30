@@ -699,10 +699,23 @@ hooks.navigateForm = (document, target, url, request) => {
     return
   }
   if (url.startsWith('javascript:')) {
-    hooks.setTimeout(navigable.frame.parent, () => navigateToJavaScriptURL(navigable, new URL(url), false), 0)
+    const navigation = navigable.frame.navigation
+    hooks.setTimeout(
+      navigable.frame.parent,
+      () => navigateToJavaScriptURL(navigable, new URL(url), false, navigation),
+      0,
+    )
   } else if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
     navigable.frame.release?.()
     loadFrame(navigable, new URL(url), request)
+  }
+}
+
+hooks.planFormNavigation = (document, target) => {
+  const R = documentRealms[document]
+  const frame = R === undefined ? undefined : chooseNavigable(R, target)?.frame
+  if (frame !== undefined) {
+    frame.navigation = (frame.navigation ?? 0) + 1
   }
 }
 
@@ -721,13 +734,14 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   const url = source === null || source === '' ? null : parseURL(ownerDocumentOf(element), source)
   if (url?.protocol === 'javascript:') {
     const release = initial && !isLazy(element) ? delayLoad(ownerDocumentOf(element)) : undefined
+    const navigation = R.frame!.navigation
     hooks.setTimeout(
       parent,
       () => {
-        if (deferUntilVisible(parent, element, () => navigateToJavaScriptURL(R, url, initial))) {
+        if (deferUntilVisible(parent, element, () => navigateToJavaScriptURL(R, url, initial, navigation))) {
           release?.()
         } else {
-          navigateToJavaScriptURL(R, url, initial, release)
+          navigateToJavaScriptURL(R, url, initial, navigation, release)
         }
       },
       0,
@@ -779,9 +793,15 @@ function delayParentLoad(R: Realm, element: number): void {
   }
 }
 
-function navigateToJavaScriptURL(R: Realm, url: URL, initial: boolean, release?: () => void): void {
+function navigateToJavaScriptURL(
+  R: Realm,
+  url: URL,
+  initial: boolean,
+  navigation: number | undefined,
+  release?: () => void,
+): void {
   try {
-    if (windowOf(R).closed) {
+    if (windowOf(R).closed || R.frame!.navigation !== navigation) {
       return
     }
     const result =
