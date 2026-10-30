@@ -290,10 +290,10 @@ function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
   if (type === '' || (type === null && (language === null || language === ''))) {
     return 'classic'
   }
-  const block = asciiLowercase(type === null ? `text/${language}` : stripWhitespace(type))
-  if (JAVASCRIPT_TYPES.has(block)) {
+  if (JAVASCRIPT_TYPES.has(asciiLowercase(type === null ? `text/${language}` : stripWhitespace(type)))) {
     return 'classic'
   }
+  const block = asciiLowercase(type ?? '')
   return modulesSupported && (block === 'module' || block === 'importmap') ? block : null
 }
 

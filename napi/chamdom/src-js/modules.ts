@@ -20,7 +20,8 @@ export interface ModuleScript {
   record: vm.Module | null
   parseError: unknown
   errorToRethrow: unknown
-  children: ModuleScript[] | undefined
+  requests: [string, ModuleType][]
+  children: ModuleScript[]
 }
 
 interface ImportMap {
@@ -240,8 +241,18 @@ function moduleType(attributes: ImportAttributes): ModuleType | null {
   return type === undefined ? 'javascript' : type === 'json' || type === 'css' || type === 'text' ? type : null
 }
 
-const essence = (contentType: string): string =>
-  asciiLowercase(contentType.split(';')[0].replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, ''))
+const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+function essence(contentType: string): string | null {
+  const value = contentType.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+  const slash = value.indexOf('/')
+  const type = value.slice(0, Math.max(slash, 0))
+  const subtype = value
+    .slice(slash + 1)
+    .split(';')[0]
+    .replace(/[\t\n\r ]+$/, '')
+  return slash > 0 && TOKEN.test(type) && TOKEN.test(subtype) ? asciiLowercase(`${type}/${subtype}`) : null
+}
 
 function allowsMIMEType(type: ModuleType, contentType: string | undefined): boolean {
   if (contentType === undefined || type === 'text') {
@@ -250,9 +261,9 @@ function allowsMIMEType(type: ModuleType, contentType: string | undefined): bool
   const mime = essence(contentType)
   switch (type) {
     case 'javascript':
-      return JAVASCRIPT_TYPES.has(mime)
+      return mime !== null && JAVASCRIPT_TYPES.has(mime)
     case 'json':
-      return mime === 'application/json' || mime === 'text/json' || /^[^/]+\/[^/]+\+json$/.test(mime)
+      return mime === 'application/json' || mime === 'text/json' || mime?.endsWith('+json') === true
     case 'css':
       return mime === 'text/css'
   }
@@ -309,6 +320,21 @@ function syntheticValue(R: Realm, type: ModuleType, source: string): unknown {
   }
 }
 
+function moduleRequests(R: Realm, record: vm.SourceTextModule, base: string): [string, ModuleType][] {
+  const requests = record.moduleRequests
+  if (requests.some((request) => Object.keys(request.attributes).some((key) => key !== 'type'))) {
+    throw new R.intrinsics.SyntaxError('Import attributes other than "type" are not supported.')
+  }
+  return requests.map((request) => {
+    const url = resolveSpecifier(R, base, request.specifier).href
+    const type = moduleType(request.attributes)
+    if (type === null) {
+      throw new R.intrinsics.TypeError(`"${request.attributes.type}" is not a valid module type.`)
+    }
+    return [url, type]
+  })
+}
+
 export function createModuleScript(
   R: Realm,
   type: ModuleType,
@@ -322,11 +348,12 @@ export function createModuleScript(
     record: null,
     parseError: null,
     errorToRethrow: null,
-    children: undefined,
+    requests: [],
+    children: [],
   }
   try {
     if (type === 'javascript') {
-      script.record = new vm.SourceTextModule(source, {
+      const record = new vm.SourceTextModule(source, {
         context: R.context as vm.Context,
         identifier: url,
         lineOffset,
@@ -336,6 +363,8 @@ export function createModuleScript(
         },
         importModuleDynamically: (specifier, _referrer, attributes) => importModule(R, url, specifier, attributes),
       })
+      script.requests = moduleRequests(R, record, url)
+      script.record = record
     } else {
       const value = syntheticValue(R, type, source)
       script.record = new vm.SyntheticModule(
@@ -357,77 +386,80 @@ function fetchSingle(R: Realm, url: string, type: ModuleType, element: number): 
   const key = `${type} ${url}`
   let entry = map.get(key)
   if (entry === undefined) {
-    entry = fetchResponse(R, url, element).then((response) =>
-      response === null || !allowsMIMEType(type, response.contentType)
-        ? null
-        : createModuleScript(R, type, new TextDecoder().decode(response.body), response.url),
-    )
+    const fetched = fetchResponse(R, url, element).then((response) => {
+      if (response === null || !allowsMIMEType(type, response.contentType)) {
+        if (map.get(key) === fetched) {
+          map.delete(key)
+        }
+        return null
+      }
+      return createModuleScript(R, type, new TextDecoder().decode(response.body), response.url)
+    })
+    entry = fetched
     map.set(key, entry)
   }
   return entry
 }
 
-async function visit(R: Realm, script: ModuleScript, visited: Set<ModuleScript>, element: number): Promise<Outcome> {
-  const record = script.record
-  if (!(record instanceof vm.SourceTextModule) || record.status !== 'unlinked') {
+const unlinked = (script: ModuleScript): boolean =>
+  script.record instanceof vm.SourceTextModule && script.record.status === 'unlinked'
+
+async function fetchDescendants(
+  R: Realm,
+  script: ModuleScript,
+  visited: Set<ModuleScript>,
+  element: number,
+): Promise<boolean> {
+  const requests = unlinked(script) ? script.requests : []
+  const children = await Promise.all(requests.map(([url, type]) => fetchSingle(R, url, type, element)))
+  if (children.includes(null)) {
+    return false
+  }
+  if (unlinked(script)) {
+    script.children = children as ModuleScript[]
+  }
+  const fresh = (children as ModuleScript[]).filter((child) => !visited.has(child))
+  fresh.forEach((child) => visited.add(child))
+  const results = await Promise.all(fresh.map((child) => fetchDescendants(R, child, visited, element)))
+  return results.every(Boolean)
+}
+
+function firstParseError(script: ModuleScript, discovered: Set<ModuleScript>): Outcome {
+  if (script.record === null) {
+    return { error: script.parseError }
+  }
+  if (!unlinked(script)) {
     return undefined
   }
-  const requests = record.moduleRequests
-  if (requests.some((request) => Object.keys(request.attributes).some((key) => key !== 'type'))) {
-    return { error: new R.intrinsics.SyntaxError('Import attributes other than "type" are not supported.') }
-  }
-  const targets: [string, ModuleType][] = []
-  for (const request of requests) {
-    try {
-      targets.push([resolveSpecifier(R, script.baseURL, request.specifier).href, 'javascript'])
-    } catch (error) {
-      return { error }
-    }
-  }
-  for (const [index, request] of requests.entries()) {
-    const type = moduleType(request.attributes)
-    if (type === null) {
-      return { error: new R.intrinsics.TypeError(`"${request.attributes.type}" is not a valid module type.`) }
-    }
-    targets[index][1] = type
-  }
-  const pending = targets.map(([url, type]) => fetchSingle(R, url, type, element))
-  const children: ModuleScript[] = []
-  for (const promise of pending) {
-    const child = await promise
-    if (child === null) {
-      return null
-    }
-    if (child.record === null) {
-      return { error: child.parseError }
-    }
-    children.push(child)
-    if (!visited.has(child)) {
-      visited.add(child)
-      const outcome = await visit(R, child, visited, element)
-      if (outcome !== undefined) {
-        return outcome
+  for (const child of script.children) {
+    if (!discovered.has(child)) {
+      discovered.add(child)
+      const found = firstParseError(child, discovered)
+      if (found !== undefined) {
+        return found
       }
     }
   }
-  script.children = children
   return undefined
 }
 
 async function loadGraph(R: Realm, script: ModuleScript, element: number): Promise<Outcome> {
   const visited = new Set([script])
-  const outcome = await visit(R, script, visited, element)
-  if (outcome !== undefined) {
-    return outcome
+  if (!(await fetchDescendants(R, script, visited, element))) {
+    return null
+  }
+  const parseError = firstParseError(script, new Set([script]))
+  if (parseError !== undefined) {
+    return parseError
   }
   try {
     for (const each of visited) {
-      if (each.record instanceof vm.SourceTextModule && each.record.status === 'unlinked') {
-        each.record.linkRequests(each.children!.map((child) => child.record!))
+      if (unlinked(each)) {
+        ;(each.record as vm.SourceTextModule).linkRequests(each.children.map((child) => child.record!))
       }
     }
-    if (script.record instanceof vm.SourceTextModule && script.record.status === 'unlinked') {
-      script.record.instantiate()
+    if (unlinked(script)) {
+      ;(script.record as vm.SourceTextModule).instantiate()
     }
   } catch (error) {
     return { error }
@@ -438,10 +470,6 @@ async function loadGraph(R: Realm, script: ModuleScript, element: number): Promi
 async function linkModuleScript(R: Realm, script: ModuleScript | null, element: number): Promise<ModuleScript | null> {
   if (script === null) {
     return null
-  }
-  if (script.record === null) {
-    script.errorToRethrow = script.parseError
-    return script
   }
   const outcome = await loadGraph(R, script, element)
   if (outcome === null) {
@@ -499,21 +527,15 @@ async function importModule(
   }
   const url = resolveSpecifier(R, base, specifier).href
   const script = await fetchSingle(R, url, type, 0)
-  if (script === null) {
-    throw new R.intrinsics.TypeError(`Failed to fetch dynamically imported module: ${url}`)
-  }
-  if (script.record === null) {
-    throw script.parseError
-  }
-  const outcome = await loadGraph(R, script, 0)
+  const outcome = script === null ? null : await loadGraph(R, script, 0)
   if (outcome === null) {
-    throw new R.intrinsics.TypeError(`Failed to fetch a dependency of dynamically imported module: ${url}`)
+    throw new R.intrinsics.TypeError(`Failed to fetch dynamically imported module: ${url}`)
   }
   if (outcome !== undefined) {
     throw outcome.error
   }
-  await script.record.evaluate()
-  return script.record
+  await script!.record!.evaluate()
+  return script!.record!
 }
 
 export const scriptOptions = (R: Realm, base?: string): vm.RunningCodeOptions =>
