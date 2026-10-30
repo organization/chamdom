@@ -336,6 +336,9 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   if (namespace === null && localName === 'open' && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details') {
     detailsOpenChanged(R, id, oldValue, value)
   }
+  if (namespace === null && localName === 'autofocus' && value !== null && R.window !== undefined) {
+    scheduleRendering(R)
+  }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)
   }

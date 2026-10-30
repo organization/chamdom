@@ -9,6 +9,7 @@ import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
+import { scheduleRendering } from './impl/rendering.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { imageInserted } from './impl/image.ts'
 import {
@@ -678,6 +679,9 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
   runDeferred(R, session, () => {
     sessions.delete(state)
     fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
+    if (R.window !== undefined && R.document === document && binding.querySelector(document, '[autofocus]') !== 0) {
+      scheduleRendering(R)
+    }
     for (const script of session.async) {
       scheduleScript(R, document, script, false)
     }
