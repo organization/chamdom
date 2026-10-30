@@ -652,7 +652,7 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     isValue = definition.name
   }
   let prototype = R.intrinsics.Reflect.get(newTarget, 'prototype') as unknown
-  if (typeof prototype !== 'object' || prototype === null) {
+  if (!isObject(prototype)) {
     prototype = R.classes[iface].prototype
   }
   if (definition.constructionStack.length === 0) {
@@ -680,6 +680,9 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
   definition.constructionStack[definition.constructionStack.length - 1] = ALREADY_CONSTRUCTED
   return object
 }
+
+const isObject = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function'
 
 function isConstructor(value: unknown): boolean {
   if (typeof value !== 'function') {
@@ -789,7 +792,7 @@ export const CustomElementRegistry = {
     let formAssociated = false
     try {
       const prototype = R.intrinsics.Reflect.get(constructor, 'prototype') as unknown
-      if (typeof prototype !== 'object' || prototype === null) {
+      if (!isObject(prototype)) {
         throw typeError(R, "The constructor's prototype is not an object.")
       }
       for (const callbackName of Object.keys(callbacks)) {
