@@ -10,7 +10,7 @@ import { wrap } from '../wrap.ts'
 import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
-import { cancelFrame, renderingWanted, requestFrame, scheduleRendering } from './rendering.ts'
+import { cancelFrame, requestFrame } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
 import {
   addEventListener,
@@ -22,7 +22,7 @@ import {
   reportException,
   windowObject,
 } from './events.ts'
-import { metrics } from './geometry.ts'
+import { metrics, performScroll } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
@@ -805,13 +805,15 @@ export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative
   const data = runtime(windowState(self))
   let x: number | undefined
   let y: number | undefined
+  let behavior: unknown
   if (args.length >= 2) {
     x = Number(args[0])
     y = Number(args[1])
   } else if (typeof args[0] === 'object' && args[0] !== null) {
-    const options = args[0] as { left?: unknown; top?: unknown }
+    const options = args[0] as { left?: unknown; top?: unknown; behavior?: unknown }
     x = options.left === undefined ? undefined : Number(options.left)
     y = options.top === undefined ? undefined : Number(options.top)
+    behavior = options.behavior
   }
   const nextX = x === undefined ? data.scrollX : (relative ? data.scrollX : 0) + (Number.isFinite(x) ? x : 0)
   const nextY = y === undefined ? data.scrollY : (relative ? data.scrollY : 0) + (Number.isFinite(y) ? y : 0)
@@ -819,11 +821,22 @@ export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative
   const extent = root === 0 ? null : metrics(root)
   const maxX = extent === null ? 0 : Math.max(0, extent.scrollWidth - data.innerWidth)
   const maxY = extent === null ? 0 : Math.max(0, extent.scrollHeight - data.innerHeight)
-  data.scrollX = Math.min(Math.max(0, nextX), maxX)
-  data.scrollY = Math.min(Math.max(0, nextY), maxY)
-  if (renderingWanted(R)) {
-    scheduleRendering(R)
+  const to = { left: Math.min(Math.max(0, nextX), maxX), top: Math.min(Math.max(0, nextY), maxY) }
+  const position = {
+    get left() {
+      return data.scrollX
+    },
+    set left(value: number) {
+      data.scrollX = value
+    },
+    get top() {
+      return data.scrollY
+    },
+    set top(value: number) {
+      data.scrollY = value
+    },
   }
+  performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position)
 }
 
 interface MediaQueryListState {

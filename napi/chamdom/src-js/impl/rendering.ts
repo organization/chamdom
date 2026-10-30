@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { ELEMENT_NODE, binding } from '../native.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -52,6 +52,8 @@ interface Rendering {
   resize: Set<ResizeObserverImpl>
   intersection: Set<IntersectionObserverImpl>
   notifying: boolean
+  scrolled: object[]
+  scrollEnded: object[]
 }
 
 class ResizeObserverImpl extends StateImpl<ResizeState> {}
@@ -77,6 +79,8 @@ function renderingOf(R: Realm): Rendering {
       resize: new Set(),
       intersection: new Set(),
       notifying: false,
+      scrolled: [],
+      scrollEnded: [],
     }
     renderings.set(R, rendering)
   }
@@ -107,6 +111,15 @@ export function requestFrame(R: Realm, callback: Function): number {
   return id
 }
 
+export function noteScroll(R: Realm, target: object, ended: boolean): void {
+  const rendering = renderingOf(R)
+  const pending = ended ? rendering.scrollEnded : rendering.scrolled
+  if (!pending.includes(target)) {
+    pending.push(target)
+  }
+  scheduleRendering(R)
+}
+
 export function cancelFrame(R: Realm, id: number): void {
   renderingOf(R).frames.delete(id)
 }
@@ -135,6 +148,14 @@ function updateRendering(R: Realm): void {
   const rendering = renderingOf(R)
   if (resized.delete(R)) {
     fire(R, R.global, 'resize', {}, undefined, true)
+  }
+  for (const [type, pending] of [
+    ['scroll', rendering.scrolled],
+    ['scrollend', rendering.scrollEnded],
+  ] as const) {
+    for (const target of pending.splice(0)) {
+      fire(R, target, type, { bubbles: kindOf(nodeId(target)) === DOCUMENT_NODE })
+    }
   }
   reportMediaChanges(R)
   if (closed(R)) {
