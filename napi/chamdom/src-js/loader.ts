@@ -1,16 +1,27 @@
 import vm from 'node:vm'
 
 import { domException } from './errors.ts'
-import { type DocumentState, bodyOf, documentState, parseURL } from './impl/document.ts'
+import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
 import { cePop, cePush } from './impl/custom-elements.ts'
 import { getAttributeValue } from './impl/element.ts'
-import { fire, reportException } from './impl/events.ts'
+import { eraseEventListeners, fire, reportException } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { imageInserted } from './impl/image.ts'
+import {
+  type ModuleScript,
+  fetchExternalModule,
+  fetchInlineModule,
+  fetchModulePreload,
+  modulesSupported,
+  parseImportMap,
+  registerImportMap,
+  runModuleScript,
+  scriptOptions,
+} from './modules.ts'
 import { firstChildOf, following, isShadowRootId, kindOf, nextSiblingOf, rootOf } from './impl/tree.ts'
 import { loadImports, styleBlockFailed, styleSheetText, updateStyleBlock, whenImportsLoaded } from './impl/style.ts'
 import {
@@ -29,10 +40,12 @@ import {
   TEXT_NODE,
   write,
 } from './native.ts'
+import type { EventTargetImpl } from './objects.ts'
+import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import type { SanitizerConfig } from './impl/sanitizer.ts'
 import { type FetchedResource, resourceBody } from './redirects.ts'
-import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
+import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
 export type ResourceFetcher = (
@@ -45,18 +58,20 @@ export const CANCELED = Symbol('canceled')
 
 type Fetched = string | null | typeof CANCELED
 
-export function fetchBytes(R: Realm, url: string, element: number): Promise<Uint8Array | null | typeof CANCELED> {
+function fetchText(R: Realm, job: { url: string }, element: number): Promise<Fetched> {
   const signal = R.requests.signal
-  return R.fetchResource!(url, element === 0 ? null : wrap(element), signal).then(
-    (result) => (signal.aborted ? CANCELED : resourceBody(result)),
+  return R.fetchResource!(job.url, wrap(element), signal).then(
+    (result) => {
+      const bytes = resourceBody(result)
+      if (signal.aborted || bytes === null) {
+        return signal.aborted ? CANCELED : null
+      }
+      job.url = (result as FetchedResource).urls?.at(-1) ?? job.url
+      return new TextDecoder().decode(bytes)
+    },
     () => (signal.aborted ? CANCELED : null),
   )
 }
-
-export const fetchText = (R: Realm, url: string, element: number): Promise<Fetched> =>
-  fetchBytes(R, url, element).then((bytes) =>
-    bytes === CANCELED || bytes === null ? bytes : new TextDecoder().decode(bytes),
-  )
 
 export function delayLoad(document: number): () => void {
   const state = documentState(document)
@@ -85,11 +100,14 @@ export function whenLoaded(document: number, callback: () => void): void {
   }
 }
 
+type ScriptResult = Fetched | ModuleScript
+
 interface PreparedScript {
   element: object
   document: number
   url: string
-  code: Fetched | undefined
+  code: ScriptResult | undefined
+  module?: Promise<ScriptResult>
   line?: number
   release?: () => void
 }
@@ -234,10 +252,11 @@ function sheetSettled(document: number, link: number): void {
 }
 const linkURLs = new Map<number, string>()
 const requestedLinks = new Map<number, string>()
+const preloadedLinks = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
 const asyncCleared = new Set<number>()
 
-const JAVASCRIPT_TYPES = new Set([
+export const JAVASCRIPT_TYPES = new Set([
   'application/ecmascript',
   'application/javascript',
   'application/x-ecmascript',
@@ -268,17 +287,20 @@ interface ParserSession {
 }
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
-const ignoringDestructiveWrites = new Map<number, number>()
 
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
-function isClassicScript(id: number): boolean {
+function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
   const type = getAttributeValue(id, 'type')
   const language = getAttributeValue(id, 'language')
   if (type === '' || (type === null && (language === null || language === ''))) {
-    return true
+    return 'classic'
   }
-  return JAVASCRIPT_TYPES.has(asciiLowercase(type === null ? `text/${language}` : stripWhitespace(type)))
+  if (JAVASCRIPT_TYPES.has(asciiLowercase(type === null ? `text/${language}` : stripWhitespace(type)))) {
+    return 'classic'
+  }
+  const block = asciiLowercase(type ?? '')
+  return modulesSupported && (block === 'module' || block === 'importmap') ? block : null
 }
 
 function runsForWindowLoad(id: number): boolean {
@@ -304,12 +326,12 @@ function childText(id: number): string {
   return text
 }
 
-export function runScript(R: Realm, code: string, filename: string, lineOffset = 0): void {
+export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): void {
   if (R.context === undefined) {
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    vm.runInContext(code, R.context, { filename, lineOffset })
+    vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
   } catch (error) {
     reportException(R, error)
   }
@@ -321,7 +343,7 @@ function evaluate(
   R: Realm,
   document: number,
   script: number,
-  code: string,
+  code: string | ModuleScript,
   filename: string,
   lineOffset: number,
   session: ParserSession | undefined,
@@ -334,18 +356,24 @@ function evaluate(
   }
   const state = documentState(document)
   const previous = state.currentScript
-  state.currentScript = isShadowRootId(rootOf(script)) ? 0 : script
-  if (external && session !== undefined) {
-    ignoringDestructiveWrites.set(document, (ignoringDestructiveWrites.get(document) ?? 0) + 1)
+  const module = typeof code !== 'string'
+  state.currentScript = module || isShadowRootId(rootOf(script)) ? 0 : script
+  const ignoreWrites = external || module
+  if (ignoreWrites) {
+    state.ignoreDestructiveWrites++
   }
   executing++
   try {
-    runScript(R, code, filename, lineOffset)
+    if (module) {
+      runModuleScript(code)
+    } else {
+      runScript(R, code, filename, lineOffset, external ? filename : baseURL(document))
+    }
   } finally {
     executing--
   }
-  if (external && session !== undefined) {
-    ignoringDestructiveWrites.set(document, ignoringDestructiveWrites.get(document)! - 1)
+  if (ignoreWrites) {
+    state.ignoreDestructiveWrites--
   }
   state.currentScript = previous
   if (external) {
@@ -379,10 +407,13 @@ function loadScriptNow(R: Realm, url: string): Fetched | undefined {
   return R.fetchResource === undefined ? (R.loadResource?.(url) ?? null) : undefined
 }
 
-function fetchScript(R: Realm, script: number): Promise<Fetched> {
-  const { url } = prepared.get(script)!
-  const code = loadScriptNow(R, url)
-  return code === undefined ? fetchText(R, url, script) : Promise.resolve(code)
+function fetchScript(R: Realm, script: number): Promise<ScriptResult> {
+  const job = prepared.get(script)!
+  if (job.module !== undefined) {
+    return job.module
+  }
+  const code = loadScriptNow(R, job.url)
+  return code === undefined ? fetchText(R, job, script) : Promise.resolve(code)
 }
 
 function runInOrder(R: Realm, document: number): void {
@@ -425,7 +456,8 @@ function prepareScript(script: number, session?: ParserSession): void {
   }
   const source = getAttributeValue(script, 'src')
   const text = childText(script)
-  if ((source === null && text === '') || (read(script, KIND) & CONNECTED) === 0 || !isClassicScript(script)) {
+  const type = scriptType(script)
+  if ((source === null && text === '') || (read(script, KIND) & CONNECTED) === 0 || type === null) {
     return
   }
   if (session !== undefined) {
@@ -437,13 +469,20 @@ function prepareScript(script: number, session?: ParserSession): void {
   if (
     !isActive(R, document) ||
     !R.runScripts ||
-    getAttributeValue(script, 'nomodule') !== null ||
-    !runsForWindowLoad(script)
+    (type === 'classic' && (getAttributeValue(script, 'nomodule') !== null || !runsForWindowLoad(script)))
   ) {
     return
   }
-  if (source === null) {
-    const lineOffset = session === undefined ? 0 : Math.max(0, binding.scriptLine(script) - 1)
+  if (type === 'importmap') {
+    if (source === null) {
+      registerImportMap(R, parseImportMap(R, text, baseURL(document)))
+    } else {
+      queueError(R, script)
+    }
+    return
+  }
+  const lineOffset = session === undefined ? 0 : Math.max(0, binding.scriptLine(script) - 1)
+  if (source === null && type === 'classic') {
     if (session !== undefined && (loadingSheets.get(document)?.size ?? 0) > 0) {
       prepared.set(script, {
         element: wrap(script)!,
@@ -458,15 +497,35 @@ function prepareScript(script: number, session?: ParserSession): void {
     evaluate(R, document, script, text, documentState(document).url, lineOffset, session, false)
     return
   }
-  const url = source === '' ? null : parseURL(document, source)
-  if (url === null) {
-    queueError(R, script)
-    return
+  if (source === null) {
+    prepared.set(script, {
+      element: wrap(script)!,
+      document,
+      url: documentState(document).url,
+      code: undefined,
+      module: settleModule(R, fetchInlineModule(R, text, baseURL(document), lineOffset, script)),
+      line: lineOffset,
+    })
+  } else {
+    const url = source === '' ? null : parseURL(document, source)
+    if (url === null) {
+      queueError(R, script)
+      return
+    }
+    if (!R.loadSubresources) {
+      return
+    }
+    prepared.set(script, {
+      element: wrap(script)!,
+      document,
+      url: url.href,
+      code: undefined,
+      module:
+        type === 'module'
+          ? settleModule(R, fetchExternalModule(R, url.href, getAttributeValue(script, 'integrity'), script))
+          : undefined,
+    })
   }
-  if (!R.loadSubresources) {
-    return
-  }
-  prepared.set(script, { element: wrap(script)!, document, url: url.href, code: undefined })
   if (blocksRender(script)) {
     blockRendering(document, script)
   }
@@ -476,7 +535,7 @@ function prepareScript(script: number, session?: ParserSession): void {
     return
   }
   if (session !== undefined) {
-    if (getAttributeValue(script, 'defer') !== null) {
+    if (type === 'module' || getAttributeValue(script, 'defer') !== null) {
       session.deferred.push(script)
     } else {
       session.pending = script
@@ -484,6 +543,14 @@ function prepareScript(script: number, session?: ParserSession): void {
     return
   }
   scheduleScript(R, document, script, !async && asyncCleared.has(script))
+}
+
+function settleModule(R: Realm, result: Promise<ModuleScript | null>): Promise<ScriptResult> {
+  const signal = R.requests.signal
+  return result.then(
+    (script) => (signal.aborted ? CANCELED : script),
+    () => (signal.aborted ? CANCELED : null),
+  )
 }
 
 export const scriptAsync = (script: number): boolean =>
@@ -498,6 +565,7 @@ export function forgetResources(ids: Iterable<number>): void {
     asyncCleared.delete(id)
     linkURLs.delete(id)
     requestedLinks.delete(id)
+    preloadedLinks.delete(id)
   }
 }
 
@@ -528,7 +596,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       if (job.code === undefined) {
         if (!session.fetching) {
           session.fetching = true
-          void fetchText(R, job.url, script).then((code) => {
+          void fetchText(R, job, script).then((code) => {
             job.code = code
             session.fetching = false
             resumeParser(R, document, session)
@@ -577,7 +645,7 @@ function resumeParser(R: Realm, document: number, session: ParserSession): void 
 
 function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
   const scripts = session.deferred
-  const run = (codes: Fetched[]): void => {
+  const run = (codes: ScriptResult[]): void => {
     if (scripts.length > 0 && afterBlockingSheets(R.document, () => run(codes))) {
       return
     }
@@ -587,9 +655,12 @@ function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
     })
     then()
   }
-  const codes = scripts.map((script) => loadScriptNow(R, prepared.get(script)!.url))
+  const codes = scripts.map((script) => {
+    const job = prepared.get(script)!
+    return job.module === undefined ? loadScriptNow(R, job.url) : undefined
+  })
   if (codes.every((code) => code !== undefined)) {
-    run(codes as Fetched[])
+    run(codes as ScriptResult[])
     return
   }
   void Promise.all(scripts.map((script) => fetchScript(R, script))).then(run)
@@ -677,6 +748,15 @@ export function documentOpen(R: Realm, document: number): void {
     return
   }
   binding.abortParser(document)
+  for (let node = document; node !== 0; node = following(node, document)) {
+    const wrapper = peekWrapper(node)
+    if (wrapper !== undefined) {
+      eraseEventListeners(Platform.unwrap(wrapper) as EventTargetImpl)
+    }
+  }
+  if (R.document === document && R.window !== undefined) {
+    eraseEventListeners(R.window)
+  }
   mutations.replaceAll(R, 0, document)
   binding.openParser(document, R.runScripts)
   sessions.set(state, {
@@ -699,7 +779,7 @@ export function documentWrite(R: Realm, document: number, text: string): void {
   const state = documentState(document)
   let session = sessions.get(state)
   if (!hasInsertionPoint(document, session)) {
-    if ((ignoringDestructiveWrites.get(document) ?? 0) > 0) {
+    if (state.ignoreDestructiveWrites > 0) {
       return
     }
     documentOpen(R, document)
@@ -806,7 +886,7 @@ function pumpHTMLStream(stream: HTMLStream): void {
       if (job.code === undefined) {
         if (!session.fetching) {
           session.fetching = true
-          void fetchText(R, job.url, script).then((code) => {
+          void fetchText(R, job, script).then((code) => {
             job.code = code
             session.fetching = false
             if (code === CANCELED) {
@@ -911,6 +991,9 @@ export function loadLink(id: number, changed = false): void {
   if (rel.includes('expect')) {
     expectLink(document, id)
   }
+  if (rel.includes('modulepreload') && modulesSupported) {
+    preloadModule(R, document, id, href, changed)
+  }
   const type = getAttributeValue(id, 'type')
   if (
     !rel.includes('stylesheet') ||
@@ -1006,6 +1089,32 @@ export function loadLink(id: number, changed = false): void {
     blockingSheets.set(document, blocking)
   }
   hooks.setTimeout(R, finish, 0)
+}
+
+function preloadModule(R: Realm, document: number, id: number, href: string | null, changed: boolean): void {
+  const url = href === null || href === '' ? null : parseURL(document, href)
+  if (url === null || (changed && preloadedLinks.get(id) === url.href)) {
+    return
+  }
+  preloadedLinks.set(id, url.href)
+  const release = delayLoad(document)
+  const settle = (type: string): void =>
+    hooks.setTimeout(
+      R,
+      () => {
+        if ((read(id, KIND) & CONNECTED) !== 0) {
+          fire(R, wrap(id)!, type)
+        }
+        release()
+      },
+      0,
+    )
+  const fetched = fetchModulePreload(R, url.href, getAttributeValue(id, 'as'), getAttributeValue(id, 'integrity'), id)
+  if (fetched === null) {
+    settle('error')
+  } else {
+    void fetched.then((script) => settle(script === null ? 'error' : 'load'))
+  }
 }
 
 export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null

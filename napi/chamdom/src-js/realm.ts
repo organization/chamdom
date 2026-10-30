@@ -8,6 +8,7 @@ import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
 import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
+import { contextOptions, scriptOptions } from './modules.ts'
 import { realmsByPrototype } from './platform.ts'
 import type { FetchedResource, NetworkFetcher } from './redirects.ts'
 
@@ -60,6 +61,8 @@ export interface Realm {
     ArrayBuffer: ArrayBufferConstructor
     Float32Array: Float32ArrayConstructor
     Float64Array: Float64ArrayConstructor
+    SyntaxError: SyntaxErrorConstructor
+    JSON: JSON
   }
 }
 
@@ -99,7 +102,12 @@ function writeCache(): void {
 type Factory = (I: unknown, host: unknown, realm: Realm) => Realm
 
 export function createRealm(isolated: boolean): Realm {
-  const context = isolated ? vm.createContext(vm.constants.DONT_CONTEXTIFY) : undefined
+  const context = isolated
+    ? vm.createContext(
+        vm.constants.DONT_CONTEXTIFY,
+        contextOptions(() => realm),
+      )
+    : undefined
   const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory
   const intrinsics =
     context === undefined
@@ -116,9 +124,11 @@ export function createRealm(isolated: boolean): Realm {
           ArrayBuffer,
           Float32Array,
           Float64Array,
+          SyntaxError,
+          JSON,
         }
       : (vm.runInContext(
-          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Uint8Array, ArrayBuffer, Float32Array, Float64Array })',
+          '({ Array, Promise, Object, Error, TypeError, RangeError, Reflect, Uint8ClampedArray, Uint8Array, ArrayBuffer, Float32Array, Float64Array, SyntaxError, JSON })',
           context,
         ) as Realm['intrinsics'])
   const realm: Realm = {
@@ -150,7 +160,10 @@ export function createRealm(isolated: boolean): Realm {
     onCSSError: undefined,
     top: undefined,
     urlOnlyNavigation: false,
-    evaluate: context === undefined ? (code) => vm.runInThisContext(code) : (code) => vm.runInContext(code, context),
+    evaluate:
+      context === undefined
+        ? (code) => vm.runInThisContext(code)
+        : (code) => vm.runInContext(code, context, scriptOptions(realm)),
     intrinsics,
   }
   const R = realm
