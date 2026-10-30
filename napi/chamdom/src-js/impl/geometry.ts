@@ -223,7 +223,8 @@ function offsetEdge(id: number, axis: 0 | 1): number {
   }
   const own = axis === 0 ? found.x : found.y
   const parent = offsetParent(id)
-  const parentMetrics = parent === 0 ? null : metrics(parent)
+  const parentMetrics =
+    parent === 0 || (parent === bodyOf(document) && position(parent) === 'static') ? null : metrics(parent)
   if (parentMetrics === null) {
     return Math.round(own)
   }
