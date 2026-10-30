@@ -120,19 +120,6 @@ let focusChanges = 0
 
 export const focusVersion = (): number => focusChanges
 
-const pointerInput = new WeakSet<Realm>()
-const visibleFocus = new Set<number>()
-
-export function notePointerInput(R: Realm, pointer: boolean): void {
-  if (pointer) {
-    pointerInput.add(R)
-  } else {
-    pointerInput.delete(R)
-  }
-}
-
-export const hasVisibleFocus = (id: number): boolean => visibleFocus.has(id)
-
 let activated = 0
 let activatedRealm: Realm | undefined
 let keyboardActivated = false
@@ -217,11 +204,6 @@ function setFocus(R: Realm, document: number, target: number): void {
   }
   if (target !== 0) {
     state.activeElement = target
-    visibleFocus.delete(old)
-    visibleFocus.delete(target)
-    if (!pointerInput.has(realmOfNode(document))) {
-      visibleFocus.add(target)
-    }
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
     if (state.activeElement !== target) {
@@ -291,12 +273,30 @@ export function focusDelegate(target: number): number {
   return 0
 }
 
-export function focus(R: Realm, id: number, _options: unknown): void {
+let pointerFocus = false
+
+export function notePointerFocus(pending: boolean): void {
+  pointerFocus = pending
+}
+
+export function noteKeyboardInput(document: number): void {
+  const state = documentState(document)
+  if (!state.focusVisible) {
+    state.focusVisible = true
+    focusChanges++
+  }
+}
+
+export function focus(R: Realm, id: number, options: unknown): void {
   const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0
   if (target === 0) {
     return
   }
-  setFocus(R, ownerDocumentOf(id), target)
+  const document = ownerDocumentOf(id)
+  const state = documentState(document)
+  const requested = (options as { focusVisible?: boolean } | null | undefined)?.focusVisible
+  state.focusVisible = requested ?? (!pointerFocus && state.focusVisible)
+  setFocus(R, document, target)
   scheduleRendering(R)
 }
 

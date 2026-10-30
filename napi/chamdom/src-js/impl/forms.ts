@@ -27,7 +27,7 @@ import {
   nodeListIds,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { createEvent, dispatch, fire, reportException, windowObject } from './events.ts'
+import { createEvent, dispatch, eventState, fire, reportException, windowObject } from './events.ts'
 import { documentState, parseURL } from './document.ts'
 import { File as HostFile } from 'node:buffer'
 
@@ -77,6 +77,8 @@ interface ControlState {
   selectionSet: boolean
   files: object | null
   userEdited: boolean
+  userValidity: boolean
+  userInput: boolean
   type: string
   settled: string
 }
@@ -111,6 +113,8 @@ function controlState(id: number): ControlState {
     selectionSet: false,
     files: null,
     userEdited: false,
+    userValidity: false,
+    userInput: false,
     type: isHTML(id, 'input') ? inputType(id) : '',
     settled: '',
   }
@@ -907,16 +911,34 @@ function resetSelectedness(R: Realm, select: number, changed: boolean, mutate: (
 
 const pendingChanges = new Set<number>()
 
-export function noteUserInput(id: number): void {
-  if (isHTML(id, 'textarea') || (isHTML(id, 'input') && TEXT_ENTRY.has(inputType(id)))) {
+export function setUserValidity(id: number, value: boolean): void {
+  if (isHTML(id, 'input', 'select', 'textarea') && (value || peekState(id) !== undefined)) {
+    const state = controlState(id)
+    state.userValidity = value
+    state.userInput = false
+  }
+}
+
+export function noteUserInput(id: number, committed: boolean): void {
+  if (committed) {
+    pendingChanges.delete(id)
+  } else if (isHTML(id, 'textarea') || (isHTML(id, 'input') && TEXT_ENTRY.has(inputType(id)))) {
     pendingChanges.add(id)
     controlState(id).userEdited = true
+  }
+  if (committed || !isHTML(id, 'input', 'textarea')) {
+    setUserValidity(id, true)
+  } else {
+    controlState(id).userInput = true
   }
 }
 
 export function commitUserInput(R: Realm, id: number): void {
   if (pendingChanges.delete(id)) {
     fire(R, wrap(id)!, 'change', { bubbles: true })
+  }
+  if (peekState(id)?.userInput === true) {
+    setUserValidity(id, true)
   }
 }
 
@@ -1053,6 +1075,7 @@ export function flushSelectedContent(R: Realm): void {
 }
 
 export function resetControl(R: Realm, id: number): void {
+  setUserValidity(id, false)
   if (isHTML(id, 'input')) {
     const state = controlState(id)
     state.dirtyValue = false
@@ -2060,6 +2083,9 @@ export function submitForm(R: Realm, form: number, submitter: number, fromMethod
 const firingSubmissionEvents = new Set<number>()
 
 function fireSubmissionEvents(R: Realm, form: number, submitter: number): boolean {
+  for (const id of submittableElements(form)) {
+    setUserValidity(id, true)
+  }
   const novalidate =
     getAttributeValue(form, 'novalidate') !== null ||
     (submitter !== form && getAttributeValue(submitter, 'formnovalidate') !== null)
@@ -2643,6 +2669,8 @@ const STATE = {
   placeholderShown: 128,
   valid: 1024,
   invalid: 2048,
+  userValid: 4096,
+  userInvalid: 8192,
   required: 32768,
   optional: 65536,
   inRange: 2097152,
@@ -2759,7 +2787,11 @@ export function stateBits(id: number): number {
   }
   bits += mutable ? STATE.readWrite : STATE.readOnly
   if (isCandidateForValidation(id)) {
-    bits += isValid(validityOf(id)) ? STATE.valid : STATE.invalid
+    const valid = isValid(validityOf(id))
+    bits += valid ? STATE.valid : STATE.invalid
+    if (peekState(id)?.userValidity === true) {
+      bits += valid ? STATE.userValid : STATE.userInvalid
+    }
   } else if (isHTML(id, 'form')) {
     bits += candidatesValidity(id, (candidate) => formOwner(candidate) === id)
   } else if (isHTML(id, 'fieldset')) {
@@ -2936,6 +2968,9 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
       if (connected && !unchangedRadios.delete(id)) {
         fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
         fire(R, wrap(id)!, 'change', { bubbles: true })
+      }
+      if (eventState(event).trusted) {
+        setUserValidity(id, true)
       }
       return true
     }

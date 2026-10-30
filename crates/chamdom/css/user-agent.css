@@ -122,6 +122,10 @@ a:link[rel~=help], a:visited[rel~=help],
 area:link[rel~=help], area:visited[rel~=help],
 link:link[rel~=help], link:visited[rel~=help] { cursor: help; }
 
+:focus-visible {
+  outline: auto;
+}
+
 a:focus, area:focus {
   outline: thin dotted;
 }

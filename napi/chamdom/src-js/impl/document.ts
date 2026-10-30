@@ -66,6 +66,7 @@ export interface DocumentState {
   implementation?: object
   browsingContext: boolean
   activeElement: number
+  focusVisible: boolean
   currentScript: number
   designMode: boolean
   navigationStart?: number
@@ -91,6 +92,7 @@ export function documentState(document: number): DocumentState {
       cookie: [],
       browsingContext: false,
       activeElement: 0,
+      focusVisible: true,
       currentScript: 0,
       designMode: false,
       ignoreDestructiveWrites: 0,

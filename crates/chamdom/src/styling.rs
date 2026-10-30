@@ -54,11 +54,14 @@ use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{AtomIdent, GenericAtomIdent};
 use style_dom::ElementState;
 
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
-use crate::tree::{Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree};
+use crate::tree::{
+    DocumentRecord, Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree,
+};
 
 #[derive(Default)]
 pub struct StyleSlot(UnsafeCell<Option<ElementDataWrapper>>);
@@ -218,6 +221,9 @@ impl<'a> TNode for NodeRef<'a> {
     }
 
     fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
+        if let Some(slot) = self.store.assigned_slot(self.id) {
+            return ElementRef::new(self.store, slot);
+        }
         let parent = self.store.parent(self.id)?;
         if self.store.is_shadow_root(parent) {
             return Some(Self::new(self.store, parent).host());
@@ -247,16 +253,15 @@ impl<'a> TNode for NodeRef<'a> {
 }
 
 pub struct Children<'a> {
-    next: Option<NodeRef<'a>>,
+    store: &'a Store,
+    nodes: std::vec::IntoIter<NodeId>,
 }
 
 impl<'a> Iterator for Children<'a> {
     type Item = NodeRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let node = self.next?;
-        self.next = node.next_sibling();
-        Some(node)
+        self.nodes.next().map(|id| NodeRef::new(self.store, id))
     }
 }
 
@@ -281,11 +286,19 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
-        let parent = self.0.shadow_root.map_or(self.as_node_ref(), |root| {
-            NodeRef::new(self.0.store(), root)
-        });
+        let store = self.0.store();
+        let node = self.0.node();
+        let mut nodes = if self.is_html_slot_element() {
+            store.assigned_nodes(node)
+        } else {
+            Vec::new()
+        };
+        if nodes.is_empty() {
+            nodes = store.children(self.0.shadow_root.unwrap_or(node)).collect();
+        }
         LayoutIterator(Children {
-            next: parent.first_child(),
+            store,
+            nodes: nodes.into_iter(),
         })
     }
 
@@ -557,7 +570,15 @@ impl<'a> TElement for ElementRef<'a> {
     ) -> euclid::default::Size2D<Option<Au>> {
         let store = self.0.store();
         let node = self.0.node();
-        let size = (!display.is_contents())
+        let inside = display.inside();
+        let outside = display.outside();
+        let contained = !display.is_contents()
+            && !display.is_none()
+            && inside != DisplayInside::Table
+            && outside != DisplayOutside::InternalTable
+            && outside != DisplayOutside::InternalRuby
+            && !(outside == DisplayOutside::Inline && inside == DisplayInside::Flow);
+        let size = contained
             .then(|| {
                 store
                     .container_sizes
@@ -794,10 +815,20 @@ pub(crate) struct ShadowStyle {
     sheets: Vec<DocumentStyleSheet>,
 }
 
+type DeviceInputs = ((f32, f32), (f32, f32), bool);
+
+fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
+    let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
+    (
+        viewport,
+        record.screen.unwrap_or(viewport),
+        record.prefers_dark,
+    )
+}
+
 pub(crate) struct DocumentStyle {
     stylist: Stylist,
-    viewport: (f32, f32),
-    screen: (f32, f32),
+    inputs: DeviceInputs,
     author: Vec<u32>,
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
@@ -816,7 +847,8 @@ impl DocumentStyle {
     }
 }
 
-pub(crate) fn make_device(viewport: (f32, f32), screen: (f32, f32), quirks: QuirksMode) -> Device {
+pub(crate) fn make_device(record: &DocumentRecord) -> Device {
+    let (viewport, screen, dark) = device_inputs(record);
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DefaultFontMetrics),
@@ -825,8 +857,12 @@ pub(crate) fn make_device(viewport: (f32, f32), screen: (f32, f32), quirks: Quir
             viewport_size: Size2D::new(viewport.0, viewport.1),
             device_size: Size2D::new(screen.0, screen.1),
             device_pixel_ratio: Scale::new(1.0),
-            quirks_mode: selector_quirks_mode(quirks),
-            prefers_color_scheme: PrefersColorScheme::Light,
+            quirks_mode: selector_quirks_mode(record.quirks_mode),
+            prefers_color_scheme: if dark {
+                PrefersColorScheme::Dark
+            } else {
+                PrefersColorScheme::Light
+            },
             primary_pointer_capabilities: PointerCapabilities::default(),
             all_pointer_capabilities: PointerCapabilities::default(),
         },
@@ -981,6 +1017,8 @@ fn resolve_element<'a>(
                 styles.pseudos.get(&PseudoElement::After).cloned(),
             ],
         );
+        // SAFETY: no traversal runs while lazy resolution does, so nothing else holds this data.
+        unsafe { element.ensure_data() }.styles = styles;
     }
     cache[&opaque_element(element.0.node())].clone()
 }
@@ -1004,8 +1042,8 @@ impl Tree {
             return;
         }
         let quirks = self.document(document).quirks_mode;
-        let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
-        let screen = self.document(document).screen.unwrap_or(viewport);
+        let inputs = device_inputs(self.document(document));
+        let device = make_device(self.document(document));
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
         let sheets_version = self.sheets_version;
@@ -1020,10 +1058,7 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let user_agent = &*USER_AGENT;
         let style = self.styles.entry(document).or_insert_with(|| {
-            let mut stylist = Stylist::new(
-                make_device(viewport, screen, quirks),
-                selector_quirks_mode(quirks),
-            );
+            let mut stylist = Stylist::new(device, selector_quirks_mode(quirks));
             let guard = user_agent.lock.read();
             for sheet in &user_agent.common {
                 stylist.append_stylesheet(sheet.clone(), &guard);
@@ -1036,8 +1071,7 @@ impl Tree {
             }
             Box::new(DocumentStyle {
                 stylist,
-                viewport,
-                screen,
+                inputs,
                 author: Vec::new(),
                 author_sheets: Vec::new(),
                 sheets_version: sheets_version.wrapping_sub(1),
@@ -1179,22 +1213,45 @@ impl Tree {
         let record = self.store.document_mut(document);
         record.viewport = Some(viewport);
         record.screen = Some(screen);
-        let quirks = self.document(document).quirks_mode;
+        self.update_device(document);
+    }
+
+    pub fn set_prefers_dark(&mut self, document: NodeId, dark: bool) {
+        self.store.document_mut(document).prefers_dark = dark;
+        self.update_device(document);
+    }
+
+    fn update_device(&mut self, document: NodeId) {
+        let inputs = device_inputs(self.document(document));
+        let device = make_device(self.document(document));
         if let Some(style) = self.styles.get_mut(&document)
-            && (style.viewport, style.screen) != (viewport, screen)
+            && style.inputs != inputs
         {
-            style.viewport = viewport;
-            style.screen = screen;
+            style.inputs = inputs;
             let author = self.store.style_lock.read();
             let ua = USER_AGENT.lock.read();
             let guards = StylesheetGuards {
                 author: &author,
                 ua_or_user: &ua,
             };
-            style
-                .stylist
-                .set_device(make_device(viewport, screen, quirks), &guards);
+            let changed = style.stylist.set_device(device, &guards);
+            drop(ua);
+            drop(author);
             style.invalidate();
+            if !changed.is_empty() {
+                style.stylist.force_stylesheet_origins_dirty(changed);
+                style.prepared = None;
+                let roots: Vec<NodeId> = self
+                    .store
+                    .shadow_styles
+                    .keys()
+                    .copied()
+                    .filter(|&root| self.store.owner_document(root) == document)
+                    .collect();
+                for root in roots {
+                    self.store.shadow_styles.remove(&root);
+                }
+            }
         }
     }
 
@@ -1512,6 +1569,39 @@ impl Tree {
         );
         thread_state::exit(ThreadState::LAYOUT);
         result
+    }
+
+    pub fn match_container(&mut self, element: NodeId, query: &str) -> bool {
+        if !self.is_connected(element) {
+            return false;
+        }
+        let document = self.owner_document(element);
+        let quirks = self.document(document).quirks_mode;
+        let Some(conditions) = crate::sheets::parse_container_query(query, quirks) else {
+            return false;
+        };
+        if self.computed_style(element).is_none() {
+            return false;
+        }
+        let (Some(style), Some(target)) = (
+            self.styles.get(&document),
+            ElementRef::new(&self.store, element),
+        ) else {
+            return false;
+        };
+        thread_state::enter(ThreadState::LAYOUT);
+        let matches = conditions.iter().any(|condition| {
+            condition
+                .matches(
+                    &style.stylist,
+                    target,
+                    None,
+                    &mut ComputedValueFlags::empty(),
+                )
+                .to_bool(false)
+        });
+        thread_state::exit(ThreadState::LAYOUT);
+        matches
     }
 
     pub fn computed_value(

@@ -30,6 +30,8 @@ export const SPECS = [
   'clipboard-apis',
   'css-cascade',
   'css-cascade-6',
+  'css-anchor-position',
+  'mediaqueries-5',
   'css-conditional-5',
   'css-nesting',
   'css-properties-values-api',
@@ -129,6 +131,12 @@ export function load(): Model {
         readonly attribute Element? source;
       };
       dictionary InterestEventInit : EventInit { Element? source = null; };
+      partial interface Element { ContainerQueryList matchContainer(CSSOMString query); };
+      [Exposed=Window] interface ContainerQueryList : EventTarget {
+        readonly attribute CSSOMString query;
+        readonly attribute boolean matches;
+        attribute EventHandler onchange;
+      };
     `),
   )
   roots.push(...parse(STREAMING_METHODS))
