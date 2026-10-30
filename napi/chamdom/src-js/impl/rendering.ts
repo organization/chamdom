@@ -5,7 +5,7 @@ import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import { documentState } from './document.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { fire, reportException } from './events.ts'
 import { blur, focus, focusedElement } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
@@ -197,6 +197,14 @@ function updateRendering(R: Realm): void {
     return
   }
   loadVisibleImages(R)
+}
+
+export function stopAutofocus(id: number): void {
+  let top = realmOfNode(id)
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  documentState(top.document).autofocusProcessed = true
 }
 
 function flushAutofocusCandidates(R: Realm): void {
