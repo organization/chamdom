@@ -66,7 +66,7 @@ import {
   eventState,
   windowObject,
 } from './events.ts'
-import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
+import { activeElement, focusFixup, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -113,7 +113,16 @@ import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
-import { HTMLDialogElement, forgetModal } from './dialog.ts'
+import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen.ts'
+import {
+  HTMLDialogElement,
+  forgetModal,
+  forgetOpenElements,
+  openElementAttributeChanged,
+  noteInsertedNode,
+  noteRemovedNode,
+  runInsertionSteps,
+} from './dialog.ts'
 import {
   forgetPopovers,
   hideRemovedPopovers,
@@ -158,7 +167,7 @@ import {
 } from './forms.ts'
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
-import { MutationObserver, MutationRecord, forgetObservedNodes } from './observers.ts'
+import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
 import { AbstractRange, Range, StaticRange } from './range.ts'
 import { NodeIterator, TreeWalker } from './traversal.ts'
 import {
@@ -326,8 +335,19 @@ hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
-hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
+hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
+  if (
+    namespace === null &&
+    (localName === 'open' || localName === 'name') &&
+    namespaceOf(id) === NS_HTML &&
+    (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details')
+  ) {
+    openElementAttributeChanged(id, localName, oldValue, value)
+  }
+  if (namespace === null && localName === 'autofocus' && value !== null) {
+    enableMutationLog()
+  }
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
   } else if (namespace === null && localName === 'inert' && value !== null) {
@@ -379,6 +399,8 @@ Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
   syncFormAssociated()
+  runInsertionSteps()
+  removeDisconnectedFullscreen()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
@@ -753,6 +775,7 @@ for (const group of [
   { HTMLImageElement, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  fullscreenImplementations,
   elementInternalsImplementations,
   ariaImplementations,
   registryImplementations,
@@ -790,11 +813,13 @@ hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
   selectedContentInserted(node)
+  noteInsertedNode(node)
 }
 hooks.removedFromLog = (node, parent) => {
   selectedContentRemoved(node, parent)
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
+    noteRemovedNode(node)
   }
 }
 hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
@@ -862,6 +887,7 @@ function releaseDocuments(documents: number[]): void {
   forgetReleased(released)
   forgetSheets(documents)
   forgetModal(documents)
+  forgetAutofocus(documents)
   forgetPopovers(documents)
   forgetFonts(documents)
   for (const document of documents) {
@@ -872,6 +898,9 @@ function releaseDocuments(documents: number[]): void {
   forgetNonces(released)
   forgetSubmissionValues(released)
   forgetPopovers(released)
+  forgetOpenElements(released)
+  forgetFullscreen(documents)
+  forgetFullscreen(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)

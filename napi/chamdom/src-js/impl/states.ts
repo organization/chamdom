@@ -4,14 +4,16 @@ import { documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { isModal, modalVersion } from './dialog.ts'
 import { activeElements, focusVersion, focusedElement, hasVisibleFocus } from './focus.ts'
-import { formStatesVersion, stateBits } from './forms.ts'
+import { formStatesVersion, labeledControl, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
-import { isPopoverOpen, showingPopovers } from './popover.ts'
+import { fullscreenElements, isFullscreen } from './fullscreen.ts'
+import { flatParent as flatTreeParent, inTopLayer, isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 const ACTIVE = 1
+const HOVER = 4
 const FOCUS = 2
 const FOCUS_RING = 1073741824
 const FOCUS_WITHIN = 2147483648
@@ -19,6 +21,7 @@ const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
 const POPOVER_OPEN = 2 ** 47
+const FULLSCREEN = 2 ** 9
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress'
 
@@ -83,7 +86,7 @@ const current = (previous: Synced | undefined): boolean =>
   previous.focus === focusVersion() &&
   previous.modal === modalVersion()
 
-function targetElement(document: number, url: string): number {
+export function targetElement(document: number, url: string): number {
   const hash = url.indexOf('#')
   if (hash < 0 || hash === url.length - 1) {
     return 0
@@ -161,6 +164,41 @@ function flatParent(id: number): number {
 
 let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
+let pointedTargets = new Set<number>()
+const pointed = { hover: new Map<number, number>(), active: new Map<number, number>() }
+
+export function setPointedElement(kind: 'hover' | 'active', document: number, node: number): void {
+  const map = pointed[kind]
+  if ((map.get(document) ?? 0) === node) {
+    return
+  }
+  if (node === 0) {
+    map.delete(document)
+  } else {
+    map.set(document, node)
+  }
+  stateChanges++
+}
+
+function pointedChain(node: number): Set<number> {
+  const chain = new Set<number>()
+  for (let current = node; current !== 0; current = flatTreeParent(current)) {
+    if (kindOf(current) === ELEMENT_NODE) {
+      chain.add(current)
+      if (elementLocalName(current) === 'label') {
+        const control = labeledControl(current)
+        if (control !== 0) {
+          chain.add(control)
+        }
+      }
+    }
+    if (inTopLayer(current)) {
+      break
+    }
+  }
+  return chain
+}
+let fullscreenTargets = new Set<number>()
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
@@ -196,6 +234,22 @@ export function syncStates(context: number): void {
   for (const id of popoverTargets) {
     targets.add(id)
   }
+  for (const id of fullscreenTargets) {
+    targets.add(id)
+  }
+  const hoverChain = pointedChain(pointed.hover.get(document) ?? 0)
+  const activeChain = pointedChain(pointed.active.get(document) ?? 0)
+  for (const id of pointedTargets) {
+    targets.add(id)
+  }
+  pointedTargets = new Set([...hoverChain, ...activeChain])
+  for (const id of pointedTargets) {
+    targets.add(id)
+  }
+  fullscreenTargets = new Set(fullscreenElements())
+  for (const id of fullscreenTargets) {
+    targets.add(id)
+  }
   const target = targetElement(document, url)
   if (target !== 0) {
     targets.add(target)
@@ -226,7 +280,13 @@ export function syncStates(context: number): void {
     if (isPopoverOpen(id)) {
       bits += POPOVER_OPEN
     }
-    if (active.has(id)) {
+    if (isFullscreen(id)) {
+      bits += FULLSCREEN
+    }
+    if (hoverChain.has(id)) {
+      bits += HOVER
+    }
+    if (active.has(id) || activeChain.has(id)) {
       bits += ACTIVE
     }
     if (id === focused || focusHosts.has(id)) {

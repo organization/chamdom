@@ -1,17 +1,26 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
-import { Platform } from '../platform.ts'
+import { Platform, create } from '../platform.ts'
+import { StateImpl } from '../objects.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
-import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
+import {
+  closeDialog,
+  dialogFocusingSteps,
+  isModal,
+  lightDismissDialogs,
+  requestCloseDialog,
+  showModalDialog,
+} from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
 import {
+  autofocusDelegate,
+  autofocusDone,
   focus,
   focusedElement,
-  isFocusable,
   isKeyboardActivated,
   navigateSequentially,
   notePointerInput,
@@ -35,9 +44,10 @@ import { scrollByPage } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
-import { notifyActivation } from './window.ts'
-import { noteStateChange } from './states.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { consumeUserActivation as consumeFormsActivation, notifyActivation } from './window.ts'
+import { noteStateChange, setPointedElement } from './states.ts'
+import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
+import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
 type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
@@ -47,15 +57,20 @@ interface Toggle {
   cancelled: boolean
 }
 
-interface CloseWatcher {
-  manager: Manager
-  close: () => void
+export interface CloseWatcher {
+  window: Realm
+  cancelAction: (canPreventClose: boolean) => boolean
+  closeAction: () => void
+  enabled: () => boolean
+  running: boolean
 }
 
 interface Manager {
   groups: CloseWatcher[][]
   allowed: number
   nextAllowsGroup: boolean
+  activation: number
+  historyActivation: number
 }
 
 interface PopoverState {
@@ -81,7 +96,11 @@ interface DocumentPopovers {
 const popovers = new Map<number, PopoverState>()
 const documents = new Map<number, DocumentPopovers>()
 const managers = new WeakMap<Realm, Manager>()
-const explicitElements: Record<string, Map<number, number>> = { popovertarget: new Map(), commandfor: new Map() }
+const explicitElements: Record<string, Map<number, number>> = {
+  popovertarget: new Map(),
+  commandfor: new Map(),
+  interestfor: new Map(),
+}
 const changingTypes = new Map<number, PopoverType | null>()
 
 function popoverState(id: number): PopoverState {
@@ -118,6 +137,8 @@ export function forgetPopovers(ids: Iterable<number>): void {
     documents.delete(id)
     explicitElements.popovertarget.delete(id)
     explicitElements.commandfor.delete(id)
+    explicitElements.interestfor.delete(id)
+    topLayerStamps.delete(id)
   }
 }
 
@@ -171,7 +192,8 @@ function validity(id: number, expectedToBeShowing: boolean, expectedDocument: nu
   if (
     (!expectedToBeShowing && (!connected(id) || !fullyActive(document))) ||
     (expectedDocument !== 0 && document !== expectedDocument) ||
-    (elementLocalName(id) === 'dialog' && isModal(id))
+    (elementLocalName(id) === 'dialog' && isModal(id)) ||
+    isFullscreen(id)
   ) {
     return 'InvalidStateError'
   }
@@ -280,15 +302,83 @@ const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
 function closeWatcherManager(R: Realm): Manager {
   let manager = managers.get(R)
   if (manager === undefined) {
-    manager = { groups: [], allowed: 1, nextAllowsGroup: true }
+    manager = { groups: [], allowed: 1, nextAllowsGroup: true, activation: Infinity, historyActivation: Infinity }
     managers.set(R, manager)
   }
   return manager
 }
 
-function establishCloseWatcher(R: Realm, close: () => void): CloseWatcher {
+const topWindow = (R: Realm): Realm => (R.frame === undefined ? R : topWindow(R.frame.parent))
+
+function inclusiveDescendantWindows(R: Realm, windows: Realm[] = []): Realm[] {
+  windows.push(R)
+  for (const child of R.children) {
+    inclusiveDescendantWindows(child, windows)
+  }
+  return windows
+}
+
+function hasHistoryActionActivation(R: Realm): boolean {
   const manager = closeWatcherManager(R)
-  const watcher: CloseWatcher = { manager, close }
+  return manager.historyActivation !== manager.activation
+}
+
+const TRANSIENT_ACTIVATION_DURATION = 5000
+
+export function hasTransientActivation(R: Realm): boolean {
+  const activation = closeWatcherManager(R).activation
+  const now = performance.now()
+  return now >= activation && now < activation + TRANSIENT_ACTIVATION_DURATION
+}
+
+export function consumeUserActivation(R: Realm): void {
+  consumeFormsActivation(R)
+  for (const window of inclusiveDescendantWindows(topWindow(R))) {
+    const manager = closeWatcherManager(window)
+    if (manager.activation !== Infinity) {
+      manager.activation = -Infinity
+    }
+  }
+}
+
+class UserActivationImpl extends StateImpl<{ window: Realm }> {}
+
+const userActivations = new WeakMap<Realm, object>()
+
+export function userActivationOf(R: Realm): object {
+  let object = userActivations.get(R)
+  if (object === undefined) {
+    object = create(R, IFACE.UserActivation, UserActivationImpl, [{ window: R }])
+    userActivations.set(R, object)
+  }
+  return object
+}
+
+const activationWindow = (self: Platform): Realm => StateImpl.state(self as UserActivationImpl).window
+
+const USER_ACTIVATION = {
+  get_hasBeenActive: (_: Realm, self: Platform) =>
+    closeWatcherManager(activationWindow(self)).activation <= performance.now(),
+  get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationWindow(self)),
+}
+
+function consumeHistoryActionActivation(R: Realm): void {
+  for (const window of inclusiveDescendantWindows(topWindow(R))) {
+    const manager = closeWatcherManager(window)
+    manager.historyActivation = manager.activation
+  }
+}
+
+const windowFullyActive = (R: Realm): boolean => R.document !== 0 && fullyActive(R.document)
+
+export function establishCloseWatcher(
+  R: Realm,
+  cancelAction: (canPreventClose: boolean) => boolean,
+  closeAction: () => void,
+  enabled: () => boolean,
+): CloseWatcher {
+  const manager = closeWatcherManager(R)
+  const watcher: CloseWatcher = { window: R, cancelAction, closeAction, enabled, running: false }
   if (manager.groups.length < manager.allowed) {
     manager.groups.push([watcher])
   } else {
@@ -298,46 +388,83 @@ function establishCloseWatcher(R: Realm, close: () => void): CloseWatcher {
   return watcher
 }
 
-function destroyCloseWatcher(watcher: CloseWatcher): void {
-  const manager = watcher.manager
+const isActiveWatcher = (watcher: CloseWatcher): boolean =>
+  closeWatcherManager(watcher.window).groups.some((group) => group.includes(watcher))
+
+export function destroyCloseWatcher(watcher: CloseWatcher): void {
+  const manager = closeWatcherManager(watcher.window)
   manager.groups = manager.groups
     .map((group) => group.filter((item) => item !== watcher))
     .filter((group) => group.length > 0)
 }
 
-function processCloseWatchers(R: Realm): void {
+export function requestCloseWatcher(watcher: CloseWatcher, requireHistoryActionActivation: boolean): boolean {
+  if (!isActiveWatcher(watcher) || !watcher.enabled() || watcher.running) {
+    return true
+  }
+  const R = watcher.window
+  if (!windowFullyActive(R)) {
+    return true
+  }
   const manager = closeWatcherManager(R)
+  const canPreventClose =
+    !requireHistoryActionActivation || (manager.groups.length < manager.allowed && hasHistoryActionActivation(R))
+  watcher.running = true
+  let shouldContinue: boolean
+  try {
+    shouldContinue = watcher.cancelAction(canPreventClose)
+  } finally {
+    watcher.running = false
+  }
+  if (!shouldContinue) {
+    consumeHistoryActionActivation(R)
+    return false
+  }
+  closeCloseWatcher(watcher)
+  return true
+}
+
+function closeCloseWatcher(watcher: CloseWatcher): void {
+  if (!isActiveWatcher(watcher) || !watcher.enabled() || !windowFullyActive(watcher.window)) {
+    return
+  }
+  destroyCloseWatcher(watcher)
+  watcher.closeAction()
+}
+
+function processCloseWatchers(R: Realm): boolean {
+  const manager = closeWatcherManager(R)
+  let processed = false
   for (const watcher of [...(manager.groups.at(-1) ?? [])].reverse()) {
-    if (manager.groups.some((group) => group.includes(watcher))) {
-      destroyCloseWatcher(watcher)
-      watcher.close()
+    if (watcher.enabled()) {
+      processed = true
+    }
+    if (!requestCloseWatcher(watcher, true)) {
+      break
     }
   }
   if (manager.allowed > 1) {
     manager.allowed--
   }
+  return processed
 }
 
 function notifyUserActivation(R: Realm): void {
   notifyActivation(R)
-  const manager = closeWatcherManager(R)
-  if (manager.nextAllowsGroup) {
-    manager.allowed++
+  const windows: Realm[] = []
+  for (let window: Realm | undefined = R; window !== undefined; window = window.frame?.parent) {
+    windows.push(window)
   }
-  manager.nextAllowsGroup = false
-}
-
-function autofocusDelegate(id: number): number {
-  let found = 0
-  forEachDescendant(id, (descendant) => {
-    if (kindOf(descendant) === ELEMENT_NODE && getAttributeValue(descendant, 'autofocus') !== null) {
-      if (isFocusable(descendant)) {
-        found = descendant
-        return true
-      }
+  windows.push(...inclusiveDescendantWindows(R).slice(1))
+  const now = performance.now()
+  for (const window of windows) {
+    const manager = closeWatcherManager(window)
+    manager.activation = now
+    if (manager.nextAllowsGroup) {
+      manager.allowed++
     }
-  })
-  return found
+    manager.nextAllowsGroup = false
+  }
 }
 
 function popoverFocusingSteps(R: Realm, id: number): void {
@@ -348,13 +475,41 @@ function popoverFocusingSteps(R: Realm, id: number): void {
   const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id)
   if (control !== 0) {
     focus(R, control, {})
+    autofocusDone(ownerDocumentOf(control))
   }
+}
+
+const topLayerStamps = new Map<number, number>()
+let topLayerClock = 0
+
+export function stampTopLayer(id: number, inTopLayer: boolean): void {
+  if (inTopLayer) {
+    topLayerStamps.set(id, ++topLayerClock)
+  } else {
+    topLayerStamps.delete(id)
+  }
+}
+
+export const inTopLayer = (id: number): boolean => topLayerStamps.has(id)
+
+export function topLayerPosition(node: number): number {
+  if (topLayerStamps.size === 0) {
+    return 0
+  }
+  for (let current = node; current !== 0; current = flatParent(current)) {
+    const stamp = topLayerStamps.get(current)
+    if (stamp !== undefined) {
+      return stamp
+    }
+  }
+  return 0
 }
 
 function addToTopLayer(document: number, id: number): void {
   const state = documentPopovers(document)
   state.topLayer = state.topLayer.filter((item) => item !== id)
   state.topLayer.push(id)
+  stampTopLayer(id, true)
 }
 
 export function showPopover(R: Realm, id: number, throwExceptions: boolean, source: number): void {
@@ -412,7 +567,12 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
         shouldRestoreFocus = true
       }
       state.mode = effectiveType === 'auto' ? 'auto' : 'hint'
-      state.watcher = establishCloseWatcher(realmOfNode(id), () => hidePopover(R, id, true, true, false, 0))
+      state.watcher = establishCloseWatcher(
+        realmOfNode(id),
+        () => true,
+        () => hidePopover(R, id, true, true, false, 0),
+        () => true,
+      )
     }
     state.previous = 0
     const originallyFocused = focusedElement(document)
@@ -486,6 +646,7 @@ export function hidePopover(
       }
     }
     shared.topLayer = shared.topLayer.filter((item) => item !== id)
+    stampTopLayer(id, false)
     state.trigger = 0
     state.mode = null
     state.type = null
@@ -760,11 +921,11 @@ function runCommand(R: Realm, id: number, target: number): void {
     const open = getAttributeValue(target, 'open') !== null
     const value = getAttributeValue(id, 'value')
     if (command === 'close' && open) {
-      closeDialog(R, platformOf(target), value ?? undefined)
+      closeDialog(R, target, value, id)
     } else if (command === 'request-close' && open) {
-      requestCloseDialog(R, platformOf(target), value ?? undefined)
+      requestCloseDialog(target, value, id)
     } else if (command === 'show-modal' && !open) {
-      showModalDialog(R, platformOf(target))
+      showModalDialog(R, target, id)
     }
   }
 }
@@ -866,16 +1027,108 @@ function keyboardActivatable(id: number, space: boolean): boolean {
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
 const ARROW_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'])
 
+interface Pointer {
+  pressed: boolean
+  pending: number
+  override: number
+}
+
+const pointers = new Map<number, Pointer>()
+
+const HOVER_TYPES = new Set(['pointerover', 'pointermove', 'mouseover', 'mousemove'])
+
+const POINTER_TYPES = new Set([
+  'pointerover',
+  'pointerenter',
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'pointerout',
+  'pointerleave',
+])
+
+function pointerOf(id: number): Pointer {
+  let pointer = pointers.get(id)
+  if (pointer === undefined) {
+    pointer = { pressed: false, pending: 0, override: 0 }
+    pointers.set(id, pointer)
+  }
+  return pointer
+}
+
+function processPendingCapture(R: Realm, pointerId: number, init: Record<string, unknown>): void {
+  const pointer = pointerOf(pointerId)
+  const event = { bubbles: true, composed: true, pointerId, pointerType: init.pointerType, isPrimary: init.isPrimary }
+  if (pointer.override !== 0 && pointer.override !== pointer.pending && connected(pointer.override)) {
+    fire(R, wrap(pointer.override)!, 'lostpointercapture', event, IFACE.PointerEvent)
+  }
+  if (pointer.pending !== 0 && pointer.pending !== pointer.override) {
+    fire(R, wrap(pointer.pending)!, 'gotpointercapture', event, IFACE.PointerEvent)
+  }
+  pointer.override = pointer.pending
+}
+
+function activePointer(R: Realm, pointerId: number): Pointer {
+  const pointer = pointers.get(pointerId) ?? (pointerId === 1 ? pointerOf(1) : undefined)
+  if (pointer === undefined) {
+    throw domException(R, 'NotFoundError', 'There is no active pointer with the given id.')
+  }
+  return pointer
+}
+
+const POINTER_CAPTURE = {
+  setPointerCapture(R: Realm, self: Platform, pointerId: number): void {
+    const pointer = activePointer(R, pointerId)
+    const id = idOfSelf(self)
+    if (!connected(id)) {
+      throw domException(R, 'InvalidStateError', 'The element is not connected.')
+    }
+    if (pointer.pressed) {
+      pointer.pending = id
+    }
+  },
+  releasePointerCapture(R: Realm, self: Platform, pointerId: number): void {
+    const pointer = activePointer(R, pointerId)
+    if (pointer.pending === idOfSelf(self)) {
+      pointer.pending = 0
+    }
+  },
+  hasPointerCapture: (_: Realm, self: Platform, pointerId: number) =>
+    pointers.get(pointerId)?.pending === idOfSelf(self),
+}
+
 export function dispatchTrustedEvent(target: object, event: object): boolean {
   const impl = Platform.unwrap(event)!
   const state = eventState(impl)
   const R = state.realm
   const init = state.init
   state.trusted = true
+  if (state.type === 'keydown' && init.key === 'Escape') {
+    const document = topLevelDocument(nodeId(target) === 0 ? R.document : ownerDocumentOf(nodeId(target)))
+    if (fullscreenElementOf(document) !== 0) {
+      fullyExitFullscreen(realmOfNode(document), document)
+      return true
+    }
+  }
+  const pointerId = POINTER_TYPES.has(state.type) && typeof init.pointerId === 'number' ? init.pointerId : undefined
+  if (pointerId !== undefined) {
+    const pointer = pointerOf(pointerId)
+    if (state.type === 'pointerdown') {
+      pointer.pressed = true
+    }
+    processPendingCapture(R, pointerId, init)
+    if (pointer.override !== 0 && connected(pointer.override)) {
+      target = wrap(pointer.override)!
+    }
+  }
   const node = nodeId(target)
-  const isPointer = state.type === 'pointerdown' || state.type === 'pointerup'
-  if (isPointer && node !== 0) {
-    lightDismiss(R, node, state.type)
+  if (node !== 0 && HOVER_TYPES.has(state.type)) {
+    setPointedElement('hover', ownerDocumentOf(node), node)
+  } else if (node !== 0 && state.type === 'pointerdown' && (init.button ?? 0) === 0) {
+    setPointedElement('active', ownerDocumentOf(node), node)
+  } else if (node !== 0 && (state.type === 'pointerup' || state.type === 'pointercancel')) {
+    setPointedElement('active', ownerDocumentOf(node), 0)
   }
   if (state.type === 'mousedown' || state.type === 'pointerdown' || state.type === 'keydown') {
     notePointerInput(node === 0 ? R : realmOfNode(node), state.type !== 'keydown')
@@ -885,7 +1138,6 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   } else if ((state.type === 'pointerup' || state.type === 'mouseup') && !isKeyboardActivated(node)) {
     setActivated(0, false)
   }
-  const notCanceled = dispatch(R, impl, target)
   const global = node === 0 ? R : realmOfNode(node)
   if (
     ACTIVATION_TYPES.has(state.type) &&
@@ -895,7 +1147,19 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   ) {
     notifyUserActivation(global)
   }
-  if (state.type === 'keydown' && init.key === 'Escape' && notCanceled) {
+  const isPointer = state.type === 'pointerdown' || state.type === 'pointerup'
+  if (isPointer && node !== 0) {
+    lightDismiss(R, node, state.type)
+    lightDismissDialogs(node, state.type, Number(init.clientX ?? 0), Number(init.clientY ?? 0))
+  }
+  const notCanceled = dispatch(R, impl, target)
+  if (pointerId !== undefined && (state.type === 'pointerup' || state.type === 'pointercancel')) {
+    const pointer = pointerOf(pointerId)
+    pointer.pressed = false
+    pointer.pending = 0
+    processPendingCapture(R, pointerId, init)
+  }
+  if (state.type === 'keydown' && init.key === 'Escape' && notCanceled && windowFullyActive(global)) {
     processCloseWatchers(global)
   }
   if (state.type === 'mousedown' && node !== 0) {
@@ -984,7 +1248,18 @@ export function elementReferenceChanged(id: number, name: string): void {
   explicitElements[name]?.delete(id)
 }
 
+const INTEREST_INVOKER = {
+  get_interestForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'interestfor')),
+  set_interestForElement: (R: Realm, self: Platform, value: object | null) =>
+    setAssociatedElement(R, idOfSelf(self), 'interestfor', value),
+}
+
 export const popoverImplementations = {
+  UserActivation: USER_ACTIVATION,
+  Element: POINTER_CAPTURE,
+  HTMLAnchorElement: INTEREST_INVOKER,
+  HTMLAreaElement: INTEREST_INVOKER,
+  SVGAElement: INTEREST_INVOKER,
   HTMLElement: POPOVER_ELEMENT,
   HTMLButtonElement: {
     ...POPOVER_TARGET,
@@ -995,6 +1270,7 @@ export const popoverImplementations = {
     get_commandForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'commandfor')),
     set_commandForElement: (R: Realm, self: Platform, value: object | null) =>
       setAssociatedElement(R, idOfSelf(self), 'commandfor', value),
+    ...INTEREST_INVOKER,
   },
   HTMLInputElement: POPOVER_TARGET,
 }

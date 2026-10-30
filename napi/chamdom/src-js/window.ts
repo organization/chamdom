@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
+import { openElementsParsed } from './impl/dialog.ts'
 import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
@@ -254,6 +255,9 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   state.global = global
   R.global = global
   R.window = windowImpl
+  if (!streaming && !xml) {
+    openElementsParsed(document, html)
+  }
   installNamedProperties(R)
   for (const [name, value] of Object.entries(R.exposed)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
