@@ -725,13 +725,7 @@ function runCommand(R: Realm, id: number, target: number): void {
     return
   }
   if (
-    !fire(
-      R,
-      wrap(target)!,
-      'command',
-      { cancelable: true, composed: true, command, source: wrap(id) },
-      IFACE.CommandEvent,
-    ) ||
+    !fire(R, wrap(target)!, 'command', { cancelable: true, command, source: wrap(id) }, IFACE.CommandEvent) ||
     !connected(target) ||
     command.startsWith('--')
   ) {
