@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use euclid::default::Transform3D;
 use html5ever::{local_name, ns};
 use parley::{
     AlignmentOptions, InlineBox, InlineBoxKind, Layout as TextLayout, PositionedLayoutItem,
@@ -21,6 +22,7 @@ use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
+use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
@@ -538,6 +540,26 @@ impl Tree {
         })
     }
 
+    pub fn layout_transform(&mut self, element: NodeId) -> Option<[f64; 16]> {
+        if !self.is_connected(element) {
+            return None;
+        }
+        let document = self.owner_document(element);
+        self.document_layout(document)?;
+        let layout = self.layouts.get(&document)?;
+        let mut matrix: Option<Transform3D<f64>> = None;
+        let mut node = Some(element);
+        while let Some(current) = node {
+            if let Some(&index) = layout.principal.get(&current)
+                && let Some(own) = box_transform(&layout.boxes[index])
+            {
+                matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
+            }
+            node = self.layout_parent(current);
+        }
+        matrix.map(|matrix| matrix.to_array())
+    }
+
     pub fn layout_client_rects(&mut self, element: NodeId) -> Vec<[f32; 4]> {
         if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
             return Vec::new();
@@ -838,6 +860,77 @@ fn line_boxes(item: &LayoutBox) -> Option<Rect<f32>> {
             }
         })
         .reduce(Rect::union)
+}
+
+fn box_transform(item: &LayoutBox) -> Option<Transform3D<f64>> {
+    let style = item.style.get_box();
+    if style.transform.0.is_empty()
+        && style.rotate == GenericRotate::None
+        && style.scale == GenericScale::None
+        && style.translate == GenericTranslate::None
+    {
+        return None;
+    }
+    let size = item.layout.size;
+    let reference = euclid::default::Rect::new(
+        euclid::default::Point2D::origin(),
+        euclid::default::Size2D::new(
+            CSSPixelLength::new(size.width),
+            CSSPixelLength::new(size.height),
+        ),
+    );
+    let (mut matrix, _) = style
+        .transform
+        .to_transform_3d_matrix_f64(Some(&reference))
+        .ok()?;
+    if let GenericScale::Scale(x, y, z) = style.scale {
+        matrix = matrix.then(&Transform3D::scale(
+            f64::from(x),
+            f64::from(y),
+            f64::from(z),
+        ));
+    }
+    let rotation = match style.rotate {
+        GenericRotate::None => None,
+        GenericRotate::Rotate(angle) => Some((0.0, 0.0, 1.0, angle)),
+        GenericRotate::Rotate3D(x, y, z, angle) => Some((x, y, z, angle)),
+    };
+    if let Some((x, y, z, angle)) = rotation {
+        matrix = matrix.then(&Transform3D::rotation(
+            f64::from(x),
+            f64::from(y),
+            f64::from(z),
+            euclid::Angle::radians(angle.radians64()),
+        ));
+    }
+    if let GenericTranslate::Translate(x, y, z) = &style.translate {
+        matrix = matrix.then(&Transform3D::translation(
+            f64::from(x.resolve(CSSPixelLength::new(size.width)).px()),
+            f64::from(y.resolve(CSSPixelLength::new(size.height)).px()),
+            f64::from(z.px()),
+        ));
+    }
+    let origin = &style.transform_origin;
+    let x = f64::from(
+        item.origin.x
+            + origin
+                .horizontal
+                .resolve(CSSPixelLength::new(size.width))
+                .px(),
+    );
+    let y = f64::from(
+        item.origin.y
+            + origin
+                .vertical
+                .resolve(CSSPixelLength::new(size.height))
+                .px(),
+    );
+    let z = f64::from(origin.depth.px());
+    Some(
+        Transform3D::translation(-x, -y, -z)
+            .then(&matrix)
+            .then(&Transform3D::translation(x, y, z)),
+    )
 }
 
 fn has_area(rect: Rect<f32>) -> bool {

@@ -166,23 +166,47 @@ export function scrollShift(id: number): { x: number; y: number } {
   return shift
 }
 
+const apply = (matrix: number[], x: number, y: number): [number, number] => {
+  const w = matrix[3] * x + matrix[7] * y + matrix[15]
+  return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
+}
+
+function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
+  const shift = scrollShift(id)
+  const transform = binding.layoutTransform(id)
+  if (transform.length === 0) {
+    return { x: x - shift.x, y: y - shift.y, width, height }
+  }
+  const corners = [
+    apply(transform, x, y),
+    apply(transform, x + width, y),
+    apply(transform, x + width, y + height),
+    apply(transform, x, y + height),
+  ]
+  const xs = corners.map(([cx]) => cx)
+  const ys = corners.map(([, cy]) => cy)
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+  return { x: left - shift.x, y: top - shift.y, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
 function getBoundingClientRect(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
   const found = metrics(id)
   if (found === null) {
     return rect(R, 0, 0, 0, 0)
   }
-  const shift = scrollShift(id)
-  return rect(R, found.x - shift.x, found.y - shift.y, found.width, found.height)
+  const box = viewportRect(id, found.x, found.y, found.width, found.height)
+  return rect(R, box.x, box.y, box.width, box.height)
 }
 
 function getClientRects(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
-  const shift = scrollShift(id)
   const values = clientRects(id)
   const rects: object[] = []
   for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(rect(R, values[index] - shift.x, values[index + 1] - shift.y, values[index + 2], values[index + 3]))
+    const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
+    rects.push(rect(R, box.x, box.y, box.width, box.height))
   }
   return create(R, IFACE.DOMRectList, RectListImpl, [{ rects }])
 }
