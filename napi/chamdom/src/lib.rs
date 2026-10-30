@@ -359,6 +359,36 @@ pub fn close_parser(document: u32) {
 }
 
 #[napi(catch_unwind)]
+pub fn open_fragment_parser(
+    context: u32,
+    parent: u32,
+    before: u32,
+    scripting: bool,
+    config: Option<SanitizerInput>,
+) -> u32 {
+    let options = FragmentOptions {
+        allow_shadow_roots: true,
+        run_scripts: false,
+        sanitizer: config.map(sanitizer),
+    };
+    with(|tree| {
+        tree.open_fragment_parser(
+            node(context),
+            node(parent),
+            optional(before),
+            scripting,
+            options,
+        )
+        .get()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn stop_parser(document: u32) {
+    with(|tree| tree.stop_parser(node(document)));
+}
+
+#[napi(catch_unwind)]
 pub fn abort_parser(document: u32) {
     with(|tree| tree.abort_parser(node(document)));
 }

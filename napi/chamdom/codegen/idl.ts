@@ -40,6 +40,20 @@ export const SPECS = [
   'wai-aria',
 ]
 
+const streamingMethods = (positions: string[]): string =>
+  positions
+    .flatMap((position) => [
+      `[CEReactions] WritableStream stream${position}HTML(optional SetHTMLOptions options = {});`,
+      `[CEReactions] WritableStream stream${position}HTMLUnsafe(optional SetHTMLUnsafeOptions options = {});`,
+    ])
+    .join('\n')
+
+const STREAMING_METHODS = `
+partial interface Element { ${streamingMethods(['', 'Append', 'Prepend'])} };
+partial interface ShadowRoot { ${streamingMethods(['', 'Append', 'Prepend'])} };
+partial interface mixin NonDocumentTypeChildNode { ${streamingMethods(['Before', 'After', 'ReplaceWith'])} };
+`
+
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
 
 export interface Interface {
@@ -96,6 +110,7 @@ export function load(): Model {
   )
   roots.push(...fetchTypedefs)
   roots.push(...parse('typedef DOMString CSSOMString;'))
+  roots.push(...parse(STREAMING_METHODS))
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []

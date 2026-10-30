@@ -30,6 +30,7 @@ import {
   write,
 } from './native.ts'
 import type { Realm } from './realm.ts'
+import type { SanitizerConfig } from './impl/sanitizer.ts'
 import { type FetchedResource, resourceBody } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 
@@ -261,13 +262,13 @@ interface ParserSession {
   deferred: number[]
   async: number[]
   scriptCreated: boolean
-  ignoreDestructiveWrites: number
   fetching: boolean
   writes: string
   steps: number[] | undefined
 }
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
+const ignoringDestructiveWrites = new Map<number, number>()
 
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
@@ -335,7 +336,7 @@ function evaluate(
   const previous = state.currentScript
   state.currentScript = isShadowRootId(rootOf(script)) ? 0 : script
   if (external && session !== undefined) {
-    session.ignoreDestructiveWrites++
+    ignoringDestructiveWrites.set(document, (ignoringDestructiveWrites.get(document) ?? 0) + 1)
   }
   executing++
   try {
@@ -344,7 +345,7 @@ function evaluate(
     executing--
   }
   if (external && session !== undefined) {
-    session.ignoreDestructiveWrites--
+    ignoringDestructiveWrites.set(document, ignoringDestructiveWrites.get(document)! - 1)
   }
   state.currentScript = previous
   if (external) {
@@ -652,7 +653,6 @@ export function loadDocument(R: Realm): void {
     deferred: [],
     async: [],
     scriptCreated: false,
-    ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
     steps: isXMLDocument(document) ? xmlScripts(document) : undefined,
@@ -685,7 +685,6 @@ export function documentOpen(R: Realm, document: number): void {
     deferred: [],
     async: [],
     scriptCreated: true,
-    ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
     steps: undefined,
@@ -700,7 +699,7 @@ export function documentWrite(R: Realm, document: number, text: string): void {
   const state = documentState(document)
   let session = sessions.get(state)
   if (!hasInsertionPoint(document, session)) {
-    if (session !== undefined && session.ignoreDestructiveWrites > 0) {
+    if ((ignoringDestructiveWrites.get(document) ?? 0) > 0) {
       return
     }
     documentOpen(R, document)
@@ -725,6 +724,176 @@ export function documentClose(R: Realm, document: number): void {
   if (session.pending === 0 && runParser(R, document, session, false) === -1) {
     finishParsing(R, document, session)
   }
+}
+
+export interface HTMLStream {
+  R: Realm
+  parser: number
+  parent: number
+  runScripts: boolean
+  session: ParserSession
+  running: boolean
+  stopped: boolean
+  abortRequested: boolean
+  closed?: () => void
+  aborted?: () => void
+}
+
+export function openHTMLStream(
+  R: Realm,
+  context: number,
+  parent: number,
+  before: number,
+  runScripts: boolean,
+  sanitizer: SanitizerConfig | null,
+): HTMLStream {
+  const document = ownerDocumentOf(parent)
+  const realm = documentRealms[document]
+  const scripting = isActive(realm, document) && realm.runScripts
+  return {
+    R,
+    parser: binding.openFragmentParser(context, parent, before, scripting, sanitizer),
+    parent,
+    runScripts,
+    session: {
+      nesting: 0,
+      pending: 0,
+      deferred: [],
+      async: [],
+      scriptCreated: false,
+      fetching: false,
+      writes: '',
+      steps: undefined,
+    },
+    running: false,
+    stopped: false,
+    abortRequested: false,
+  }
+}
+
+function runStreamDeferred(R: Realm, scripts: number[]): void {
+  const script = scripts.shift()
+  if (script === undefined) {
+    return
+  }
+  void fetchScript(R, script).then((code) => {
+    prepared.get(script)!.code = code
+    hooks.setTimeout(
+      R,
+      () => {
+        executeScript(R, script)
+        runStreamDeferred(R, scripts)
+      },
+      0,
+    )
+  })
+}
+
+function pumpHTMLStream(stream: HTMLStream): void {
+  if (stream.running || stream.stopped) {
+    return
+  }
+  const { R, session } = stream
+  stream.running = true
+  let step = 0
+  for (;;) {
+    if (session.pending !== 0) {
+      const script = session.pending
+      const job = prepared.get(script)!
+      if (job.code === undefined) {
+        job.code = loadScriptNow(R, job.url)
+      }
+      if (job.code === undefined) {
+        if (!session.fetching) {
+          session.fetching = true
+          void fetchText(R, job.url, script).then((code) => {
+            job.code = code
+            session.fetching = false
+            if (code === CANCELED) {
+              failHTMLStream(stream)
+            } else {
+              pumpHTMLStream(stream)
+            }
+          })
+        }
+        break
+      }
+      session.pending = 0
+      session.nesting++
+      executeScript(R, script, session)
+      session.nesting--
+      continue
+    }
+    cePush()
+    step = binding.parserStep(stream.parser, false)
+    processMutationLog()
+    hooks.afterMutation(R)
+    hooks.registerParsedShadowRoots(stream.parent)
+    cePop()
+    if (step <= 0) {
+      break
+    }
+    if (stream.runScripts && namespaceOf(step) === NS_HTML) {
+      session.nesting++
+      write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
+      prepareScript(step, session)
+      session.nesting--
+      for (const script of session.async.splice(0)) {
+        scheduleScript(R, ownerDocumentOf(script), script, false)
+      }
+    }
+  }
+  stream.running = false
+  if (step < 0) {
+    stream.stopped = true
+    stream.closed?.()
+    runStreamDeferred(R, session.deferred)
+  } else if (stream.abortRequested) {
+    stopHTMLStream(stream)
+  }
+}
+
+function stopHTMLStream(stream: HTMLStream): void {
+  stream.stopped = true
+  prepared.delete(stream.session.pending)
+  stream.session.pending = 0
+  binding.stopParser(stream.parser)
+  processMutationLog()
+  hooks.afterMutation(stream.R)
+  stream.aborted?.()
+}
+
+export function writeHTMLStream(stream: HTMLStream, text: string): void {
+  binding.parserAppend(stream.parser, text)
+  pumpHTMLStream(stream)
+}
+
+export function failHTMLStream(stream: HTMLStream): void {
+  if (!stream.stopped) {
+    stopHTMLStream(stream)
+  }
+}
+
+export function closeHTMLStream(stream: HTMLStream): Promise<void> {
+  return new Promise((resolve) => {
+    stream.closed = resolve
+    binding.closeParser(stream.parser)
+    pumpHTMLStream(stream)
+  })
+}
+
+export function abortHTMLStream(stream: HTMLStream): Promise<void> | undefined {
+  if (stream.stopped) {
+    return undefined
+  }
+  if (!stream.running) {
+    stopHTMLStream(stream)
+    return undefined
+  }
+  stream.abortRequested = true
+  return new Promise((resolve) => {
+    stream.aborted = resolve
+  })
 }
 
 const isActive = (R: Realm | undefined, document: number): R is Realm =>

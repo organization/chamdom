@@ -1,4 +1,12 @@
-import { domException } from '../errors.ts'
+import { domException, typeError } from '../errors.ts'
+import {
+  type HTMLStream,
+  abortHTMLStream,
+  closeHTMLStream,
+  failHTMLStream,
+  openHTMLStream,
+  writeHTMLStream,
+} from '../loader.ts'
 import {
   DOCUMENT_FRAGMENT_NODE,
   ELEMENT_NODE,
@@ -15,7 +23,7 @@ import type { Realm } from '../realm.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { idOfSelf } from './node.ts'
-import { sanitizerConfig } from './sanitizer.ts'
+import { type SanitizerConfig, sanitizerConfig } from './sanitizer.ts'
 import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 interface Options {
@@ -45,13 +53,14 @@ function parentFor(R: Realm, node: number): number {
   throw domException(R, 'HierarchyRequestError', 'The node cannot have HTML inserted next to it.')
 }
 
+const contextFor = (target: number): number => (kindOf(target) === ELEMENT_NODE ? target : hostOf(target))
+
+const isScript = (id: number): boolean =>
+  elementLocalName(id) === 'script' && (namespaceOf(id) === NS_HTML || namespaceOf(id) === NS_SVG)
+
 function parseForInsertion(R: Realm, target: number, html: string, options: Options, safe: boolean): number {
-  const context = kindOf(target) === ELEMENT_NODE ? target : hostOf(target)
-  if (
-    safe &&
-    elementLocalName(context) === 'script' &&
-    (namespaceOf(context) === NS_HTML || namespaceOf(context) === NS_SVG)
-  ) {
+  const context = contextFor(target)
+  if (safe && isScript(context)) {
     return 0
   }
   const config = sanitizerConfig(R, options, safe)
@@ -89,6 +98,47 @@ function replaceWithHTML(R: Realm, parent: number, node: number, html: string, o
   }
 }
 
+function streamConfig(R: Realm, parent: number, options: Options, safe: boolean): SanitizerConfig | null {
+  if (isScript(contextFor(parent))) {
+    throw domException(R, 'NotSupportedError', 'HTML cannot be streamed into a script element.')
+  }
+  return sanitizerConfig(R, options, safe)
+}
+
+function writable(R: Realm, stream: HTMLStream, before: number): WritableStream {
+  return new WritableStream({
+    write(chunk: unknown): void {
+      try {
+        if (typeof chunk === 'symbol') {
+          throw typeError(R, 'Cannot convert a Symbol value to a string.')
+        }
+        const text = `${chunk as string}`
+        if (before !== 0 && parentOf(before) !== stream.parent) {
+          throw domException(R, 'HierarchyRequestError', 'The insertion point is no longer a child of the parent.')
+        }
+        writeHTMLStream(stream, text)
+      } catch (error) {
+        failHTMLStream(stream)
+        throw error
+      }
+    },
+    close: () => closeHTMLStream(stream),
+    abort: () => abortHTMLStream(stream),
+  })
+}
+
+function streamInto(
+  R: Realm,
+  parent: number,
+  before: number,
+  options: Options,
+  safe: boolean,
+  config: SanitizerConfig | null,
+): WritableStream {
+  const runScripts = !safe && options.runScripts === true
+  return writable(R, openHTMLStream(R, contextFor(parent), parent, before, runScripts, config), before)
+}
+
 const ownMethods = (target: (self: Platform) => number) => {
   const methods: Record<string, unknown> = {}
   for (const safe of [true, false]) {
@@ -103,9 +153,43 @@ const ownMethods = (target: (self: Platform) => number) => {
       const parent = target(self)
       preInsertHTML(R, parent, firstChildOf(parent), html, options, safe)
     }
+    methods[`stream${suffix}`] = (R: Realm, self: Platform, options: Options) => {
+      const parent = target(self)
+      const config = streamConfig(R, parent, options, safe)
+      mutations.replaceAll(R, 0, parent)
+      return streamInto(R, parent, 0, options, safe, config)
+    }
+    methods[`streamAppend${suffix}`] = (R: Realm, self: Platform, options: Options) => {
+      const parent = target(self)
+      rejectHTMLParent(R, parent)
+      return streamInto(R, parent, 0, options, safe, streamConfig(R, parent, options, safe))
+    }
+    methods[`streamPrepend${suffix}`] = (R: Realm, self: Platform, options: Options) => {
+      const parent = target(self)
+      rejectHTMLParent(R, parent)
+      const config = streamConfig(R, parent, options, safe)
+      return streamInto(R, parent, firstChildOf(parent), options, safe, config)
+    }
   }
   return methods
 }
+
+const childStream =
+  (safe: boolean, position: 'Before' | 'After' | 'ReplaceWith') =>
+  (R: Realm, self: Platform, options: Options): WritableStream => {
+    const id = idOfSelf(self)
+    const parent = parentFor(R, id)
+    if (parent === 0) {
+      return new WritableStream()
+    }
+    rejectHTMLParent(R, parent)
+    const config = streamConfig(R, parent, options, safe)
+    const before = position === 'Before' ? id : nextSiblingOf(id)
+    if (position === 'ReplaceWith') {
+      mutations.remove(R, id)
+    }
+    return streamInto(R, parent, before, options, safe, config)
+  }
 
 const childMethods = () => {
   const methods: Record<string, unknown> = {}
@@ -131,6 +215,9 @@ const childMethods = () => {
       if (parent !== 0) {
         replaceWithHTML(R, parent, id, html, options, safe)
       }
+    }
+    for (const position of ['Before', 'After', 'ReplaceWith'] as const) {
+      methods[`stream${position}${suffix}`] = childStream(safe, position)
     }
   }
   return methods

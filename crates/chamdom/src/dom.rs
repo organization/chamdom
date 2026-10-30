@@ -845,7 +845,14 @@ impl Tree {
     }
 
     fn release_unreachable_into(&mut self, root: NodeId, released: &mut Vec<NodeId>) {
-        if self.parent(root).is_some() || self.parsers.contains_key(&self.owner_document(root)) {
+        let owner = self.owner_document(root);
+        if self.parent(root).is_some()
+            || self.parsers.contains_key(&owner)
+            || self
+                .parsers
+                .values()
+                .any(|parser| parser.target == Some(owner))
+        {
             return;
         }
         let nodes = self.shadow_including_inclusive_descendants(root);
