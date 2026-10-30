@@ -164,10 +164,11 @@
   }
 
   function pointerAction(id, pointerType, action) {
-    let state = pointers.get(id)
+    const key = pointerType === 'mouse' ? pointerType : id
+    let state = pointers.get(key)
     if (state === undefined) {
-      state = { x: 0, y: 0, buttons: 0, down: null, over: null }
-      pointers.set(id, state)
+      state = { x: 0, y: 0, buttons: 0, down: null, over: null, clicked: null, clicks: 0 }
+      pointers.set(key, state)
     }
     const at = () => hitTest(state.x, state.y) ?? document.documentElement
     const init = (button) => ({
@@ -224,7 +225,12 @@
       send(target, new MouseEvent('mouseup', { ...init(button), detail: 1 }))
       if (state.down !== null) {
         const clicked = commonAncestor(state.down, target)
-        send(clicked, new PointerEvent(button === 0 ? 'click' : 'auxclick', { ...init(button), detail: 1 }))
+        state.clicks = button === 0 && clicked === state.clicked ? state.clicks + 1 : 1
+        state.clicked = button === 0 ? clicked : null
+        send(clicked, new PointerEvent(button === 0 ? 'click' : 'auxclick', { ...init(button), detail: state.clicks }))
+        if (state.clicks === 2) {
+          send(clicked, new MouseEvent('dblclick', { ...init(button), detail: 2 }))
+        }
       }
       if (button === 2) {
         send(target, new PointerEvent('contextmenu', init(button)))
@@ -253,6 +259,9 @@
   internal.action_sequence = async (sources) => {
     if (sources.some(scrolls)) {
       throw new Error('action_sequence() cannot scroll with wheel or touch input')
+    }
+    for (const state of pointers.values()) {
+      state.clicked = null
     }
     const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
     for (let tick = 0; tick < ticks; tick++) {

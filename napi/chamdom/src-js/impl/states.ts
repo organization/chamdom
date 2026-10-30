@@ -3,7 +3,7 @@ import { ownerDocumentOf } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { isModal, modalVersion } from './dialog.ts'
-import { focusVersion, focusedElement } from './focus.ts'
+import { activeElements, focusVersion, focusedElement, hasVisibleFocus } from './focus.ts'
 import { formStatesVersion, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
@@ -11,6 +11,7 @@ import { hooks } from './hooks.ts'
 import { isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
+const ACTIVE = 1
 const FOCUS = 2
 const FOCUS_RING = 1073741824
 const FOCUS_WITHIN = 2147483648
@@ -170,23 +171,24 @@ export function syncStates(context: number): void {
   const document = ownerDocumentOf(root)
   const designMode = hooks.designMode(document)
   const url = documentState(document).url
-  const active = focusedElement(ownerDocumentOf(root))
+  const focused = focusedElement(ownerDocumentOf(root))
   const focusHosts = new Set<number>()
-  for (let top = active === 0 ? 0 : rootOf(active); top !== 0 && isShadowRootId(top);) {
+  for (let top = focused === 0 ? 0 : rootOf(focused); top !== 0 && isShadowRootId(top);) {
     const host = hooks.shadowHost(top)
     focusHosts.add(host)
     top = rootOf(host)
   }
   const chain = new Set<number>()
-  for (let node = active; node !== 0; node = flatParent(node)) {
+  for (let node = focused; node !== 0; node = flatParent(node)) {
     chain.add(node)
   }
   const targets = stateTargets(root, designMode)
   const isEditingHost = editability()
-  for (const id of [...focusTargets, ...chain, ...focusHosts]) {
+  const active = activeElements()
+  for (const id of [...focusTargets, ...chain, ...focusHosts, ...active]) {
     targets.add(id)
   }
-  focusTargets = new Set([...chain, ...focusHosts])
+  focusTargets = new Set([...chain, ...focusHosts, ...active])
   for (const id of popoverTargets) {
     targets.add(id)
   }
@@ -224,10 +226,16 @@ export function syncStates(context: number): void {
     if (isPopoverOpen(id)) {
       bits += POPOVER_OPEN
     }
-    if (id === active || focusHosts.has(id)) {
+    if (active.has(id)) {
+      bits += ACTIVE
+    }
+    if (id === focused || focusHosts.has(id)) {
       bits += FOCUS
     }
-    if (id === active && (readWrite || isEditingHost(id) || elementLocalName(id) === 'select')) {
+    if (
+      id === focused &&
+      (readWrite || isEditingHost(id) || elementLocalName(id) === 'select' || hasVisibleFocus(id))
+    ) {
       bits += FOCUS_RING
     }
     binding.setElementState(id, bits)

@@ -143,12 +143,16 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
+  flushSelectedContent,
   forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
-  isFormControlDisabled,
+  isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
+  selectedContentInserted,
+  selectedContentMoved,
+  selectedContentRemoved,
   setLabelClick,
   setWrapperLookup,
 } from './forms.ts'
@@ -339,13 +343,17 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
     refreshSlots()
   }
   if (
-    localName === 'checked' ||
-    localName === 'selected' ||
-    localName === 'type' ||
-    localName === 'name' ||
-    localName === 'form' ||
-    localName === 'alpha' ||
-    localName === 'colorspace'
+    namespace === null &&
+    (localName === 'checked' ||
+      localName === 'selected' ||
+      localName === 'size' ||
+      localName === 'multiple' ||
+      localName === 'disabled' ||
+      localName === 'type' ||
+      localName === 'name' ||
+      localName === 'form' ||
+      localName === 'alpha' ||
+      localName === 'colorspace')
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
@@ -374,6 +382,7 @@ hooks.afterMutation = (R) => {
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
+  flushSelectedContent(R)
   if (hasShadowRoots()) {
     refreshSlots()
   }
@@ -446,20 +455,23 @@ hooks.setCookie = (document, value) => {
 }
 hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
 hooks.hasActivationBehavior = hasActivationBehavior
+hooks.disabledFormControl = isDisabledFormControl
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
 hooks.activationBehavior = (R, id, event, target) => {
-  activationBehavior(R, id, event)
+  const handled = activationBehavior(R, id, event)
   invokerActivation(R, id, nodeIdOf(target))
+  return handled
 }
 setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {
   const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
   const targetId = target === null ? 0 : nodeIdOf(target)
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
-    return
+    return false
   }
   hooks.click(R, control)
+  return true
 })
 hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {
@@ -477,7 +489,7 @@ hooks.afterClone = (R, source, copy, deep, fallback) => {
 }
 const clicking = new Set<number>()
 hooks.click = (R, id) => {
-  if (isFormControlDisabled(id) || clicking.has(id)) {
+  if (isDisabledFormControl(id) || clicking.has(id)) {
     return
   }
   clicking.add(id)
@@ -775,14 +787,21 @@ function staticNodeListLive(R: Realm, root: number, filter: (id: number) => bool
 export { namespaceOf, NS_HTML, elementLocalName }
 
 hooks.htmlConstructor = htmlConstructor
-hooks.insertedFromLog = (node) => connected(node)
+hooks.insertedFromLog = (node) => {
+  connected(node)
+  selectedContentInserted(node)
+}
 hooks.removedFromLog = (node, parent) => {
+  selectedContentRemoved(node, parent)
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
   }
 }
 hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
-hooks.movedFromLog = (node) => moved(node)
+hooks.movedFromLog = (node) => {
+  moved(node)
+  selectedContentMoved(node)
+}
 implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 
 let reporting = false
