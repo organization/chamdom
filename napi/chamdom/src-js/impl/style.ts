@@ -5,14 +5,14 @@ import { attributeVersion, binding, elementLocalName, treeVersion } from '../nat
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { type FetchedResource, resourceBody } from '../redirects.ts'
+import { type FetchedResource, resourceBody, resourceHeader } from '../redirects.ts'
 import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
-import { baseURL, documentState, parseURL } from './document.ts'
+import { baseURL, originOf, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 
 interface StyleState {
@@ -416,6 +416,8 @@ function fetchImports(R: Realm, document: number): void {
   }
 }
 
+const MIME_ESSENCE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/
+
 export function styleSheetText(
   document: number,
   url: string,
@@ -425,11 +427,18 @@ export function styleSheetText(
   if (body === null) {
     return null
   }
-  if (!(result instanceof Uint8Array) && result?.contentType !== undefined) {
-    const origin = new URL(documentState(document).url).origin
-    const sameOrigin = (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
-    const essence = result.contentType.split(';')[0].trim().toLowerCase()
-    if (essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
+  if (!(result instanceof Uint8Array) && result !== null) {
+    const essence = result.contentType?.split(';')[0].trim().toLowerCase()
+    const valid = essence !== undefined && MIME_ESSENCE.test(essence)
+    const nosniff = asciiLowercase(resourceHeader(result, 'x-content-type-options') ?? '')
+      .split(',')[0]
+      .trim()
+    if (nosniff === 'nosniff' && essence !== 'text/css') {
+      return null
+    }
+    const origin = new URL(originOf(document)).origin
+    const sameOrigin = origin !== 'null' && (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
+    if (valid && essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
       return null
     }
   }
@@ -481,19 +490,25 @@ export function updateStyleBlock(id: number): void {
   }
 }
 
-export function styleBlockFailed(id: number): boolean {
-  loadImports(id)
-  const sheet = binding.sheetForOwner(id)
-  if (sheet === 0) {
-    return false
-  }
+function importFailed(sheet: number, seen: Set<number>): boolean {
+  seen.add(sheet)
   const rules = binding.sheetRules(sheet, 0)
   for (let index = 0; index < rules.length; index += 2) {
-    if (rules[index + 1] === 3 && (binding.importInfo(sheet, rules[index])?.sheet ?? 0) === 0) {
-      return true
+    if (rules[index + 1] === 3) {
+      const info = binding.importInfo(sheet, rules[index])
+      const imported = info?.sheet ?? 0
+      if (imported === 0 || info!.failed || (!seen.has(imported) && importFailed(imported, seen))) {
+        return true
+      }
     }
   }
   return false
+}
+
+export function styleBlockFailed(id: number): boolean {
+  loadImports(id)
+  const sheet = binding.sheetForOwner(id)
+  return sheet !== 0 && importFailed(sheet, new Set())
 }
 
 export function loadImports(context: number): void {

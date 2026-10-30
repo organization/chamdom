@@ -97,5 +97,6 @@ export const hooks = {
   frameAttributeChanged: (_element: number): void => {},
   frameResized: (_element: number): void => {},
   navigateForm: (_document: number, _target: string, _url: string, _request: FormRequest | undefined): void => {},
+  declarativeRefresh: (_document: number, _input: string, _meta: boolean): void => {},
   forgetFrames: (_R: Realm): void => {},
 }

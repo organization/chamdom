@@ -37,6 +37,7 @@ struct Sink {
     patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
     instruction: RefCell<Option<(String, String)>>,
+    created: Cell<Option<NodeId>>,
 }
 
 #[derive(Default)]
@@ -317,6 +318,49 @@ impl TokenSink for Recorder {
     type Handle = NodeId;
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        let closes_script = matches!(&token, Token::TagToken(tag)
+            if tag.name == local_name!("script") && (tag.kind == TagKind::EndTag || tag.self_closing))
+            && self
+                .builder
+                .adjusted_current_node_present_but_not_in_html_namespace();
+        if closes_script {
+            let mut before = self.held();
+            self.builder.sink.created.set(None);
+            let result = self.process(token, line_number);
+            before.extend(self.builder.sink.created.get());
+            return match self.closed_svg_script(&before) {
+                Some(script) if matches!(result, TokenSinkResult::Continue) => {
+                    TokenSinkResult::Script(script)
+                }
+                _ => result,
+            };
+        }
+        self.process(token, line_number)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+        self.builder.sink.close_patches(&[]);
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+impl Recorder {
+    fn closed_svg_script(&self, before: &[NodeId]) -> Option<NodeId> {
+        let after = self.held();
+        let mut closed = before.iter().filter(|node| !after.contains(node));
+        let script = *closed.next()?;
+        let tree = self.builder.sink.tree();
+        let name = tree.qualified_name(script);
+        (closed.next().is_none() && name.ns == ns!(svg) && name.local == local_name!("script"))
+            .then_some(script)
+    }
+
+    fn process(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let sink = &self.builder.sink;
         match &token {
             // HACK: html5ever has no processing instruction tokens and turns `<?` into a bogus
@@ -341,18 +385,6 @@ impl TokenSink for Recorder {
         result
     }
 
-    fn end(&self) {
-        self.builder.end();
-        self.builder.sink.close_patches(&[]);
-    }
-
-    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
-        self.builder
-            .adjusted_current_node_present_but_not_in_html_namespace()
-    }
-}
-
-impl Recorder {
     fn record(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let Some(locator) = self.tracking() else {
             return self.builder.process_token(token, line_number);
@@ -414,6 +446,7 @@ impl Sink {
             patches: RefCell::default(),
             question: Cell::new(false),
             instruction: RefCell::default(),
+            created: Cell::new(None),
         }
     }
 
@@ -429,6 +462,15 @@ impl Sink {
             .get(&parent)
             .copied()
             .unwrap_or((parent, before))
+    }
+
+    fn document_has_child(&self, parent: NodeId, node: NodeId) -> bool {
+        let tree = self.tree();
+        tree.node_type(parent) == NodeType::Document
+            && tree.node_type(node) == NodeType::Element
+            && tree
+                .children(parent)
+                .any(|child| tree.node_type(child) == NodeType::Element)
     }
 
     fn admit(&self, node: NodeId, parent: NodeId, before: Option<NodeId>) -> bool {
@@ -702,6 +744,7 @@ impl TreeSink for Sink {
         let local = name.local.clone();
         let null_registry = has_registry_attribute(&attributes);
         let element = self.tree().create_element(self.document, name, attributes);
+        self.created.set(Some(element));
         if script && !self.run_scripts {
             self.tree()
                 .store
@@ -776,7 +819,7 @@ impl TreeSink for Sink {
             return;
         }
         if let NodeOrText::AppendNode(node) = &child
-            && !self.admit(*node, parent, before)
+            && (!self.admit(*node, parent, before) || self.document_has_child(parent, *node))
         {
             return;
         }
@@ -836,6 +879,14 @@ impl TreeSink for Sink {
         system_id: StrTendril,
     ) {
         let mut tree = self.tree();
+        if tree.children(self.document).any(|child| {
+            matches!(
+                tree.node_type(child),
+                NodeType::DocumentType | NodeType::Element
+            )
+        }) {
+            return;
+        }
         let doctype = tree.create_doctype(self.document, &name, &public_id, &system_id);
         tree.insert(doctype, self.document, None);
     }

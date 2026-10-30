@@ -1,4 +1,5 @@
 pub mod canvas;
+mod charset;
 mod cssom;
 mod dom;
 mod element;
@@ -18,6 +19,7 @@ mod styling;
 mod tree;
 mod xml;
 
+pub use charset::prescan_meta_charset;
 pub use cssom::{css_property_names, css_supports, css_supports_declaration};
 pub use dom::{
     LOG_ADOPTED, LOG_INSERTED, LOG_MOVE_REMOVE, LOG_MOVED, LOG_RANGE_INSERT, LOG_RECORD, LOG_REMOVE,

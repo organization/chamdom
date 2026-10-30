@@ -2,8 +2,9 @@ import { Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
-import { baseURL, documentState, parseURL, registerDocument } from './impl/document.ts'
+import { baseURL, documentState, originOf, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
+import { asciiLowercase } from './impl/node.ts'
 import { fire } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
 import { noteResize, scheduleRendering } from './impl/rendering.ts'
@@ -11,11 +12,11 @@ import { hostBlobOf } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { closeWindow, installNamedProperties, newRuntime, percentDecode } from './impl/window.ts'
-import { binding, framesVersion } from './native.ts'
+import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody } from './redirects.ts'
+import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
@@ -350,12 +351,27 @@ function referrerFor(source: number, target: string): string {
   return referrer.protocol === 'https:' && url.protocol !== 'https:' ? '' : `${referrer.origin}/`
 }
 
-function navigateFrame(R: Realm, url: string, body: string | Uint8Array, contentType = frameContentType(url)): void {
+interface FrameNavigation {
+  initiator?: number
+  refresh?: string
+}
+
+function navigateFrame(
+  R: Realm,
+  url: string,
+  body: string | Uint8Array,
+  contentType = frameContentType(url),
+  navigation: FrameNavigation = {},
+): void {
   if (windowOf(R).closed) {
     return
   }
-  const source = ownerDocumentOf(R.frame!.element)
+  const element = R.frame!.element
+  const source = ownerDocumentOf(element)
   const parent = documentState(source)
+  const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  const sandboxFlags = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
+  const inherits = url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url)
   const origin = new URL(url).origin
   const { text: html, encoding } =
     typeof body === 'string'
@@ -380,14 +396,24 @@ function navigateFrame(R: Realm, url: string, body: string | Uint8Array, content
       encoding,
       readyState: 'loading',
       browsingContext: true,
-      referrer: referrerFor(source, url),
+      referrer: referrerFor(navigation.initiator ?? source, url),
       aboutBaseURL: baseURL(source),
+      sandbox: sandboxFlags,
+      origin:
+        sandboxFlags !== undefined && !sandboxFlags.includes('allow-same-origin')
+          ? 'about:blank'
+          : inherits
+            ? originOf(navigation.initiator ?? source)
+            : undefined,
     },
     xml ? IFACE.XMLDocument : undefined,
   )
   R.document = document
   windowOf(R).document = document
   resizeFrame(R)
+  if (navigation.refresh !== undefined) {
+    hooks.declarativeRefresh(document, navigation.refresh, false)
+  }
   if (!xml) {
     startParser(
       document,
@@ -437,14 +463,14 @@ function resizeFrame(R: Realm, notify = false): void {
   }
 }
 
-function loadFrame(R: Realm, url: URL, request: FormRequest | undefined): void {
+function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiator?: number): void {
   const frame = R.frame!
   const element = frame.element
   const navigation = (frame.navigation = (frame.navigation ?? 0) + 1)
   const current = (): boolean => frame.navigation === navigation
   if (url.protocol === 'data:') {
     const decoded = decodeDataUrl(url.href)
-    navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type)
+    navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type, { initiator })
     return
   }
   if (request !== undefined) {
@@ -456,7 +482,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined): void {
           response.body === null ? new Uint8Array() : new Uint8Array(await new Response(response.body).arrayBuffer())
         const type = [...response.headers].find(([name]) => name.toLowerCase() === 'content-type')?.[1]
         if (current()) {
-          navigateFrame(R, response.url === '' ? url.href : response.url, body, type)
+          navigateFrame(R, response.url === '' ? url.href : response.url, body, type, { initiator })
         }
       },
       () => fire(frame.parent, wrap(element)!, 'error'),
@@ -464,12 +490,18 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined): void {
     return
   }
   if (R.fetchResource === undefined) {
-    navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '')
+    navigateFrame(R, url.href, R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? '', undefined, { initiator })
     return
   }
   const signal = R.requests.signal
   void R.fetchResource(url.href, wrap(element), signal).then(
-    (result) => signal.aborted || !current() || navigateFrame(R, url.href, resourceBody(result) ?? ''),
+    (result) =>
+      signal.aborted ||
+      !current() ||
+      navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
+        initiator,
+        refresh: resourceHeader(result, 'refresh'),
+      }),
     () => {
       if (!signal.aborted) {
         fire(frame.parent, wrap(element)!, 'error')
@@ -477,6 +509,103 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined): void {
       frame.release?.()
     },
   )
+}
+
+const isWhitespace = (character: string | undefined): boolean =>
+  character !== undefined && '\t\n\f\r '.includes(character)
+
+function parseRefresh(document: number, input: string): { seconds: number; url: string } | null {
+  let position = 0
+  const skipWhitespace = (): void => {
+    while (isWhitespace(input[position])) {
+      position++
+    }
+  }
+  const consume = (lower: string): boolean => {
+    if (input[position] === lower || input[position] === lower.toUpperCase()) {
+      position++
+      return true
+    }
+    return false
+  }
+  skipWhitespace()
+  const time = /^\d*/.exec(input.slice(position))![0]
+  position += time.length
+  if (time === '' && input[position] !== '.') {
+    return null
+  }
+  position += /^[\d.]*/.exec(input.slice(position))![0].length
+  if (position < input.length) {
+    if (!isWhitespace(input[position]) && input[position] !== ';' && input[position] !== ',') {
+      return null
+    }
+    skipWhitespace()
+    if (input[position] === ';' || input[position] === ',') {
+      position++
+    }
+    skipWhitespace()
+  }
+  let url = documentState(document).url
+  if (position < input.length) {
+    let urlString = input.slice(position)
+    const keyed = (): boolean => {
+      if (!consume('u')) {
+        return true
+      }
+      if (!consume('r') || !consume('l')) {
+        return false
+      }
+      skipWhitespace()
+      return consume('=')
+    }
+    if (keyed()) {
+      skipWhitespace()
+      const quote = input[position] === "'" || input[position] === '"' ? input[position++] : ''
+      urlString = input.slice(position)
+      if (quote !== '' && urlString.includes(quote)) {
+        urlString = urlString.slice(0, urlString.indexOf(quote))
+      }
+    }
+    const parsed = parseURL(document, urlString)
+    if (parsed === null) {
+      return null
+    }
+    url = parsed.href
+  }
+  return { seconds: time === '' ? 0 : Number.parseInt(time, 10), url }
+}
+
+hooks.declarativeRefresh = (document, input, meta) => {
+  const state = documentState(document)
+  const R = documentRealms[document]
+  if (state.willRefresh === true || !isActive(R, document)) {
+    return
+  }
+  const refresh = parseRefresh(document, input)
+  if (refresh === null) {
+    return
+  }
+  state.willRefresh = true
+  const frame = R.frame
+  if (frame === undefined) {
+    R.notImplemented?.(`navigation to ${refresh.url}`)
+    return
+  }
+  const delay = refresh.seconds * 1000
+  const navigate = (): void => {
+    if (isActive(R, document) && !(meta && state.sandbox !== undefined && !state.sandbox.includes('allow-scripts'))) {
+      loadFrame(R, new URL(refresh.url), undefined, document)
+    }
+  }
+  const afterLoad = (): void => {
+    const completed = state.completed ?? (state.readyState === 'complete' ? 0 : undefined)
+    if (completed === undefined) {
+      ;(state.afterCompleted ??= []).push(afterLoad)
+    } else {
+      hooks.setTimeout(R, navigate, Math.max(0, completed + delay - performance.now()))
+    }
+  }
+  hooks.setTimeout(R, afterLoad, meta ? delay : 0)
 }
 
 function topRealm(R: Realm): Realm {
@@ -607,9 +736,11 @@ function navigateToJavaScriptURL(R: Realm, url: URL, initial: boolean, release?:
       return
     }
     const result =
-      R.context === undefined ? undefined : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
+      R.context === undefined || !R.runScripts
+        ? undefined
+        : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
     if (typeof result === 'string' && !windowOf(R).closed) {
-      navigateFrame(R, documentState(R.document).url, result)
+      navigateFrame(R, documentState(R.document).url, result, 'text/html')
     } else if (initial && !windowOf(R).closed) {
       fire(R.frame!.parent, wrap(R.frame!.element)!, 'load')
     }
@@ -657,7 +788,11 @@ function openFrame(parent: Realm, element: number): Realm {
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
   windowOf(R).name = getAttributeValue(element, 'name') ?? ''
   const creator = ownerDocumentOf(element)
-  Object.assign(documentState(R.document), { referrer: documentState(creator).url, aboutBaseURL: baseURL(creator) })
+  Object.assign(documentState(R.document), {
+    referrer: documentState(creator).url,
+    aboutBaseURL: baseURL(creator),
+    origin: originOf(creator),
+  })
   return R
 }
 

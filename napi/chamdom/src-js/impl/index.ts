@@ -385,7 +385,13 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   ) {
     controlAttributeChanged(R, id, localName, value)
   }
-  if (localName === 'src' && namespace === null && value !== null && elementLocalName(id) === 'script') {
+  if (
+    value !== null &&
+    elementLocalName(id) === 'script' &&
+    (namespaceOf(id) === NS_SVG
+      ? localName === 'href' && (namespace === null || namespace === 'http://www.w3.org/1999/xlink')
+      : localName === 'src' && namespace === null)
+  ) {
     scriptSourceSet(id)
   }
   if (localName === 'src' || localName === 'srcdoc') {
@@ -768,7 +774,20 @@ implementations.ShadowRoot = {
   get_adoptedStyleSheets: (_: Realm, self: Platform) => adoptedSheets(self),
   set_adoptedStyleSheets: setAdoptedSheets,
 }
-implementations.HTMLStyleElement = { ...implementations.HTMLStyleElement, get_sheet: ownerSheet }
+implementations.HTMLStyleElement = {
+  ...implementations.HTMLStyleElement,
+  get_sheet: ownerSheet,
+  get_disabled(_: Realm, self: Platform): boolean {
+    const sheet = binding.sheetForOwner(idOfSelf(self))
+    return sheet !== 0 && binding.sheetDisabled(sheet)
+  },
+  set_disabled(_: Realm, self: Platform, value: boolean): void {
+    const sheet = binding.sheetForOwner(idOfSelf(self))
+    if (sheet !== 0) {
+      binding.setSheetDisabled(sheet, value)
+    }
+  },
+}
 implementations.HTMLLinkElement = {
   ...implementations.HTMLLinkElement,
   get_sheet: ownerSheet,
