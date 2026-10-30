@@ -1,6 +1,15 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { DOCUMENT_NODE, ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import {
+  DOCUMENT_NODE,
+  ELEMENT_NODE,
+  NS_HTML,
+  TEXT_NODE,
+  binding,
+  elementLocalName,
+  isConnected,
+  namespaceOf,
+} from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -14,7 +23,8 @@ import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
-import { isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { following, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { RangeImpl, comparePoints, nodeLength } from './range.ts'
 
 interface RectState {
   x: number
@@ -638,6 +648,7 @@ const DocumentOrShadowRoot = {
 
 const Document = {
   ...DocumentOrShadowRoot,
+  caretPositionFromPoint,
   get_scrollingElement(_: Realm, self: Platform): object | null {
     const document = docId(self)
     return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
@@ -828,9 +839,88 @@ const GeometryUtils = {
   },
 }
 
+function textRects(id: number, start: number, end: number): RectState[] {
+  syncStates(id)
+  const values = binding.layoutTextRects(id, start, end)
+  const rects: RectState[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3]))
+  }
+  return rects
+}
+
+function rangeRects(self: Platform): RectState[] {
+  const { start, startOffset, end, endOffset } = StateImpl.state(self as RangeImpl)
+  if (!isConnected(start)) {
+    return []
+  }
+  const isText = (id: number): boolean => kindOf(id) === TEXT_NODE
+  const contained = (id: number): boolean =>
+    id !== 0 &&
+    comparePoints(id, 0, start, startOffset) === 1 &&
+    comparePoints(id, nodeLength(id), end, endOffset) === -1
+  const rects: RectState[] = []
+  const root = rootOf(start)
+  for (let node = root; node !== 0; node = following(node, root)) {
+    if (isText(node) && (node === start || node === end || contained(node))) {
+      rects.push(...textRects(node, node === start ? startOffset : 0, node === end ? endOffset : nodeLength(node)))
+    } else if (kindOf(node) === ELEMENT_NODE && contained(node) && !contained(parentOf(node))) {
+      const values = clientRects(node)
+      for (let index = 0; index + 3 < values.length; index += 4) {
+        rects.push(viewportRect(node, values[index], values[index + 1], values[index + 2], values[index + 3]))
+      }
+    }
+  }
+  return rects
+}
+
 const Range = {
-  getBoundingClientRect: (R: Realm) => rect(R, 0, 0, 0, 0),
-  getClientRects: (R: Realm) => create(R, IFACE.DOMRectList, RectListImpl, [{ rects: [] }]),
+  getBoundingClientRect(R: Realm, self: Platform): object {
+    const rects = rangeRects(self)
+    const filled = rects.filter((box) => box.width !== 0 && box.height !== 0)
+    if (filled.length === 0) {
+      const [first = { x: 0, y: 0, width: 0, height: 0 }] = rects
+      return rect(R, first.x, first.y, first.width, first.height)
+    }
+    const left = Math.min(...filled.map((box) => box.x))
+    const top = Math.min(...filled.map((box) => box.y))
+    const right = Math.max(...filled.map((box) => box.x + box.width))
+    const bottom = Math.max(...filled.map((box) => box.y + box.height))
+    return rect(R, left, top, right - left, bottom - top)
+  },
+  getClientRects: (R: Realm, self: Platform) =>
+    create(R, IFACE.DOMRectList, RectListImpl, [
+      { rects: rangeRects(self).map((box) => rect(R, box.x, box.y, box.width, box.height)) },
+    ]),
+}
+
+class CaretImpl extends StateImpl<{ node: number; offset: number }> {}
+
+const caretState = (self: Platform): { node: number; offset: number } => StateImpl.state(self as CaretImpl)
+
+const CaretPosition = {
+  get_offsetNode: (_: Realm, self: Platform) => wrap(caretState(self).node),
+  get_offset: (_: Realm, self: Platform) => caretState(self).offset,
+  getClientRect(R: Realm, self: Platform): object | null {
+    const { node, offset } = caretState(self)
+    const [box] = kindOf(node) === TEXT_NODE ? textRects(node, offset, offset) : []
+    return box === undefined ? null : rect(R, box.x, box.y, box.width, box.height)
+  },
+}
+
+function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
+  const document = docId(self)
+  const view = viewport(document)
+  if (hooks.defaultView(document) === null || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+    return null
+  }
+  syncStates(document)
+  const [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
+  if (node !== undefined) {
+    return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
+  }
+  const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+  return element === undefined ? null : create(R, IFACE.CaretPosition, CaretImpl, [{ node: element, offset: 0 }])
 }
 
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
@@ -844,4 +934,5 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   Document: { ...Document, ...GeometryUtils },
   ShadowRoot: DocumentOrShadowRoot,
   Range,
+  CaretPosition,
 }

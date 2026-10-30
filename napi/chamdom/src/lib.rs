@@ -1033,6 +1033,27 @@ pub fn elements_from_point(document: u32, x: f64, y: f64) -> Vec<u32> {
     })
 }
 
+#[napi(catch_unwind)]
+pub fn caret_position_from_point(document: u32, x: f64, y: f64) -> Vec<u32> {
+    #[allow(clippy::cast_possible_truncation)]
+    with(|tree| {
+        tree.caret_position_from_point(node(document), x as f32, y as f32)
+            .map(|(node, offset)| vec![node.get(), offset])
+            .unwrap_or_default()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn layout_text_rects(text: u32, start: u32, end: u32) -> Vec<f64> {
+    with(|tree| {
+        tree.text_range_rects(node(text), start, end)
+            .iter()
+            .flatten()
+            .map(|&value| f64::from(value))
+            .collect()
+    })
+}
+
 #[napi(object)]
 pub struct PendingImport {
     pub id: u32,

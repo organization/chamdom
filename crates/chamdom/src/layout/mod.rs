@@ -1,3 +1,4 @@
+pub(crate) mod caret;
 mod fonts;
 mod table;
 mod text_style;
