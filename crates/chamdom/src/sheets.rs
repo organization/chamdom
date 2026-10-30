@@ -558,17 +558,20 @@ impl Tree {
         let lock = &self.store.style_lock;
         let media = media.map_or_else(MediaList::empty, |media| parse_media(media, mode));
         let collector = ImportCollector::new(quirks(mode));
-        let sheet = DocumentStyleSheet(Arc::new(Stylesheet::from_str(
-            source,
-            URL_DATA.clone(),
-            Origin::Author,
-            Arc::new(lock.wrap(media)),
-            lock.clone(),
-            imports.then_some(&collector as &dyn StylesheetLoader),
-            errors.map(|errors| errors as &dyn ParseErrorReporter),
-            quirks(mode),
-            AllowImportRules::Yes,
-        )));
+        let sheet = DocumentStyleSheet(
+            Arc::new(Stylesheet::from_str(
+                source,
+                URL_DATA.clone(),
+                Origin::Author,
+                Arc::new(lock.wrap(media)),
+                lock.clone(),
+                imports.then_some(&collector as &dyn StylesheetLoader),
+                errors.map(|errors| errors as &dyn ParseErrorReporter),
+                quirks(mode),
+                AllowImportRules::Yes,
+            )),
+            None,
+        );
         (sheet, collector.requests.into_inner())
     }
 
@@ -587,7 +590,7 @@ impl Tree {
                     owner: None,
                     source: String::new(),
                     media: None,
-                    sheet: DocumentStyleSheet(child),
+                    sheet: DocumentStyleSheet(child, None),
                 })
             });
             self.imports.push(ImportRecord {

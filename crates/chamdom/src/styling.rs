@@ -46,6 +46,7 @@ use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
+use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{
     AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
     Stylesheet,
@@ -663,17 +664,20 @@ fn parse_sheet(
     lock: &SharedRwLock,
     quirks: QuirksMode,
 ) -> DocumentStyleSheet {
-    DocumentStyleSheet(Arc::new(Stylesheet::from_str(
-        css,
-        URL_DATA.clone(),
-        origin,
-        Arc::new(lock.wrap(MediaList::empty())),
-        lock.clone(),
+    DocumentStyleSheet(
+        Arc::new(Stylesheet::from_str(
+            css,
+            URL_DATA.clone(),
+            origin,
+            Arc::new(lock.wrap(MediaList::empty())),
+            lock.clone(),
+            None,
+            None,
+            selector_quirks_mode(quirks),
+            AllowImportRules::Yes,
+        )),
         None,
-        None,
-        selector_quirks_mode(quirks),
-        AllowImportRules::Yes,
-    )))
+    )
 }
 
 static USER_AGENT: LazyLock<UserAgentSheets> = LazyLock::new(|| {
@@ -1061,10 +1065,7 @@ impl Tree {
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
         let sheets_version = self.sheets_version;
-        let sheets: Vec<DocumentStyleSheet> = handles
-            .iter()
-            .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
-            .collect();
+        let sheets = self.scoped_sheets(&handles);
         let key = StyleKey {
             tree: self.store.header_value(Header::TreeVersion),
             attributes: self.store.header_value(Header::AttributeVersion),
@@ -1097,7 +1098,9 @@ impl Tree {
             })
         });
         let author_guard = lock.read();
-        let sheets_changed = style.author != handles || style.sheets_version != sheets_version;
+        let sheets_changed = style.author != handles
+            || style.sheets_version != sheets_version
+            || style.author_sheets != sheets;
         if sheets_changed {
             for sheet in style.author_sheets.drain(..) {
                 style.stylist.remove_stylesheet(sheet, &author_guard);
@@ -1137,6 +1140,38 @@ impl Tree {
         }
     }
 
+    fn scoped_sheets(&self, handles: &[u32]) -> Vec<DocumentStyleSheet> {
+        handles
+            .iter()
+            .filter_map(|&handle| {
+                let record = self.sheet(handle)?;
+                Some(DocumentStyleSheet(
+                    record.sheet.0.clone(),
+                    self.implicit_scope_root(record.owner),
+                ))
+            })
+            .collect()
+    }
+
+    fn implicit_scope_root(&self, owner: Option<NodeId>) -> Option<ImplicitScopeRoot> {
+        let Some(owner) = owner else {
+            return Some(ImplicitScopeRoot::Constructed);
+        };
+        let parent = self.store.parent(owner)?;
+        if self.store.is_shadow_root(parent) {
+            return Some(ImplicitScopeRoot::ShadowHost(opaque_element(
+                self.shadow_record(parent).host,
+            )));
+        }
+        self.element(parent)?;
+        let root = opaque_element(parent);
+        Some(if self.store.is_shadow_root(self.root(parent)) {
+            ImplicitScopeRoot::InShadowTree(root)
+        } else {
+            ImplicitScopeRoot::InLightTree(root)
+        })
+    }
+
     fn connected_shadow_roots(&self, document: NodeId) -> Vec<NodeId> {
         let mut roots: Vec<NodeId> = self
             .store
@@ -1162,10 +1197,7 @@ impl Tree {
         let mut changed = false;
         for root in self.connected_shadow_roots(document) {
             let handles = self.collect_sheets(root);
-            let sheets: Vec<DocumentStyleSheet> = handles
-                .iter()
-                .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
-                .collect();
+            let sheets = self.scoped_sheets(&handles);
             let lock = self.store.style_lock.clone();
             let guard = lock.read();
             let custom_media = CustomMediaMap::default();
