@@ -5,7 +5,7 @@ import { baseURL, documentState, parseURL, registerDocument } from './impl/docum
 import { getAttributeValue } from './impl/element.ts'
 import { fire } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
-import { noteResize, scheduleRendering } from './impl/rendering.ts'
+import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
 import { createObjectURL, hostBlobOf, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
@@ -143,6 +143,20 @@ const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetc
           ? Promise.resolve(null)
           : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
       }
+
+const realmPerformance = (R: Realm): Performance =>
+  new Proxy(performance, {
+    get(target, key) {
+      if (key === 'now') {
+        return () => now(R)
+      }
+      if (key === 'timeOrigin') {
+        return R.timeOrigin
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
 
 function realmURL(R: Realm): typeof URL {
   return class URL extends globalThis.URL {
@@ -298,7 +312,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   }
   const extras: Record<string, unknown> = {
     console: options.console ?? console,
-    performance,
+    performance: realmPerformance(R),
     URL: realmURL(R),
     URLSearchParams,
     TextEncoder: realmTextEncoder(R),

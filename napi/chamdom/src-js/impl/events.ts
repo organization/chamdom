@@ -18,6 +18,7 @@ import { ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
+import { now } from './rendering.ts'
 
 export const NONE = 0
 export const CAPTURING_PHASE = 1
@@ -58,8 +59,6 @@ export class EventImpl extends StateImpl<EventState> {}
 
 export const eventState = (event: Platform): EventState => StateImpl.state(event as EventImpl)
 
-const origin = performance.timeOrigin
-
 export function createEvent(
   R: Realm,
   iface: number,
@@ -77,7 +76,7 @@ export function createEvent(
     phase: NONE,
     flags: INITIALIZED,
     trusted,
-    timeStamp: performance.now() + origin - R.timeOrigin,
+    timeStamp: now(R),
     path: [],
     realm: R,
   }
