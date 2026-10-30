@@ -18,6 +18,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { attrState } from './attr.ts'
+import { parseMarkupFragment, stripDocumentElements } from './parsing.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
@@ -692,7 +693,11 @@ export const Range = {
     ) {
       element = check(R, binding.createElement(ownerDocumentOf(state.start), 'body'))
     }
-    return wrap(mutations.parseFragment(element, html, false, scriptingEnabled(element)))!
+    const fragment = parseMarkupFragment(R, element, html, scriptingEnabled(element))
+    if (isXMLDocument(ownerDocumentOf(element))) {
+      stripDocumentElements(R, fragment)
+    }
+    return wrap(fragment)!
   },
 }
 
