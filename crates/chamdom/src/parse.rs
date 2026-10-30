@@ -317,6 +317,47 @@ impl TokenSink for Recorder {
     type Handle = NodeId;
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        let closes_script = matches!(&token, Token::TagToken(tag)
+            if tag.kind == TagKind::EndTag && tag.name == local_name!("script"))
+            && self
+                .builder
+                .adjusted_current_node_present_but_not_in_html_namespace();
+        if closes_script {
+            let before = self.held();
+            let result = self.process(token, line_number);
+            return match self.closed_svg_script(&before) {
+                Some(script) if matches!(result, TokenSinkResult::Continue) => {
+                    TokenSinkResult::Script(script)
+                }
+                _ => result,
+            };
+        }
+        self.process(token, line_number)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+        self.builder.sink.close_patches(&[]);
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+impl Recorder {
+    fn closed_svg_script(&self, before: &[NodeId]) -> Option<NodeId> {
+        let after = self.held();
+        let mut closed = before.iter().filter(|node| !after.contains(node));
+        let script = *closed.next()?;
+        let tree = self.builder.sink.tree();
+        let name = tree.qualified_name(script);
+        (closed.next().is_none() && name.ns == ns!(svg) && name.local == local_name!("script"))
+            .then_some(script)
+    }
+
+    fn process(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let sink = &self.builder.sink;
         match &token {
             // HACK: html5ever has no processing instruction tokens and turns `<?` into a bogus
@@ -341,18 +382,6 @@ impl TokenSink for Recorder {
         result
     }
 
-    fn end(&self) {
-        self.builder.end();
-        self.builder.sink.close_patches(&[]);
-    }
-
-    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
-        self.builder
-            .adjusted_current_node_present_but_not_in_html_namespace()
-    }
-}
-
-impl Recorder {
     fn record(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let Some(locator) = self.tracking() else {
             return self.builder.process_token(token, line_number);

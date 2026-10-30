@@ -30,6 +30,7 @@ import {
   ELEMENT_NODE,
   KIND,
   NS_HTML,
+  NS_SVG,
   SCRIPT_STARTED,
   binding,
   elementLocalName,
@@ -290,6 +291,16 @@ const sessions = new WeakMap<DocumentState, ParserSession>()
 
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
+const XLINK = 'http://www.w3.org/1999/xlink'
+
+const isScript = (id: number): boolean =>
+  (namespaceOf(id) === NS_HTML || namespaceOf(id) === NS_SVG) && elementLocalName(id) === 'script'
+
+const scriptSource = (id: number): string | null =>
+  namespaceOf(id) === NS_SVG
+    ? (getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href'))
+    : getAttributeValue(id, 'src')
+
 function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
   const type = getAttributeValue(id, 'type')
   const language = getAttributeValue(id, 'language')
@@ -300,7 +311,7 @@ function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
     return 'classic'
   }
   const block = asciiLowercase(type ?? '')
-  return modulesSupported && (block === 'module' || block === 'importmap') ? block : null
+  return modulesSupported && namespaceOf(id) === NS_HTML && (block === 'module' || block === 'importmap') ? block : null
 }
 
 function runsForWindowLoad(id: number): boolean {
@@ -454,7 +465,7 @@ function prepareScript(script: number, session?: ParserSession): void {
   if (session !== undefined && getAttributeValue(script, 'async') === null) {
     asyncCleared.delete(script)
   }
-  const source = getAttributeValue(script, 'src')
+  const source = scriptSource(script)
   const text = childText(script)
   const type = scriptType(script)
   if ((source === null && text === '') || (read(script, KIND) & CONNECTED) === 0 || type === null) {
@@ -629,7 +640,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       return step
     }
     session.nesting++
-    if (namespaceOf(step) === NS_HTML) {
+    if (isScript(step)) {
       write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
       prepareScript(step, session)
     }
@@ -709,7 +720,7 @@ function xmlScripts(document: number): number[] {
   const scripts: number[] = []
   // HACK: the XML parser builds the whole tree at once, so its scripts run afterwards, in tree order.
   for (let node = following(document, document); node !== 0; node = following(node, document)) {
-    if (kindOf(node) === ELEMENT_NODE && namespaceOf(node) === NS_HTML && elementLocalName(node) === 'script') {
+    if (kindOf(node) === ELEMENT_NODE && isScript(node)) {
       scripts.push(node)
     }
   }
@@ -915,7 +926,7 @@ function pumpHTMLStream(stream: HTMLStream): void {
     if (step <= 0) {
       break
     }
-    if (stream.runScripts && namespaceOf(step) === NS_HTML) {
+    if (stream.runScripts && isScript(step)) {
       session.nesting++
       write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
       prepareScript(step, session)
