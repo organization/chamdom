@@ -372,7 +372,7 @@ export const Text = {
 
 export const shadowImplementations = { ShadowRoot, HTMLSlotElement }
 
-export function registerParsedShadowRoots(root: number): void {
+function addParsedShadowRoots(root: number): void {
   for (let id = root; id !== 0; id = following(id, root)) {
     if (kindOf(id) === ELEMENT_NODE) {
       const shadow = binding.shadowRoot(id)
@@ -381,9 +381,17 @@ export function registerParsedShadowRoots(root: number): void {
           useRegistries()
         }
         shadowRoots.add(shadow)
-        registerParsedShadowRoots(shadow)
+        addParsedShadowRoots(shadow)
       }
     }
+  }
+}
+
+export function registerParsedShadowRoots(root: number): void {
+  const known = shadowRoots.size
+  addParsedShadowRoots(root)
+  if (shadowRoots.size !== known) {
+    refreshSlots()
   }
 }
 
