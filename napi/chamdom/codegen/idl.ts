@@ -96,6 +96,13 @@ export function load(): Model {
   )
   roots.push(...fetchTypedefs)
   roots.push(...parse('typedef DOMString CSSOMString;'))
+  roots.push(
+    ...parse(`
+      partial interface ShadowRoot { attribute DOMString? referenceTarget; };
+      partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
+      partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
+    `),
+  )
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []

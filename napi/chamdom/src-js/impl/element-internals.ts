@@ -4,6 +4,7 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
+import { cachedFrozenArray } from './aria.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
 import { formOwner, labelsList, setSubmissionValue } from './forms.ts'
 import { hooks } from './hooks.ts'
@@ -58,29 +59,27 @@ function associatedElements(self: Platform, name: string): object[] | null {
   return result
 }
 
+function internalsOf(id: number): Platform | undefined {
+  const internals = isPrecustomizedOrCustom(id) ? extraOf(id).internals : undefined
+  return internals === undefined ? undefined : Platform.unwrap(internals as object)!
+}
+
+export function internalsValue(id: number, name: string): string | null {
+  const internals = internalsOf(id)
+  return internals === undefined ? null : (state(internals).values.get(name) ?? null)
+}
+
+export function internalsElements(id: number, name: string): number[] | null {
+  const internals = internalsOf(id)
+  return internals === undefined ? null : (associatedElements(internals, name)?.map(nodeId) ?? null)
+}
+
 const ariaMembers: Record<string, unknown> = {}
 
 for (const name of ATTRIBUTES.ElementInternals ?? []) {
   if (name.endsWith('Elements')) {
-    ariaMembers[`get_${name}`] = (R: Realm, self: Platform): readonly object[] | null => {
-      const { cached } = state(self)
-      const elements = associatedElements(self, name)
-      if (elements === null) {
-        cached.delete(name)
-        return null
-      }
-      const previous = cached.get(name)
-      if (
-        previous !== undefined &&
-        previous.length === elements.length &&
-        previous.every((item, index) => item === elements[index])
-      ) {
-        return previous
-      }
-      const frozen = Object.freeze(R.intrinsics.Array.from(elements))
-      cached.set(name, frozen)
-      return frozen
-    }
+    ariaMembers[`get_${name}`] = (R: Realm, self: Platform): readonly object[] | null =>
+      cachedFrozenArray(R, state(self).cached, name, associatedElements(self, name))
     ariaMembers[`set_${name}`] = (_: Realm, self: Platform, value: readonly object[] | null): void => {
       if (value === null) {
         state(self).elements.delete(name)

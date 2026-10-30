@@ -21,7 +21,7 @@ import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { enableMutationLog, queueObserverMicrotask } from './observers.ts'
 import { idOfSelf } from './node.ts'
-import { childrenOf, following, kindOf, parentOf } from './tree.ts'
+import { bumpAttributeVersion, childrenOf, following, kindOf, parentOf } from './tree.ts'
 
 const DOCUMENT_FRAGMENT_NODE = 11
 
@@ -239,6 +239,44 @@ const ShadowRoot = {
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   get_activeElement: (_: Realm, self: Platform) => hooks.shadowActiveElement(idOfSelf(self)),
+  get_referenceTarget: (_: Realm, self: Platform) => binding.shadowReferenceTarget(idOfSelf(self)),
+  set_referenceTarget(_: Realm, self: Platform, value: string | null): void {
+    binding.setShadowReferenceTarget(idOfSelf(self), value)
+    bumpAttributeVersion()
+  },
+}
+
+export function resolveReferenceTarget(id: number): number {
+  let element = id
+  while (element !== 0 && kindOf(element) === ELEMENT_NODE) {
+    const root = binding.shadowRoot(element)
+    const target = root === 0 ? null : binding.shadowReferenceTarget(root)
+    if (target === null) {
+      return element
+    }
+    element = target === '' ? 0 : binding.elementById(root, target)
+  }
+  return element
+}
+
+function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let id = node; id !== 0; id = isShadowRoot(id) ? shadowHost(id) : parentOf(id)) {
+    if (id === ancestor) {
+      return true
+    }
+  }
+  return false
+}
+
+export function retarget(target: number, against: number): number {
+  for (let current = target; current !== 0;) {
+    const root = rootOf(current)
+    if (!isShadowRoot(root) || isShadowIncludingInclusiveAncestor(root, against)) {
+      return current
+    }
+    current = shadowHost(root)
+  }
+  return 0
 }
 
 function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): object {
@@ -266,6 +304,9 @@ function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): 
   const root = check(R, binding.attachShadow(host, flags))
   infoCache.delete(root)
   shadowRoots.add(root)
+  if (typeof init.referenceTarget === 'string') {
+    binding.setShadowReferenceTarget(root, init.referenceTarget)
+  }
   hooks.afterShadowAttached(R, root)
   return wrap(root)!
 }
@@ -334,7 +375,7 @@ export function registerParsedShadowRoots(root: number): void {
   }
 }
 
-export { isSlot }
+export { findSlottables, isSlot }
 
 export function forgetShadowNodes(ids: Uint32Array): void {
   if (shadowRoots.size === 0 && assignedNodes.size === 0) {

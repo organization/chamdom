@@ -101,6 +101,17 @@ impl Tree {
         self.element(host).and_then(|record| record.shadow_root)
     }
 
+    pub fn reference_target(&self, root: NodeId) -> Option<&str> {
+        self.store.reference_targets.get(&root).map(String::as_str)
+    }
+
+    pub fn set_reference_target(&mut self, root: NodeId, value: Option<String>) {
+        match value {
+            Some(value) => self.store.reference_targets.insert(root, value),
+            None => self.store.reference_targets.remove(&root),
+        };
+    }
+
     pub fn shadow_record(&self, root: NodeId) -> &ShadowRootRecord {
         &self.store.shadow_roots[self.get(root, Field::Data) as usize]
     }
