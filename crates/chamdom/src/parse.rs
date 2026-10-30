@@ -464,6 +464,15 @@ impl Sink {
             .unwrap_or((parent, before))
     }
 
+    fn document_has_child(&self, parent: NodeId, node: NodeId) -> bool {
+        let tree = self.tree();
+        tree.node_type(parent) == NodeType::Document
+            && tree.node_type(node) == NodeType::Element
+            && tree
+                .children(parent)
+                .any(|child| tree.node_type(child) == NodeType::Element)
+    }
+
     fn admit(&self, node: NodeId, parent: NodeId, before: Option<NodeId>) -> bool {
         match self.actions.borrow().get(&node) {
             Some(SanitizerAction::Remove) => false,
@@ -810,7 +819,7 @@ impl TreeSink for Sink {
             return;
         }
         if let NodeOrText::AppendNode(node) = &child
-            && !self.admit(*node, parent, before)
+            && (!self.admit(*node, parent, before) || self.document_has_child(parent, *node))
         {
             return;
         }
@@ -870,6 +879,14 @@ impl TreeSink for Sink {
         system_id: StrTendril,
     ) {
         let mut tree = self.tree();
+        if tree.children(self.document).any(|child| {
+            matches!(
+                tree.node_type(child),
+                NodeType::DocumentType | NodeType::Element
+            )
+        }) {
+            return;
+        }
         let doctype = tree.create_doctype(self.document, &name, &public_id, &system_id);
         tree.insert(doctype, self.document, None);
     }
