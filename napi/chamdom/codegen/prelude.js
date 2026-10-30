@@ -6,6 +6,7 @@ const $create = Object.create
 const $freeze = Object.freeze
 const $isArray = Array.isArray
 const $ArrayPrototype = Array.prototype
+const $SetPrototype = Set.prototype
 const $IteratorPrototype = $getPrototypeOf($getPrototypeOf([][Symbol.iterator]()))
 const $iterator = Symbol.iterator
 const $toStringTag = Symbol.toStringTag

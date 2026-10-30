@@ -409,7 +409,11 @@ impl<'a> TElement for ElementRef<'a> {
         }
     }
 
-    fn each_custom_state<F: FnMut(&AtomIdent)>(&self, _: F) {}
+    fn each_custom_state<F: FnMut(&AtomIdent)>(&self, mut callback: F) {
+        for state in &self.0.custom_states {
+            callback(AtomIdent::cast(state));
+        }
+    }
 
     fn each_attr_name<F: FnMut(&style::LocalName)>(&self, mut callback: F) {
         for attribute in &self.0.attributes {
@@ -1443,6 +1447,16 @@ impl Tree {
             &PseudoElement::ServoAnonymousBox,
             parent,
         )
+    }
+
+    pub fn set_custom_states(&mut self, element: NodeId, states: &[String]) {
+        if self.store.element(element).is_some() {
+            self.store.element_mut(element).custom_states = states
+                .iter()
+                .map(|state| Atom::from(state.as_str()))
+                .collect();
+            self.store.bump_attribute_version();
+        }
     }
 
     pub fn set_element_state(&mut self, element: NodeId, state: u64) {
