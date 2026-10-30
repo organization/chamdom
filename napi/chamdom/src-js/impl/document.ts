@@ -61,7 +61,7 @@ export interface DocumentState {
   referrer: string
   aboutBaseURL?: string
   origin?: string
-  lastModified: Date
+  lastModified?: Date
   cookie: string[]
   implementation?: object
   browsingContext: boolean
@@ -73,6 +73,11 @@ export interface DocumentState {
   availableImages?: Map<string, { bytes: Uint8Array; clean: boolean }>
   loadDelay: number
   loadReady?: () => void
+  completed?: number
+  afterCompleted?: (() => void)[]
+  willRefresh?: boolean
+  sandbox?: string[]
+  domain?: string
   ignoreDestructiveWrites: number
 }
 
@@ -88,7 +93,6 @@ export function documentState(document: number): DocumentState {
       loadDelay: 0,
       readyState: 'complete',
       referrer: '',
-      lastModified: new Date(),
       cookie: [],
       browsingContext: false,
       activeElement: 0,
@@ -533,32 +537,39 @@ export const Document = {
   ...ParentNode,
   get_location: (_: Realm, self: Platform) => hooks.documentLocation(docOf(self)),
   get_domain: (_: Realm, self: Platform) => {
+    const state = documentState(docOf(self))
     try {
-      return new URL(originOf(docOf(self))).hostname
+      return state.domain ?? new URL(originOf(docOf(self))).hostname
     } catch {
       return ''
     }
   },
   set_domain(R: Realm, self: Platform, value: string): void {
     const document = docOf(self)
-    const host = Document.get_domain(R, self)
-    let suffix = ''
+    const state = documentState(document)
+    const effective = Document.get_domain(R, self)
+    let host: string | null = null
     try {
-      suffix = new URL(`http://${value}`).hostname
+      host = new URL(`http://${value}/`).hostname
     } catch {}
+    const ip = /^[\d.]+$|^\[/.test(effective)
     if (
-      hooks.defaultView(document) === null ||
+      !state.browsingContext ||
+      (state.sandbox !== undefined && !state.sandbox.includes('allow-same-origin')) ||
+      effective === '' ||
+      host === null ||
       host === '' ||
-      (suffix !== host && (!suffix.includes('.') || /^[\d.]+$|^\[/.test(host) || !host.endsWith(`.${suffix}`)))
+      (host !== effective && (ip || !effective.endsWith(`.${host}`)))
     ) {
-      throw domException(R, 'SecurityError', `'${value}' is not a suffix of '${host}'.`)
+      throw domException(R, 'SecurityError', `'${value}' is not a suffix of '${effective}'.`)
     }
+    state.domain = host
   },
   get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
   get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
   set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
   get_lastModified(_: Realm, self: Platform): string {
-    const date = documentState(docOf(self)).lastModified
+    const date = documentState(docOf(self)).lastModified ?? new Date()
     const pad = (value: number): string => `${value}`.padStart(2, '0')
     return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   },
@@ -627,6 +638,7 @@ export const Document = {
   },
   get_head: (_: Realm, self: Platform) => wrap(headOf(docOf(self))),
   get_images: (R: Realm, self: Platform) => namedElements(R, self, 'images', (id) => isHTML(id, 'img')),
+  get_applets: (R: Realm, self: Platform) => namedElements(R, self, 'applets', () => false),
   get_embeds: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
   get_plugins: (R: Realm, self: Platform) => namedElements(R, self, 'embeds', (id) => isHTML(id, 'embed')),
   get_links: (R: Realm, self: Platform) =>

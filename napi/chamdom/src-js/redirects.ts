@@ -2,10 +2,18 @@ export interface FetchedResource {
   body: Uint8Array
   contentType?: string
   urls?: string[]
+  headers?: Iterable<[string, string]>
 }
 
 export const resourceBody = (result: Uint8Array | FetchedResource | null): Uint8Array | null =>
   result === null || result instanceof Uint8Array ? result : result.body
+
+export function resourceHeader(result: Uint8Array | FetchedResource | null, name: string): string | undefined {
+  if (result === null || result instanceof Uint8Array) {
+    return undefined
+  }
+  return [...(result.headers ?? [])].find(([header]) => header.toLowerCase() === name)?.[1]
+}
 
 export interface CookieAccess {
   get(url: string): string

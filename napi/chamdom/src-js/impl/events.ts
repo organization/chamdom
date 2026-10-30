@@ -561,6 +561,24 @@ function innerInvoke(
   return found
 }
 
+const incumbents: Realm[] = []
+let lastIncumbent: Realm | undefined
+
+export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
+  if (R === undefined) {
+    return steps()
+  }
+  incumbents.push(R)
+  lastIncumbent = R
+  try {
+    return steps()
+  } finally {
+    incumbents.pop()
+  }
+}
+
+export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? lastIncumbent ?? fallback
+
 export function callUserObject(
   R: Realm,
   callback: object,
@@ -569,13 +587,13 @@ export function callUserObject(
   args: unknown[],
 ): unknown {
   if (typeof callback === 'function') {
-    return Reflect.apply(callback, thisArg, args)
+    return withIncumbent(callbackRealm(callback), () => Reflect.apply(callback, thisArg, args))
   }
   const method = (callback as Record<string, unknown>)[operation]
   if (typeof method !== 'function') {
     throw typeError(R, `${operation} is not a function.`)
   }
-  return Reflect.apply(method, callback, args)
+  return withIncumbent(callbackRealm(method), () => Reflect.apply(method, callback, args))
 }
 
 export function reportException(R: Realm, error: unknown): void {
@@ -781,13 +799,15 @@ function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: un
   let result: unknown
   if (isErrorEvent && thisArg !== null && Platform.unwrap(thisArg as object) instanceof WindowImpl) {
     const init = state.init
-    result = Reflect.apply(callback, thisArg, [init.message, init.filename, init.lineno, init.colno, init.error])
+    result = withIncumbent(callbackRealm(callback), () =>
+      Reflect.apply(callback, thisArg, [init.message, init.filename, init.lineno, init.colno, init.error]),
+    )
     if (result === true) {
       state.flags |= CANCELED
     }
     return undefined
   }
-  result = Reflect.apply(callback, thisArg, [event])
+  result = withIncumbent(callbackRealm(callback), () => Reflect.apply(callback, thisArg, [event]))
   if (state.type === 'beforeunload') {
     if (result !== undefined && result !== null && state.init.cancelable) {
       state.flags |= CANCELED

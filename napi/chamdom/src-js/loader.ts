@@ -5,7 +5,7 @@ import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './
 import { cePop, cePush } from './impl/custom-elements.ts'
 import { noteMarkup } from './impl/dialog.ts'
 import { getAttributeValue } from './impl/element.ts'
-import { eraseEventListeners, fire, reportException } from './impl/events.ts'
+import { eraseEventListeners, fire, reportException, withIncumbent } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
@@ -33,6 +33,7 @@ import {
   ELEMENT_NODE,
   KIND,
   NS_HTML,
+  NS_SVG,
   SCRIPT_STARTED,
   binding,
   elementLocalName,
@@ -294,6 +295,16 @@ const sessions = new WeakMap<DocumentState, ParserSession>()
 
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
+const XLINK = 'http://www.w3.org/1999/xlink'
+
+const isScript = (id: number): boolean =>
+  (namespaceOf(id) === NS_HTML || namespaceOf(id) === NS_SVG) && elementLocalName(id) === 'script'
+
+const scriptSource = (id: number): string | null =>
+  namespaceOf(id) === NS_SVG
+    ? (getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href'))
+    : getAttributeValue(id, 'src')
+
 function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
   const type = getAttributeValue(id, 'type')
   const language = getAttributeValue(id, 'language')
@@ -304,7 +315,7 @@ function scriptType(id: number): 'classic' | 'module' | 'importmap' | null {
     return 'classic'
   }
   const block = asciiLowercase(type ?? '')
-  return modulesSupported && (block === 'module' || block === 'importmap') ? block : null
+  return modulesSupported && namespaceOf(id) === NS_HTML && (block === 'module' || block === 'importmap') ? block : null
 }
 
 function runsForWindowLoad(id: number): boolean {
@@ -335,7 +346,9 @@ export function runScript(R: Realm, code: string, filename: string, lineOffset =
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    return vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
+    return withIncumbent(R, () =>
+      vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base) }),
+    )
   } catch (error) {
     reportException(R, error)
     return undefined
@@ -459,7 +472,7 @@ function prepareScript(script: number, session?: ParserSession): void {
   if (session !== undefined && getAttributeValue(script, 'async') === null) {
     asyncCleared.delete(script)
   }
-  const source = getAttributeValue(script, 'src')
+  const source = scriptSource(script)
   const text = childText(script)
   const type = scriptType(script)
   if ((source === null && text === '') || (read(script, KIND) & CONNECTED) === 0 || type === null) {
@@ -635,7 +648,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       return step
     }
     session.nesting++
-    if (namespaceOf(step) === NS_HTML) {
+    if (isScript(step)) {
       write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
       prepareScript(step, session)
     }
@@ -699,6 +712,8 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
         R.frame.release?.()
       }
     }
+    state.completed = performance.now()
+    state.afterCompleted?.splice(0).forEach((callback) => callback())
   }
   whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)))
 }
@@ -714,7 +729,7 @@ function xmlScripts(document: number): number[] {
   const scripts: number[] = []
   // HACK: the XML parser builds the whole tree at once, so its scripts run afterwards, in tree order.
   for (let node = following(document, document); node !== 0; node = following(node, document)) {
-    if (kindOf(node) === ELEMENT_NODE && namespaceOf(node) === NS_HTML && elementLocalName(node) === 'script') {
+    if (kindOf(node) === ELEMENT_NODE && isScript(node)) {
       scripts.push(node)
     }
   }
@@ -920,7 +935,7 @@ function pumpHTMLStream(stream: HTMLStream): void {
     if (step <= 0) {
       break
     }
-    if (stream.runScripts && namespaceOf(step) === NS_HTML) {
+    if (stream.runScripts && isScript(step)) {
       session.nesting++
       write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
       prepareScript(step, session)
@@ -1066,7 +1081,7 @@ export function loadLink(id: number, changed = false): void {
         loadImports(id)
         whenImportsLoaded(document, () => {
           if (current()) {
-            fire(R, wrap(id)!, text === null ? 'error' : 'load')
+            fire(R, wrap(id)!, text === null || styleBlockFailed(id) ? 'error' : 'load')
           }
           sheetSettled(document, id)
           unblockRendering(document, id)
@@ -1127,6 +1142,26 @@ function preloadModule(R: Realm, document: number, id: number, href: string | nu
 
 export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null
 
+function processPragma(id: number): void {
+  const content = getAttributeValue(id, 'content')
+  if (isShadowRootId(rootOf(id)) || content === null || content === '') {
+    return
+  }
+  const document = ownerDocumentOf(id)
+  switch (asciiLowercase(getAttributeValue(id, 'http-equiv') ?? '')) {
+    case 'refresh':
+      hooks.declarativeRefresh(document, content, true)
+      break
+    case 'content-language': {
+      const language = /^[\t\n\f\r ]*([^\t\n\f\r ]*)/.exec(content)![1]
+      if (!content.includes(',') && language !== '') {
+        binding.setDefaultLanguage(document, language)
+      }
+      break
+    }
+  }
+}
+
 export function syncResources(): void {
   if (resourceCount() === 0) {
     return
@@ -1153,6 +1188,8 @@ export function syncResources(): void {
       selectedContentConnected(id)
     } else if (name === 'audio' || name === 'video' || name === 'source') {
       mediaConnected(id)
+    } else if (name === 'meta') {
+      processPragma(id)
     } else if (name === 'style') {
       if (styles.has(id)) {
         continue

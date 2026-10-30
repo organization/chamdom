@@ -39,7 +39,9 @@ use style::properties::{
     parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
-use style::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap};
+use style::selector_parser::{
+    AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap, extended_filtering,
+};
 use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
@@ -529,11 +531,23 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn lang_attr(&self) -> Option<AttrValue> {
-        None
+        self.0
+            .attribute(&ns!(xml), &local_name!("lang"))
+            .or_else(|| {
+                (self.0.name.ns == ns!(html) || self.0.name.ns == ns!(svg))
+                    .then(|| self.0.attribute(&ns!(), &local_name!("lang")))
+                    .flatten()
+            })
+            .map(AttrValue::from)
     }
 
-    fn match_element_lang(&self, _: Option<Option<AttrValue>>, _: &Lang) -> bool {
-        false
+    fn match_element_lang(&self, override_lang: Option<Option<AttrValue>>, value: &Lang) -> bool {
+        match override_lang {
+            Some(language) => {
+                extended_filtering(language.as_ref().map_or("", |language| language), value)
+            }
+            None => extended_filtering(self.language().unwrap_or_default(), value),
+        }
     }
 
     fn is_html_document_body_element(&self) -> bool {
@@ -1206,6 +1220,13 @@ impl Tree {
                 );
                 record.inline_style = Some((source, Arc::new(lock.wrap(block))));
             }
+        }
+    }
+
+    pub fn set_default_language(&mut self, document: NodeId, language: &str) {
+        self.store.document_mut(document).default_language = Some(language.to_owned());
+        if let Some(style) = self.styles.get_mut(&document) {
+            style.invalidate();
         }
     }
 

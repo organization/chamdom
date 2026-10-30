@@ -179,6 +179,18 @@ pub fn set_content_type(document: u32, content_type: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_default_language(document: u32, language: String) {
+    with(|tree| tree.set_default_language(node(document), &language));
+}
+
+#[napi(catch_unwind)]
+pub fn prescan_meta_charset(text: String) -> Option<String> {
+    chamdom::prescan_meta_charset(&text, |label| {
+        encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn parse_html(html: String, scripting: bool) -> u32 {
     with(|tree| tree.parse_html_document(&html, scripting).get())
 }
@@ -771,6 +783,11 @@ pub fn set_control_value(element: u32, value: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_assigned_nodes(slot: u32, nodes: Vec<u32>) {
+    with(|tree| tree.set_assigned_nodes(node(slot), nodes.into_iter().map(node).collect()));
+}
+
+#[napi(catch_unwind)]
 pub fn ensure_replace_all_validity(child: u32, parent: u32) -> i32 {
     with(|tree| status(tree.ensure_replace_all_validity(node(child), node(parent))))
 }
@@ -1120,6 +1137,7 @@ pub struct ImportInfo {
     pub layer: Option<String>,
     pub supports: Option<String>,
     pub sheet: u32,
+    pub failed: bool,
 }
 
 #[napi(catch_unwind)]
@@ -1132,6 +1150,7 @@ pub fn import_info(sheet: u32, key: f64) -> Option<ImportInfo> {
                 layer: info.layer,
                 supports: info.supports,
                 sheet: info.sheet,
+                failed: info.failed,
             })
     })
 }

@@ -9,7 +9,9 @@ import { DOCUMENT_NODE, KIND, binding, isXMLDocument, read } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { baseURL } from './document.ts'
+import { decode } from '../encoding.ts'
+import { nodeId } from '../wrap.ts'
+import { baseURL, documentState } from './document.ts'
 import { contentTypeOf, decodeDataUrl } from './fetch.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { fire, objectOf } from './events.ts'
@@ -380,18 +382,29 @@ function textOf(state: XHRState): string {
 const isXMLType = (essence: string): boolean => /^(application|text)\/([a-z0-9.+-]*\+)?xml$/.test(essence)
 
 function documentOf(R: Realm, state: XHRState): unknown {
-  const { essence } = mimeOf(state)
+  const { essence, charset } = mimeOf(state)
   const html = essence === 'text/html'
   if ((!html || state.responseType !== 'document') && !isXMLType(essence)) {
     return null
   }
   const parser = new (R.global.DOMParser as new () => DOMParser)()
-  const document = parser.parseFromString(textOf(state), html ? 'text/html' : 'application/xml')
+  const decoded = html
+    ? decode(
+        state.response?.body ?? new Uint8Array(),
+        charset === undefined ? '' : `;charset=${charset}`,
+        false,
+        'UTF-8',
+      )
+    : undefined
+  const document = parser.parseFromString(decoded?.text ?? textOf(state), html ? 'text/html' : 'application/xml')
   if (
     !html &&
     document.getElementsByTagNameNS('http://www.mozilla.org/newlayout/xml/parsererror.xml', 'parsererror').length > 0
   ) {
     return null
+  }
+  if (decoded !== undefined) {
+    documentState(nodeId(document)).encoding = decoded.encoding
   }
   return document
 }

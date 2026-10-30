@@ -12,16 +12,18 @@ import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { userActivationOf } from './popover.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
-import { documentState, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import {
   addEventListener,
   callUserObject,
   createEvent,
   dispatch,
   fire,
+  incumbentRealm,
   removeEventListener,
   reportException,
   windowObject,
+  withIncumbent,
 } from './events.ts'
 import { metrics, performScroll } from './geometry.ts'
 import { noteStateChange } from './states.ts'
@@ -70,11 +72,13 @@ function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[
     return
   }
   try {
-    if (typeof handler === 'function') {
-      Reflect.apply(handler, undefined, args)
-    } else if (R.context !== undefined) {
-      R.evaluate(`${handler as string}`)
-    }
+    withIncumbent(R, () => {
+      if (typeof handler === 'function') {
+        Reflect.apply(handler, undefined, args)
+      } else if (R.context !== undefined) {
+        R.evaluate(`${handler as string}`)
+      }
+    })
   } catch (error) {
     reportException(R, error)
   }
@@ -834,10 +838,24 @@ const Window = {
   },
   postMessage(R: Realm, self: Platform, message: unknown, options: unknown, transfer: object[] = []): void {
     const state = windowState(self)
+    const incumbent = incumbentRealm(R)
+    const origin = documentURL(windowState(incumbent.window!)).origin
+    let targetOrigin =
+      typeof options === 'string' ? options : ((options as { targetOrigin?: string }).targetOrigin ?? '/')
+    if (targetOrigin === '/') {
+      targetOrigin = origin
+    } else if (targetOrigin !== '*') {
+      const parsed = parseURL(state.document, targetOrigin)
+      if (parsed === null) {
+        throw domException(R, 'SyntaxError', `Invalid target origin '${targetOrigin}'.`)
+      }
+      targetOrigin = parsed.origin
+    }
     const transferList = typeof options === 'string' ? transfer : (options as StructuredSerializeOptions).transfer!
     const serialized = structuredSerializeWithTransfer(R, message, transferList)
+    const source = incumbent.global
     setTimeout(() => {
-      if (state.closed) {
+      if (state.closed || (targetOrigin !== '*' && targetOrigin !== documentURL(state).origin)) {
         return
       }
       let data: unknown = null
@@ -847,19 +865,13 @@ const Window = {
       } catch {
         type = 'messageerror'
       }
-      fire(
-        R,
-        globalOf(state),
-        type,
-        { data, origin: documentURL(state).origin, source: globalOf(state), lastEventId: '', ports: [] },
-        IFACE.MessageEvent,
-      )
+      fire(R, globalOf(state), type, { data, origin, source, lastEventId: '', ports: [] }, IFACE.MessageEvent)
     }, 0)
   },
   captureEvents: () => {},
   releaseEvents: () => {},
   get_event: (_: Realm, self: Platform) => windowState(self).currentEvent,
-  get_origin: (_: Realm, self: Platform) => documentURL(windowState(self)).origin,
+  get_origin: (_: Realm, self: Platform) => new URL(originOf(windowState(self).document)).origin,
   get_isSecureContext(_: Realm, self: Platform): boolean {
     const url = documentURL(windowState(self))
     return (

@@ -1,3 +1,5 @@
+import { binding } from './native.ts'
+
 const NAMES: Record<string, string> = {
   big5: 'Big5',
   gbk: 'GBK',
@@ -58,42 +60,8 @@ function prescanXML(head: string): string | undefined {
   return declared === undefined ? undefined : encodingName(declared)
 }
 
-const END = Symbol('end')
-
-const isSpace = (byte: number): boolean =>
-  byte === 0x09 || byte === 0x0a || byte === 0x0c || byte === 0x0d || byte === 0x20
-
-const lower = (byte: number): string => String.fromCharCode(byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte)
-
 const startsWith = (bytes: Uint8Array, at: number, prefix: number[]): boolean =>
   prefix.every((byte, index) => bytes[at + index] === byte)
-
-function metaEncoding(value: string): string | undefined {
-  for (let position = 0; ;) {
-    const found = value.indexOf('charset', position)
-    if (found === -1) {
-      return undefined
-    }
-    let index = found + 7
-    while (/[\t\n\f\r ]/.test(value[index] ?? '')) {
-      index++
-    }
-    if (value[index] !== '=') {
-      position = index
-      continue
-    }
-    index++
-    while (/[\t\n\f\r ]/.test(value[index] ?? '')) {
-      index++
-    }
-    const quote = value[index]
-    if (quote === '"' || quote === "'") {
-      const close = value.indexOf(quote, index + 1)
-      return close === -1 ? undefined : encodingName(value.slice(index + 1, close))
-    }
-    return quote === undefined ? undefined : encodingName(/^[^\t\n\f\r ;]*/.exec(value.slice(index))![0])
-  }
-}
 
 function xmlDeclarationEncoding(bytes: Uint8Array): string | undefined {
   const end = bytes.indexOf(0x3e)
@@ -133,121 +101,10 @@ function prescan(bytes: Uint8Array): string | undefined {
   if (startsWith(bytes, 0, [0, 0x3c, 0, 0x3f, 0, 0x78])) {
     return 'UTF-16BE'
   }
-  const limit = Math.min(bytes.length, 1024)
-  const at = (index: number): number => {
-    if (index >= limit) {
-      throw END
-    }
-    return bytes[index]
-  }
-  let position = 0
-  const attribute = (): [string, string] | null => {
-    while (isSpace(at(position)) || at(position) === 0x2f) {
-      position++
-    }
-    if (at(position) === 0x3e) {
-      return null
-    }
-    let name = ''
-    for (; ; position++) {
-      const byte = at(position)
-      if (byte === 0x3d && name !== '') {
-        position++
-        break
-      }
-      if (isSpace(byte)) {
-        while (isSpace(at(position))) {
-          position++
-        }
-        if (at(position) !== 0x3d) {
-          return [name, '']
-        }
-        position++
-        break
-      }
-      if (byte === 0x2f || byte === 0x3e) {
-        return [name, '']
-      }
-      name += lower(byte)
-    }
-    while (isSpace(at(position))) {
-      position++
-    }
-    let value = ''
-    const quote = at(position)
-    if (quote === 0x22 || quote === 0x27) {
-      for (position++; at(position) !== quote; position++) {
-        value += lower(at(position))
-      }
-      position++
-      return [name, value]
-    }
-    for (; !isSpace(at(position)) && at(position) !== 0x3e; position++) {
-      value += lower(at(position))
-    }
-    return [name, value]
-  }
-  try {
-    for (; ; position++) {
-      if (at(position) !== 0x3c) {
-        continue
-      }
-      const next = bytes[position + 1]
-      if (startsWith(bytes, position + 1, [0x21, 0x2d, 0x2d])) {
-        position += 2
-        while (!(at(position) === 0x2d && at(position + 1) === 0x2d && at(position + 2) === 0x3e)) {
-          position++
-        }
-        position += 2
-      } else if (
-        /^meta[\t\n\f\r /]$/i.test(String.fromCharCode(...bytes.subarray(position + 1, position + 6))) &&
-        position + 5 < limit
-      ) {
-        position += 5
-        const seen = new Set<string>()
-        let gotPragma = false
-        let needPragma: boolean | null = null
-        let charset: string | null | undefined = null
-        for (let pair = attribute(); pair !== null; pair = attribute()) {
-          const [name, value] = pair
-          if (seen.has(name)) {
-            continue
-          }
-          seen.add(name)
-          if (name === 'http-equiv') {
-            gotPragma ||= value === 'content-type'
-          } else if (name === 'content') {
-            const encoding = metaEncoding(value)
-            if (encoding !== undefined && charset === null) {
-              charset = encoding
-              needPragma = true
-            }
-          } else if (name === 'charset') {
-            charset = encodingName(value)
-            needPragma = false
-          }
-        }
-        if (needPragma !== null && (!needPragma || gotPragma) && typeof charset === 'string') {
-          return charset.startsWith('UTF-16') ? 'UTF-8' : charset === 'x-user-defined' ? 'windows-1252' : charset
-        }
-      } else if (
-        (next === 0x2f && /[A-Za-z]/.test(String.fromCharCode(bytes[position + 2] ?? 0))) ||
-        /[A-Za-z]/.test(String.fromCharCode(next ?? 0))
-      ) {
-        while (!isSpace(at(position)) && at(position) !== 0x3e) {
-          position++
-        }
-        while (attribute() !== null) {}
-      } else if (next === 0x21 || next === 0x2f || next === 0x3f) {
-        while (at(position) !== 0x3e) {
-          position++
-        }
-      }
-    }
-  } catch (error) {
-    if (error !== END) {
-      throw error
-    }
+  const label = binding.prescanMetaCharset(new TextDecoder('windows-1252').decode(bytes))
+  const charset = label === null ? undefined : encodingName(label)
+  if (charset !== undefined) {
+    return charset.startsWith('UTF-16') ? 'UTF-8' : charset === 'x-user-defined' ? 'windows-1252' : charset
   }
   return xmlDeclarationEncoding(bytes)
 }

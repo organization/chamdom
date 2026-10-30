@@ -78,7 +78,7 @@ async function fetchResource(url: string, element: object | null, signal: AbortS
     if (!response.ok && !isFrame(element)) {
       return null
     }
-    return { body, contentType: response.headers.get('content-type') ?? undefined, urls }
+    return { body, contentType: response.headers.get('content-type') ?? undefined, urls, headers: response.headers }
   } catch {
     return null
   }

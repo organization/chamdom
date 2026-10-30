@@ -14,7 +14,9 @@ use selectors::context::{
 use selectors::matching::{ElementSelectorFlags, matches_selector_list};
 use selectors::{Element, OpaqueElement, SelectorList};
 use style::CaseSensitivityExt;
-use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl, SelectorParser};
+use style::selector_parser::{
+    NonTSPseudoClass, PseudoElement, SelectorImpl, SelectorParser, extended_filtering,
+};
 use style::stylesheets::UrlExtraData;
 use style::values::{AtomIdent, AtomString, GenericAtomIdent};
 use style_dom::ElementState;
@@ -341,17 +343,49 @@ impl<'a> ElementRef<'a> {
             };
             return strong_direction(&value).or_else(|| (!value.is_empty()).then_some(false));
         }
+        if self.shadow_host_of_slot().is_some()
+            && let Some(nodes) = store.assigned_nodes.get(&self.node())
+        {
+            return nodes
+                .iter()
+                .find_map(|&child| match Self::new(store, child) {
+                    Some(element) => element.contained_text_auto_directionality(true),
+                    None => strong_direction(store.data(child)),
+                });
+        }
+        self.contained_text_auto_directionality(false)
+    }
+
+    fn shadow_host_of_slot(self) -> Option<Self> {
+        let store = self.store();
+        let root = store.root(self.node());
+        if !self.is_html(&local_name!("slot")) || !store.is_shadow_root(root) {
+            return None;
+        }
+        Self::new(store, NodeId::new(store.get(root, Field::Name))?)
+    }
+
+    fn contained_text_auto_directionality(self, can_exclude_root: bool) -> Option<bool> {
+        if can_exclude_root && self.skips_auto_direction() {
+            return None;
+        }
+        let store = self.store();
         let root = self.node();
         let mut node = store.first_child(root);
         while let Some(current) = node {
-            if let Some(element) = Self::new(store, current)
-                && element.skips_auto_direction()
-            {
-                node = store.following_skipping_children(current, root);
-                continue;
+            if let Some(element) = Self::new(store, current) {
+                if element.skips_auto_direction() {
+                    node = store.following_skipping_children(current, root);
+                    continue;
+                }
+                if let Some(host) = element.shadow_host_of_slot() {
+                    return Some(host.is_rtl());
+                }
             }
-            if store.node_type(current) == NodeType::Text
-                && let Some(rtl) = strong_direction(store.data(current))
+            if matches!(
+                store.node_type(current),
+                NodeType::Text | NodeType::CDataSection
+            ) && let Some(rtl) = strong_direction(store.data(current))
             {
                 return Some(rtl);
             }
@@ -384,30 +418,35 @@ impl<'a> ElementRef<'a> {
                 && self.has_attribute(&local_name!("selected")))
     }
 
-    fn language_matches(self, range: &str) -> bool {
+    pub(crate) fn language(self) -> Option<&'a str> {
         let store = self.store();
-        let mut node = Some(self.node());
-        let mut language = None;
-        while let Some(current) = node {
-            if let Some(element) = store.element(current) {
-                language = element
+        let mut node = self.node();
+        loop {
+            if let Some(element) = store.element(node) {
+                let language = element
                     .attribute(&ns!(xml), &local_name!("lang"))
-                    .or_else(|| element.attribute(&ns!(), &local_name!("lang")));
+                    .or_else(|| {
+                        (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
+                            .then(|| element.attribute(&ns!(), &local_name!("lang")))
+                            .flatten()
+                    });
                 if language.is_some() {
-                    break;
+                    return language;
                 }
             }
-            node = if store.is_shadow_root(current) {
-                NodeId::new(store.get(current, Field::Name))
+            let parent = if store.is_shadow_root(node) {
+                NodeId::new(store.get(node, Field::Name))
             } else {
-                store.parent(current)
+                store.parent(node)
             };
+            match parent {
+                Some(parent) => node = parent,
+                None => break,
+            }
         }
-        language.is_some_and(|language| {
-            language.len() >= range.len()
-                && language[..range.len()].eq_ignore_ascii_case(range)
-                && (language.len() == range.len() || language.as_bytes()[range.len()] == b'-')
-        })
+        (store.node_type(node) == NodeType::Document)
+            .then(|| store.document(node).default_language.as_deref())
+            .flatten()
     }
 }
 
@@ -572,7 +611,9 @@ impl Element for ElementRef<'_> {
                 (self.is_html(&local_name!("details")) || self.is_html(&local_name!("dialog")))
                     && self.has_attribute(&local_name!("open"))
             }
-            NonTSPseudoClass::Lang(language) => self.language_matches(language),
+            NonTSPseudoClass::Lang(range) => {
+                extended_filtering(self.language().unwrap_or_default(), range)
+            }
             _ => false,
         }
     }
