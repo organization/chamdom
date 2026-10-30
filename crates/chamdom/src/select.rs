@@ -26,6 +26,47 @@ use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, T
 
 pub(crate) const STATE_KNOWN: u64 = 1 << 63;
 
+impl Store {
+    pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
+        let name = match self.node_type(node) {
+            NodeType::Element => self
+                .element(node)?
+                .attribute(&ns!(), &local_name!("slot"))
+                .unwrap_or(""),
+            NodeType::Text | NodeType::CDataSection => "",
+            _ => return None,
+        };
+        let host = self.parent(node)?;
+        let root = self.element(host)?.shadow_root?;
+        let record = self.shadow_roots[self.get(root, Field::Data) as usize];
+        if record.init.slot_assignment == SlotAssignment::Manual {
+            return None;
+        }
+        self.descendants(root).find(|&candidate| {
+            self.element(candidate).is_some_and(|element| {
+                element.name.ns == ns!(html)
+                    && element.name.local == local_name!("slot")
+                    && element
+                        .attribute(&ns!(), &local_name!("name"))
+                        .unwrap_or("")
+                        == name
+            })
+        })
+    }
+
+    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
+        let root = self.root(slot);
+        if !self.is_shadow_root(root) {
+            return Vec::new();
+        }
+        NodeId::new(self.get(root, Field::Name)).map_or_else(Vec::new, |host| {
+            self.children(host)
+                .filter(|&child| self.assigned_slot(child) == Some(slot))
+                .collect()
+        })
+    }
+}
+
 const AUTO_DIRECTION_INPUT_TYPES: [&str; 10] = [
     "hidden", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button",
 ];
@@ -368,25 +409,8 @@ impl Element for ElementRef<'_> {
 
     fn assigned_slot(&self) -> Option<Self> {
         let store = self.store();
-        let host = store.parent(self.node())?;
-        let root = store.element(host)?.shadow_root?;
-        let record = store.shadow_roots[store.get(root, Field::Data) as usize];
-        if record.init.slot_assignment == SlotAssignment::Manual {
-            return None;
-        }
-        let name = self.0.attribute(&ns!(), &local_name!("slot")).unwrap_or("");
         store
-            .descendants(root)
-            .find(|&node| {
-                store.element(node).is_some_and(|element| {
-                    element.name.ns == ns!(html)
-                        && element.name.local == local_name!("slot")
-                        && element
-                            .attribute(&ns!(), &local_name!("name"))
-                            .unwrap_or("")
-                            == name
-                })
-            })
+            .assigned_slot(self.node())
             .and_then(|slot| Self::new(store, slot))
     }
 

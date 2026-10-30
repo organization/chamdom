@@ -218,6 +218,9 @@ impl<'a> TNode for NodeRef<'a> {
     }
 
     fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
+        if let Some(slot) = self.store.assigned_slot(self.id) {
+            return ElementRef::new(self.store, slot);
+        }
         let parent = self.store.parent(self.id)?;
         if self.store.is_shadow_root(parent) {
             return Some(Self::new(self.store, parent).host());
@@ -247,16 +250,15 @@ impl<'a> TNode for NodeRef<'a> {
 }
 
 pub struct Children<'a> {
-    next: Option<NodeRef<'a>>,
+    store: &'a Store,
+    nodes: std::vec::IntoIter<NodeId>,
 }
 
 impl<'a> Iterator for Children<'a> {
     type Item = NodeRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let node = self.next?;
-        self.next = node.next_sibling();
-        Some(node)
+        self.nodes.next().map(|id| NodeRef::new(self.store, id))
     }
 }
 
@@ -281,11 +283,19 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
-        let parent = self.0.shadow_root.map_or(self.as_node_ref(), |root| {
-            NodeRef::new(self.0.store(), root)
-        });
+        let store = self.0.store();
+        let node = self.0.node();
+        let mut nodes = if self.is_html_slot_element() {
+            store.assigned_nodes(node)
+        } else {
+            Vec::new()
+        };
+        if nodes.is_empty() {
+            nodes = store.children(self.0.shadow_root.unwrap_or(node)).collect();
+        }
         LayoutIterator(Children {
-            next: parent.first_child(),
+            store,
+            nodes: nodes.into_iter(),
         })
     }
 
