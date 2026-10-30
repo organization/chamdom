@@ -450,17 +450,19 @@ hooks.disabledFormControl = isDisabledFormControl
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
 hooks.activationBehavior = (R, id, event, target) => {
-  activationBehavior(R, id, event)
+  const handled = activationBehavior(R, id, event)
   invokerActivation(R, id, nodeIdOf(target))
+  return handled
 }
 setWrapperLookup(peekWrapper)
 setLabelClick((R, control, event) => {
   const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
   const targetId = target === null ? 0 : nodeIdOf(target)
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
-    return
+    return false
   }
   hooks.click(R, control)
+  return true
 })
 hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {

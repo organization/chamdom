@@ -2622,12 +2622,13 @@ const unchangedRadios = new Set<number>()
 
 const PICKER_TYPES = new Set(['color', 'date', 'datetime-local', 'file', 'month', 'time', 'week'])
 
-function showPickerIfApplicable(id: number): void {
+function showPickerIfApplicable(id: number): boolean {
   const global = realmOfNode(id)
   if (!hasTransientActivation(global) || !isMutable(id)) {
-    return
+    return false
   }
   consumeUserActivation(global)
+  return true
 }
 
 function skippedOrNotRendered(id: number): boolean {
@@ -2659,93 +2660,78 @@ function showPicker(R: Realm, id: number): void {
   showPickerIfApplicable(id)
 }
 
-export function activationBehavior(R: Realm, id: number, event: Platform): void {
+export function activationBehavior(R: Realm, id: number, event: Platform): boolean {
+  const connected = (read(id, KIND) & CONNECTED) !== 0
   if (isHTML(id, 'input')) {
     const type = inputType(id)
     if (isDisabled(id) && type !== 'checkbox' && type !== 'radio') {
-      return
+      return false
     }
     if (PICKER_TYPES.has(type)) {
-      showPickerIfApplicable(id)
-      return
+      return showPickerIfApplicable(id)
     }
     if (type === 'checkbox' || type === 'radio') {
-      if ((read(id, KIND) & CONNECTED) === 0 || unchangedRadios.delete(id)) {
-        return
+      if (connected && !unchangedRadios.delete(id)) {
+        fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
+        fire(R, wrap(id)!, 'change', { bubbles: true })
       }
-      fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
-      fire(R, wrap(id)!, 'change', { bubbles: true })
-      return
+      return true
     }
-    if (type === 'submit' || type === 'image') {
-      const form = formOwner(id)
-      if (form !== 0 && (read(id, KIND) & CONNECTED) !== 0) {
-        submitForm(R, form, id, false)
-      }
-      return
+    const form = connected ? formOwner(id) : 0
+    if (form !== 0 && (type === 'submit' || type === 'image')) {
+      submitForm(R, form, id, false)
+      return true
     }
-    if (type === 'reset') {
-      const form = formOwner(id)
-      if (form !== 0 && (read(id, KIND) & CONNECTED) !== 0) {
-        resetForm(R, form)
-      }
+    if (form !== 0 && type === 'reset') {
+      resetForm(R, form)
+      return true
     }
-    return
+    return false
   }
   if (isHTML(id, 'button')) {
-    if (isDisabled(id)) {
-      return
-    }
-    const form = formOwner(id)
-    if (form === 0 || (read(id, KIND) & CONNECTED) === 0) {
-      return
-    }
-    const type = buttonType(id)
+    const form = connected && !isDisabled(id) ? formOwner(id) : 0
+    const type = form === 0 ? '' : buttonType(id)
     if (type === 'submit') {
       submitForm(R, form, id, false)
     } else if (type === 'reset') {
       resetForm(R, form)
     }
-    return
+    return type === 'submit' || type === 'reset'
+  }
+  if (isHTML(id, 'label', 'summary')) {
+    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
+    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
+      if (isInteractive(node)) {
+        return isHTML(id, 'label')
+      }
+    }
   }
   if (isHTML(id, 'label')) {
     const control = labeledControl(id)
-    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
-    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
-      if (isInteractive(node)) {
-        return
-      }
-    }
-    if (control !== 0 && !isDisabled(control)) {
-      clickControl(R, control, event)
-    }
-    return
+    return control !== 0 && !isDisabled(control) && clickControl(R, control, event)
   }
   if (isHTML(id, 'summary')) {
-    const target = event === null ? 0 : nodeId(Reflect.get(Platform.unwrap(event)!, 'target') ?? {})
-    for (let node = target; node !== 0 && node !== id; node = parentOf(node)) {
-      if (isInteractive(node)) {
-        return
-      }
-    }
     const details = parentOf(id)
-    if (details !== 0 && isHTML(details, 'details')) {
-      if (getAttributeValue(details, 'open') === null) {
-        setAttributeValue(R, details, 'open', '')
-      } else {
-        removeAttributeValue(R, details, 'open')
-      }
+    if (details === 0 || !isHTML(details, 'details')) {
+      return false
     }
-    return
+    if (getAttributeValue(details, 'open') === null) {
+      setAttributeValue(R, details, 'open', '')
+    } else {
+      removeAttributeValue(R, details, 'open')
+    }
+    return true
   }
   if (isHTML(id, 'a', 'area')) {
     followHyperlink(R, id)
+    return true
   }
+  return false
 }
 
-let clickControl: (R: Realm, control: number, event: Platform) => void = () => {}
+let clickControl: (R: Realm, control: number, event: Platform) => boolean = () => false
 
-export const setLabelClick = (handler: (R: Realm, control: number, event: Platform) => void): void => {
+export const setLabelClick = (handler: (R: Realm, control: number, event: Platform) => boolean): void => {
   clickControl = handler
 }
 

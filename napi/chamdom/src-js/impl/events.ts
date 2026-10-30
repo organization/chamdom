@@ -411,6 +411,11 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     if (activationTarget !== null) {
       preActivation = hooks.legacyPreActivation(R, nodeIdOfObject(activationTarget), event)
     }
+    const activationCandidates = isActivationEvent
+      ? state.path
+          .filter((entry) => state.init.bubbles || entry.shadowAdjustedTarget !== null)
+          .map((entry) => entry.invocationTarget)
+      : []
     for (let i = state.path.length - 1; i >= 0; i--) {
       const entry = state.path[i]
       state.phase = entry.shadowAdjustedTarget !== null ? AT_TARGET : CAPTURING_PHASE
@@ -436,12 +441,15 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
       state.target = null
       state.relatedTarget = null
     }
-    if (activationTarget !== null) {
-      const activationId = nodeIdOfObject(activationTarget)
-      if ((state.flags & CANCELED) === 0) {
-        hooks.activationBehavior(R, activationId, event, target)
-      } else {
-        hooks.legacyCanceledActivation(R, activationId, event, preActivation)
+    if ((state.flags & CANCELED) !== 0) {
+      if (activationTarget !== null) {
+        hooks.legacyCanceledActivation(R, nodeIdOfObject(activationTarget), event, preActivation)
+      }
+    } else {
+      for (const candidate of activationCandidates) {
+        if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeIdOfObject(candidate), event, target)) {
+          break
+        }
       }
     }
     return (state.flags & CANCELED) === 0
