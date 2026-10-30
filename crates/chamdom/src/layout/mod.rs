@@ -638,6 +638,30 @@ impl Tree {
         }
     }
 
+    pub fn containing_block(&mut self, element: NodeId) -> Option<NodeId> {
+        if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
+            return None;
+        }
+        let document = self.owner_document(element);
+        self.document_layout(document)?;
+        let layout = self.layouts.get(&document)?;
+        let Some(&index) = layout.principal.get(&element) else {
+            return std::iter::successors(self.layout_parent(element), |&node| {
+                self.layout_parent(node)
+            })
+            .find(|node| layout.principal.contains_key(node));
+        };
+        if layout.boxes[index].out_of_flow {
+            return out_of_flow_container(layout, index)
+                .map(|container| layout.boxes[container].element);
+        }
+        std::iter::successors(layout.boxes[index].parent, |&parent| {
+            layout.boxes[parent].parent
+        })
+        .map(|parent| layout.boxes[parent].element)
+        .find(|&ancestor| ancestor != element)
+    }
+
     pub fn layout_transform(&mut self, element: NodeId) -> Option<[f64; 16]> {
         if !self.is_connected(element) {
             return None;
@@ -962,6 +986,21 @@ fn content_box(item: &LayoutBox) -> Rect<f32> {
     }
 }
 
+fn out_of_flow_container(layout: &DocumentLayout, index: usize) -> Option<usize> {
+    let container = layout
+        .boxes
+        .iter()
+        .position(|container| container.hoisted.contains(&index))?;
+    let item = &layout.boxes[container];
+    let claims = TaffyStyloStyle::new(&*item.style, item.flags).is_containing_block();
+    let claimed = if layout.boxes[index].style.get_box().position == Position::Fixed {
+        claims.fixed
+    } else {
+        claims.absolute
+    };
+    (item.parent.is_some() || claimed).then_some(container)
+}
+
 fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
     let (width, height) = layout.key.viewport;
     let initial = Rect {
@@ -975,24 +1014,11 @@ fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
     })
     .map(|parent| &layout.boxes[parent]);
     match layout.boxes[index].style.get_box().position {
-        position @ (Position::Absolute | Position::Fixed) => {
-            let Some(container) = layout
-                .boxes
-                .iter()
-                .find(|container| container.hoisted.contains(&index))
-            else {
+        Position::Absolute | Position::Fixed => {
+            let Some(container) = out_of_flow_container(layout, index) else {
                 return initial;
             };
-            let claims =
-                TaffyStyloStyle::new(&*container.style, container.flags).is_containing_block();
-            let claimed = if position == Position::Fixed {
-                claims.fixed
-            } else {
-                claims.absolute
-            };
-            if container.parent.is_none() && !claimed {
-                return initial;
-            }
+            let container = &layout.boxes[container];
             let area = padding_box(container);
             Rect {
                 right: area.right - container.layout.scrollbar_size.width,
