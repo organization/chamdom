@@ -8,8 +8,8 @@ use std::mem;
 use std::rc::Rc;
 
 use chamdom::{
-    DomError, FragmentOptions, NameContext, NodeId, Page, ParserStep, QuirksMode, Sanitizer,
-    SanitizerElement, SanitizerName, Selectors, Tree,
+    DomError, FragmentOptions, NameContext, NaturalSize, NodeId, Page, ParserStep, QuirksMode,
+    Sanitizer, SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
 };
 use napi::Either;
 use napi::bindgen_prelude::{Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array};
@@ -1080,8 +1080,21 @@ pub fn register_font(
 
 #[napi(catch_unwind)]
 #[allow(clippy::cast_possible_truncation)]
-pub fn set_image_size(element: u32, width: f64, height: f64) {
-    let size = (width > 0.0 || height > 0.0).then_some((width as f32, height as f32));
+pub fn set_image_size(element: u32, natural: Option<Vec<f64>>) {
+    let size = natural.map(|values| {
+        let value = |index: usize| {
+            values
+                .get(index)
+                .copied()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value as f32)
+        };
+        NaturalSize {
+            width: value(0),
+            height: value(1),
+            ratio: value(2).filter(|ratio| *ratio > 0.0),
+        }
+    });
     with(|tree| tree.set_image_size(node(element), size));
 }
 
@@ -1178,8 +1191,17 @@ pub fn match_media(document: u32, query: String) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn source_size(document: u32, sizes: String) -> f64 {
-    with(|tree| f64::from(tree.source_size(node(document), &sizes)))
+pub fn source_size(document: u32, sizes: String) -> Vec<f64> {
+    let size = with(|tree| tree.source_size(node(document), &sizes));
+    vec![
+        f64::from(size.width),
+        size.height.map_or(f64::NAN, f64::from),
+        match size.fit {
+            None => 0.0,
+            Some(SourceFit::Contain) => 1.0,
+            Some(SourceFit::Cover) => 2.0,
+        },
+    ]
 }
 
 #[napi(catch_unwind)]

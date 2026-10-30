@@ -1,5 +1,5 @@
 import { check, domException } from '../errors.ts'
-import { binding } from '../native.ts'
+import { binding, elementLocalName, isHTMLElement } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
@@ -7,9 +7,15 @@ import { attrState } from './attr.ts'
 import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { noteMarkup } from './dialog.ts'
-import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
+import { enableMutationLog, liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
 import type { SanitizerConfig } from './sanitizer.ts'
 import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
+
+const watchMedia = (parent: number): void => {
+  if (isHTMLElement(parent) && (elementLocalName(parent) === 'audio' || elementLocalName(parent) === 'video')) {
+    enableMutationLog()
+  }
+}
 
 const after = (R: Realm): void => {
   processMutationLog()
@@ -18,12 +24,14 @@ const after = (R: Realm): void => {
 
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
+    watchMedia(parent)
     noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, child))
     regroup(node, parent)
     after(R)
   },
   append(R: Realm, node: number, parent: number): void {
+    watchMedia(parent)
     noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, 0))
     regroup(node, parent)
@@ -42,12 +50,14 @@ export const mutations = {
     after(R)
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
+    watchMedia(parent)
     noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
     after(R)
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
+    watchMedia(parent)
     noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
@@ -57,6 +67,7 @@ export const mutations = {
     if (node === 0) {
       throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be moved.')
     }
+    watchMedia(parent)
     check(R, binding.moveBefore(parent, node, child))
     regroup(node, parent)
     after(R)
@@ -76,6 +87,7 @@ export const mutations = {
   },
   setInnerHTML(R: Realm, id: number, html: string): void {
     const registry = fragmentRegistry(id)
+    watchMedia(id)
     noteRemoval(id, binding.templateContents(id))
     noteMarkup(html)
     binding.setInnerHtml(id, html)

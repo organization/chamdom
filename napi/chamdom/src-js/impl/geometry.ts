@@ -10,6 +10,7 @@ import { bodyOf } from './document.ts'
 import { isInert } from './focus.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
+import { imageMapAreaAt } from './image.ts'
 import { retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
@@ -701,9 +702,11 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
   syncStates(document)
   const target = wrap(context)
   const result: object[] = []
+  const pageX = x + view.scrollX
+  const pageY = y + view.scrollY
   const blocker = blockingDialog(document)
   const hits = binding
-    .elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    .elementsFromPoint(document, pageX, pageY)
     .filter((id) => !isInert(id))
     .map((id) => ({ id, layer: topLayerPosition(id) }))
     .sort((a, b) => b.layer - a.layer)
@@ -712,11 +715,14 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
     hits.push(blocker)
   }
   for (const id of hits) {
-    const element = retarget(wrap(id), target)!
-    if (!result.includes(element)) {
-      result.push(element)
-      if (!all) {
-        break
+    const area = imageMapAreaAt(id, pageX, pageY)
+    for (const hit of area === 0 ? [id] : [area, id]) {
+      const element = retarget(wrap(hit), target)!
+      if (!result.includes(element)) {
+        result.push(element)
+        if (!all) {
+          return result
+        }
       }
     }
   }

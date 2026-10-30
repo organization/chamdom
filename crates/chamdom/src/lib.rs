@@ -34,10 +34,10 @@ pub use parse::{DocumentParser, FragmentOptions, NodeLocation, ParserStep, Posit
 pub use sanitize::{Sanitizer, SanitizerAction, SanitizerElement, SanitizerName};
 pub use select::{ElementRef, Selectors};
 pub use shadow::{ShadowRootInit, ShadowRootMode, ShadowRootRecord, SlotAssignment};
-pub use sheets::{ImportInfo, PendingImport};
+pub use sheets::{ImportInfo, PendingImport, SourceFit, SourceSize};
 pub use tree::{
-    Doctype, DocumentRecord, DomError, Field, Flags, Header, NodeId, NodeType, Page, QuirksMode,
-    Store, Tree,
+    Doctype, DocumentRecord, DomError, Field, Flags, Header, NaturalSize, NodeId, NodeType, Page,
+    QuirksMode, Store, Tree,
 };
 
 pub(crate) fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {

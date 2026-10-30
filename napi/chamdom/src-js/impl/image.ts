@@ -1,27 +1,43 @@
-import { Buffer } from 'node:buffer'
-
 import { domException } from '../errors.ts'
 import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
-import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
+import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
+import { decodeDataUrl } from './fetch.ts'
 import { type Metrics, metrics } from './geometry.ts'
-import { idOfSelf } from './node.ts'
+import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
 import { delayLoad } from '../loader.ts'
+import { enableMutationLog } from './observers.ts'
+import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
-import { firstElementChildOf, nextElementSiblingOf, parentOf } from './tree.ts'
+import {
+  firstElementChildOf,
+  forEachDescendant,
+  nextElementSiblingOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { queueTask } from './window.ts'
+
+interface Natural {
+  width: number | null
+  height: number | null
+  ratio: number | null
+}
 
 interface ImageState {
   id: number
   handle: number
   width: number
   height: number
+  natural: Natural | null
+  density: number
   state: 'unavailable' | 'available' | 'broken'
   url: string
   source: string | null
@@ -49,6 +65,8 @@ function imageState(id: number): ImageState {
       handle: 0,
       width: 0,
       height: 0,
+      natural: null,
+      density: 1,
       state: 'unavailable',
       url: '',
       source: null,
@@ -72,17 +90,99 @@ export function imageHandle(
   if (state.state === 'broken') {
     return 'broken'
   }
+  if (state.handle === 0) {
+    return null
+  }
   return { handle: state.handle, width: state.width, height: state.height, clean: state.clean }
 }
 
 function clearImage(state: ImageState): void {
   if (state.handle !== 0) {
     binding.imageRelease(state.handle)
-    binding.setImageSize(state.id, 0, 0)
+  }
+  if (state.natural !== null) {
+    binding.setImageSize(state.id, null)
   }
   state.handle = 0
   state.width = 0
   state.height = 0
+  state.natural = null
+}
+
+function naturalDimensions(state: ImageState): [number, number] {
+  const { width, height, ratio } = state.natural!
+  const density = state.density
+  if (width !== null && height !== null) {
+    return [width / density, height / density]
+  }
+  if (width !== null) {
+    return [width / density, ratio === null ? 150 : width / ratio / density]
+  }
+  if (height !== null) {
+    return [ratio === null ? 300 : (height * ratio) / density, height / density]
+  }
+  if (ratio === null) {
+    return [300, 150]
+  }
+  return ratio > 2 ? [300, 300 / ratio] : [150 * ratio, 150]
+}
+
+const SVG_UNITS: Record<string, number> = {
+  '': 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  pt: 4 / 3,
+  pc: 16,
+  em: 16,
+  rem: 16,
+  ex: 8,
+  ch: 8,
+}
+
+const SVG_NUMBER = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/
+
+function svgLength(value: string | null): number | null {
+  const trimmed = value?.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') ?? ''
+  const number = SVG_NUMBER.exec(trimmed)?.[0]
+  const scale = number === undefined ? undefined : SVG_UNITS[asciiLowercase(trimmed.slice(number.length))]
+  const length = scale === undefined ? Number.NaN : Number(number) * scale
+  return length >= 0 ? length : null
+}
+
+function viewBoxRatio(value: string | null): number | null {
+  const parts = value?.trim().split(/[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/) ?? []
+  if (parts.length !== 4 || !parts.every((part) => SVG_NUMBER.exec(part)?.[0] === part)) {
+    return null
+  }
+  const width = Number(parts[2])
+  const height = Number(parts[3])
+  return width > 0 && height > 0 ? width / height : null
+}
+
+function svgNatural(bytes: Uint8Array): Natural | null {
+  const document = binding.parseXml(new TextDecoder().decode(bytes))
+  if (typeof document !== 'number') {
+    return null
+  }
+  try {
+    const root = firstElementChildOf(document)
+    if (root === 0 || namespaceOf(root) !== NS_SVG || elementLocalName(root) !== 'svg') {
+      return null
+    }
+    const width = svgLength(getAttributeValue(root, 'width'))
+    let height = svgLength(getAttributeValue(root, 'height'))
+    const viewBox = viewBoxRatio(getAttributeValue(root, 'viewBox'))
+    if (width !== null && width > 0 && height === 0 && viewBox !== null) {
+      height = null
+    }
+    const ratio = width !== null && height !== null ? (width > 0 && height > 0 ? width / height : null) : viewBox
+    return { width, height, ratio }
+  } finally {
+    binding.releaseDocuments([document])
+  }
 }
 
 function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
@@ -97,23 +197,23 @@ function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
 }
 
 function readBytes(R: Realm, url: string): Uint8Array | null {
-  if (url.startsWith('data:')) {
-    const comma = url.indexOf(',')
-    if (comma === -1) {
-      return null
-    }
-    const header = url.slice(5, comma)
-    const body = url.slice(comma + 1)
-    return /;base64$/i.test(header) ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1')
-  }
-  return R.loadBinary?.(url) ?? null
+  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
 }
 
 interface ImageSource {
   url: string
   width?: number
+  height?: number
   density?: number
 }
+
+interface SourceSize {
+  width: number
+  height: number
+  fit: number
+}
+
+const CONTAIN = 1
 
 const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
 
@@ -192,7 +292,7 @@ function parseDescriptors(url: string, descriptors: string[]): ImageSource | nul
   if (error || (height !== undefined && width === undefined)) {
     return null
   }
-  return { url, width, density }
+  return { url, width, height, density }
 }
 
 function parseSrcset(input: string): ImageSource[] {
@@ -236,19 +336,32 @@ const SUPPORTED_IMAGE_TYPES = new Set([
 
 const AUTO_SIZES = /^[\t\n\f\r ]*auto[\t\n\f\r ]*(?:,|$)/i
 
-function sourceSize(id: number, sizes: string): number {
+function autoSizes(id: number): string {
+  const sizes = getAttributeValue(id, 'sizes') ?? ''
+  return AUTO_SIZES.test(sizes) ? sizes : ''
+}
+
+function sourceSize(id: number, sizes: string): SourceSize {
   if (lazyAttribute(id) && AUTO_SIZES.test(sizes) && AUTO_SIZES.test(getAttributeValue(id, 'sizes') ?? '')) {
     const state = imageState(id)
     const box = metrics(id)
     if (box !== null) {
       state.autoWidth = contentSize(box, 'width')
-      return state.autoWidth
     }
-    if (isConnected(id) && state.autoWidth !== undefined) {
-      return state.autoWidth
+    if (box !== null || (isConnected(id) && state.autoWidth !== undefined)) {
+      return { width: state.autoWidth!, height: Number.NaN, fit: 0 }
     }
   }
-  return binding.sourceSize(ownerDocumentOf(id), sizes)
+  const [width, height, fit] = binding.sourceSize(ownerDocumentOf(id), sizes)
+  return { width, height, fit }
+}
+
+function displayedWidth(size: SourceSize, width: number, height: number | undefined): number {
+  if (size.fit === 0 || height === undefined) {
+    return size.width
+  }
+  const fitted = (size.height * width) / height
+  return size.fit === CONTAIN ? Math.min(size.width, fitted) : Math.max(size.width, fitted)
 }
 
 function sourceSet(id: number): { url: string; density: number }[] {
@@ -285,19 +398,20 @@ function sourceSet(id: number): { url: string; density: number }[] {
       }
     }
     const size = candidates.some((candidate) => candidate.width !== undefined)
-      ? sourceSize(id, getAttributeValue(child, 'sizes') ?? '')
-      : 0
-    return candidates.map(({ url, width, density }) => ({
+      ? sourceSize(id, getAttributeValue(child, 'sizes') ?? autoSizes(id))
+      : null
+    return candidates.map(({ url, width, height, density }) => ({
       url,
-      density: density ?? (width === undefined ? 1 : width / size),
+      density: density ?? (width === undefined ? 1 : width / displayedWidth(size!, width, height)),
     }))
   }
   return []
 }
 
-function selectSource(id: number): string | null {
+function selectSource(id: number): { url: string; density: number } | null {
   if (isSVGImage(id)) {
-    return getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+    const url = getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+    return url === null ? null : { url, density: 1 }
   }
   let selected: { url: string; density: number } | null = null
   for (const candidate of sourceSet(id)) {
@@ -310,17 +424,19 @@ function selectSource(id: number): string | null {
       selected = candidate
     }
   }
-  return selected?.url ?? null
+  return selected
 }
 
 export function updateImageData(id: number): void {
-  if (!isImage(id)) {
+  if (!isImage(id) || documentRealms[ownerDocumentOf(id)] === undefined) {
     return
   }
+  enableMutationLog()
   const R = realmOfNode(id)
   const state = imageState(id)
   const generation = ++state.generation
-  const source = selectSource(id)
+  const selected = selectSource(id)
+  const source = selected?.url ?? null
   state.source = source
   deferred.delete(id)
   if (!isActive(R, id)) {
@@ -361,6 +477,7 @@ export function updateImageData(id: number): void {
     failSoon(source)
     return
   }
+  settleDecodes(R, state, false)
   state.url = url.href
   clearImage(state)
   state.state = 'unavailable'
@@ -401,28 +518,55 @@ export function updateImageData(id: number): void {
     }
     decode(readBytes(R, url.href), originClean(id, [url.href]))
   }
-  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
-    if (state.generation !== generation) {
-      return
-    }
+  const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-    if (decoded.length < 3) {
+    const natural: Natural | null =
+      decoded.length >= 3
+        ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
+        : bytes === null
+          ? null
+          : svgNatural(bytes)
+    if (natural === null) {
       fail()
-      return
+      return false
     }
-    state.handle = decoded[0]
-    state.width = decoded[1]
-    state.height = decoded[2]
+    state.handle = decoded[0] ?? 0
+    state.width = decoded[1] ?? 0
+    state.height = decoded[2] ?? 0
+    state.natural = natural
+    state.density = selected!.density
     state.state = 'available'
     state.clean = clean
     ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
-    binding.setImageSize(id, state.width, state.height)
+    const density = state.density
+    binding.setImageSize(id, [
+      (natural.width ?? Number.NaN) / density,
+      (natural.height ?? Number.NaN) / density,
+      natural.ratio ?? Number.NaN,
+    ])
+    return true
+  }
+  const loaded = (): void => {
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
+  }
+  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
+    if (state.generation === generation && present(bytes, clean)) {
+      loaded()
+    }
+  }
+  const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
+  if (available !== undefined && R.loadSubresources && !usesSourceSet(id)) {
+    present(available.bytes, available.clean)
+    queueTask(R, loaded, 0)
+    return
   }
   state.pending = true
   queueTask(R, load, 0)
 }
+
+const usesSourceSet = (id: number): boolean =>
+  getAttributeValue(id, 'srcset') !== null || isHTML(parentOf(id), 'picture')
 
 function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
   if (getAttributeValue(id, 'crossorigin') !== null) {
@@ -514,26 +658,54 @@ export function loadVisibleImages(R: Realm): void {
 
 const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height'])
 
-export function imageAttributeChanged(id: number, localName: string): void {
+const REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+])
+
+const corsState = (value: string | null): string =>
+  value === null ? 'no-cors' : asciiLowercase(value) === 'use-credentials' ? 'use-credentials' : 'anonymous'
+
+const referrerPolicyState = (value: string | null): string => {
+  const policy = asciiLowercase(value ?? '')
+  return REFERRER_POLICIES.has(policy) ? policy : ''
+}
+
+const isHTML = (id: number, name: string): boolean => isHTMLElement(id) && elementLocalName(id) === name
+
+function updateFollowingImages(source: number, picture: number): void {
+  if (!isHTML(picture, 'picture')) {
+    return
+  }
+  for (let next = nextElementSiblingOf(source); next !== 0; next = nextElementSiblingOf(next)) {
+    updateImageData(next)
+  }
+}
+
+export function imageAttributeChanged(
+  id: number,
+  localName: string,
+  oldValue: string | null,
+  value: string | null,
+): void {
   if (
     localName === 'src' ||
     localName === 'srcset' ||
-    localName === 'crossorigin' ||
     localName === 'sizes' ||
+    (localName === 'crossorigin' && corsState(oldValue) !== corsState(value)) ||
+    (localName === 'referrerpolicy' && referrerPolicyState(oldValue) !== referrerPolicyState(value)) ||
     (localName === 'href' && isSVGImage(id))
   ) {
     updateImageData(id)
   }
-  if (
-    SOURCE_ATTRIBUTES.has(localName) &&
-    isHTMLElement(id) &&
-    elementLocalName(id) === 'source' &&
-    isHTMLElement(parentOf(id)) &&
-    elementLocalName(parentOf(id)) === 'picture'
-  ) {
-    for (let next = nextElementSiblingOf(id); next !== 0; next = nextElementSiblingOf(next)) {
-      updateImageData(next)
-    }
+  if (SOURCE_ATTRIBUTES.has(localName) && isHTML(id, 'source')) {
+    updateFollowingImages(id, parentOf(id))
   } else if (localName === 'loading' && !isLazy(id)) {
     const load = deferred.get(id)
     if (load !== undefined) {
@@ -543,11 +715,140 @@ export function imageAttributeChanged(id: number, localName: string): void {
   }
 }
 
+export function pictureChildInserted(id: number): void {
+  const parent = parentOf(id)
+  if (isHTML(id, 'img') && isHTML(parent, 'picture')) {
+    updateImageData(id)
+  } else if (isHTML(id, 'source')) {
+    updateFollowingImages(id, parent)
+  }
+}
+
+export function pictureChildRemoved(id: number, parent: number, next: number): void {
+  if (!isHTML(parent, 'picture')) {
+    return
+  }
+  if (isHTML(id, 'img')) {
+    updateImageData(id)
+  } else if (isHTML(id, 'source') && next !== 0 && parentOf(next) === parent) {
+    for (let child = next; child !== 0; child = nextSiblingOf(child)) {
+      updateImageData(child)
+    }
+  }
+}
+
+export function imagesAdopted(root: number): void {
+  if (isImage(root)) {
+    updateImageData(root)
+  }
+  forEachDescendant(root, (id) => {
+    if (isImage(id)) {
+      updateImageData(id)
+    }
+  })
+}
+
+function imageMap(id: number): number {
+  const usemap = getAttributeValue(id, 'usemap') ?? ''
+  const hash = usemap.indexOf('#')
+  if (hash === -1 || hash === usemap.length - 1) {
+    return 0
+  }
+  const name = usemap.slice(hash + 1)
+  let map = 0
+  forEachDescendant(rootOf(id), (candidate) => {
+    if (
+      isHTML(candidate, 'map') &&
+      (getAttributeValue(candidate, 'id') === name || getAttributeValue(candidate, 'name') === name)
+    ) {
+      map = candidate
+      return true
+    }
+  })
+  return map
+}
+
+const AREA_SHAPES = new Map([
+  ['circle', 'circle'],
+  ['circ', 'circle'],
+  ['default', 'default'],
+  ['poly', 'poly'],
+  ['polygon', 'poly'],
+  ['rect', 'rect'],
+  ['rectangle', 'rect'],
+])
+
+const coordinates = (value: string): number[] =>
+  value
+    .split(/[\t\n\f\r ,;]+/)
+    .filter((token) => token !== '')
+    .map((token) => parseFloatingPoint(token.replace(/^[^\d.-]+/, '')) ?? 0)
+
+function insidePolygon(points: number[], x: number, y: number): boolean {
+  let inside = false
+  const count = Math.floor(points.length / 2)
+  for (let index = 0, previous = count - 1; index < count; previous = index++) {
+    const [x1, y1, x2, y2] = [points[2 * index], points[2 * index + 1], points[2 * previous], points[2 * previous + 1]]
+    if (
+      (x - x1) * (y2 - y1) === (y - y1) * (x2 - x1) &&
+      x >= Math.min(x1, x2) &&
+      x <= Math.max(x1, x2) &&
+      y >= Math.min(y1, y2) &&
+      y <= Math.max(y1, y2)
+    ) {
+      return true
+    }
+    if (y1 > y !== y2 > y && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+function areaContains(area: number, x: number, y: number): boolean {
+  const shape = AREA_SHAPES.get(asciiLowercase(getAttributeValue(area, 'shape') ?? '')) ?? 'rect'
+  const c = coordinates(getAttributeValue(area, 'coords') ?? '')
+  switch (shape) {
+    case 'default':
+      return true
+    case 'circle':
+      return c.length >= 3 && c[2] > 0 && (x - c[0]) ** 2 + (y - c[1]) ** 2 < c[2] ** 2
+    case 'poly':
+      return c.length >= 6 && insidePolygon(c, x, y)
+    default:
+      return (
+        c.length >= 4 &&
+        x >= Math.min(c[0], c[2]) &&
+        x < Math.max(c[0], c[2]) &&
+        y >= Math.min(c[1], c[3]) &&
+        y < Math.max(c[1], c[3])
+      )
+  }
+}
+
+export function imageMapAreaAt(id: number, x: number, y: number): number {
+  const map = isHTML(id, 'img') ? imageMap(id) : 0
+  const box = map === 0 ? null : metrics(id)
+  if (box === null) {
+    return 0
+  }
+  const left = x - box.x - box.border[3] - box.padding[3]
+  const top = y - box.y - box.border[0] - box.padding[0]
+  let found = 0
+  forEachDescendant(map, (area) => {
+    if (isHTML(area, 'area') && areaContains(area, left, top)) {
+      found = area
+      return true
+    }
+  })
+  return found
+}
+
 export function imageInserted(id: number): void {
   const state = images.get(id)
   if (
     state === undefined ||
-    state.source !== selectSource(id) ||
+    state.source !== (selectSource(id)?.url ?? null) ||
     (state.state === 'unavailable' && !state.pending && !deferred.has(id) && state.source !== null)
   ) {
     updateImageData(id)
@@ -575,19 +876,18 @@ const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
     ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
     : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
 
+function naturalDimension(id: number, name: 'width' | 'height'): number {
+  const state = images.get(id)
+  return state?.state === 'available' ? Math.trunc(naturalDimensions(state)[name === 'width' ? 0 : 1]) : 0
+}
+
 function dimension(self: Platform, name: 'width' | 'height'): number {
   const id = idOfSelf(self)
   const box = metrics(id)
   if (box !== null) {
     return Math.max(0, Math.round(contentSize(box, name)))
   }
-  const state = images.get(id)
-  if (state?.state === 'available') {
-    return name === 'width' ? state.width : state.height
-  }
-  const attribute = getAttributeValue(id, name)
-  const parsed = attribute === null ? Number.NaN : Number.parseInt(attribute, 10)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  return parseNonNegativeInteger(getAttributeValue(id, name) ?? '') ?? naturalDimension(id, name)
 }
 
 export const HTMLImageElement = {
@@ -608,17 +908,11 @@ export const HTMLImageElement = {
   get_height: (_: Realm, self: Platform) => dimension(self, 'height'),
   set_height: (R: Realm, self: Platform, value: number) =>
     setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 0 : value)),
-  get_naturalWidth: (_: Realm, self: Platform) => {
-    const state = images.get(idOfSelf(self))
-    return state?.state === 'available' ? state.width : 0
-  },
-  get_naturalHeight: (_: Realm, self: Platform) => {
-    const state = images.get(idOfSelf(self))
-    return state?.state === 'available' ? state.height : 0
-  },
+  get_naturalWidth: (_: Realm, self: Platform) => naturalDimension(idOfSelf(self), 'width'),
+  get_naturalHeight: (_: Realm, self: Platform) => naturalDimension(idOfSelf(self), 'height'),
   get_complete(_: Realm, self: Platform): boolean {
     const id = idOfSelf(self)
-    const source = selectSource(id)
+    const source = selectSource(id)?.url ?? null
     if (source === null || source === '') {
       return true
     }
@@ -633,7 +927,14 @@ export const HTMLImageElement = {
     const state = imageState(id)
     return new R.intrinsics.Promise<void>((resolve, reject) => {
       if (state.state === 'available') {
-        queueTask(R, resolve, 0)
+        queueTask(
+          R,
+          () =>
+            isActive(realmOfNode(id), id)
+              ? resolve()
+              : reject(domException(R, 'EncodingError', 'The image could not be decoded.')),
+          0,
+        )
       } else if (state.state === 'broken' || selectSource(id) === null || !isActive(realmOfNode(id), id)) {
         queueTask(R, () => reject(domException(R, 'EncodingError', 'The image could not be decoded.')), 0)
       } else {

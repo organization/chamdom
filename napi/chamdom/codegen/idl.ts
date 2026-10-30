@@ -137,6 +137,7 @@ export function load(): Model {
         readonly attribute boolean matches;
         attribute EventHandler onchange;
       };
+      partial interface SVGImageElement { Promise<undefined> decode(); };
     `),
   )
   roots.push(...parse(STREAMING_METHODS))

@@ -36,10 +36,22 @@ export function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } 
   const body = url.slice(comma + 1)
   const base64 = /;base64$/i.test(header)
   const type = (base64 ? header.slice(0, -7) : header).split(';')[0] || 'text/plain'
-  return {
-    bytes: base64 ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'latin1'),
-    type,
+  return { bytes: base64 ? Buffer.from(body, 'base64') : percentDecode(body), type }
+}
+
+function percentDecode(value: string): Uint8Array {
+  const input = Buffer.from(value)
+  const bytes: number[] = []
+  for (let index = 0; index < input.length; index++) {
+    const hex = input[index] === 0x25 ? input.subarray(index + 1, index + 3).toString() : ''
+    if (/^[\da-f]{2}$/i.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16))
+      index += 2
+    } else {
+      bytes.push(input[index])
+    }
   }
+  return Uint8Array.from(bytes)
 }
 
 export function contentTypeOf(url: URL): string | undefined {

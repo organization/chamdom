@@ -205,8 +205,15 @@ pub struct Tree {
     pub(crate) imports: Vec<ImportRecord>,
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
-    pub(crate) image_sizes: HashMap<NodeId, (f32, f32)>,
+    pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
     pub(crate) is_values: HashMap<NodeId, String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NaturalSize {
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub ratio: Option<f32>,
 }
 
 impl Default for Tree {
@@ -608,7 +615,10 @@ impl Store {
                     || element.name.local == local_name!("script")
                     || element.name.local == local_name!("style")
                     || element.name.local == local_name!("img")
-                    || element.name.local == local_name!("selectedcontent")))
+                    || element.name.local == local_name!("selectedcontent")
+                    || element.name.local == local_name!("audio")
+                    || element.name.local == local_name!("video")
+                    || element.name.local == local_name!("source")))
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
                         || element.name.local == local_name!("style")))
@@ -786,7 +796,7 @@ impl Tree {
         released
     }
 
-    pub fn set_image_size(&mut self, element: NodeId, size: Option<(f32, f32)>) {
+    pub fn set_image_size(&mut self, element: NodeId, size: Option<NaturalSize>) {
         match size {
             Some(size) => self.image_sizes.insert(element, size),
             None => self.image_sizes.remove(&element),
