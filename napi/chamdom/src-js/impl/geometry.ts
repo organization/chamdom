@@ -542,8 +542,14 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
       break
     }
     fixed ||= position(ancestor) === 'fixed'
-    const vertical = SCROLLING.has(binding.computedValue(ancestor, 'overflow-y') ?? '')
-    const horizontal = SCROLLING.has(binding.computedValue(ancestor, 'overflow-x') ?? '')
+    const document = ownerDocumentOf(ancestor)
+    const propagated =
+      ancestor === bodyOf(document) &&
+      ['overflow-x', 'overflow-y'].every(
+        (property) => binding.computedValue(documentElementOf(document), property) === 'visible',
+      )
+    const vertical = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-y') ?? '')
+    const horizontal = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-x') ?? '')
     const box = metrics(ancestor)
     if ((!vertical && !horizontal) || box === null) {
       continue
