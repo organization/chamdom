@@ -490,6 +490,16 @@ export function loadImports(context: number): void {
   importsAttributes = attributeVersion()
 }
 
+const LAYOUT_RESOLVED = new Set([
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'grid-template-columns',
+  'grid-template-rows',
+  'transform-origin',
+  'perspective-origin',
+])
 const USED_SIZES = new Set(['width', 'height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'])
 const PADDING_SIDES: Record<string, number> = {
   'padding-top': 0,
@@ -570,6 +580,12 @@ class ComputedValues {
       const used = usedSize(this.#id, name)
       if (used !== null) {
         return used
+      }
+    }
+    if (this.#pseudo === undefined && LAYOUT_RESOLVED.has(name)) {
+      const resolved = binding.resolvedValue(this.#id, name)
+      if (resolved !== null) {
+        return resolved
       }
     }
     return binding.computedValue(this.#id, name, this.#pseudo) ?? ''

@@ -19,16 +19,18 @@ use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
-use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::CalcLengthPercentage;
+use style::values::computed::position::Inset;
+use style::values::computed::{ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
+use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
-    CoreStyle, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, Layout,
+    CoreStyle, DetailedGridInfo, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, Layout,
     LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
     LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate,
     OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode, Size, SizingMode,
@@ -87,6 +89,7 @@ struct LayoutBox {
     origin: Point<f32>,
     parent: Option<usize>,
     context: WritingMode,
+    grid: Option<Box<DetailedGridInfo<Atom>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -561,6 +564,80 @@ impl Tree {
         })
     }
 
+    pub fn resolved_value(&mut self, element: NodeId, property: &str) -> Option<String> {
+        if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
+            return None;
+        }
+        let document = self.owner_document(element);
+        self.document_layout(document)?;
+        let layout = self.layouts.get(&document)?;
+        let &index = layout.principal.get(&element)?;
+        let item = &layout.boxes[index];
+        let pixels = |value: f32| CSSPixelLength::new(value).to_css_string();
+        let size = item.layout.size;
+        let style = item.style.get_box();
+        match property {
+            "grid-template-columns" => {
+                Some(item.grid.as_deref()?.columns.to_track_list_string(1.0))
+            }
+            "grid-template-rows" => Some(item.grid.as_deref()?.rows.to_track_list_string(1.0)),
+            "transform-origin" => {
+                let reference = if matches!(
+                    style.transform_box,
+                    TransformBox::ContentBox | TransformBox::FillBox
+                ) {
+                    content_size(item)
+                } else {
+                    size
+                };
+                let origin = &style.transform_origin;
+                let mut value = format!(
+                    "{} {}",
+                    pixels(
+                        origin
+                            .horizontal
+                            .resolve(CSSPixelLength::new(reference.width))
+                            .px()
+                    ),
+                    pixels(
+                        origin
+                            .vertical
+                            .resolve(CSSPixelLength::new(reference.height))
+                            .px()
+                    ),
+                );
+                if origin.depth.px() != 0.0 {
+                    value.push(' ');
+                    value.push_str(&pixels(origin.depth.px()));
+                }
+                Some(value)
+            }
+            "perspective-origin" => {
+                let origin = &style.perspective_origin;
+                Some(format!(
+                    "{} {}",
+                    pixels(
+                        origin
+                            .horizontal
+                            .resolve(CSSPixelLength::new(size.width))
+                            .px()
+                    ),
+                    pixels(
+                        origin
+                            .vertical
+                            .resolve(CSSPixelLength::new(size.height))
+                            .px()
+                    ),
+                ))
+            }
+            "top" => resolved_inset(layout, index, PhysicalSide::Top).map(pixels),
+            "right" => resolved_inset(layout, index, PhysicalSide::Right).map(pixels),
+            "bottom" => resolved_inset(layout, index, PhysicalSide::Bottom).map(pixels),
+            "left" => resolved_inset(layout, index, PhysicalSide::Left).map(pixels),
+            _ => None,
+        }
+    }
+
     pub fn layout_transform(&mut self, element: NodeId) -> Option<[f64; 16]> {
         if !self.is_connected(element) {
             return None;
@@ -863,6 +940,126 @@ fn padding_box(item: &LayoutBox) -> Rect<f32> {
         right: outer.right - border.right,
         top: outer.top + border.top,
         bottom: outer.bottom - border.bottom,
+    }
+}
+
+fn content_size(item: &LayoutBox) -> Size<f32> {
+    let edges = (item.layout.border + item.layout.padding).sum_axes();
+    Size {
+        width: (item.layout.size.width - edges.width).max(0.0),
+        height: (item.layout.size.height - edges.height).max(0.0),
+    }
+}
+
+fn content_box(item: &LayoutBox) -> Rect<f32> {
+    let outer = padding_box(item);
+    let padding = item.layout.padding;
+    Rect {
+        left: outer.left + padding.left,
+        right: outer.right - padding.right,
+        top: outer.top + padding.top,
+        bottom: outer.bottom - padding.bottom,
+    }
+}
+
+fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
+    let (width, height) = layout.key.viewport;
+    let initial = Rect {
+        left: 0.0,
+        right: width,
+        top: 0.0,
+        bottom: height,
+    };
+    let ancestors = std::iter::successors(layout.boxes[index].parent, |&parent| {
+        layout.boxes[parent].parent
+    })
+    .map(|parent| &layout.boxes[parent]);
+    match layout.boxes[index].style.get_box().position {
+        position @ (Position::Absolute | Position::Fixed) => {
+            let Some(container) = layout
+                .boxes
+                .iter()
+                .find(|container| container.hoisted.contains(&index))
+            else {
+                return initial;
+            };
+            let claims =
+                TaffyStyloStyle::new(&*container.style, container.flags).is_containing_block();
+            let claimed = if position == Position::Fixed {
+                claims.fixed
+            } else {
+                claims.absolute
+            };
+            if container.parent.is_none() && !claimed {
+                return initial;
+            }
+            let area = padding_box(container);
+            Rect {
+                right: area.right - container.layout.scrollbar_size.width,
+                bottom: area.bottom - container.layout.scrollbar_size.height,
+                ..area
+            }
+        }
+        Position::Sticky => ancestors
+            .filter(|ancestor| is_scroll_container(ancestor))
+            .map(content_box)
+            .next()
+            .unwrap_or(initial),
+        _ => ancestors
+            .filter(|ancestor| ancestor.kind != Kind::Inline)
+            .map(content_box)
+            .next()
+            .unwrap_or(initial),
+    }
+}
+
+fn resolved_inset(layout: &DocumentLayout, index: usize, side: PhysicalSide) -> Option<f32> {
+    let item = &layout.boxes[index];
+    let position = item.style.get_box().position;
+    if position == Position::Static {
+        return None;
+    }
+    let insets = item.style.get_position();
+    let inset = |side| match side {
+        PhysicalSide::Top => &insets.top,
+        PhysicalSide::Right => &insets.right,
+        PhysicalSide::Bottom => &insets.bottom,
+        PhysicalSide::Left => &insets.left,
+    };
+    let area = containing_area(layout, index);
+    let basis = CSSPixelLength::new(
+        if matches!(side, PhysicalSide::Top | PhysicalSide::Bottom) {
+            area.bottom - area.top
+        } else {
+            area.right - area.left
+        },
+    );
+    let resolve = |side| match inset(side) {
+        Inset::LengthPercentage(value) => Some(value.resolve(basis).px()),
+        _ => None,
+    };
+    if !matches!(inset(side), Inset::Auto) {
+        return resolve(side);
+    }
+    match position {
+        Position::Relative => {
+            if matches!(inset(opposite(side)), Inset::Auto) {
+                Some(0.0)
+            } else {
+                resolve(opposite(side)).map(|value| -value)
+            }
+        }
+        Position::Absolute | Position::Fixed => {
+            let outer = border_box(item);
+            let margin = item.layout.margin;
+            Some(match side {
+                PhysicalSide::Top => outer.top - margin.top - area.top,
+                PhysicalSide::Right => area.right - outer.right - margin.right,
+                PhysicalSide::Bottom => area.bottom - outer.bottom - margin.bottom,
+                PhysicalSide::Left => outer.left - margin.left - area.left,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -1250,6 +1447,7 @@ impl Builder<'_> {
             origin: Point::ZERO,
             parent: None,
             context: WritingMode::empty(),
+            grid: None,
         });
         self.boxes.len() - 1
     }
@@ -2134,6 +2332,10 @@ impl LayoutGridContainer for Pass<'_> {
 
     fn get_grid_child_style(&self, node: taffy::NodeId) -> Self::GridItemStyle<'_> {
         self.item_style(node)
+    }
+
+    fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo<Atom>) {
+        self.boxes[box_index(node)].grid = Some(Box::new(info));
     }
 }
 

@@ -1153,6 +1153,11 @@ pub fn computed_value(element: u32, property: String, pseudo: Option<String>) ->
 }
 
 #[napi(catch_unwind)]
+pub fn resolved_value(element: u32, property: String) -> Option<String> {
+    with(|tree| tree.resolved_value(node(element), &property))
+}
+
+#[napi(catch_unwind)]
 pub fn match_media(document: u32, query: String) -> bool {
     with(|tree| tree.match_media(node(document), &query))
 }
