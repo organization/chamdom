@@ -55,7 +55,6 @@ interface Fetched {
   body: Uint8Array
   contentType?: string
   urls: string[]
-  headers?: Headers
 }
 
 async function fetchResource(url: string, element: object | null, signal: AbortSignal): Promise<Fetched | null> {
@@ -79,7 +78,7 @@ async function fetchResource(url: string, element: object | null, signal: AbortS
     if (!response.ok && !isFrame(element)) {
       return null
     }
-    return { body, contentType: response.headers.get('content-type') ?? undefined, urls, headers: response.headers }
+    return { body, contentType: response.headers.get('content-type') ?? undefined, urls }
   } catch {
     return null
   }
