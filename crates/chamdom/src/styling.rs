@@ -813,6 +813,7 @@ pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
         "before" => PseudoElement::Before,
         "after" => PseudoElement::After,
         "first-letter" => PseudoElement::FirstLetter,
+        "first-line" => PseudoElement::FirstLine,
         "marker" if !legacy => PseudoElement::Marker,
         "placeholder" if !legacy => PseudoElement::Placeholder,
         "backdrop" if !legacy => PseudoElement::Backdrop,
