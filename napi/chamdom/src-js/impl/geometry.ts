@@ -1,12 +1,14 @@
 import { IFACE } from '../generated/ids.ts'
-import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { domException } from '../errors.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, NS_HTML, binding, elementLocalName, namespaceOf } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { hooks } from './hooks.ts'
 import { retarget } from './events.ts'
+import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { flatParent as flatTreeParent } from './popover.ts'
 import { syncStates } from './states.ts'
@@ -94,12 +96,13 @@ export interface Metrics {
   height: number
   border: [number, number, number, number]
   padding: [number, number, number, number]
+  margin: [number, number, number, number]
   scrollWidth: number
   scrollHeight: number
   inline: boolean
 }
 
-const metricsBuffer = new Float64Array(15)
+const metricsBuffer = new Float64Array(19)
 
 export function metrics(id: number): Metrics | null {
   syncStates(id)
@@ -115,9 +118,10 @@ export function metrics(id: number): Metrics | null {
     height: values[3],
     border: [values[4], values[5], values[6], values[7]],
     padding: [values[8], values[9], values[10], values[11]],
-    scrollWidth: values[12],
-    scrollHeight: values[13],
-    inline: values[14] === 1,
+    margin: [values[12], values[13], values[14], values[15]],
+    scrollWidth: values[16],
+    scrollHeight: values[17],
+    inline: values[18] === 1,
   }
 }
 
@@ -494,6 +498,190 @@ const Document = {
   },
 }
 
+interface PointInit {
+  x?: number
+  y?: number
+  z?: number
+  w?: number
+}
+
+interface QuadInit {
+  p1?: PointInit
+  p2?: PointInit
+  p3?: PointInit
+  p4?: PointInit
+}
+
+class QuadImpl extends StateImpl<{ points: object[] }> {}
+
+const pointOf = (R: Realm, init: PointInit = {}): object =>
+  createPoint(R, { x: init.x ?? 0, y: init.y ?? 0, z: init.z ?? 0, w: init.w ?? 1 })
+
+const quad = (R: Realm, points: PointInit[], newTarget?: Function): object =>
+  create(R, IFACE.DOMQuad, QuadImpl, [{ points: points.map((point) => pointOf(R, point)) }], newTarget)
+
+const rectQuad = (x: number, y: number, width: number, height: number): PointInit[] => [
+  { x, y },
+  { x: x + width, y },
+  { x: x + width, y: y + height },
+  { x, y: y + height },
+]
+
+const DOMQuad = {
+  construct: (R: Realm, newTarget: Function, p1?: PointInit, p2?: PointInit, p3?: PointInit, p4?: PointInit) =>
+    quad(R, [p1 ?? {}, p2 ?? {}, p3 ?? {}, p4 ?? {}], newTarget),
+  static_fromRect: (R: Realm, other: Partial<RectState> = {}) =>
+    quad(R, rectQuad(other.x ?? 0, other.y ?? 0, other.width ?? 0, other.height ?? 0)),
+  static_fromQuad: (R: Realm, other: QuadInit = {}) =>
+    quad(R, [other.p1 ?? {}, other.p2 ?? {}, other.p3 ?? {}, other.p4 ?? {}]),
+  get_p1: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[0],
+  get_p2: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[1],
+  get_p3: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[2],
+  get_p4: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[3],
+  getBounds(R: Realm, self: Platform): object {
+    const points = StateImpl.state(self as QuadImpl).points.map((point) => pointValues(point))
+    const xs = points.map((point) => point.x)
+    const ys = points.map((point) => point.y)
+    const left = Math.min(...xs)
+    const top = Math.min(...ys)
+    return rect(R, left, top, Math.max(...xs) - left, Math.max(...ys) - top)
+  },
+}
+
+type BoxType = 'margin' | 'border' | 'padding' | 'content'
+
+const IDENTITY = translation(0, 0, 0)
+
+function textParent(id: number): number {
+  const parent = parentOf(id)
+  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+}
+
+function localToViewport(id: number): { matrix: number[]; box: Metrics | null } | null {
+  if (kindOf(id) === DOCUMENT_NODE) {
+    return { matrix: IDENTITY, box: null }
+  }
+  if (kindOf(id) !== ELEMENT_NODE) {
+    const parent = textParent(id)
+    const local = parent === 0 || kindOf(parent) !== ELEMENT_NODE ? null : localToViewport(parent)
+    return local === null ? null : { matrix: local.matrix, box: null }
+  }
+  const found = metrics(id)
+  if (found === null) {
+    return null
+  }
+  const shift = scrollShift(id)
+  const transform = binding.layoutTransform(id)
+  const placed = translation(found.x, found.y, 0)
+  return {
+    matrix: multiply(translation(-shift.x, -shift.y, 0), transform.length === 0 ? placed : multiply(transform, placed)),
+    box: found,
+  }
+}
+
+function boxOffset(box: Metrics | null, type: BoxType = 'border'): [number, number] {
+  if (box === null || type === 'border') {
+    return [0, 0]
+  }
+  if (type === 'margin') {
+    return [-box.margin[3], -box.margin[0]]
+  }
+  if (type === 'padding') {
+    return [box.border[3], box.border[0]]
+  }
+  return [box.border[3] + box.padding[3], box.border[0] + box.padding[0]]
+}
+
+interface ConvertOptions {
+  fromBox?: BoxType
+  toBox?: BoxType
+}
+
+function converter(R: Realm, self: Platform, from: object, options: ConvertOptions = {}) {
+  const source = localToViewport(nodeId(from))
+  const target = localToViewport(docId(self))
+  if (source === null || target === null) {
+    throw domException(R, 'NotFoundError', 'The node has no box.')
+  }
+  const inverse = invert(target.matrix) ?? IDENTITY
+  const [fromX, fromY] = boxOffset(source.box, options.fromBox)
+  const [toX, toY] = boxOffset(target.box, options.toBox)
+  return (point: PointInit): PointInit => {
+    const [x, y] = apply(inverse, ...apply(source.matrix, (point.x ?? 0) + fromX, (point.y ?? 0) + fromY))
+    return { x: x - toX, y: y - toY }
+  }
+}
+
+function convertQuad(R: Realm, self: Platform, points: PointInit[], from: object, options?: ConvertOptions): object {
+  const convert = converter(R, self, from, options)
+  return quad(R, points.map(convert))
+}
+
+function getBoxQuads(R: Realm, self: Platform, options: { box?: BoxType; relativeTo?: object } = {}): object[] {
+  const id = docId(self)
+  const document = kindOf(id) === DOCUMENT_NODE ? id : ownerDocumentOf(id)
+  const relativeTo = options.relativeTo ?? wrap(document)!
+  const target = Platform.unwrap(relativeTo)!
+  if (kindOf(id) === DOCUMENT_NODE) {
+    const view = viewport(document)
+    return [convertQuad(R, target, rectQuad(0, 0, view.innerWidth, view.innerHeight), wrap(document)!)]
+  }
+  if (kindOf(id) !== ELEMENT_NODE) {
+    const values = clientRects(id)
+    const result: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
+      result.push(convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!))
+    }
+    return result
+  }
+  const found = metrics(id)
+  if (found === null) {
+    return []
+  }
+  const node = wrap(id)!
+  if (found.inline) {
+    const values = clientRects(id)
+    const result: object[] = []
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const points = rectQuad(
+        values[index] - found.x,
+        values[index + 1] - found.y,
+        values[index + 2],
+        values[index + 3],
+      )
+      result.push(convertQuad(R, target, points, node))
+    }
+    return result
+  }
+  const [x, y] = boxOffset(found, options.box)
+  const [border, padding, margin] = [found.border, found.padding, found.margin]
+  const inset =
+    options.box === 'margin'
+      ? [-margin[0], -margin[1], -margin[2], -margin[3]]
+      : options.box === 'padding'
+        ? border
+        : options.box === 'content'
+          ? border.map((value, side) => value + padding[side])
+          : [0, 0, 0, 0]
+  return [
+    convertQuad(R, target, rectQuad(x, y, found.width - inset[1] - inset[3], found.height - inset[0] - inset[2]), node),
+  ]
+}
+
+const GeometryUtils = {
+  getBoxQuads,
+  convertQuadFromNode: (R: Realm, self: Platform, init: QuadInit, from: object, options?: ConvertOptions) =>
+    convertQuad(R, self, [init.p1 ?? {}, init.p2 ?? {}, init.p3 ?? {}, init.p4 ?? {}], from, options),
+  convertRectFromNode: (R: Realm, self: Platform, other: object, from: object, options?: ConvertOptions) => {
+    const state = rectState(Platform.unwrap(other)!)
+    return convertQuad(R, self, rectQuad(state.x, state.y, state.width, state.height), from, options)
+  },
+  convertPointFromNode(R: Realm, self: Platform, point: PointInit, from: object, options?: ConvertOptions): object {
+    return pointOf(R, converter(R, self, from, options)(point))
+  },
+}
+
 const Range = {
   getBoundingClientRect: (R: Realm) => rect(R, 0, 0, 0, 0),
   getClientRects: (R: Realm) => create(R, IFACE.DOMRectList, RectListImpl, [{ rects: [] }]),
@@ -503,9 +691,11 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   DOMRectReadOnly: rectReadOnly(IFACE.DOMRectReadOnly),
   DOMRect,
   DOMRectList,
-  Element,
+  DOMQuad,
+  Element: { ...Element, ...GeometryUtils },
+  Text: GeometryUtils,
   HTMLElement,
-  Document,
+  Document: { ...Document, ...GeometryUtils },
   ShadowRoot: DocumentOrShadowRoot,
   Range,
 }
