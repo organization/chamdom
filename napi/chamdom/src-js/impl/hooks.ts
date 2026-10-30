@@ -16,6 +16,7 @@ export const hooks = {
   assignedSlot: (_id: number): number => 0,
   shadowHost: (_id: number): number => 0,
   shadowMode: (_id: number): string => 'open',
+  delegatesFocus: (_root: number): boolean => false,
   hasActivationBehavior: (_id: number): boolean => false,
   activationBehavior: (_R: Realm, _id: number, _event: Platform, _target: object): void => {},
   legacyPreActivation: (_R: Realm, _id: number, _event: Platform): unknown => undefined,
