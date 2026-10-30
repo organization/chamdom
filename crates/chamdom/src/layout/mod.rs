@@ -1335,7 +1335,20 @@ impl Builder<'_> {
         let mut items = Vec::new();
         self.flatten(element, &mut items);
         let has_block = items.iter().any(|item| self.item_is_block(*item));
-        if !has_block {
+        let floats_only = !has_block
+            && items.iter().any(|item| match *item {
+                Item::Element(child) => is_floating(&self.styles[&child]),
+                _ => false,
+            })
+            && items.iter().all(|item| match *item {
+                Item::Text(text) => self.is_collapsible(text),
+                Item::Element(child) => {
+                    let style = &self.styles[&child];
+                    is_floating(style) || is_out_of_flow(style)
+                }
+                Item::Generated(..) => false,
+            });
+        if !has_block && !floats_only {
             self.build_inline(index, &items);
             return;
         }
@@ -1345,7 +1358,9 @@ impl Builder<'_> {
                 Item::Text(_) => false,
                 Item::Element(child) => {
                     let style = &self.styles[&child];
-                    self.is_block_level(child) || (run.is_empty() && is_out_of_flow(style))
+                    floats_only
+                        || self.is_block_level(child)
+                        || (run.is_empty() && is_out_of_flow(style))
                 }
                 Item::Generated(..) => self.item_is_block(item),
             };
