@@ -156,18 +156,25 @@ const storedScroll = (id: number): { top: number; left: number } | undefined => 
 }
 
 export function scrollShift(id: number): { x: number; y: number } {
-  const view = viewport(ownerDocumentOf(id))
-  const shift = { x: view.scrollX, y: view.scrollY }
-  for (
-    let ancestor = flatParent(id);
-    ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-    ancestor = flatParent(ancestor)
-  ) {
-    const scroll = storedScroll(ancestor)
+  const shift = { x: 0, y: 0 }
+  let fixed = false
+  for (let node = kindOf(id) === ELEMENT_NODE ? id : flatParent(id); node !== 0 && kindOf(node) === ELEMENT_NODE;) {
+    const container = binding.containingBlock(node)
+    if (container === 0) {
+      fixed = position(node) === 'fixed'
+      break
+    }
+    const scroll = storedScroll(container)
     if (scroll !== undefined) {
       shift.x += scroll.left
       shift.y += scroll.top
     }
+    node = container
+  }
+  if (!fixed) {
+    const view = viewport(ownerDocumentOf(id))
+    shift.x += view.scrollX
+    shift.y += view.scrollY
   }
   return shift
 }
@@ -177,7 +184,7 @@ const apply = (matrix: number[], x: number, y: number): [number, number] => {
   return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
 }
 
-function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
+export function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
   const shift = scrollShift(id)
   const transform = binding.layoutTransform(id)
   if (transform.length === 0) {
