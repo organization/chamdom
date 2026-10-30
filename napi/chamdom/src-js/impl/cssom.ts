@@ -355,7 +355,7 @@ const CSSMediaRule = {
       self,
     ))
   },
-  get_matches: () => false,
+  get_matches: (_: Realm, self: Platform) => binding.ruleMatches(ruleState(self).sheet, ruleState(self).key),
 }
 
 const ruleNames = (self: Platform): string[] => binding.ruleNames(ruleState(self).sheet, ruleState(self).key)
@@ -517,7 +517,7 @@ export const cssomImplementations = {
   CSSStyleRule,
   CSSConditionRule,
   CSSMediaRule,
-  CSSSupportsRule: {},
+  CSSSupportsRule: { get_matches: CSSMediaRule.get_matches },
   CSSFontFaceRule: {
     get_style(R: Realm, self: Platform): object {
       const state = ruleState(self)

@@ -1468,6 +1468,32 @@ impl Tree {
         }
     }
 
+    pub fn rule_matches(&self, handle: u32, key: usize) -> bool {
+        match self.rule(handle, key) {
+            Some(CssRule::Media(rule)) => {
+                let Some(record) = self.sheet(handle) else {
+                    return false;
+                };
+                let document = self.document(record.document);
+                let viewport = document.viewport.unwrap_or(DEFAULT_VIEWPORT);
+                let device = make_device(
+                    viewport,
+                    document.screen.unwrap_or(viewport),
+                    document.quirks_mode,
+                );
+                rule.media_queries
+                    .read_with(&self.store.style_lock.read())
+                    .evaluate(
+                        &device,
+                        quirks(document.quirks_mode),
+                        &mut CustomMediaEvaluator::none(),
+                    )
+            }
+            Some(CssRule::Supports(rule)) => rule.enabled,
+            _ => false,
+        }
+    }
+
     pub fn rule_container_conditions(&self, handle: u32, key: usize) -> Vec<String> {
         let Some(CssRule::Container(rule)) = self.rule(handle, key) else {
             return Vec::new();

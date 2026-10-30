@@ -1377,6 +1377,11 @@ pub fn rule_condition(sheet: u32, key: f64) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_matches(sheet: u32, key: f64) -> bool {
+    with(|tree| tree.rule_matches(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
 pub fn rule_container_conditions(sheet: u32, key: f64) -> Vec<String> {
     with(|tree| tree.rule_container_conditions(sheet, rule_key(key)))
 }
