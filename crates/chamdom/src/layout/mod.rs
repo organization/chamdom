@@ -32,13 +32,13 @@ use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
-    CoreStyle, DetailedGridInfo, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, Layout,
-    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
-    LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate,
-    OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode, Size, SizingMode,
-    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_oof_layout, compute_root_layout,
+    CoreStyle, DetailedGridInfo, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
+    GridItemStyle, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
+    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath,
+    MaybeResolve, OofCandidate, OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode,
+    Size, SizingMode, TraversePartialTree, TraverseTree, compute_block_layout,
+    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
+    compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
 use self::fonts::TextContext;
@@ -1056,6 +1056,64 @@ fn out_of_flow_container(layout: &DocumentLayout, index: usize) -> Option<usize>
     (item.parent.is_some() || claimed).then_some(container)
 }
 
+fn grid_area(container: &LayoutBox, item: &LayoutBox, area: Rect<f32>) -> Option<Rect<f32>> {
+    let grid = container.grid.as_deref()?;
+    let mode = container.style.writing_mode;
+    let origin = container.origin;
+    let size = container.layout.size;
+    let local = Rect {
+        left: area.left - origin.x,
+        right: area.right - origin.x,
+        top: area.top - origin.y,
+        bottom: area.bottom - origin.y,
+    };
+    let block = if mode.is_vertical_lr() {
+        (local.left, local.right)
+    } else {
+        (size.width - local.right, size.width - local.left)
+    };
+    let logical = if mode.is_vertical() {
+        Rect {
+            left: local.top,
+            right: local.bottom,
+            top: block.0,
+            bottom: block.1,
+        }
+    } else {
+        local
+    };
+    let style = TaffyStyloStyle::new_in(&*item.style, item.flags, item.context);
+    let resolved = grid.resolve_absolute_grid_area(
+        style.grid_row(),
+        style.grid_column(),
+        TaffyStyloStyle::new(&*container.style, container.flags).direction(),
+        logical,
+    );
+    let physical = if !mode.is_vertical() {
+        resolved
+    } else if mode.is_vertical_lr() {
+        Rect {
+            left: resolved.top,
+            right: resolved.bottom,
+            top: resolved.left,
+            bottom: resolved.right,
+        }
+    } else {
+        Rect {
+            left: size.width - resolved.bottom,
+            right: size.width - resolved.top,
+            top: resolved.left,
+            bottom: resolved.right,
+        }
+    };
+    Some(Rect {
+        left: physical.left + origin.x,
+        right: physical.right + origin.x,
+        top: physical.top + origin.y,
+        bottom: physical.bottom + origin.y,
+    })
+}
+
 fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
     let (width, height) = layout.key.viewport;
     let initial = Rect {
@@ -1075,11 +1133,12 @@ fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
             };
             let container = &layout.boxes[container];
             let area = padding_box(container);
-            Rect {
+            let area = Rect {
                 right: area.right - container.layout.scrollbar_size.width,
                 bottom: area.bottom - container.layout.scrollbar_size.height,
                 ..area
-            }
+            };
+            grid_area(container, &layout.boxes[index], area).unwrap_or(area)
         }
         Position::Sticky => ancestors
             .filter(|ancestor| is_scroll_container(ancestor))
