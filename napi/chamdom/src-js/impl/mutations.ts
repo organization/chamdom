@@ -6,6 +6,7 @@ import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
 import { attrState } from './attr.ts'
 import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { noteMarkup } from './dialog.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
 import type { SanitizerConfig } from './sanitizer.ts'
 import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
@@ -76,6 +77,7 @@ export const mutations = {
   setInnerHTML(R: Realm, id: number, html: string): void {
     const registry = fragmentRegistry(id)
     noteRemoval(id, binding.templateContents(id))
+    noteMarkup(html)
     binding.setInnerHtml(id, html)
     parsedWithRegistry(id, registry)
     parsed(id)
@@ -90,6 +92,7 @@ export const mutations = {
     registryContext: number | null = context,
   ): number {
     const registry = registryContext === null ? null : fragmentRegistry(registryContext)
+    noteMarkup(html)
     const fragment = binding.parseFragment(context, html, allowShadowRoots, runScripts, sanitizer)
     if (registryContext !== null) {
       parsedWithRegistry(fragment, registry)

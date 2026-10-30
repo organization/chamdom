@@ -5,6 +5,7 @@ import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { openElementsParsed } from './dialog.ts'
 import { documentState, newDocument, originOf, registerDocument } from './document.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -37,6 +38,7 @@ export const DOMParser = {
       const document = binding.parseHtml(markup, false)
       registerDocument(R, document, { contentType: 'text/html', url })
       hooks.registerParsedShadowRoots(document)
+      openElementsParsed(document, markup)
       return wrap(document)!
     }
     return wrap(parseXMLDocument(R, markup, type, url))!
@@ -47,6 +49,7 @@ function parseHTMLDocument(R: Realm, html: string, options: { sanitizer?: unknow
   const document = binding.parseHtmlSanitized(html, sanitizerConfig(R, options, safe))
   registerDocument(R, document, { contentType: 'text/html', url: 'about:blank', origin: originOf(R.document) })
   hooks.registerParsedShadowRoots(document)
+  openElementsParsed(document, html)
   return wrap(document)!
 }
 
