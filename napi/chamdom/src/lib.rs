@@ -1163,6 +1163,11 @@ pub fn source_size(document: u32, sizes: String) -> f64 {
 }
 
 #[napi(catch_unwind)]
+pub fn set_prefers_dark(document: u32, dark: bool) {
+    with(|tree| tree.set_prefers_dark(node(document), dark));
+}
+
+#[napi(catch_unwind)]
 pub fn match_container(element: u32, query: String) -> bool {
     with(|tree| tree.match_container(node(element), &query))
 }

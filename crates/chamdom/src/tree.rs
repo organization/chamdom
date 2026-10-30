@@ -151,6 +151,7 @@ pub struct DocumentRecord {
     pub template_owner: Option<NodeId>,
     pub viewport: Option<(f32, f32)>,
     pub screen: Option<(f32, f32)>,
+    pub prefers_dark: bool,
 }
 
 pub struct Doctype {
