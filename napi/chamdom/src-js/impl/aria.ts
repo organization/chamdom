@@ -31,7 +31,7 @@ const REFERENCE_ATTRIBUTES = new Set(
   (ATTRIBUTES.Element ?? []).filter((name) => /^aria.*Elements?$/.test(name)).map(contentName),
 )
 
-export function inReferenceScope(id: number, target: number): boolean {
+function inReferenceScope(id: number, target: number): boolean {
   const root = rootOf(target)
   if (root === target) {
     return false
