@@ -521,6 +521,29 @@ export const fetchExternalModule = (
     linkModuleScript(R, script, element),
   )
 
+const PRELOAD_TYPES: Record<string, ModuleType> = {
+  '': 'javascript',
+  audioworklet: 'javascript',
+  json: 'json',
+  paintworklet: 'javascript',
+  script: 'javascript',
+  serviceworker: 'javascript',
+  sharedworker: 'javascript',
+  style: 'css',
+  worker: 'javascript',
+}
+
+export function fetchModulePreload(
+  R: Realm,
+  url: string,
+  as: string | null,
+  integrity: string | null,
+  element: number,
+): Promise<ModuleScript | null> | null {
+  const type = PRELOAD_TYPES[asciiLowercase(as ?? '')]
+  return type === undefined ? null : fetchSingle(R, url, type, element, integrity ?? undefined)
+}
+
 export const fetchInlineModule = (
   R: Realm,
   source: string,
