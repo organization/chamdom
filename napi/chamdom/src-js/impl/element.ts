@@ -48,7 +48,9 @@ export function orderedSet(value: string): string[] {
   return tokens
 }
 
-const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id)
+const hasOpenSteps = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog'
+
+const wantsOldValue = (id: number): boolean => hasObservers() || isCustom(id) || hasOpenSteps(id)
 
 class AttributeCache {
   readonly #ids = new Uint32Array(4096)

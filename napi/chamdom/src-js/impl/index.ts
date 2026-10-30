@@ -113,7 +113,15 @@ import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
-import { HTMLDialogElement, forgetModal } from './dialog.ts'
+import {
+  HTMLDialogElement,
+  forgetModal,
+  forgetOpenElements,
+  openElementAttributeChanged,
+  openElementInserted,
+  openElementRemoved,
+  syncOpenElements,
+} from './dialog.ts'
 import {
   forgetPopovers,
   hideRemovedPopovers,
@@ -322,8 +330,11 @@ hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
-hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
+hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
+  if (namespace === null && localName === 'open' && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog') {
+    openElementAttributeChanged(id, oldValue, value)
+  }
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
   } else if (namespace === null && localName === 'inert' && value !== null) {
@@ -371,6 +382,7 @@ Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
   syncFormAssociated()
+  syncOpenElements()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
@@ -775,10 +787,14 @@ function staticNodeListLive(R: Realm, root: number, filter: (id: number) => bool
 export { namespaceOf, NS_HTML, elementLocalName }
 
 hooks.htmlConstructor = htmlConstructor
-hooks.insertedFromLog = (node) => connected(node)
+hooks.insertedFromLog = (node) => {
+  connected(node)
+  openElementInserted(node)
+}
 hooks.removedFromLog = (node, parent) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
+    openElementRemoved(node)
   }
 }
 hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
@@ -853,6 +869,7 @@ function releaseDocuments(documents: number[]): void {
   forgetNonces(released)
   forgetSubmissionValues(released)
   forgetPopovers(released)
+  forgetOpenElements(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)

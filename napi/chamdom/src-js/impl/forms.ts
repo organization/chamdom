@@ -1828,8 +1828,13 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
       dialog = parentOf(dialog)
     }
     if (dialog !== 0) {
-      const result = submitter !== form ? (getAttributeValue(submitter, 'value') ?? undefined) : undefined
-      closeDialog(R, Platform.unwrap(wrap(dialog)!)!, result)
+      const result =
+        submitter === form
+          ? null
+          : isHTML(submitter, 'input') && inputType(submitter) === 'image'
+            ? '0,0'
+            : getAttributeValue(submitter, 'value')
+      closeDialog(R, dialog, result, 0)
     }
     return
   }
