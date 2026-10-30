@@ -8,7 +8,7 @@ chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The
 
 Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `chamdom` branch of [organization/stylo](https://github.com/organization/stylo), a fork of `servo/stylo` that starts from its `main` branch. The workspace `Cargo.toml` patches every Stylo crate to that branch, and `Cargo.lock` pins the commit. `stylo_taffy` is copied into `vendor/stylo_taffy` from its 0.3.0-beta.4 release, with Blitz's changes for that Stylo applied. Each document gets one `Stylist`, created on its first style query.
 
-The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on. It also builds the standard properties and values that upstream compiles only for Gecko, such as scroll snapping, column rules, the `break-*` values, motion path, `contain-intrinsic-*`, SVG presentation properties and the ruby `display` types, each behind a `layout.css.*.enabled` pref.
+The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on. It also builds the standard properties and values that upstream compiles only for Gecko, such as scroll snapping, column rules, the `break-*` values, motion path, `contain-intrinsic-*`, SVG presentation properties and the ruby `display` types, each behind a `layout.css.*.enabled` pref. It also adds the CSS gap decoration properties, which upstream Stylo does not define: `row-rule-*`, `rule-*`, `*-rule-inset-*`, `*-rule-break`, `*-rule-visibility-items` and `rule-overlap`. `column-rule-color`, `column-rule-style` and `column-rule-width` now take lists with `repeat()`. The width, style and color lists animate discretely.
 
 ### Stylesheets and CSSOM
 
@@ -99,9 +99,9 @@ The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elemen
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 192,914 / 221,865 | 156,208 / 219,494 |
-| The 2,576 CSS and observer files | 41,114 / 49,458   | 28,391 / 47,890   |
-| The 1,186 CSS `parsing/` files   | 27,190 / 31,982   | 18,423 / 31,882   |
+| All 9,153 files                  | 194,329 / 221,881 | 156,208 / 219,494 |
+| The 2,576 CSS and observer files | 42,530 / 49,474   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 28,590 / 31,982   | 18,423 / 31,882   |
 
 The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
