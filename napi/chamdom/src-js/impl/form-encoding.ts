@@ -54,8 +54,13 @@ export const textPlain = (entries: Entry[], encoding: string): Uint8Array =>
 
 const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
 
-export async function multipart(entries: Entry[], encoding: string): Promise<{ body: Uint8Array; boundary: string }> {
-  const boundary = `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
+export const formBoundary = (): string => `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
+
+export async function multipart(
+  entries: Entry[],
+  encoding: string,
+  boundary = formBoundary(),
+): Promise<{ body: Uint8Array; boundary: string }> {
   const parts: Uint8Array[] = []
   const text = (value: string): number => parts.push(encodeText(value, encoding))
   for (const [name, value] of entries) {
