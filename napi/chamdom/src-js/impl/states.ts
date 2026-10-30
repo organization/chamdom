@@ -11,6 +11,8 @@ import { hooks } from './hooks.ts'
 import { isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
+const ACTIVE = 1
+const HOVER = 4
 const FOCUS = 2
 const FOCUS_RING = 1073741824
 const FOCUS_WITHIN = 2147483648
@@ -160,6 +162,32 @@ function flatParent(id: number): number {
 
 let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
+let pointerTargets = new Set<number>()
+
+const pointed = new Map<number, { active: number; hover: number }>()
+
+export function setPointerState(document: number, kind: 'active' | 'hover', element: number): void {
+  let state = pointed.get(document)
+  if (state === undefined) {
+    state = { active: 0, hover: 0 }
+    pointed.set(document, state)
+  }
+  if (state[kind] !== element) {
+    state[kind] = element
+    stateChanges++
+  }
+}
+
+function userActionChain(element: number): Set<number> {
+  const chain = new Set<number>()
+  for (let node = element; node !== 0; node = flatParent(node)) {
+    chain.add(node)
+    if (kindOf(node) === ELEMENT_NODE && (isModal(node) || isPopoverOpen(node))) {
+      break
+    }
+  }
+  return chain
+}
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
@@ -181,12 +209,16 @@ export function syncStates(context: number): void {
   for (let node = active; node !== 0; node = flatParent(node)) {
     chain.add(node)
   }
+  const pointer = pointed.get(document)
+  const pressed = userActionChain(pointer?.active ?? 0)
+  const hovered = userActionChain(pointer?.hover ?? 0)
   const targets = stateTargets(root, designMode)
   const isEditingHost = editability()
-  for (const id of [...focusTargets, ...chain, ...focusHosts]) {
+  for (const id of [...focusTargets, ...chain, ...focusHosts, ...pointerTargets, ...pressed, ...hovered]) {
     targets.add(id)
   }
   focusTargets = new Set([...chain, ...focusHosts])
+  pointerTargets = new Set([...pressed, ...hovered])
   for (const id of popoverTargets) {
     targets.add(id)
   }
@@ -214,6 +246,12 @@ export function syncStates(context: number): void {
     }
     if (chain.has(id)) {
       bits += FOCUS_WITHIN
+    }
+    if (pressed.has(id)) {
+      bits += ACTIVE
+    }
+    if (hovered.has(id)) {
+      bits += HOVER
     }
     if (id === target) {
       bits += URL_TARGET
