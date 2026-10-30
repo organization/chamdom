@@ -497,8 +497,12 @@ const LAYOUT_RESOLVED = new Set([
   'left',
   'grid-template-columns',
   'grid-template-rows',
+  'transform',
+  '-webkit-transform',
   'transform-origin',
+  '-webkit-transform-origin',
   'perspective-origin',
+  '-webkit-perspective-origin',
 ])
 const USED_SIZES = new Set(['width', 'height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'])
 const PADDING_SIDES: Record<string, number> = {
