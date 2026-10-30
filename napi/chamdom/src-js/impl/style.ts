@@ -12,7 +12,7 @@ import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isModal } from './dialog.ts'
-import { baseURL, documentState, parseURL } from './document.ts'
+import { baseURL, originOf, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 
 interface StyleState {
@@ -409,8 +409,8 @@ export function styleSheetText(
     if (nosniff === 'nosniff' && essence !== 'text/css') {
       return null
     }
-    const origin = new URL(documentState(document).url).origin
-    const sameOrigin = (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
+    const origin = new URL(originOf(document)).origin
+    const sameOrigin = origin !== 'null' && (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
     if (valid && essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
       return null
     }
