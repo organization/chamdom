@@ -6,6 +6,7 @@ import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, splitOnWhitespace } from './element.ts'
 import { idOfSelf } from './node.ts'
+import { enumeratedAttribute } from './reflect.ts'
 import { shadowHost } from './shadow.ts'
 import { rootOf } from './tree.ts'
 
@@ -138,6 +139,36 @@ for (const idl of ATTRIBUTES.Element ?? []) {
     reflection[`set_${idl}`] = (R: Realm, self: Platform, value: object | null): void =>
       setExplicit(R, self, content, value === null ? null : [value])
   }
+}
+
+const BOOLEAN = ['true', 'false']
+const TRISTATE = ['true', 'false', 'mixed']
+
+const ENUMERATED: [string, string[], string | null][] = [
+  ['ariaAtomic', BOOLEAN, 'false'],
+  ['ariaAutoComplete', ['inline', 'list', 'both', 'none'], 'none'],
+  ['ariaBusy', BOOLEAN, 'false'],
+  ['ariaChecked', TRISTATE, null],
+  ['ariaCurrent', ['page', 'step', 'location', 'date', 'time', 'true', 'false'], 'true'],
+  ['ariaDisabled', BOOLEAN, 'false'],
+  ['ariaExpanded', BOOLEAN, null],
+  ['ariaHasPopup', ['true', 'false', 'menu', 'dialog', 'listbox', 'tree', 'grid'], 'false'],
+  ['ariaHidden', BOOLEAN, 'false'],
+  ['ariaInvalid', ['true', 'false', 'spelling', 'grammar'], 'true'],
+  ['ariaLive', ['polite', 'assertive', 'off'], 'off'],
+  ['ariaModal', BOOLEAN, 'false'],
+  ['ariaMultiLine', BOOLEAN, 'false'],
+  ['ariaMultiSelectable', BOOLEAN, 'false'],
+  ['ariaOrientation', ['horizontal', 'vertical'], null],
+  ['ariaPressed', TRISTATE, null],
+  ['ariaReadOnly', BOOLEAN, 'false'],
+  ['ariaRequired', BOOLEAN, 'false'],
+  ['ariaSelected', BOOLEAN, null],
+  ['ariaSort', ['ascending', 'descending', 'other', 'none'], 'none'],
+]
+
+for (const [idl, keywords, invalid] of ENUMERATED) {
+  Object.assign(reflection, enumeratedAttribute(idl, contentName(idl), keywords, null, invalid))
 }
 
 export const ariaImplementations = { Element: reflection }
