@@ -429,7 +429,7 @@ function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolea
     return true
   }
   const origin = new URL(originOf(ownerDocumentOf(id))).origin
-  return urls.every((url) => url.startsWith('data:') || new URL(url).origin === origin)
+  return urls.every((url) => /^(?:data|blob):/i.test(url) || new URL(url).origin === origin)
 }
 
 const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.document === ownerDocumentOf(id)
