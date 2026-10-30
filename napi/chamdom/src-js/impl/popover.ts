@@ -20,11 +20,13 @@ import {
 } from './focus.ts'
 import { embeddedImplementations } from './embedded.ts'
 import {
+  checkRadio,
   formOwner,
   inputType,
   isDisabled,
   isSteppable,
   isSubmitButton,
+  nextRadio,
   noteUserInput,
   stepControl,
   stepSelect,
@@ -862,6 +864,7 @@ function keyboardActivatable(id: number, space: boolean): boolean {
 }
 
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
+const ARROW_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'])
 
 export function dispatchTrustedEvent(target: object, event: object): boolean {
   const impl = Platform.unwrap(event)!
@@ -902,7 +905,12 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     noteUserInput(node)
   }
   if (notCanceled && node !== 0) {
-    if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
+    const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
+    const radio = arrow ? nextRadio(node, init.key === 'ArrowDown' || init.key === 'ArrowRight') : 0
+    if (radio !== 0) {
+      focus(global, radio, {})
+      checkRadio(global, radio)
+    } else if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
       stepSelect(global, node, init.key === 'ArrowDown')
     } else if (state.type === 'keydown' && init.key === 'Tab') {
       setActivated(0, false)

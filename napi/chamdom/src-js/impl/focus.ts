@@ -5,7 +5,7 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import { commitUserInput, isDisabled, labeledControl } from './forms.ts'
+import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
@@ -398,13 +398,13 @@ export function setNavigationStart(node: number): void {
 
 export function navigateSequentially(R: Realm, document: number, backward: boolean): void {
   const elements = flatTreeElements(document)
-  const order = sequentialFocusOrder(document, elements)
   const focused = focusedElement(document)
   const marked = documentState(document).navigationStart ?? 0
   const start =
     marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
       ? marked
       : focused
+  const order = sequentialFocusOrder(document, elements).filter((id) => id === start || isRadioNavigationTarget(id))
   let index = order.indexOf(start)
   if (start === 0) {
     index = backward ? order.length : -1
