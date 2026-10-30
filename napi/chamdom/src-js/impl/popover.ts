@@ -13,6 +13,7 @@ import { formOwner, inputType, isDisabled, isSubmitButton } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
+import { notifyActivation } from './window.ts'
 import { noteStateChange } from './states.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -296,6 +297,7 @@ function processCloseWatchers(R: Realm): void {
 }
 
 function notifyUserActivation(R: Realm): void {
+  notifyActivation(R)
   const manager = closeWatcherManager(R)
   if (manager.nextAllowsGroup) {
     manager.allowed++
