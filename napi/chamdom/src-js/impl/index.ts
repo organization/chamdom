@@ -143,12 +143,16 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
+  flushSelectedContent,
   forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
   isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
+  selectedContentInserted,
+  selectedContentMoved,
+  selectedContentRemoved,
   setLabelClick,
   setWrapperLookup,
 } from './forms.ts'
@@ -341,6 +345,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   if (
     localName === 'checked' ||
     localName === 'selected' ||
+    localName === 'size' ||
+    localName === 'multiple' ||
+    localName === 'disabled' ||
     localName === 'type' ||
     localName === 'name' ||
     localName === 'form' ||
@@ -374,6 +381,7 @@ hooks.afterMutation = (R) => {
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
+  flushSelectedContent(R)
   if (hasShadowRoots()) {
     refreshSlots()
   }
@@ -778,14 +786,21 @@ function staticNodeListLive(R: Realm, root: number, filter: (id: number) => bool
 export { namespaceOf, NS_HTML, elementLocalName }
 
 hooks.htmlConstructor = htmlConstructor
-hooks.insertedFromLog = (node) => connected(node)
+hooks.insertedFromLog = (node) => {
+  connected(node)
+  selectedContentInserted(node)
+}
 hooks.removedFromLog = (node, parent) => {
+  selectedContentRemoved(node, parent)
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
   }
 }
 hooks.adoptedFromLog = (node, oldDocument) => adopted(node, oldDocument)
-hooks.movedFromLog = (node) => moved(node)
+hooks.movedFromLog = (node) => {
+  moved(node)
+  selectedContentMoved(node)
+}
 implementations.Window.get_customElements = (R: Realm) => registryFor(R)
 
 let reporting = false

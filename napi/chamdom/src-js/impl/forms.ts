@@ -37,11 +37,13 @@ import { closeDialog } from './dialog.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
 import { type FormRequest, hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
+import { enableMutationLog } from './observers.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseFloatingPoint, parseNonNegativeInteger, reflect } from './reflect.ts'
 import {
   bumpAttributeVersion,
   childrenOf,
+  firstChildOf,
   following,
   followingSkippingChildren,
   isInclusiveAncestor,
@@ -816,6 +818,181 @@ function selectedIndex(select: number): number {
   return optionsOf(select).findIndex(isOptionSelected)
 }
 
+function selectedContentSelect(id: number): number {
+  let select = 0
+  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'option', 'selectedcontent') || (select !== 0 && isHTML(ancestor, 'select'))) {
+      return 0
+    }
+    if (isHTML(ancestor, 'select')) {
+      select = ancestor
+    }
+  }
+  return select
+}
+
+function updateSelectedContent(R: Realm, select: number, selectedContent: number): void {
+  pendingSelectedContents.delete(selectedContent)
+  const option = optionsOf(select).find(isOptionSelected)
+  if (option === undefined) {
+    mutations.replaceAll(R, 0, selectedContent)
+    return
+  }
+  const fragment = binding.createDocumentFragment(ownerDocumentOf(option))
+  for (const child of childrenOf(option)) {
+    mutations.append(R, mutations.clone(R, child, true), fragment)
+  }
+  mutations.replaceAll(R, fragment, selectedContent)
+}
+
+const selectedContentsOf = (select: number): number[] =>
+  Array.from(binding.querySelectorAll(select, 'selectedcontent') ?? []).filter(
+    (id) => isHTML(id, 'selectedcontent') && selectedContentSelect(id) === select,
+  )
+
+function updateSelectedContents(R: Realm, select: number): void {
+  pendingSelects.delete(select)
+  if (isMultiple(select)) {
+    return
+  }
+  for (const selectedContent of selectedContentsOf(select)) {
+    updateSelectedContent(R, select, selectedContent)
+  }
+}
+
+const selectedOptions = (select: number): string => optionsOf(select).filter(optionSelected).join()
+
+function selectionChanged(select: number): boolean {
+  const before = selectedOptions(select)
+  runSelectedness(select)
+  return selectedOptions(select) !== before
+}
+
+function resetSelectedness(R: Realm, select: number, changed: boolean, mutate: () => void): void {
+  const before = selectedOptions(select)
+  mutate()
+  runSelectedness(select)
+  if (changed || selectedOptions(select) !== before) {
+    updateSelectedContents(R, select)
+  }
+}
+
+const pendingSelects = new Set<number>()
+const pendingSelectedContents = new Set<number>()
+const insertedRoots: number[] = []
+
+function queueSelectUpdate(select: number): void {
+  if (pendingSelects.has(select)) {
+    return
+  }
+  pendingSelects.add(select)
+  queueMicrotask(() => {
+    if (pendingSelects.has(select)) {
+      updateSelectedContents(realmOfNode(select), select)
+    }
+  })
+}
+
+export function selectedContentInserted(node: number): void {
+  if (kindOf(node) === ELEMENT_NODE) {
+    insertedRoots.push(node)
+  }
+}
+
+export function selectedContentConnected(id: number): void {
+  enableMutationLog()
+  insertedRoots.push(id)
+}
+
+const optionsAndSelectedContents = (root: number): number[] => [
+  ...(isHTML(root, 'option', 'selectedcontent') ? [root] : []),
+  ...(firstChildOf(root) === 0 ? [] : (binding.querySelectorAll(root, 'option, selectedcontent') ?? [])),
+]
+
+export function selectedContentRemoved(node: number, parent: number): void {
+  if (kindOf(node) !== ELEMENT_NODE) {
+    return
+  }
+  const select = isHTML(parent, 'select') ? parent : selectOf(parent)
+  if (select === 0) {
+    return
+  }
+  const removed = optionsAndSelectedContents(node).filter((id) => isHTML(id, 'option'))
+  if (removed.length > 0 && (removed.some(optionSelected) || selectionChanged(select))) {
+    queueSelectUpdate(select)
+  }
+}
+
+export function selectedContentMoved(node: number): void {
+  if (kindOf(node) !== ELEMENT_NODE) {
+    return
+  }
+  for (const id of optionsAndSelectedContents(node)) {
+    if (isHTML(id, 'option')) {
+      const select = selectOf(id)
+      if (select !== 0 && !isInclusiveAncestor(node, select) && (optionSelected(id) || selectionChanged(select))) {
+        queueSelectUpdate(select)
+      }
+      continue
+    }
+    const select = selectedContentSelect(id)
+    if (select === 0 || isMultiple(select) || isInclusiveAncestor(node, select) || pendingSelectedContents.has(id)) {
+      continue
+    }
+    pendingSelectedContents.add(id)
+    queueMicrotask(() => {
+      const current = selectedContentSelect(id)
+      if (pendingSelectedContents.delete(id) && current !== 0 && !isMultiple(current)) {
+        updateSelectedContent(realmOfNode(id), current, id)
+      }
+    })
+  }
+}
+
+export function flushSelectedContent(R: Realm): void {
+  if (insertedRoots.length === 0) {
+    return
+  }
+  const roots = insertedRoots.splice(0)
+  const seen = new Set<number>()
+  const batches = roots.map((root) =>
+    optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
+  )
+  const changed = new Map<number, boolean>()
+  roots.forEach((root, index) => {
+    const later = roots.slice(index + 1)
+    for (const option of batches[index]) {
+      const select = isHTML(option, 'option') ? selectOf(option) : 0
+      if (select === 0 || isInclusiveAncestor(root, select)) {
+        continue
+      }
+      if (!changed.has(select)) {
+        changed.set(select, selectionChanged(select))
+      }
+      const present = selectedContentsOf(select).some((id) => !later.some((other) => isInclusiveAncestor(other, id)))
+      if (present && (changed.get(select) || isOptionSelected(option))) {
+        queueSelectUpdate(select)
+      }
+    }
+  })
+  for (const id of batches.flat()) {
+    if ((read(id, KIND) & CONNECTED) === 0) {
+      continue
+    }
+    if (isHTML(id, 'option')) {
+      const select = selectOf(id)
+      if (select !== 0 && pendingSelects.has(select)) {
+        updateSelectedContents(R, select)
+      }
+      continue
+    }
+    const select = selectedContentSelect(id)
+    if (select !== 0 && !isMultiple(select) && !pendingSelects.has(select)) {
+      updateSelectedContent(R, select, id)
+    }
+  }
+}
+
 export function resetControl(R: Realm, id: number): void {
   if (isHTML(id, 'input')) {
     const state = controlState(id)
@@ -834,6 +1011,7 @@ export function resetControl(R: Realm, id: number): void {
       controlState(option).dirtySelected = false
     }
     runSelectedness(id)
+    updateSelectedContents(R, id)
   } else if (isHTML(id, 'output')) {
     const state = controlState(id)
     if (state.dirtyValue) {
@@ -1649,7 +1827,7 @@ const HTMLSelectElement = {
     return (extra.selectedOptions ??= selectedOptionsCollection(R, idOfSelf(self))) as object
   },
   get_selectedIndex: (_: Realm, self: Platform) => selectedIndex(idOfSelf(self)),
-  set_selectedIndex(_: Realm, self: Platform, index: number): void {
+  set_selectedIndex(R: Realm, self: Platform, index: number): void {
     const select = idOfSelf(self)
     settleSelectedness(select)
     const options = optionsOf(select)
@@ -1659,9 +1837,10 @@ const HTMLSelectElement = {
         controlState(options[i]).dirtySelected = true
       }
     }
+    updateSelectedContents(R, select)
   },
   get_value: (_: Realm, self: Platform) => selectValue(idOfSelf(self)),
-  set_value(_: Realm, self: Platform, value: string): void {
+  set_value(R: Realm, self: Platform, value: string): void {
     const select = idOfSelf(self)
     settleSelectedness(select)
     let found = false
@@ -1673,6 +1852,7 @@ const HTMLSelectElement = {
         found = true
       }
     }
+    updateSelectedContents(R, select)
   },
   showPicker: (R: Realm, self: Platform) => showPicker(R, idOfSelf(self)),
 }
@@ -1712,17 +1892,20 @@ const HTMLOptionElement = {
     return getAttributeValue(id, 'label') ?? optionText(id)
   },
   get_selected: (_: Realm, self: Platform) => isOptionSelected(idOfSelf(self)),
-  set_selected(_: Realm, self: Platform, value: boolean): void {
+  set_selected(R: Realm, self: Platform, value: boolean): void {
     const id = idOfSelf(self)
     const select = selectOf(id)
     if (value && select !== 0 && !isMultiple(select)) {
       selectOption(select, id)
-      return
+    } else {
+      setSelected(id, value)
+      controlState(id).dirtySelected = true
+      if (select !== 0) {
+        runSelectedness(select)
+      }
     }
-    setSelected(id, value)
-    controlState(id).dirtySelected = true
     if (select !== 0) {
-      runSelectedness(select)
+      updateSelectedContents(R, select)
     }
   },
   get_value: (_: Realm, self: Platform) => optionValue(idOfSelf(self)),
@@ -2856,16 +3039,27 @@ export function controlAttributeChanged(R: Realm, id: number, localName: string,
     const state = peekState(id)
     if (state === undefined || !state.dirtySelected) {
       const select = selectOf(id)
-      if (value !== null && select !== 0 && !isMultiple(select)) {
-        for (const option of optionsOf(select)) {
-          setSelected(option, option === id)
+      const apply = (): void => {
+        if (value !== null && select !== 0 && !isMultiple(select)) {
+          for (const option of optionsOf(select)) {
+            setSelected(option, option === id)
+          }
+        } else {
+          setSelected(id, value !== null)
         }
+      }
+      if (select === 0) {
+        apply()
       } else {
-        setSelected(id, value !== null)
+        resetSelectedness(R, select, false, apply)
       }
-      if (select !== 0) {
-        runSelectedness(select)
-      }
+    }
+  } else if ((localName === 'size' || localName === 'multiple') && isHTML(id, 'select')) {
+    resetSelectedness(R, id, localName === 'multiple', () => {})
+  } else if (localName === 'disabled' && isHTML(id, 'option', 'optgroup')) {
+    const select = isHTML(id, 'option') ? selectOf(id) : isHTML(parentOf(id), 'select') ? parentOf(id) : 0
+    if (select !== 0) {
+      resetSelectedness(R, select, false, () => {})
     }
   }
 }
