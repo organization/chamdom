@@ -413,7 +413,7 @@ const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.
 
 const deferred = new Map<number, () => void>()
 
-function scriptingEnabled(id: number): boolean {
+export function scriptingEnabled(id: number): boolean {
   const R = realmOfNode(id)
   if (!R.runScripts) {
     return false

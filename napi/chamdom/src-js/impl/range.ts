@@ -17,6 +17,7 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
+import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
@@ -660,7 +661,7 @@ export const Range = {
     ) {
       element = check(R, binding.createElement(ownerDocumentOf(state.start), 'body'))
     }
-    return wrap(mutations.parseFragment(element, html, false, true))!
+    return wrap(mutations.parseFragment(element, html, false, scriptingEnabled(element)))!
   },
 }
 
