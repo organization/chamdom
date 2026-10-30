@@ -315,6 +315,17 @@ impl Tree {
         self.children(node).collect()
     }
 
+    pub fn in_flat_tree(&self, node: NodeId) -> bool {
+        let mut current = node;
+        while let Some(parent) = self.layout_parent(current) {
+            if self.node_type(parent) == NodeType::Document {
+                return true;
+            }
+            current = parent;
+        }
+        false
+    }
+
     fn layout_parent(&self, node: NodeId) -> Option<NodeId> {
         let parent = self.parent(node)?;
         if self.node_type(parent) != NodeType::Element {
