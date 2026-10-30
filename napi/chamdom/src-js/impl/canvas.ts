@@ -213,6 +213,9 @@ function createContext(
     colorSpaceIndex(settings.colorSpace),
     settings.colorType === 'float16',
   )
+  if (!settings.alpha) {
+    binding.canvasSetOpaque(handle)
+  }
   if (element !== 0) {
     contextHandles.set(element, handle)
   }
