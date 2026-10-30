@@ -107,6 +107,7 @@ export function forgetPopovers(ids: Iterable<number>): void {
     documents.delete(id)
     explicitElements.popovertarget.delete(id)
     explicitElements.commandfor.delete(id)
+    topLayerStamps.delete(id)
   }
 }
 
@@ -407,10 +408,35 @@ function popoverFocusingSteps(R: Realm, id: number): void {
   }
 }
 
+const topLayerStamps = new Map<number, number>()
+let topLayerClock = 0
+
+export function stampTopLayer(id: number, inTopLayer: boolean): void {
+  if (inTopLayer) {
+    topLayerStamps.set(id, ++topLayerClock)
+  } else {
+    topLayerStamps.delete(id)
+  }
+}
+
+export function topLayerPosition(node: number): number {
+  if (topLayerStamps.size === 0) {
+    return 0
+  }
+  for (let current = node; current !== 0; current = flatParent(current)) {
+    const stamp = topLayerStamps.get(current)
+    if (stamp !== undefined) {
+      return stamp
+    }
+  }
+  return 0
+}
+
 function addToTopLayer(document: number, id: number): void {
   const state = documentPopovers(document)
   state.topLayer = state.topLayer.filter((item) => item !== id)
   state.topLayer.push(id)
+  stampTopLayer(id, true)
 }
 
 export function showPopover(R: Realm, id: number, throwExceptions: boolean, source: number): void {
@@ -547,6 +573,7 @@ export function hidePopover(
       }
     }
     shared.topLayer = shared.topLayer.filter((item) => item !== id)
+    stampTopLayer(id, false)
     state.trigger = 0
     state.mode = null
     state.type = null

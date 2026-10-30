@@ -19,6 +19,7 @@ import {
   hidePopoversForTopLayer,
   isShowing,
   requestCloseWatcher,
+  stampTopLayer,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -102,13 +103,13 @@ const isDialog = (id: number): boolean =>
 const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
 
 function setModal(id: number, value: boolean): void {
-  if (modal.has(id) !== value) {
+  if (value || modal.has(id)) {
     modalChanges++
+    modal.delete(id)
     if (value) {
       modal.set(id, ownerDocumentOf(id))
-    } else {
-      modal.delete(id)
     }
+    stampTopLayer(id, value)
   }
 }
 
