@@ -8,6 +8,8 @@ mod layout;
 pub use layout::register_font;
 mod names;
 mod parse;
+mod patch;
+mod sanitize;
 mod select;
 mod serialize;
 mod shadow;
@@ -28,7 +30,8 @@ pub use names::{
     NameContext, Names, NamespaceKind, is_valid_attribute_local_name, is_valid_doctype_name,
     is_valid_element_local_name, validate_and_extract,
 };
-pub use parse::{DocumentParser, NodeLocation, ParserStep, Position, Span};
+pub use parse::{DocumentParser, FragmentOptions, NodeLocation, ParserStep, Position, Span};
+pub use sanitize::{Sanitizer, SanitizerAction, SanitizerElement, SanitizerName};
 pub use select::{ElementRef, Selectors};
 pub use shadow::{ShadowRootInit, ShadowRootMode, ShadowRootRecord, SlotAssignment};
 pub use sheets::{ImportInfo, PendingImport};

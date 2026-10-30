@@ -766,10 +766,6 @@ export const Element = {
     insertAdjacent(R, id, where, mutations.parseFragment(context, html))
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
-  setHTMLUnsafe(R: Realm, self: Platform, html: string): void {
-    mutations.setHTMLUnsafe(R, idOfSelf(self), html)
-    hooks.registerParsedShadowRoots(idOfSelf(self))
-  },
   ...ParentNode,
   ...ChildNode,
 }
