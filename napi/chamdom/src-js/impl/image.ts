@@ -448,6 +448,7 @@ export function updateImageData(id: number): void {
     failSoon(source)
     return
   }
+  settleDecodes(R, state, false)
   state.url = url.href
   clearImage(state)
   state.state = 'unavailable'
@@ -488,10 +489,7 @@ export function updateImageData(id: number): void {
     }
     decode(readBytes(R, url.href), originClean(id, [url.href]))
   }
-  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
-    if (state.generation !== generation) {
-      return
-    }
+  const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
     const natural: Natural | null =
       decoded.length >= 3
@@ -501,7 +499,7 @@ export function updateImageData(id: number): void {
           : svgNatural(bytes)
     if (natural === null) {
       fail()
-      return
+      return false
     }
     state.handle = decoded[0] ?? 0
     state.width = decoded[1] ?? 0
@@ -517,12 +515,29 @@ export function updateImageData(id: number): void {
       (natural.height ?? Number.NaN) / density,
       natural.ratio ?? Number.NaN,
     ])
+    return true
+  }
+  const loaded = (): void => {
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
+  }
+  const decode = (bytes: Uint8Array | null, clean: boolean): void => {
+    if (state.generation === generation && present(bytes, clean)) {
+      loaded()
+    }
+  }
+  const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
+  if (available !== undefined && R.loadSubresources && !usesSourceSet(id)) {
+    present(available.bytes, available.clean)
+    queueTask(R, loaded, 0)
+    return
   }
   state.pending = true
   queueTask(R, load, 0)
 }
+
+const usesSourceSet = (id: number): boolean =>
+  getAttributeValue(id, 'srcset') !== null || isHTML(parentOf(id), 'picture')
 
 function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
   if (getAttributeValue(id, 'crossorigin') !== null) {
@@ -787,7 +802,14 @@ export const HTMLImageElement = {
     const state = imageState(id)
     return new R.intrinsics.Promise<void>((resolve, reject) => {
       if (state.state === 'available') {
-        queueTask(R, resolve, 0)
+        queueTask(
+          R,
+          () =>
+            isActive(realmOfNode(id), id)
+              ? resolve()
+              : reject(domException(R, 'EncodingError', 'The image could not be decoded.')),
+          0,
+        )
       } else if (state.state === 'broken' || selectSource(id) === null || !isActive(realmOfNode(id), id)) {
         queueTask(R, () => reject(domException(R, 'EncodingError', 'The image could not be decoded.')), 0)
       } else {
