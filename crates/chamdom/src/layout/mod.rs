@@ -21,7 +21,7 @@ use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 use stylo_taffy::{StyleFlags, TaffyStyloStyle};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
@@ -915,7 +915,7 @@ impl Builder<'_> {
                 self.generated(element, which).is_some_and(|(style, _)| {
                     !is_out_of_flow(style)
                         && !is_floating(style)
-                        && style.get_box().display.outside() != DisplayOutside::Inline
+                        && !inline_outside(style.get_box().display)
                 })
             }
         }
@@ -968,10 +968,10 @@ impl Builder<'_> {
             return false;
         }
         let display = style.get_box().display;
-        if display.outside() != DisplayOutside::Inline {
+        if !inline_outside(display) {
             return true;
         }
-        display.inside() == DisplayInside::Flow
+        inline_flow(display)
             && replaced_size(self.tree, element, style).is_none()
             && ensure_sufficient_stack(|| self.contains_block(element))
     }
@@ -1119,10 +1119,7 @@ impl Builder<'_> {
                     return;
                 };
                 let display = style.get_box().display;
-                if display.outside() == DisplayOutside::Inline
-                    && display.inside() == DisplayInside::Flow
-                    && !is_out_of_flow(&style)
-                {
+                if inline_flow(display) && !is_out_of_flow(&style) {
                     *content |= !text.is_empty();
                     builder.push_style_span(text_style(element.get(), &style));
                     builder.push_text(&text);
@@ -1172,10 +1169,7 @@ impl Builder<'_> {
                     )]);
                     builder.push_text("\n");
                     builder.pop_style_span();
-                } else if display.outside() == DisplayOutside::Inline
-                    && display.inside() == DisplayInside::Flow
-                    && !replaced
-                {
+                } else if inline_flow(display) && !replaced {
                     self.inline_roots.insert(element, root);
                     let styled = depth < MAX_INLINE_DEPTH;
                     if styled {
@@ -1640,4 +1634,24 @@ impl LayoutGridContainer for Pass<'_> {
     fn get_grid_child_style(&self, node: taffy::NodeId) -> Self::GridItemStyle<'_> {
         self.style(node)
     }
+}
+
+fn inline_outside(display: Display) -> bool {
+    matches!(
+        display.outside(),
+        DisplayOutside::Inline | DisplayOutside::InternalRuby
+    )
+}
+
+fn inline_flow(display: Display) -> bool {
+    inline_outside(display)
+        && matches!(
+            display.inside(),
+            DisplayInside::Flow
+                | DisplayInside::Ruby
+                | DisplayInside::RubyBase
+                | DisplayInside::RubyBaseContainer
+                | DisplayInside::RubyText
+                | DisplayInside::RubyTextContainer
+        )
 }

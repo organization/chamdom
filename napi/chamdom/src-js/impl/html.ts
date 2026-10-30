@@ -38,6 +38,8 @@ const REPLACED = new Set([
 
 const isBlockLevel = (display: string): boolean =>
   display !== 'contents' &&
+  display !== 'ruby' &&
+  !display.startsWith('ruby-') &&
   !display.startsWith('inline') &&
   (!display.startsWith('table-') || display === 'table-caption')
 
