@@ -1202,10 +1202,26 @@ impl Tree {
                 author: &author,
                 ua_or_user: &ua,
             };
-            style
+            let changed = style
                 .stylist
                 .set_device(make_device(viewport, screen, quirks), &guards);
+            drop(ua);
+            drop(author);
             style.invalidate();
+            if !changed.is_empty() {
+                style.stylist.force_stylesheet_origins_dirty(changed);
+                style.prepared = None;
+                let roots: Vec<NodeId> = self
+                    .store
+                    .shadow_styles
+                    .keys()
+                    .copied()
+                    .filter(|&root| self.store.owner_document(root) == document)
+                    .collect();
+                for root in roots {
+                    self.store.shadow_styles.remove(&root);
+                }
+            }
         }
     }
 
