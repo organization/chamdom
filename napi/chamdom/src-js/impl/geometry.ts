@@ -6,11 +6,13 @@ import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { hooks } from './hooks.ts'
+import { retarget } from './events.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
+import { flatParent as flatTreeParent } from './popover.ts'
 import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { scrolled } from './window.ts'
-import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface RectState {
   x: number
@@ -427,30 +429,41 @@ const HTMLElement = {
   get_offsetHeight: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.height ?? 0),
 }
 
-function hitTest(document: number, x: number, y: number): number {
-  const view = viewport(document)
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
-    return 0
-  }
-  syncStates(document)
-  let hit = binding.elementFromPoint(document, x + view.scrollX, y + view.scrollY)
-  while (hit !== 0 && rootOf(hit) !== document) {
-    hit = hooks.shadowHost(rootOf(hit))
-  }
-  return hit
-}
-
 const docId = (self: Platform): number => NodeImpl.id(self as NodeImpl)
 
-const Document = {
-  elementFromPoint: (_: Realm, self: Platform, x: number, y: number) => wrap(hitTest(docId(self), x, y)),
-  elementsFromPoint(_: Realm, self: Platform, x: number, y: number): object[] {
-    const result: object[] = []
-    for (let id = hitTest(docId(self), x, y); id !== 0 && kindOf(id) === ELEMENT_NODE; id = parentOf(id)) {
-      result.push(wrap(id)!)
+function elementsAt(self: Platform, x: number, y: number, all: boolean): object[] {
+  const context = docId(self)
+  const document = isShadowRootId(context) ? ownerDocumentOf(context) : context
+  const view = viewport(document)
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+    return []
+  }
+  syncStates(document)
+  const hit = binding.elementFromPoint(document, x + view.scrollX, y + view.scrollY)
+  const target = wrap(context)
+  const result: object[] = []
+  for (let id = hit; id !== 0 && kindOf(id) === ELEMENT_NODE; id = flatTreeParent(id)) {
+    if (id !== hit && metrics(id) === null) {
+      continue
     }
-    return result
-  },
+    const element = retarget(wrap(id), target)!
+    if (!result.includes(element)) {
+      result.push(element)
+      if (!all) {
+        break
+      }
+    }
+  }
+  return result
+}
+
+const DocumentOrShadowRoot = {
+  elementFromPoint: (_: Realm, self: Platform, x: number, y: number) => elementsAt(self, x, y, false)[0] ?? null,
+  elementsFromPoint: (_: Realm, self: Platform, x: number, y: number) => elementsAt(self, x, y, true),
+}
+
+const Document = {
+  ...DocumentOrShadowRoot,
   get_scrollingElement(_: Realm, self: Platform): object | null {
     const document = docId(self)
     return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
@@ -469,5 +482,6 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   Element,
   HTMLElement,
   Document,
+  ShadowRoot: DocumentOrShadowRoot,
   Range,
 }

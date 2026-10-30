@@ -169,7 +169,7 @@ function invalid(R: Realm, result: Validity, throwExceptions: boolean): boolean 
   return true
 }
 
-function flatParent(id: number): number {
+export function flatParent(id: number): number {
   const slot = hooks.assignedSlot(id)
   if (slot !== 0) {
     return slot
