@@ -160,7 +160,8 @@ export const reflect = {
     }
     setAttributeValue(realmFor(self), idOfSelf(self), name, `${value}`)
   },
-  tokenList: (R: Realm, self: Platform, name: string): object => tokenList(R, self, name),
+  tokenList: (R: Realm, self: Platform, name: string): object =>
+    tokenList(R, self, name, name === 'blocking' ? ['render'] : undefined),
 }
 
 const realmFor = (self: Platform): Realm => realmOfNode(idOfSelf(self))
