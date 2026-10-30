@@ -38,6 +38,7 @@ export const SPECS = [
   'css-font-loading',
   'css-fonts-5',
   'wai-aria',
+  'observable',
 ]
 
 const streamingMethods = (positions: string[]): string =>

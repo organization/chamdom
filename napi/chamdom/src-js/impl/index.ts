@@ -67,6 +67,7 @@ import {
   windowObject,
 } from './events.ts'
 import { activeElement, focusFixup, focusedDocuments, inertFixup } from './focus.ts'
+import { ObservableEventTarget, observableImplementations } from './observable.ts'
 import { hooks } from './hooks.ts'
 import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
 import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
@@ -520,7 +521,8 @@ Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion)
 Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion)
 Object.assign(implementations.Document, DocumentParsing)
 Object.assign(implementations, fileImplementations, dataTransferImplementations)
-Object.assign(implementations, xhrImplementations)
+Object.assign(implementations, xhrImplementations, observableImplementations)
+Object.assign(implementations.EventTarget, ObservableEventTarget)
 Object.assign(implementations.Document, XPathEvaluatorBase)
 implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
 implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document)

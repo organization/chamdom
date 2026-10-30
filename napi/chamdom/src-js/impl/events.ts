@@ -1052,7 +1052,7 @@ export interface AbortState {
 
 export class AbortSignalImpl extends EventTargetStateImpl<AbortState> {}
 
-const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl)
+export const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl)
 
 export function createAbortSignal(R: Realm): AbortSignalImpl {
   const signal = create(R, IFACE.AbortSignal, AbortSignalImpl, [
@@ -1091,6 +1091,29 @@ export function signalAbort(R: Realm, signal: AbortSignalImpl, reason: unknown):
   }
 }
 
+export function createDependentAbortSignal(R: Realm, sources: AbortSignalImpl[]): AbortSignalImpl {
+  const result = createAbortSignal(R)
+  const state = abortState(result)
+  const aborted = sources.find((signal) => abortState(signal).aborted)
+  if (aborted !== undefined) {
+    state.aborted = true
+    state.reason = abortState(aborted).reason
+    return result
+  }
+  state.dependent = true
+  for (const signal of sources) {
+    const signalState = abortState(signal)
+    const roots = signalState.dependent ? signalState.sourceSignals : [signal]
+    for (const root of roots) {
+      if (!state.sourceSignals.includes(root)) {
+        state.sourceSignals.push(root)
+        abortState(root).dependentSignals.push(result)
+      }
+    }
+  }
+  return result
+}
+
 function runAbortSteps(R: Realm, signal: AbortSignalImpl): void {
   const state = abortState(signal)
   for (const algorithm of state.algorithms.splice(0)) {
@@ -1112,29 +1135,11 @@ const AbortSignal = {
     hooks.setTimeout(R, () => signalAbort(R, signal, domException(R, 'TimeoutError', 'signal timed out')), milliseconds)
     return signal
   },
-  static_any(R: Realm, signals: object[]): object {
-    const result = createAbortSignal(R)
-    const state = abortState(result)
-    const sources = signals.map((signal) => Platform.unwrap(signal) as AbortSignalImpl)
-    const aborted = sources.find((signal) => abortState(signal).aborted)
-    if (aborted !== undefined) {
-      state.aborted = true
-      state.reason = abortState(aborted).reason
-      return result
-    }
-    state.dependent = true
-    for (const signal of sources) {
-      const signalState = abortState(signal)
-      const roots = signalState.dependent ? signalState.sourceSignals : [signal]
-      for (const root of roots) {
-        if (!state.sourceSignals.includes(root)) {
-          state.sourceSignals.push(root)
-          abortState(root).dependentSignals.push(result)
-        }
-      }
-    }
-    return result
-  },
+  static_any: (R: Realm, signals: object[]): object =>
+    createDependentAbortSignal(
+      R,
+      signals.map((signal) => Platform.unwrap(signal) as AbortSignalImpl),
+    ),
   get_aborted: (_: Realm, self: Platform) => abortState(self).aborted,
   get_reason: (_: Realm, self: Platform) => abortState(self).reason,
   throwIfAborted(_: Realm, self: Platform): void {
