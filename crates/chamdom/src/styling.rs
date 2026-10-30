@@ -58,7 +58,9 @@ use style::values::{AtomIdent, GenericAtomIdent};
 use style_dom::ElementState;
 
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
-use crate::tree::{Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree};
+use crate::tree::{
+    DocumentRecord, Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree,
+};
 
 #[derive(Default)]
 pub struct StyleSlot(UnsafeCell<Option<ElementDataWrapper>>);
@@ -803,10 +805,20 @@ pub(crate) struct ShadowStyle {
     sheets: Vec<DocumentStyleSheet>,
 }
 
+type DeviceInputs = ((f32, f32), (f32, f32), bool);
+
+fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
+    let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
+    (
+        viewport,
+        record.screen.unwrap_or(viewport),
+        record.prefers_dark,
+    )
+}
+
 pub(crate) struct DocumentStyle {
     stylist: Stylist,
-    viewport: (f32, f32),
-    screen: (f32, f32),
+    inputs: DeviceInputs,
     author: Vec<u32>,
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
@@ -825,7 +837,8 @@ impl DocumentStyle {
     }
 }
 
-pub(crate) fn make_device(viewport: (f32, f32), screen: (f32, f32), quirks: QuirksMode) -> Device {
+pub(crate) fn make_device(record: &DocumentRecord) -> Device {
+    let (viewport, screen, dark) = device_inputs(record);
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DefaultFontMetrics),
@@ -834,8 +847,12 @@ pub(crate) fn make_device(viewport: (f32, f32), screen: (f32, f32), quirks: Quir
             viewport_size: Size2D::new(viewport.0, viewport.1),
             device_size: Size2D::new(screen.0, screen.1),
             device_pixel_ratio: Scale::new(1.0),
-            quirks_mode: selector_quirks_mode(quirks),
-            prefers_color_scheme: PrefersColorScheme::Light,
+            quirks_mode: selector_quirks_mode(record.quirks_mode),
+            prefers_color_scheme: if dark {
+                PrefersColorScheme::Dark
+            } else {
+                PrefersColorScheme::Light
+            },
             primary_pointer_capabilities: PointerCapabilities::default(),
             all_pointer_capabilities: PointerCapabilities::default(),
         },
@@ -1015,8 +1032,8 @@ impl Tree {
             return;
         }
         let quirks = self.document(document).quirks_mode;
-        let viewport = self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT);
-        let screen = self.document(document).screen.unwrap_or(viewport);
+        let inputs = device_inputs(self.document(document));
+        let device = make_device(self.document(document));
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
         let sheets_version = self.sheets_version;
@@ -1031,10 +1048,7 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let user_agent = &*USER_AGENT;
         let style = self.styles.entry(document).or_insert_with(|| {
-            let mut stylist = Stylist::new(
-                make_device(viewport, screen, quirks),
-                selector_quirks_mode(quirks),
-            );
+            let mut stylist = Stylist::new(device, selector_quirks_mode(quirks));
             let guard = user_agent.lock.read();
             for sheet in &user_agent.common {
                 stylist.append_stylesheet(sheet.clone(), &guard);
@@ -1047,8 +1061,7 @@ impl Tree {
             }
             Box::new(DocumentStyle {
                 stylist,
-                viewport,
-                screen,
+                inputs,
                 author: Vec::new(),
                 author_sheets: Vec::new(),
                 sheets_version: sheets_version.wrapping_sub(1),
@@ -1190,21 +1203,28 @@ impl Tree {
         let record = self.store.document_mut(document);
         record.viewport = Some(viewport);
         record.screen = Some(screen);
-        let quirks = self.document(document).quirks_mode;
+        self.update_device(document);
+    }
+
+    pub fn set_prefers_dark(&mut self, document: NodeId, dark: bool) {
+        self.store.document_mut(document).prefers_dark = dark;
+        self.update_device(document);
+    }
+
+    fn update_device(&mut self, document: NodeId) {
+        let inputs = device_inputs(self.document(document));
+        let device = make_device(self.document(document));
         if let Some(style) = self.styles.get_mut(&document)
-            && (style.viewport, style.screen) != (viewport, screen)
+            && style.inputs != inputs
         {
-            style.viewport = viewport;
-            style.screen = screen;
+            style.inputs = inputs;
             let author = self.store.style_lock.read();
             let ua = USER_AGENT.lock.read();
             let guards = StylesheetGuards {
                 author: &author,
                 ua_or_user: &ua,
             };
-            let changed = style
-                .stylist
-                .set_device(make_device(viewport, screen, quirks), &guards);
+            let changed = style.stylist.set_device(device, &guards);
             drop(ua);
             drop(author);
             style.invalidate();

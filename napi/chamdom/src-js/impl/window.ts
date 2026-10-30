@@ -49,6 +49,7 @@ export interface WindowRuntime {
   localStorage?: object
   sessionStorage?: object
   bars?: object
+  preferences?: object
   innerWidth: number
   innerHeight: number
   scrollX: number
@@ -448,6 +449,79 @@ const Navigator = {
   get_maxTouchPoints: () => 0,
   registerProtocolHandler: () => {},
   unregisterProtocolHandler: () => {},
+  get_preferences: (R: Realm, self: Platform) =>
+    cached(runtime(navigatorWindow(self)), 'preferences', () =>
+      create(R, IFACE.PreferenceManager, PreferenceManagerImpl, [
+        { window: StateImpl.state(self as NavigatorImpl).window, objects: new Map() },
+      ]),
+    ),
+}
+
+const PREFERENCES: Record<string, readonly string[]> = {
+  colorScheme: ['light', 'dark'],
+  contrast: ['no-preference', 'more', 'less'],
+  reducedMotion: ['no-preference', 'reduce'],
+  reducedTransparency: ['no-preference', 'reduce'],
+  reducedData: ['no-preference', 'reduce'],
+}
+
+interface PreferenceState {
+  window: WindowImpl
+  name: string
+  override: string | null
+  self?: object
+}
+
+class PreferenceManagerImpl extends StateImpl<{ window: WindowImpl; objects: Map<string, object> }> {}
+class PreferenceObjectImpl extends EventTargetStateImpl<PreferenceState> {}
+
+const preferenceState = (self: Platform): PreferenceState => EventTargetStateImpl.state(self as PreferenceObjectImpl)
+
+function preference(R: Realm, self: Platform, name: string): object {
+  const { window, objects } = StateImpl.state(self as PreferenceManagerImpl)
+  let object = objects.get(name)
+  if (object === undefined) {
+    const state: PreferenceState = { window, name, override: null }
+    object = create(R, IFACE.PreferenceObject, PreferenceObjectImpl, [state])
+    state.self = object
+    objects.set(name, object)
+  }
+  return object
+}
+
+const PreferenceManager = Object.fromEntries(
+  Object.keys(PREFERENCES).map((name) => [`get_${name}`, (R: Realm, self: Platform) => preference(R, self, name)]),
+)
+
+function setOverride(R: Realm, state: PreferenceState, value: string | null): void {
+  state.override = value
+  if (state.name === 'colorScheme') {
+    binding.setPrefersDark(windowState(state.window).document, value === 'dark')
+  }
+  fire(R, state.self!, 'change', {})
+}
+
+const PreferenceObject = {
+  get_override: (_: Realm, self: Platform) => preferenceState(self).override,
+  get_value(_: Realm, self: Platform): string {
+    const state = preferenceState(self)
+    return state.override ?? PREFERENCES[state.name][0]
+  },
+  get_validValues: (R: Realm, self: Platform) =>
+    R.intrinsics.Object.freeze(R.intrinsics.Array.from(PREFERENCES[preferenceState(self).name])),
+  clearOverride(R: Realm, self: Platform): void {
+    setOverride(R, preferenceState(self), null)
+  },
+  requestOverride(R: Realm, self: Platform, value: string | null): Promise<undefined> {
+    const state = preferenceState(self)
+    if (value !== null && value !== '' && !PREFERENCES[state.name].includes(value)) {
+      return R.intrinsics.Promise.reject(
+        domException(R, 'TypeError', `'${value}' is not a valid value for this preference.`),
+      )
+    }
+    setOverride(R, state, value === '' ? null : value)
+    return R.intrinsics.Promise.resolve(undefined)
+  },
 }
 
 const topRuntime = (R: Realm): WindowRuntime => {
@@ -607,7 +681,7 @@ const Storage = {
 
 const cached = <T extends object>(
   data: WindowRuntime,
-  key: 'location' | 'history' | 'navigator' | 'screen' | 'bars' | 'localStorage' | 'sessionStorage',
+  key: 'location' | 'history' | 'navigator' | 'screen' | 'bars' | 'preferences' | 'localStorage' | 'sessionStorage',
   build: () => T,
 ): T => (data[key] ??= build()) as T
 
@@ -915,7 +989,18 @@ const bar = (R: Realm, self: Platform): object =>
     create(R, IFACE.BarProp, BarPropImpl, [{ window: self as WindowImpl }]),
   )
 
-export const windowImplementations = { Window, Location, History, Navigator, Screen, BarProp, Storage, MediaQueryList }
+export const windowImplementations = {
+  Window,
+  Location,
+  History,
+  Navigator,
+  Screen,
+  BarProp,
+  Storage,
+  MediaQueryList,
+  PreferenceManager,
+  PreferenceObject,
+}
 
 export function newRuntime(url: string, userAgent: string, width: number, height: number): WindowRuntime {
   return {

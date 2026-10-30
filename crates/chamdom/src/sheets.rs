@@ -450,11 +450,7 @@ impl Tree {
         let record = self.document(document);
         let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let mode = quirks(record.quirks_mode);
-        let device = make_device(
-            viewport,
-            record.screen.unwrap_or(viewport),
-            record.quirks_mode,
-        );
+        let device = make_device(record);
         let context = ParserContext::new(
             Origin::Author,
             &URL_DATA,
@@ -505,12 +501,7 @@ impl Tree {
 
     pub fn match_media(&self, document: NodeId, query: &str) -> bool {
         let record = self.document(document);
-        let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
-        let device = make_device(
-            viewport,
-            record.screen.unwrap_or(viewport),
-            record.quirks_mode,
-        );
+        let device = make_device(record);
         parse_media(query, record.quirks_mode).evaluate(
             &device,
             quirks(record.quirks_mode),
@@ -1598,12 +1589,7 @@ impl Tree {
                     return false;
                 };
                 let document = self.document(record.document);
-                let viewport = document.viewport.unwrap_or(DEFAULT_VIEWPORT);
-                let device = make_device(
-                    viewport,
-                    document.screen.unwrap_or(viewport),
-                    document.quirks_mode,
-                );
+                let device = make_device(document);
                 rule.media_queries
                     .read_with(&self.store.style_lock.read())
                     .evaluate(
