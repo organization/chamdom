@@ -753,6 +753,7 @@ fn text_settings(family: String, values: &[f64]) -> (FontSpec, TextOptions) {
         weight: value(1) as f32,
         style: value(2) as u32,
         stretch: value(3) as f32,
+        kerning: value(9) == 0.0,
     };
     let mut options = TextOptions::from_indices(
         value(4) as u32,
@@ -760,8 +761,8 @@ fn text_settings(family: String, values: &[f64]) -> (FontSpec, TextOptions) {
         value(6) != 0.0,
         (value(7) as f32, value(8) as f32),
     );
-    if values.len() > 10 {
-        options.cluster = Some((value(9) as usize, value(10) as usize));
+    if values.len() > 11 {
+        options.cluster = Some((value(10) as usize, value(11) as usize));
     }
     (font, options)
 }

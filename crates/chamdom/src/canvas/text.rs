@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use parley::{BaseDirection, FontFamily, FontStyle, FontWeight, FontWidth, Layout, StyleProperty};
+use parley::{
+    BaseDirection, FontFamily, FontFeatures, FontStyle, FontWeight, FontWidth, Layout,
+    StyleProperty,
+};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
@@ -16,6 +19,7 @@ pub struct FontSpec {
     pub weight: f32,
     pub style: u32,
     pub stretch: f32,
+    pub kerning: bool,
 }
 
 impl Default for FontSpec {
@@ -26,6 +30,7 @@ impl Default for FontSpec {
             weight: 400.0,
             style: 0,
             stretch: 100.0,
+            kerning: true,
         }
     }
 }
@@ -127,6 +132,11 @@ pub fn layout(text: &str, font: &FontSpec, spacing: (f32, f32), rtl: bool) -> La
         )));
         builder.push_default(StyleProperty::LetterSpacing(spacing.0));
         builder.push_default(StyleProperty::WordSpacing(spacing.1));
+        if !font.kerning {
+            builder.push_default(StyleProperty::FontFeatures(FontFeatures::Source(
+                Cow::Borrowed("\"kern\" 0"),
+            )));
+        }
         let mut layout: Layout<u32> = builder.build(source);
         layout.break_all_lines(None);
         layout
