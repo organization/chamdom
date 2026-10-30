@@ -72,6 +72,10 @@ export interface DocumentState {
   availableImages?: Map<string, { bytes: Uint8Array; clean: boolean }>
   loadDelay: number
   loadReady?: () => void
+  completed?: number
+  afterCompleted?: (() => void)[]
+  willRefresh?: boolean
+  sandbox?: string[]
   ignoreDestructiveWrites: number
 }
 
