@@ -1,4 +1,5 @@
 import { Blob as HostBlob, File as HostFile } from 'node:buffer'
+import { TextDecoderStream } from 'node:stream/web'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
@@ -78,6 +79,7 @@ const Blob = {
     return createBlob(R, blobState(self).blob.slice(start, end, contentType))
   },
   stream: (_: Realm, self: Platform) => blobState(self).blob.stream(),
+  textStream: (_: Realm, self: Platform) => blobState(self).blob.stream().pipeThrough(new TextDecoderStream()),
   text: (R: Realm, self: Platform) => inRealm(R, blobState(self).blob.text()),
   arrayBuffer: (R: Realm, self: Platform) =>
     inRealm(
