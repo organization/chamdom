@@ -405,6 +405,21 @@ function align(position: string, start: number, size: number, current: number, c
   }
 }
 
+const reverse = (position: string, reversed: boolean): string =>
+  reversed && position === 'start' ? 'end' : reversed && position === 'end' ? 'start' : position
+
+function physicalAlignment(id: number, block: string, inline: string): { x: string; y: string } {
+  const mode = binding.computedValue(id, 'writing-mode') ?? 'horizontal-tb'
+  const rtl = binding.computedValue(id, 'direction') === 'rtl'
+  if (mode === 'horizontal-tb') {
+    return { x: reverse(inline, rtl), y: block }
+  }
+  return {
+    x: reverse(block, mode === 'vertical-rl' || mode === 'sideways-rl'),
+    y: reverse(inline, (mode === 'sideways-lr') !== rtl),
+  }
+}
+
 function scrollIntoView(id: number, arg: unknown): void {
   const options = typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string }) : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
@@ -431,15 +446,14 @@ function scrollIntoView(id: number, arg: unknown): void {
     }
     const wrapper = Platform.unwrap(wrap(ancestor)!)!
     const current = scrollOffsets(wrapper)
+    const edge = physicalAlignment(ancestor, block, inline)
     if (vertical) {
       const top = target.y - box.y - box.border[0]
-      setScroll(wrapper, 'top', align(block, top, target.height, current.top, clientSize(ancestor, 1)))
+      setScroll(wrapper, 'top', align(edge.y, top, target.height, current.top, clientSize(ancestor, 1)))
     }
     if (horizontal) {
       const left = target.x - box.x - box.border[3]
-      const rtl = binding.computedValue(ancestor, 'direction') === 'rtl'
-      const edge = rtl && inline === 'start' ? 'end' : rtl && inline === 'end' ? 'start' : inline
-      setScroll(wrapper, 'left', align(edge, left, target.width, current.left, clientSize(ancestor, 0)))
+      setScroll(wrapper, 'left', align(edge.x, left, target.width, current.left, clientSize(ancestor, 0)))
     }
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as (Viewport & { scrollTo(x: number, y: number): void }) | null
