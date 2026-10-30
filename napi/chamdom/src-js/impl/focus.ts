@@ -5,7 +5,7 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import { commitUserInput, isDisabled } from './forms.ts'
+import { commitUserInput, isDisabled, labeledControl } from './forms.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
@@ -110,6 +110,50 @@ export const notePointerInput = (pointer: boolean): void => {
 
 export const hasVisibleFocus = (id: number): boolean => visibleFocus.has(id)
 
+let activated = 0
+let keyboardActivated = false
+
+export function setActivated(id: number, keyboard: boolean): void {
+  if (activated !== id || keyboardActivated !== keyboard) {
+    activated = id
+    keyboardActivated = keyboard
+    focusChanges++
+  }
+}
+
+export const isKeyboardActivated = (id: number): boolean => keyboardActivated && activated === id
+
+export function activeElements(): Set<number> {
+  const active = new Set<number>()
+  if (keyboardActivated) {
+    return (read(activated, KIND) & CONNECTED) === 0 ? active : active.add(activated)
+  }
+  for (let node = activated; node !== 0; node = flatParentOf(node)) {
+    if (kindOf(node) !== ELEMENT_NODE || (read(node, KIND) & CONNECTED) === 0) {
+      continue
+    }
+    active.add(node)
+    if (namespaceOf(node) === NS_HTML && elementLocalName(node) === 'label') {
+      const control = labeledControl(node)
+      for (let ancestor = control; ancestor !== 0; ancestor = flatParentOf(ancestor)) {
+        if (kindOf(ancestor) === ELEMENT_NODE) {
+          active.add(ancestor)
+        }
+      }
+    }
+  }
+  return active
+}
+
+function flatParentOf(id: number): number {
+  const slot = hooks.assignedSlot(id)
+  if (slot !== 0) {
+    return slot
+  }
+  const parent = parentOf(id)
+  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+}
+
 function setFocus(R: Realm, document: number, target: number): void {
   focusChanges++
   const state = documentState(document)
@@ -124,6 +168,9 @@ function setFocus(R: Realm, document: number, target: number): void {
   }
   if (old !== 0) {
     commitUserInput(R, old)
+    if (activeElements().has(old)) {
+      setActivated(0, false)
+    }
     state.activeElement = 0
     if (namespaceOf(old) === NS_HTML && ['iframe', 'frame'].includes(elementLocalName(old))) {
       blurFrameContents(old)
