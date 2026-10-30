@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use euclid::default::Transform3D;
 use html5ever::{local_name, ns};
 use parley::{
     AlignmentOptions, InlineBox, InlineBoxKind, Layout as TextLayout, PositionedLayoutItem,
@@ -14,6 +15,7 @@ use parley::{
 use style::Atom;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
+use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::CSSPixelLength;
@@ -21,14 +23,16 @@ use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
+use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
-use stylo_taffy::{StyleFlags, TaffyStyloStyle};
+use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
-    CoreStyle, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath,
-    MaybeResolve, OofCandidate, OofPositioningArea, Point, Rect, ResolveOrZero, RunMode, Size,
-    SizingMode, TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
+    CoreStyle, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, Layout,
+    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
+    LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate,
+    OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode, Size, SizingMode,
+    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
     compute_oof_layout, compute_root_layout,
 };
@@ -81,6 +85,8 @@ struct LayoutBox {
     cache: Cache,
     layout: Layout,
     origin: Point<f32>,
+    parent: Option<usize>,
+    context: WritingMode,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,7 +112,9 @@ pub struct Metrics {
     pub rect: [f32; 4],
     pub border: [f32; 4],
     pub padding: [f32; 4],
+    pub margin: [f32; 4],
     pub scroll: [f32; 2],
+    pub scroll_from_end: [bool; 2],
     pub inline: bool,
 }
 
@@ -303,6 +311,32 @@ impl Tree {
         self.children(node).collect()
     }
 
+    fn layout_parent(&self, node: NodeId) -> Option<NodeId> {
+        let parent = self.parent(node)?;
+        if self.node_type(parent) != NodeType::Element {
+            return self.shadow_host(parent).or(Some(parent));
+        }
+        let Some(root) = self.shadow_root(parent) else {
+            return Some(parent);
+        };
+        let name = match self.node_type(node) {
+            NodeType::Element => self
+                .element(node)
+                .and_then(|record| record.attribute(&ns!(), &local_name!("slot")))
+                .unwrap_or(""),
+            NodeType::Text => "",
+            _ => return None,
+        };
+        self.descendants(root).find(|&slot| {
+            self.is_html_element(slot, &local_name!("slot"))
+                && self
+                    .element(slot)
+                    .and_then(|record| record.attribute(&ns!(), &local_name!("name")))
+                    .unwrap_or("")
+                    == name
+        })
+    }
+
     fn collect_styles(
         &mut self,
         root: NodeId,
@@ -392,6 +426,14 @@ impl Tree {
         };
         let root_box = builder.element_box(root);
         builder.drain();
+        for parent in 0..builder.boxes.len() {
+            let mode = builder.boxes[parent].style.writing_mode;
+            for position in 0..builder.boxes[parent].children.len() {
+                let child = builder.boxes[parent].children[position];
+                builder.boxes[child].parent = Some(parent);
+                builder.boxes[child].context = mode;
+            }
+        }
         let mut layout = DocumentLayout {
             boxes: builder.boxes,
             principal: builder.principal,
@@ -401,17 +443,20 @@ impl Tree {
         };
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
+            let mode = layout.boxes[root_box].style.writing_mode;
+            layout.boxes[root_box].context = mode;
             let mut pass = Pass {
                 boxes: &mut layout.boxes,
             };
             compute_root_layout(
                 &mut pass,
                 taffy_id(root_box),
-                Size {
+                mode.logical_size(Size {
                     width: AvailableSpace::Definite(width),
                     height: AvailableSpace::Definite(height),
-                },
+                }),
             );
+            to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
             for item in &layout.boxes {
                 layout.extent.width = layout
@@ -463,11 +508,10 @@ impl Tree {
             let size = item.layout.size;
             let border = item.layout.border;
             let padding = item.layout.padding;
-            let overflow = item.layout.scrollable_overflow_rect;
-            let client = Size {
-                width: (size.width - border.left - border.right).max(0.0),
-                height: (size.height - border.top - border.bottom).max(0.0),
-            };
+            let margin = item.layout.margin;
+            let own = padding_box(item);
+            let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
+            let end = scroll_origin_is_end(item);
             let extent = if self.document_element(document) == Some(element) {
                 layout.extent
             } else {
@@ -477,16 +521,24 @@ impl Tree {
                 rect: [item.origin.x, item.origin.y, size.width, size.height],
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
+                margin: [margin.top, margin.right, margin.bottom, margin.left],
                 scroll: [
-                    client
-                        .width
-                        .max(overflow.right - border.left)
-                        .max(extent.width),
-                    client
-                        .height
-                        .max(overflow.bottom - border.top)
-                        .max(extent.height),
+                    if end.x {
+                        own.right - overflow.left
+                    } else {
+                        overflow.right - own.left
+                    }
+                    .max(own.right - own.left)
+                    .max(extent.width),
+                    if end.y {
+                        own.bottom - overflow.top
+                    } else {
+                        overflow.bottom - own.top
+                    }
+                    .max(own.bottom - own.top)
+                    .max(extent.height),
                 ],
+                scroll_from_end: [end.x, end.y],
                 inline: false,
             });
         }
@@ -502,13 +554,40 @@ impl Tree {
             rect: union,
             border: [0.0; 4],
             padding: [0.0; 4],
+            margin: [0.0; 4],
             scroll: [0.0; 2],
+            scroll_from_end: [false; 2],
             inline: true,
         })
     }
 
+    pub fn layout_transform(&mut self, element: NodeId) -> Option<[f64; 16]> {
+        if !self.is_connected(element) {
+            return None;
+        }
+        let document = self.owner_document(element);
+        self.document_layout(document)?;
+        let layout = self.layouts.get(&document)?;
+        let mut matrix: Option<Transform3D<f64>> = None;
+        let mut node = Some(element);
+        while let Some(current) = node {
+            if let Some(&index) = layout.principal.get(&current)
+                && let Some(own) = box_transform(&layout.boxes[index])
+            {
+                matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
+            }
+            node = self.layout_parent(current);
+        }
+        matrix.map(|matrix| matrix.to_array())
+    }
+
     pub fn layout_client_rects(&mut self, element: NodeId) -> Vec<[f32; 4]> {
-        if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
+        if !self.is_connected(element)
+            || !matches!(
+                self.node_type(element),
+                NodeType::Element | NodeType::Text | NodeType::CDataSection
+            )
+        {
             return Vec::new();
         }
         let document = self.owner_document(element);
@@ -538,13 +617,9 @@ impl Tree {
         let Some(text) = item.text.as_deref() else {
             return Vec::new();
         };
-        let inset = Point {
-            x: item.origin.x + item.layout.border.left + item.layout.padding.left,
-            y: item.origin.y + item.layout.border.top + item.layout.padding.top,
-        };
         let inside = |node: u32| {
             NodeId::new(node).is_some_and(|node| {
-                self.inclusive_ancestors(node)
+                std::iter::successors(Some(node), |&node| self.layout_parent(node))
                     .take_while(|&ancestor| ancestor != item.element)
                     .any(|ancestor| ancestor == element)
             })
@@ -559,12 +634,13 @@ impl Tree {
                             continue;
                         }
                         let metrics = run.run().font_metrics();
-                        [
-                            inset.x + run.offset(),
-                            inset.y + run.baseline() - metrics.ascent,
+                        text_rect(
+                            item,
+                            run.offset(),
+                            run.baseline() - metrics.ascent,
                             run.advance(),
                             metrics.ascent + metrics.descent,
-                        ]
+                        )
                     }
                     PositionedLayoutItem::InlineBox(inline_box) => {
                         let Ok(child) = usize::try_from(inline_box.id) else {
@@ -575,12 +651,13 @@ impl Tree {
                         {
                             continue;
                         }
-                        [
-                            inset.x + inline_box.x,
-                            inset.y + inline_box.y,
+                        text_rect(
+                            item,
+                            inline_box.x,
+                            inline_box.y,
                             inline_box.width,
                             inline_box.height,
-                        ]
+                        )
                     }
                 };
                 line_rect = Some(line_rect.map_or(rect, |current| {
@@ -596,14 +673,21 @@ impl Tree {
         rects
     }
 
-    pub fn element_from_point(&mut self, document: NodeId, x: f32, y: f32) -> Option<NodeId> {
-        let root = self.document_element(document)?;
-        self.document_layout(document)?;
-        let layout = self.layouts.get(&document)?;
-        let Some(&start) = layout.principal.get(&root) else {
-            return Some(root);
+    pub fn elements_from_point(&mut self, document: NodeId, x: f32, y: f32) -> Vec<NodeId> {
+        let mut hits = Vec::new();
+        let Some(root) = self.document_element(document) else {
+            return hits;
         };
-        Some(self.hit_context(layout, start, x, y).unwrap_or(root))
+        if self.document_layout(document).is_some()
+            && let Some(layout) = self.layouts.get(&document)
+            && let Some(&start) = layout.principal.get(&root)
+        {
+            self.hit_context(layout, start, x, y, &mut hits);
+        }
+        if hits.last() != Some(&root) {
+            hits.push(root);
+        }
+        hits
     }
 
     fn hit_context(
@@ -612,7 +696,8 @@ impl Tree {
         context: usize,
         x: f32,
         y: f32,
-    ) -> Option<NodeId> {
+        hits: &mut Vec<NodeId>,
+    ) {
         let mut negative = Vec::new();
         let mut flow = Vec::new();
         let mut positioned = Vec::new();
@@ -639,26 +724,31 @@ impl Tree {
         }
         negative.sort_by_key(|&(z, _)| z);
         positive.sort_by_key(|&(z, _)| z);
-        positive
+        for index in positive
             .iter()
             .rev()
             .map(|&(_, index)| index)
             .chain(positioned.iter().rev().copied())
-            .find_map(|index| ensure_sufficient_stack(|| self.hit_context(layout, index, x, y)))
-            .or_else(|| {
-                flow.iter()
-                    .rev()
-                    .find_map(|&index| self.hit_box(layout, index, x, y))
-            })
-            .or_else(|| {
-                negative.iter().rev().find_map(|&(_, index)| {
-                    ensure_sufficient_stack(|| self.hit_context(layout, index, x, y))
-                })
-            })
-            .or_else(|| self.hit_box(layout, context, x, y))
+        {
+            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+        }
+        for &index in flow.iter().rev() {
+            self.hit_box(layout, index, x, y, hits);
+        }
+        for &(_, index) in negative.iter().rev() {
+            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+        }
+        self.hit_box(layout, context, x, y, hits);
     }
 
-    fn hit_box(&self, layout: &DocumentLayout, index: usize, x: f32, y: f32) -> Option<NodeId> {
+    fn hit_box(
+        &self,
+        layout: &DocumentLayout,
+        index: usize,
+        x: f32,
+        y: f32,
+        hits: &mut Vec<NodeId>,
+    ) {
         let item = &layout.boxes[index];
         let size = item.layout.size;
         let inside = x >= item.origin.x
@@ -670,10 +760,45 @@ impl Tree {
             || item.style.get_inherited_ui().pointer_events
                 == style::computed_values::pointer_events::T::None
         {
-            return None;
+            return;
         }
-        let mut hit = item.element;
-        if item.text.is_some() {
+        if let Some(hit) = self.hit_text(layout, index, x, y) {
+            hits.push(hit);
+            let mut ancestor = self.layout_parent(hit);
+            while let Some(current) = ancestor
+                && current != item.element
+            {
+                if layout.inline_roots.get(&current) == Some(&index) {
+                    hits.push(current);
+                }
+                ancestor = self.layout_parent(current);
+            }
+        }
+        hits.push(item.element);
+    }
+
+    fn hit_text(&self, layout: &DocumentLayout, index: usize, x: f32, y: f32) -> Option<NodeId> {
+        let item = &layout.boxes[index];
+        let text = item.text.as_deref()?;
+        let brush = text.lines().find_map(|line| {
+            line.items().find_map(|entry| match entry {
+                PositionedLayoutItem::GlyphRun(run) => {
+                    let metrics = run.run().font_metrics();
+                    let [left, top, width, height] = text_rect(
+                        item,
+                        run.offset(),
+                        run.baseline() - metrics.ascent,
+                        run.advance(),
+                        metrics.ascent + metrics.descent,
+                    );
+                    (x >= left && y >= top && x < left + width && y < top + height)
+                        .then(|| run.style().brush)
+                }
+                PositionedLayoutItem::InlineBox(_) => None,
+            })
+        });
+        let Some(node) = brush.and_then(NodeId::new) else {
+            let mut hit = item.element;
             for (&element, &owner) in &layout.inline_roots {
                 if owner == index
                     && self.node_type(element) == NodeType::Element
@@ -690,8 +815,18 @@ impl Tree {
                     hit = element;
                 }
             }
+            return (hit != item.element).then_some(hit);
+        };
+        if self.node_type(node) != NodeType::Text {
+            return (node != item.element).then_some(node);
         }
-        Some(hit)
+        let parent = self.parent(node)?;
+        let hit = if self.node_type(parent) == NodeType::Element {
+            parent
+        } else {
+            self.shadow_host(parent)?
+        };
+        (hit != item.element).then_some(hit)
     }
 
     pub(crate) fn release_layouts(&mut self, document: NodeId) {
@@ -711,6 +846,277 @@ fn paint_children(
         .chain(item.hoisted.iter().copied())
 }
 
+fn border_box(item: &LayoutBox) -> Rect<f32> {
+    Rect {
+        left: item.origin.x,
+        right: item.origin.x + item.layout.size.width,
+        top: item.origin.y,
+        bottom: item.origin.y + item.layout.size.height,
+    }
+}
+
+fn padding_box(item: &LayoutBox) -> Rect<f32> {
+    let outer = border_box(item);
+    let border = item.layout.border;
+    Rect {
+        left: outer.left + border.left,
+        right: outer.right - border.right,
+        top: outer.top + border.top,
+        bottom: outer.bottom - border.bottom,
+    }
+}
+
+fn is_scroll_container(item: &LayoutBox) -> bool {
+    let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
+    overflow.x.is_scroll_container() || overflow.y.is_scroll_container()
+}
+
+fn opposite(side: PhysicalSide) -> PhysicalSide {
+    match side {
+        PhysicalSide::Top => PhysicalSide::Bottom,
+        PhysicalSide::Right => PhysicalSide::Left,
+        PhysicalSide::Bottom => PhysicalSide::Top,
+        PhysicalSide::Left => PhysicalSide::Right,
+    }
+}
+
+fn scroll_origin_is_end(item: &LayoutBox) -> Point<bool> {
+    let mode = item.style.writing_mode;
+    let inline = mode.inline_start_physical_side();
+    let block = mode.block_start_physical_side();
+    let sides = if item.style.get_box().display.inside() == DisplayInside::Flex {
+        let style = TaffyStyloStyle::new(&*item.style, item.flags);
+        let (main, cross) = match style.flex_direction() {
+            FlexDirection::Row => (inline, block),
+            FlexDirection::RowReverse => (opposite(inline), block),
+            FlexDirection::Column => (block, inline),
+            FlexDirection::ColumnReverse => (opposite(block), inline),
+        };
+        if style.flex_wrap() == FlexWrap::WrapReverse {
+            [main, opposite(cross)]
+        } else {
+            [main, cross]
+        }
+    } else {
+        [inline, block]
+    };
+    Point {
+        x: sides.contains(&PhysicalSide::Right),
+        y: sides.contains(&PhysicalSide::Bottom),
+    }
+}
+
+fn text_rect(item: &LayoutBox, x: f32, y: f32, width: f32, height: f32) -> [f32; 4] {
+    let outer = padding_box(item);
+    let padding = item.layout.padding;
+    let left = outer.left + padding.left;
+    let top = outer.top + padding.top;
+    let mode = item.style.writing_mode;
+    if !mode.is_vertical() {
+        return [left + x, top + y, width, height];
+    }
+    let block = if mode.is_vertical_lr() {
+        left + y
+    } else {
+        outer.right - padding.right - y - height
+    };
+    [block, top + x, height, width]
+}
+
+fn line_boxes(item: &LayoutBox) -> Option<Rect<f32>> {
+    let text = item.text.as_deref()?;
+    let size = item.style.writing_mode.logical_size(item.layout.size);
+    let edges = item
+        .style
+        .writing_mode
+        .logical_size((item.layout.border + item.layout.padding).sum_axes());
+    let inline = (size.width - edges.width).max(0.0);
+    let rtl = TaffyStyloStyle::new(&*item.style, item.flags).direction() == Direction::Rtl;
+    text.lines()
+        .map(|line| {
+            let metrics = line.metrics();
+            let start = metrics.offset + if rtl { metrics.hanging_advance } else { 0.0 };
+            let end = start + metrics.advance - metrics.hanging_advance;
+            let left = start.min(0.0);
+            let [x, y, width, height] = text_rect(
+                item,
+                left,
+                metrics.block_min_coord,
+                end.max(inline) - left,
+                metrics.block_max_coord - metrics.block_min_coord,
+            );
+            Rect {
+                left: x,
+                right: x + width,
+                top: y,
+                bottom: y + height,
+            }
+        })
+        .reduce(Rect::union)
+}
+
+fn box_transform(item: &LayoutBox) -> Option<Transform3D<f64>> {
+    let style = item.style.get_box();
+    if style.transform.0.is_empty()
+        && style.rotate == GenericRotate::None
+        && style.scale == GenericScale::None
+        && style.translate == GenericTranslate::None
+    {
+        return None;
+    }
+    let size = item.layout.size;
+    let reference = euclid::default::Rect::new(
+        euclid::default::Point2D::origin(),
+        euclid::default::Size2D::new(
+            CSSPixelLength::new(size.width),
+            CSSPixelLength::new(size.height),
+        ),
+    );
+    let (mut matrix, _) = style
+        .transform
+        .to_transform_3d_matrix_f64(Some(&reference))
+        .ok()?;
+    if let GenericScale::Scale(x, y, z) = style.scale {
+        matrix = matrix.then(&Transform3D::scale(
+            f64::from(x),
+            f64::from(y),
+            f64::from(z),
+        ));
+    }
+    let rotation = match style.rotate {
+        GenericRotate::None => None,
+        GenericRotate::Rotate(angle) => Some((0.0, 0.0, 1.0, angle)),
+        GenericRotate::Rotate3D(x, y, z, angle) => Some((x, y, z, angle)),
+    };
+    if let Some((x, y, z, angle)) = rotation {
+        matrix = matrix.then(&Transform3D::rotation(
+            f64::from(x),
+            f64::from(y),
+            f64::from(z),
+            euclid::Angle::radians(angle.radians64()),
+        ));
+    }
+    if let GenericTranslate::Translate(x, y, z) = &style.translate {
+        matrix = matrix.then(&Transform3D::translation(
+            f64::from(x.resolve(CSSPixelLength::new(size.width)).px()),
+            f64::from(y.resolve(CSSPixelLength::new(size.height)).px()),
+            f64::from(z.px()),
+        ));
+    }
+    let origin = &style.transform_origin;
+    let x = f64::from(
+        item.origin.x
+            + origin
+                .horizontal
+                .resolve(CSSPixelLength::new(size.width))
+                .px(),
+    );
+    let y = f64::from(
+        item.origin.y
+            + origin
+                .vertical
+                .resolve(CSSPixelLength::new(size.height))
+                .px(),
+    );
+    let z = f64::from(origin.depth.px());
+    Some(
+        Transform3D::translation(-x, -y, -z)
+            .then(&matrix)
+            .then(&Transform3D::translation(x, y, z)),
+    )
+}
+
+fn has_area(rect: Rect<f32>) -> bool {
+    rect.right > rect.left && rect.bottom > rect.top
+}
+
+fn unite(area: Option<Rect<f32>>, rect: Rect<f32>) -> Rect<f32> {
+    area.map_or(rect, |area| area.union(rect))
+}
+
+fn margin_box(item: &LayoutBox) -> Rect<f32> {
+    let outer = border_box(item);
+    let margin = item.layout.margin;
+    Rect {
+        left: outer.left - margin.left,
+        right: outer.right + margin.right,
+        top: outer.top - margin.top,
+        bottom: outer.bottom + margin.bottom,
+    }
+}
+
+fn scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {
+    let item = &layout.boxes[index];
+    let own = padding_box(item);
+    let scroller = is_scroll_container(item);
+    let end = scroll_origin_is_end(item);
+    let items_have_margin_areas = matches!(item.kind, Kind::Flex | Kind::Grid);
+    let lines = line_boxes(item);
+    let mut area = has_area(own).then_some(own);
+    if let Some(lines) = lines {
+        area = Some(unite(area, lines));
+    }
+    let mut inflow = lines;
+    for child in paint_children(layout, index) {
+        let child_box = &layout.boxes[child];
+        let outer = border_box(child_box);
+        let unreachable = (if end.x {
+            outer.left > own.right
+        } else {
+            outer.right < own.left
+        }) || (if end.y {
+            outer.top > own.bottom
+        } else {
+            outer.bottom < own.top
+        });
+        if scroller && unreachable {
+            continue;
+        }
+        if has_area(outer) {
+            area = Some(unite(area, outer));
+            if !child_box.out_of_flow {
+                inflow = Some(unite(inflow, margin_box(child_box)));
+            }
+        }
+        if items_have_margin_areas && !child_box.out_of_flow {
+            area = Some(unite(area, margin_box(child_box)));
+        }
+        let style = TaffyStyloStyle::new(&*child_box.style, child_box.flags);
+        if is_scroll_container(child_box) || style.contain().contains_scrollable_overflow() {
+            continue;
+        }
+        let overflow = child_box.style.writing_mode.logical_point(style.overflow());
+        let Some(mut inner) = ensure_sufficient_stack(|| scrollable_overflow(layout, child)) else {
+            continue;
+        };
+        let clip = padding_box(child_box);
+        if overflow.x != Overflow::Visible {
+            inner.left = inner.left.max(clip.left);
+            inner.right = inner.right.min(clip.right);
+        }
+        if overflow.y != Overflow::Visible {
+            inner.top = inner.top.max(clip.top);
+            inner.bottom = inner.bottom.min(clip.bottom);
+        }
+        if has_area(inner) {
+            area = Some(unite(area, inner));
+        }
+    }
+    if scroller && let Some(inflow) = inflow {
+        let padding = item.layout.padding;
+        area = Some(unite(
+            area,
+            Rect {
+                left: inflow.left - padding.left,
+                right: inflow.right + padding.right,
+                top: inflow.top - padding.top,
+                bottom: inflow.bottom + padding.bottom,
+            },
+        ));
+    }
+    area
+}
+
 fn z_index(style: &ComputedValues) -> Option<i32> {
     match style.get_position().z_index {
         GenericZIndex::Integer(value) => Some(value),
@@ -724,6 +1130,28 @@ fn creates_stacking_context(style: &ComputedValues) -> bool {
         || !style.get_box().transform.0.is_empty()
 }
 
+fn to_physical(item: &mut LayoutBox, container_width: f32) {
+    let mode = item.context;
+    if !mode.is_vertical() {
+        return;
+    }
+    let layout = &mut item.layout;
+    let size = layout.size.transpose();
+    layout.location = Point {
+        x: if mode.is_vertical_lr() {
+            layout.location.y
+        } else {
+            container_width - layout.location.y - size.width
+        },
+        y: layout.location.x,
+    };
+    layout.size = size;
+    layout.scrollbar_size = layout.scrollbar_size.transpose();
+    layout.border = mode.physical_rect(layout.border);
+    layout.padding = mode.physical_rect(layout.padding);
+    layout.margin = mode.physical_rect(layout.margin);
+}
+
 fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
     let location = boxes[index].layout.location;
     let origin = Point {
@@ -731,14 +1159,17 @@ fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
         y: parent.y + location.y,
     };
     boxes[index].origin = origin;
+    let width = boxes[index].layout.size.width;
     for position in 0..boxes[index].children.len() {
         let child = boxes[index].children[position];
         if !boxes[child].out_of_flow {
+            to_physical(&mut boxes[child], width);
             ensure_sufficient_stack(|| place(boxes, child, origin));
         }
     }
     for position in 0..boxes[index].hoisted.len() {
         let child = boxes[index].hoisted[position];
+        to_physical(&mut boxes[child], width);
         ensure_sufficient_stack(|| place(boxes, child, origin));
     }
 }
@@ -817,6 +1248,8 @@ impl Builder<'_> {
             cache: Cache::new(),
             layout: Layout::default(),
             origin: Point::ZERO,
+            parent: None,
+            context: WritingMode::empty(),
         });
         self.boxes.len() - 1
     }
@@ -1013,7 +1446,20 @@ impl Builder<'_> {
         let mut items = Vec::new();
         self.flatten(element, &mut items);
         let has_block = items.iter().any(|item| self.item_is_block(*item));
-        if !has_block {
+        let floats_only = !has_block
+            && items.iter().any(|item| match *item {
+                Item::Element(child) => is_floating(&self.styles[&child]),
+                _ => false,
+            })
+            && items.iter().all(|item| match *item {
+                Item::Text(text) => self.is_collapsible(text),
+                Item::Element(child) => {
+                    let style = &self.styles[&child];
+                    is_floating(style) || is_out_of_flow(style)
+                }
+                Item::Generated(..) => false,
+            });
+        if !has_block && !floats_only {
             self.build_inline(index, &items);
             return;
         }
@@ -1023,7 +1469,9 @@ impl Builder<'_> {
                 Item::Text(_) => false,
                 Item::Element(child) => {
                     let style = &self.styles[&child];
-                    self.is_block_level(child) || (run.is_empty() && is_out_of_flow(style))
+                    floats_only
+                        || self.is_block_level(child)
+                        || (run.is_empty() && is_out_of_flow(style))
                 }
                 Item::Generated(..) => self.item_is_block(item),
             };
@@ -1112,7 +1560,9 @@ impl Builder<'_> {
             Item::Text(text) => {
                 self.inline_roots.insert(text, root);
                 *content |= !self.is_collapsible(text);
+                builder.push_style_modification_span(&[StyleProperty::Brush(text.get())]);
                 builder.push_text(self.tree.data(text));
+                builder.pop_style_span();
             }
             Item::Generated(element, which) => {
                 let Some((style, text)) = self.generated(element, which).cloned() else {
@@ -1216,6 +1666,50 @@ impl Pass<'_> {
         TaffyStyloStyle::new(&*item.style, item.flags)
     }
 
+    fn item_style(&self, node: taffy::NodeId) -> TaffyStyloStyle<&ComputedValues> {
+        let item = &self.boxes[box_index(node)];
+        let mut style = TaffyStyloStyle::new_in(&*item.style, item.flags, item.context);
+        style.align_axis_is_inline = item.parent.is_some_and(|parent| {
+            let parent = &self.boxes[parent];
+            parent.kind == Kind::Flex
+                && matches!(
+                    TaffyStyloStyle::new(&*parent.style, parent.flags).flex_direction(),
+                    FlexDirection::Column | FlexDirection::ColumnReverse
+                )
+        });
+        style
+    }
+
+    fn is_orthogonal(&self, node: taffy::NodeId) -> bool {
+        let item = &self.boxes[box_index(node)];
+        item.context.is_vertical() != item.style.writing_mode.is_vertical()
+    }
+
+    fn orthogonal_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let inputs = LayoutInput {
+            axis: inputs.axis.transpose(),
+            known_dimensions: inputs.known_dimensions.transpose(),
+            known_dimensions_are_definite: inputs.known_dimensions_are_definite.transpose(),
+            parent_size: inputs.parent_size.transpose(),
+            available_space: inputs.available_space.transpose(),
+            vertical_margins_are_collapsible: Line::FALSE,
+            ..inputs
+        };
+        let output = ensure_sufficient_stack(|| {
+            compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+                tree.dispatch(node, inputs, None)
+            })
+        });
+        let mut outer = LayoutOutput::from_outer_size(output.size.transpose());
+        outer.oof_candidates = output.oof_candidates;
+        let context = self.boxes[box_index(node)].context;
+        for candidate in outer.oof_candidates.as_mut_slice() {
+            candidate.static_position = candidate.static_position.transpose();
+            self.boxes[box_index(candidate.node)].context = context;
+        }
+        outer
+    }
+
     fn dispatch(
         &mut self,
         node: taffy::NodeId,
@@ -1227,7 +1721,8 @@ impl Pass<'_> {
         }
         let mut output = match self.boxes[box_index(node)].kind {
             Kind::Replaced => {
-                let intrinsic = self.boxes[box_index(node)].intrinsic;
+                let item = &self.boxes[box_index(node)];
+                let intrinsic = item.style.writing_mode.logical_size(item.intrinsic);
                 let style = self.style(node);
                 compute_leaf_layout(inputs, &style, resolve_calc, |known, _| Size {
                     width: known.width.unwrap_or(intrinsic.width),
@@ -1327,7 +1822,7 @@ impl Pass<'_> {
                 continue;
             }
             let margin = self
-                .style(taffy_id(child))
+                .item_style(taffy_id(child))
                 .margin()
                 .resolve_or_zero(child_inputs.parent_size.width, resolve_calc);
             let output = self.compute_child_layout(taffy_id(child), child_inputs);
@@ -1394,7 +1889,7 @@ impl Pass<'_> {
         for (order, inline_box) in placed.into_iter().enumerate() {
             let child = inline_index(inline_box.id);
             let node = taffy_id(child);
-            let child_style = self.style(node);
+            let child_style = self.item_style(node);
             let position = child_style.position();
             let margin = child_style
                 .margin()
@@ -1520,6 +2015,9 @@ impl LayoutPartialTree for Pass<'_> {
     }
 
     fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+        if self.is_orthogonal(node) {
+            return self.orthogonal_layout(node, inputs);
+        }
         ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, None)
@@ -1535,7 +2033,7 @@ impl LayoutContainingBlock for Pass<'_> {
         Self: 'b;
 
     fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
-        self.style(node)
+        self.item_style(node)
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
@@ -1579,7 +2077,7 @@ impl LayoutBlockContainer for Pass<'_> {
     }
 
     fn get_block_child_style(&self, node: taffy::NodeId) -> Self::BlockItemStyle<'_> {
-        self.style(node)
+        self.item_style(node)
     }
 
     fn compute_block_child_layout(
@@ -1588,6 +2086,9 @@ impl LayoutBlockContainer for Pass<'_> {
         inputs: LayoutInput,
         block_context: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        if self.is_orthogonal(node) {
+            return self.orthogonal_layout(node, inputs);
+        }
         ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, block_context)
@@ -1612,7 +2113,7 @@ impl LayoutFlexboxContainer for Pass<'_> {
     }
 
     fn get_flexbox_child_style(&self, node: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
-        self.style(node)
+        self.item_style(node)
     }
 }
 
@@ -1632,7 +2133,7 @@ impl LayoutGridContainer for Pass<'_> {
     }
 
     fn get_grid_child_style(&self, node: taffy::NodeId) -> Self::GridItemStyle<'_> {
-        self.style(node)
+        self.item_style(node)
     }
 }
 

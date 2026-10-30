@@ -100,7 +100,7 @@ export function multiply(left: number[], right: number[]): number[] {
   return out
 }
 
-function invert(m: number[]): number[] | null {
+export function invert(m: number[]): number[] | null {
   const inv = Array.from<number>({ length: 16 })
   inv[0] =
     m[5] * m[10] * m[15] -
@@ -223,7 +223,7 @@ function invert(m: number[]): number[] | null {
 
 const radians = (degrees: number): number => (degrees * Math.PI) / 180
 
-const translation = (x: number, y: number, z: number): number[] => {
+export const translation = (x: number, y: number, z: number): number[] => {
   const m = identity()
   m[12] = x
   m[13] = y
@@ -770,6 +770,8 @@ const DOMMatrix = {
 }
 
 const pointState = (self: Platform): PointState => StateImpl.state(self as PointImpl)
+
+export const pointValues = (value: object): PointState => pointState(value as Platform)
 
 export const createPoint = (R: Realm, state: PointState, readOnly = false): object =>
   create(R, readOnly ? IFACE.DOMPointReadOnly : IFACE.DOMPoint, PointImpl, [state])

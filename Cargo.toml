@@ -28,7 +28,7 @@ style = { version = "=0.22.0", package = "stylo" }
 style_config = { version = "=0.22.0", package = "stylo_static_prefs" }
 style_dom = { version = "=0.22.0", package = "stylo_dom" }
 style_traits = { version = "=0.22.0", package = "stylo_traits" }
-stylo_taffy = { version = "=0.3.0-beta.4", features = ["floats"] }
+stylo_taffy = { version = "=0.3.0-beta.4", features = ["floats", "writing-mode"] }
 taffy = { version = "=0.15.0", default-features = false, features = [
   "std",
   "block_layout",

@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { ELEMENT_NODE, binding } from '../native.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -40,6 +40,7 @@ interface IntersectionState {
   callback: Function
   root: object | null
   margin: string[]
+  scrollMargin: string[]
   thresholds: readonly number[]
   targets: Map<number, IntersectionTarget>
   queue: object[]
@@ -52,6 +53,8 @@ interface Rendering {
   resize: Set<ResizeObserverImpl>
   intersection: Set<IntersectionObserverImpl>
   notifying: boolean
+  scrolled: object[]
+  scrollEnded: object[]
 }
 
 class ResizeObserverImpl extends StateImpl<ResizeState> {}
@@ -77,6 +80,8 @@ function renderingOf(R: Realm): Rendering {
       resize: new Set(),
       intersection: new Set(),
       notifying: false,
+      scrolled: [],
+      scrollEnded: [],
     }
     renderings.set(R, rendering)
   }
@@ -107,6 +112,15 @@ export function requestFrame(R: Realm, callback: Function): number {
   return id
 }
 
+export function noteScroll(R: Realm, target: object, ended: boolean): void {
+  const rendering = renderingOf(R)
+  const pending = ended ? rendering.scrollEnded : rendering.scrolled
+  if (!pending.includes(target)) {
+    pending.push(target)
+  }
+  scheduleRendering(R)
+}
+
 export function cancelFrame(R: Realm, id: number): void {
   renderingOf(R).frames.delete(id)
 }
@@ -135,6 +149,14 @@ function updateRendering(R: Realm): void {
   const rendering = renderingOf(R)
   if (resized.delete(R)) {
     fire(R, R.global, 'resize', {}, undefined, true)
+  }
+  for (const [type, pending] of [
+    ['scroll', rendering.scrolled],
+    ['scrollend', rendering.scrollEnded],
+  ] as const) {
+    for (const target of pending.splice(0)) {
+      fire(R, target, type, { bubbles: kindOf(nodeId(target)) === DOCUMENT_NODE })
+    }
   }
   reportMediaChanges(R)
   if (closed(R)) {
@@ -347,13 +369,34 @@ const ResizeObserverSize = {
 
 const intersectionState = (self: Platform): IntersectionState => StateImpl.state(self as IntersectionObserverImpl)
 
+const PIXELS_PER_UNIT: Record<string, number> = {
+  px: 1,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  q: 96 / 101.6,
+  in: 96,
+  pt: 96 / 72,
+  pc: 16,
+}
+
 function parseMargin(R: Realm, value: string): string[] {
   const parts = value.trim() === '' ? ['0px'] : value.trim().split(/\s+/)
-  if (parts.length > 4 || parts.some((part) => !/^-?(\d+\.?\d*|\.\d+)(px|%)$/.test(part) && part !== '0')) {
+  const normalized = parts.map((part) => {
+    const match = /^(-?(?:\d+\.?\d*|\.\d+))([a-z]+|%)?$/i.exec(part)
+    const unit = match?.[2]?.toLowerCase()
+    if (match === null || (unit === undefined && Number(match[1]) !== 0)) {
+      return null
+    }
+    if (unit === '%') {
+      return part
+    }
+    const scale = PIXELS_PER_UNIT[unit ?? 'px']
+    return scale === undefined ? null : `${Math.trunc(Number(match[1]) * scale)}px`
+  })
+  if (parts.length > 4 || normalized.some((part) => part === null)) {
     throw domException(R, 'SyntaxError', 'rootMargin must be specified in pixels or percent.')
   }
-  const normalized = parts.map((part) => (part === '0' ? '0px' : part))
-  const [top, right = top, bottom = top, left = right] = normalized
+  const [top, right = top, bottom = top, left = right] = normalized as string[]
   return [top, right, bottom, left]
 }
 
@@ -523,12 +566,14 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
 interface IntersectionInit {
   root?: object | null
   rootMargin?: string
+  scrollMargin?: string
   threshold?: number | number[]
 }
 
 const IntersectionObserver = {
   construct(R: Realm, newTarget: Function, callback: Function, options: IntersectionInit = {}): object {
     const margin = parseMargin(R, options.rootMargin ?? '0px')
+    const scrollMargin = parseMargin(R, options.scrollMargin ?? '0px')
     const raw = options.threshold ?? 0
     const thresholds = (Array.isArray(raw) ? [...raw] : [raw]).map(Number)
     if (thresholds.some((threshold) => !(threshold >= 0 && threshold <= 1))) {
@@ -548,6 +593,7 @@ const IntersectionObserver = {
           callback,
           root: options.root ?? null,
           margin,
+          scrollMargin,
           thresholds: Object.freeze(thresholds),
           targets: new Map(),
           queue: [],
@@ -558,7 +604,7 @@ const IntersectionObserver = {
   },
   get_root: (_: Realm, self: Platform) => intersectionState(self).root,
   get_rootMargin: (_: Realm, self: Platform) => intersectionState(self).margin.join(' '),
-  get_scrollMargin: () => '0px 0px 0px 0px',
+  get_scrollMargin: (_: Realm, self: Platform) => intersectionState(self).scrollMargin.join(' '),
   get_thresholds: (_: Realm, self: Platform) => intersectionState(self).thresholds,
   get_delay: () => 0,
   get_trackVisibility: () => false,
