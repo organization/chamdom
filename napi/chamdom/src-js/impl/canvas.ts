@@ -17,6 +17,7 @@ import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
 import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
+import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
 
 const PATH_FLAG = 0x80000000
 const MAX_BITMAP_AREA = 268_435_456
@@ -810,6 +811,37 @@ const ImageData = {
   get_colorSpace: (_: Realm, self: Platform) => imageDataState(self).colorSpace,
   get_pixelFormat: () => 'rgba-unorm8',
 }
+
+serializableInterfaces.set(IFACE.ImageBitmap, {
+  serialize(value: Platform): BitmapState {
+    const { handle, width, height } = bitmapState(value)
+    return { handle: binding.imageClone(handle), width, height }
+  },
+  deserialize(R: Realm, data: unknown): object {
+    const { handle, width, height } = data as BitmapState
+    return createBitmap(R, handle, width, height)
+  },
+  isDetached: (value: Platform) => bitmapState(value).handle === 0,
+  transfer(value: Platform): BitmapState {
+    const state = bitmapState(value)
+    const data = { ...state }
+    state.handle = 0
+    state.width = 0
+    state.height = 0
+    return data
+  },
+})
+
+serializableInterfaces.set(IFACE.ImageData, {
+  serialize(value: Platform, serialize: (value: unknown) => Serialized): object {
+    const { width, height, data, colorSpace } = imageDataState(value)
+    return { width, height, colorSpace, data: serialize(data) }
+  },
+  deserialize(R: Realm, record: unknown, deserialize: (serialized: Serialized) => unknown): object {
+    const { width, height, colorSpace, data } = record as Omit<ImageDataState, 'data'> & { data: Serialized }
+    return createImageData(R, width, height, colorSpace, deserialize(data) as Uint8ClampedArray)
+  },
+})
 
 function setStyle(self: Platform, stroke: boolean, value: unknown): void {
   const state = contextState(self)

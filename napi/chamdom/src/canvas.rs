@@ -558,6 +558,16 @@ pub fn image_bitmap(
 }
 
 #[napi(catch_unwind)]
+pub fn image_clone(image: u32) -> u32 {
+    with(|tree| {
+        let shared = &mut tree.canvases.shared;
+        shared
+            .image(image)
+            .map_or(0, |image| shared.add_image(image))
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn image_size(image: u32) -> Vec<u32> {
     with(|tree| {
         tree.canvases

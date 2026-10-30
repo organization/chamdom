@@ -26,6 +26,11 @@ import { metrics } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
+import {
+  structuredClone,
+  structuredDeserializeWithTransfer,
+  structuredSerializeWithTransfer,
+} from '../structured-clone.ts'
 
 const windowState = (self: Platform): WindowState => EventTargetStateImpl.state(self as WindowImpl)
 
@@ -391,7 +396,7 @@ function updateHistory(
     }
     newURL = parsed
   }
-  const serialized = structuredClone(data)
+  const serialized = structuredClone(R, data)
   if (replace) {
     records.entries[records.index] = { url: newURL.href, state: serialized }
   } else {
@@ -685,20 +690,28 @@ const Window = {
   print(R: Realm): void {
     R.notImplemented?.('window.print')
   },
-  postMessage(R: Realm, self: Platform, message: unknown, targetOrigin: unknown): void {
-    void targetOrigin
+  postMessage(R: Realm, self: Platform, message: unknown, options: unknown, transfer: object[] = []): void {
     const state = windowState(self)
-    const data = structuredClone(message)
+    const transferList = typeof options === 'string' ? transfer : (options as StructuredSerializeOptions).transfer!
+    const serialized = structuredSerializeWithTransfer(R, message, transferList)
     setTimeout(() => {
-      if (!state.closed) {
-        fire(
-          R,
-          globalOf(state),
-          'message',
-          { data, origin: documentURL(state).origin, source: globalOf(state), lastEventId: '', ports: [] },
-          IFACE.MessageEvent,
-        )
+      if (state.closed) {
+        return
       }
+      let data: unknown = null
+      let type = 'message'
+      try {
+        data = structuredDeserializeWithTransfer(R, serialized)
+      } catch {
+        type = 'messageerror'
+      }
+      fire(
+        R,
+        globalOf(state),
+        type,
+        { data, origin: documentURL(state).origin, source: globalOf(state), lastEventId: '', ports: [] },
+        IFACE.MessageEvent,
+      )
     }, 0)
   },
   captureEvents: () => {},
@@ -746,8 +759,8 @@ const Window = {
       }
     })
   },
-  structuredClone: (_: Realm, __: Platform, value: unknown, options: StructuredSerializeOptions) =>
-    structuredClone(value, options),
+  structuredClone: (R: Realm, _: Platform, value: unknown, options: StructuredSerializeOptions) =>
+    structuredClone(R, value, options.transfer),
   requestAnimationFrame: (R: Realm, self: Platform, callback: Function) =>
     windowState(self).closed ? 0 : requestFrame(R, callback),
   cancelAnimationFrame: (R: Realm, _: Platform, id: number) => cancelFrame(R, id),
