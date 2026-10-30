@@ -5,55 +5,14 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
+import { isDisabled } from './forms.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
-import {
-  childrenOf,
-  firstElementChildOf,
-  isInclusiveAncestor,
-  isShadowRootId,
-  kindOf,
-  nextElementSiblingOf,
-  parentOf,
-  rootOf,
-} from './tree.ts'
+import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
-
-const isDisabled = (id: number): boolean => {
-  if (namespaceOf(id) !== NS_HTML) {
-    return false
-  }
-  const name = elementLocalName(id)
-  if (!['button', 'input', 'select', 'textarea', 'optgroup', 'option', 'fieldset'].includes(name)) {
-    return false
-  }
-  if (getAttributeValue(id, 'disabled') !== null) {
-    return true
-  }
-  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (
-      kindOf(ancestor) === ELEMENT_NODE &&
-      namespaceOf(ancestor) === NS_HTML &&
-      elementLocalName(ancestor) === 'fieldset' &&
-      getAttributeValue(ancestor, 'disabled') !== null
-    ) {
-      let legend = 0
-      for (let child = firstElementChildOf(ancestor); child !== 0; child = nextElementSiblingOf(child)) {
-        if (namespaceOf(child) === NS_HTML && elementLocalName(child) === 'legend') {
-          legend = child
-          break
-        }
-      }
-      if (legend === 0 || !isInclusiveAncestor(legend, id)) {
-        return true
-      }
-    }
-  }
-  return false
-}
 
 export function isFocusable(id: number): boolean {
   if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
@@ -188,17 +147,38 @@ function setFocus(R: Realm, document: number, target: number): void {
   }
 }
 
+const delegatesFocus = (id: number): boolean => {
+  const shadow = hooks.shadowRootOf(id)
+  return shadow !== 0 && hooks.delegatesFocus(shadow)
+}
+
+function focusDelegate(host: number): number {
+  const shadow = hooks.shadowRootOf(host)
+  for (let node = following(shadow, shadow); node !== 0; node = following(node, shadow)) {
+    if (kindOf(node) !== ELEMENT_NODE) {
+      continue
+    }
+    const area = delegatesFocus(node) ? focusDelegate(node) : isFocusable(node) ? node : 0
+    if (area !== 0) {
+      return area
+    }
+  }
+  return 0
+}
+
 export function focus(R: Realm, id: number, _options: unknown): void {
-  if (!isFocusable(id)) {
+  const target = delegatesFocus(id) ? focusDelegate(id) : isFocusable(id) ? id : 0
+  if (target === 0) {
     return
   }
-  setFocus(R, ownerDocumentOf(id), id)
+  setFocus(R, ownerDocumentOf(id), target)
   scheduleRendering(R)
 }
 
 export function blur(R: Realm, id: number): void {
   const document = ownerDocumentOf(id)
-  if (focusedElement(document) === id) {
+  const focused = focusedElement(document)
+  if (focused === id || (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(id, focused))) {
     setFocus(R, document, 0)
   }
 }
@@ -339,7 +319,7 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
     const scope = [...members.filter((id) => inPopover.has(id)), ...members.filter((id) => !inPopover.has(id))]
     const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
     for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
-      if (isFocusable(item)) {
+      if (isFocusable(item) && !delegatesFocus(item)) {
         order.push(item)
       }
       if (isOwner(item) && !seen.has(item)) {

@@ -298,9 +298,15 @@ pub fn encode_text(text: String, label: String) -> Uint8Array {
 }
 
 #[napi(catch_unwind)]
-pub fn get_html(target: u32, serializable: bool, roots: Vec<u32>) -> String {
+pub fn get_html(
+    target: u32,
+    serializable: bool,
+    roots: Vec<u32>,
+    registry_roots: Vec<u32>,
+) -> String {
     let roots: Vec<NodeId> = roots.into_iter().filter_map(NodeId::new).collect();
-    with(|tree| tree.get_html(node(target), serializable, &roots))
+    let registry_roots: Vec<NodeId> = registry_roots.into_iter().filter_map(NodeId::new).collect();
+    with(|tree| tree.get_html(node(target), serializable, &roots, &registry_roots))
 }
 
 #[napi(catch_unwind)]
@@ -815,6 +821,11 @@ pub fn style_remove(context: u32, inline: u32, css: String, name: String) -> Opt
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn set_element_state(element: u32, state: f64) {
     with(|tree| tree.set_element_state(node(element), state as u64));
+}
+
+#[napi(catch_unwind)]
+pub fn set_custom_states(element: u32, states: Vec<String>) {
+    with(|tree| tree.set_custom_states(node(element), &states));
 }
 
 #[napi(catch_unwind)]

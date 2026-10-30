@@ -32,6 +32,12 @@ impl Attribute {
     }
 }
 
+pub fn has_registry_attribute(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.name.ns == ns!() && &*attribute.name.local == "customelementregistry"
+    })
+}
+
 pub fn qualified_name(name: &QualName) -> String {
     match &name.prefix {
         Some(prefix) => format!("{prefix}:{}", name.local),
@@ -46,6 +52,7 @@ pub struct ElementRecord {
     pub attributes: Vec<Attribute>,
     pub(crate) id: Option<Atom>,
     pub(crate) classes: Vec<Atom>,
+    pub(crate) custom_states: Vec<Atom>,
     pub(crate) template_contents: Option<NodeId>,
     pub(crate) shadow_root: Option<NodeId>,
     pub(crate) style: StyleSlot,
@@ -78,6 +85,7 @@ impl ElementRecord {
             attributes,
             id: None,
             classes: Vec::new(),
+            custom_states: Vec::new(),
             template_contents: None,
             shadow_root: None,
             style: StyleSlot::default(),
@@ -96,6 +104,7 @@ impl ElementRecord {
         self.attributes = Vec::new();
         self.id = None;
         self.classes = Vec::new();
+        self.custom_states = Vec::new();
         self.template_contents = None;
         self.shadow_root = None;
         self.style = StyleSlot::default();

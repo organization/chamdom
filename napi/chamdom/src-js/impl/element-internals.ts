@@ -1,25 +1,56 @@
 import { ATTRIBUTES, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
+import { binding } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { cachedFrozenArray } from './aria.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
-import { formOwner, labelsList, setSubmissionValue } from './forms.ts'
+import {
+  checkValidity,
+  elementValidationMessage,
+  formOwner,
+  isCandidateForValidation,
+  labelsList,
+  setElementValidity,
+  setSubmissionValue,
+  validityStateOf,
+} from './forms.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
-import { shadowHost } from './shadow.ts'
-import { rootOf } from './tree.ts'
+import { shadowHost, shadowInfo } from './shadow.ts'
+import { parentOf, rootOf } from './tree.ts'
 
 interface InternalsState {
   element: object
+  validity?: object
+  states?: object
   values: Map<string, string>
   elements: Map<string, WeakRef<object>[]>
   cached: Map<string, readonly object[]>
 }
 
 class ElementInternalsImpl extends StateImpl<InternalsState> {}
+
+class CustomStateSetImpl extends StateImpl<{ element: number; states: Set<string> }> {}
+
+const customStates = (self: Platform) => StateImpl.state(self as CustomStateSetImpl)
+
+function updateStates<T>(self: Platform, change: (states: Set<string>) => T): T {
+  const { element, states } = customStates(self)
+  const result = change(states)
+  binding.setCustomStates(element, [...states])
+  return result
+}
+
+const CustomStateSet = {
+  backingSet: (_: Realm, self: Platform) => customStates(self).states,
+  values: (_: Realm, self: Platform) => [...customStates(self).states],
+  add: (_: Realm, self: Platform, value: string) => updateStates(self, (states) => states.add(value) && self),
+  delete: (_: Realm, self: Platform, value: string) => updateStates(self, (states) => states.delete(value)),
+  clear: (_: Realm, self: Platform) => updateStates(self, (states) => states.clear()),
+}
 
 const state = (self: Platform): InternalsState => StateImpl.state(self as ElementInternalsImpl)
 
@@ -114,14 +145,51 @@ for (const name of ATTRIBUTES.ElementInternals ?? []) {
 
 const ElementInternals = {
   ...ariaMembers,
+  get_states(R: Realm, self: Platform): object {
+    return (state(self).states ??= create(R, IFACE.CustomStateSet, CustomStateSetImpl, [
+      { element: targetOf(self), states: new Set() },
+    ]))
+  },
   get_shadowRoot(_: Realm, self: Platform): object | null {
     const root = hooks.shadowRootOf(targetOf(self))
-    return root !== 0 && extraOf(root).availableToInternals === true ? wrap(root) : null
+    return root !== 0 && (extraOf(root).availableToInternals === true || shadowInfo(root).declarative)
+      ? wrap(root)
+      : null
   },
   get_form: (R: Realm, self: Platform) => wrap(formOwner(formAssociatedTarget(R, self))),
   get_labels: (R: Realm, self: Platform) => labelsList(R, formAssociatedTarget(R, self)),
   setFormValue: (R: Realm, self: Platform, value: string | object | null) =>
     setSubmissionValue(formAssociatedTarget(R, self), value),
+  setValidity(
+    R: Realm,
+    self: Platform,
+    flags: Parameters<typeof setElementValidity>[2],
+    message?: string,
+    anchor?: object,
+  ): void {
+    const id = formAssociatedTarget(R, self)
+    setElementValidity(R, id, flags, message)
+    if (anchor !== undefined && !isShadowIncludingInclusiveAncestor(id, nodeId(anchor))) {
+      throw domException(R, 'NotFoundError', 'The anchor is not a shadow-including descendant of the element.')
+    }
+  },
+  get_willValidate: (R: Realm, self: Platform) => isCandidateForValidation(formAssociatedTarget(R, self)),
+  get_validity(R: Realm, self: Platform): object {
+    const id = formAssociatedTarget(R, self)
+    return (state(self).validity ??= validityStateOf(R, id, state(self).element))
+  },
+  get_validationMessage: (R: Realm, self: Platform) => elementValidationMessage(formAssociatedTarget(R, self)),
+  checkValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
+  reportValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
+}
+
+function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let current = node; current !== 0; current = parentOf(current) || shadowHost(current)) {
+    if (current === ancestor) {
+      return true
+    }
+  }
+  return false
 }
 
 const HTMLElement = {
@@ -148,4 +216,4 @@ hooks.afterShadowAttached = (_R, root) => {
   }
 }
 
-export const elementInternalsImplementations = { ElementInternals, HTMLElement }
+export const elementInternalsImplementations = { ElementInternals, CustomStateSet, HTMLElement }

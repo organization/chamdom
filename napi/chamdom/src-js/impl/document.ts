@@ -30,7 +30,13 @@ import { GetElements, getAttributeValue, setAttributeValue } from './element.ts'
 import { eventImplementations } from './events.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
-import { createElement as createCustomElement } from './custom-elements.ts'
+import {
+  createElement as createCustomElement,
+  creationOptions,
+  documentRegistry,
+  elementCreated,
+  isScoped,
+} from './custom-elements.ts'
 import { processMutationLog } from './observers.ts'
 import { noteStateChange } from './states.ts'
 import { createRange } from './range.ts'
@@ -264,12 +270,20 @@ const EVENT_INTERFACE_NAMES: Record<string, string> = {
 const ids = IFACE as Record<string, number>
 
 function createElementFor(R: Realm, document: number, localName: string, options: unknown): object {
-  const is = typeof options === 'string' ? null : ((options as { is?: string } | undefined)?.is ?? null)
+  const [registry, is] = creationOptions(R, document, options)
   const contentType = documentState(document).contentType
   if (contentType !== 'text/html' && contentType !== 'application/xhtml+xml') {
-    return wrap(check(R, binding.createElement(document, localName)))!
+    return elementCreated(R, check(R, binding.createElement(document, localName)), is, registry)
   }
-  return createCustomElement(R, document, isXMLDocument(document) ? localName : asciiLowercase(localName), is, true)
+  return createCustomElement(
+    R,
+    document,
+    isXMLDocument(document) ? localName : asciiLowercase(localName),
+    is,
+    true,
+    0,
+    registry,
+  )
 }
 
 function namedElements(R: Realm, self: Platform, key: string, filter: (id: number) => boolean): object {
@@ -418,11 +432,8 @@ export const Document = {
     createElementFor(R, docOf(self), localName, options),
   createElementNS(R: Realm, self: Platform, namespace: string | null, qualifiedName: string, options: unknown): object {
     const id = check(R, binding.createElementNs(docOf(self), namespace === '' ? null : namespace, qualifiedName))
-    return hooks.afterCreateElement(
-      R,
-      id,
-      typeof options === 'string' ? null : ((options as { is?: string } | undefined)?.is ?? null),
-    )
+    const [registry, is] = creationOptions(R, docOf(self), options)
+    return elementCreated(R, id, is, registry)
   },
   createDocumentFragment: (_: Realm, self: Platform) => wrap(binding.createDocumentFragment(docOf(self))),
   createTextNode: (_: Realm, self: Platform, data: string) => wrap(binding.createText(docOf(self), data)),
@@ -434,7 +445,11 @@ export const Document = {
   importNode(R: Realm, self: Platform, node: object, options: unknown): object {
     const impl = Platform.unwrap(node)!
     const id = NodeImpl.id(impl as NodeImpl)
-    const deep = typeof options === 'boolean' ? options : false
+    const dictionary =
+      typeof options === 'boolean'
+        ? null
+        : (options as { selfOnly?: boolean; customElementRegistry?: ReturnType<typeof documentRegistry> })
+    const deep = dictionary === null ? (options as boolean) : dictionary.selfOnly !== true
     if (id === 0) {
       const state = attrState(impl)
       return createAttr(
@@ -449,9 +464,14 @@ export const Document = {
     if (kindOf(id) === DOCUMENT_NODE || isShadowRootId(id)) {
       throw domException(R, 'NotSupportedError', 'The node cannot be imported.')
     }
+    let registry = dictionary?.customElementRegistry ?? null
+    if (registry !== null && !isScoped(registry) && registry !== documentRegistry(docOf(self))) {
+      throw domException(R, 'NotSupportedError', "The registry is not this document's global registry.")
+    }
+    registry ??= documentRegistry(docOf(self))
     const copy = binding.cloneNodeInto(id, docOf(self), deep)
     processMutationLog()
-    hooks.afterClone(R, id, copy, deep)
+    hooks.afterClone(R, id, copy, deep, registry)
     return wrap(copy)!
   },
   adoptNode(R: Realm, self: Platform, node: object): object {

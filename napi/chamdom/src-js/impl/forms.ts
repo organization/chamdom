@@ -32,7 +32,7 @@ import { documentState, parseURL } from './document.ts'
 import { File as HostFile } from 'node:buffer'
 
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
-import { isFormAssociatedCustomElement } from './custom-elements.ts'
+import { enqueueFormReset, isCustomFormAssociated, isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
 import { type FormRequest, hooks } from './hooks.ts'
@@ -65,6 +65,7 @@ interface ControlState {
   selectionEnd: number
   selectionDirection: 'forward' | 'backward' | 'none'
   customValidity: string
+  validityFlags: Validity | null
   selected: boolean
   selectedSet: boolean
   dirtySelected: boolean
@@ -98,6 +99,7 @@ function controlState(id: number): ControlState {
     selectionEnd: 0,
     selectionDirection: 'none',
     customValidity: '',
+    validityFlags: null,
     selected: false,
     selectedSet: false,
     dirtySelected: false,
@@ -545,7 +547,7 @@ const LISTED = ['button', 'fieldset', 'input', 'object', 'output', 'select', 'te
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea']
 const RESETTABLE = ['input', 'output', 'select', 'textarea']
 
-const isListed = (id: number): boolean => isHTML(id, ...LISTED) || isFormAssociatedCustomElement(id)
+const isListed = (id: number): boolean => isHTML(id, ...LISTED) || isCustomFormAssociated(id)
 
 export function formOwner(id: number): number {
   const formId = getAttributeValue(id, 'form')
@@ -843,8 +845,15 @@ export function resetControl(R: Realm, id: number): void {
 const submittableElements = (form: number): number[] =>
   [...referenceScope(form)].filter((node) => isListed(node) && formOwner(node) === form)
 
-function isCandidateForValidation(id: number): boolean {
-  if (isDisabled(id) || !isHTML(id, 'input', 'select', 'textarea', 'button')) {
+export function isCandidateForValidation(id: number): boolean {
+  if (isDisabled(id)) {
+    return false
+  }
+  if (isFormAssociatedCustomElement(id)) {
+    if (getAttributeValue(id, 'readonly') !== null) {
+      return false
+    }
+  } else if (!isHTML(id, 'input', 'select', 'textarea', 'button')) {
     return false
   }
   if (isHTML(id, 'input')) {
@@ -886,6 +895,31 @@ interface Validity {
   customError: boolean
 }
 
+const NO_ERRORS: Validity = {
+  valueMissing: false,
+  typeMismatch: false,
+  patternMismatch: false,
+  tooLong: false,
+  tooShort: false,
+  rangeUnderflow: false,
+  rangeOverflow: false,
+  stepMismatch: false,
+  badInput: false,
+  customError: false,
+}
+
+export function setElementValidity(R: Realm, id: number, flags: Validity, message = ''): void {
+  const invalid = Object.values(flags).some(Boolean)
+  if (invalid && message === '') {
+    throw typeError(R, 'A message is required when a validity flag is set.')
+  }
+  const state = controlState(id)
+  state.validityFlags = { ...flags }
+  state.customValidity = invalid ? normalizeNewlines(message) : ''
+}
+
+export const elementValidationMessage = (id: number): string => peekState(id)?.customValidity ?? ''
+
 const EMAIL =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 
@@ -909,6 +943,9 @@ function patternRegExp(id: number): RegExp | null {
 }
 
 function validityOf(id: number): Validity {
+  if (isFormAssociatedCustomElement(id)) {
+    return { ...NO_ERRORS, ...peekState(id)?.validityFlags }
+  }
   const result: Validity = {
     valueMissing: false,
     typeMismatch: false,
@@ -1036,7 +1073,7 @@ function validationMessage(id: number): string {
   return ''
 }
 
-function checkValidity(R: Realm, id: number): boolean {
+export function checkValidity(R: Realm, id: number): boolean {
   if (!isCandidateForValidation(id) || isValid(validityOf(id))) {
     return true
   }
@@ -1131,20 +1168,20 @@ const submitterAttributes = {
 const imageDimension = (self: Platform, name: string): number =>
   inputType(idOfSelf(self)) === 'image' ? reflect.unsignedLong(self, name, 0, false, undefined) : 0
 
+export const validityStateOf = (R: Realm, id: number, owner: object): object =>
+  tie(create(R, IFACE.ValidityState, ValidityStateImpl, [{ element: id }]), owner)
+
 const validation = {
   get_willValidate: (_: Realm, self: Platform) => isCandidateForValidation(idOfSelf(self)),
   get_validity(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
-    return (extra.validity ??= tie(
-      create(R, IFACE.ValidityState, ValidityStateImpl, [{ element: idOfSelf(self) }]),
-      self,
-    )) as object
+    return (extra.validity ??= validityStateOf(R, idOfSelf(self), self)) as object
   },
   get_validationMessage: (_: Realm, self: Platform) => validationMessage(idOfSelf(self)),
   checkValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
   reportValidity: (R: Realm, self: Platform) => checkValidity(R, idOfSelf(self)),
   setCustomValidity(_: Realm, self: Platform, error: string): void {
-    controlState(idOfSelf(self)).customValidity = error
+    controlState(idOfSelf(self)).customValidity = normalizeNewlines(error)
   },
   get_form: (_: Realm, self: Platform) => wrap(retarget(formOwner(idOfSelf(self)), idOfSelf(self))),
   get_labels(R: Realm, self: Platform): object | null {
@@ -1887,6 +1924,8 @@ export function resetForm(R: Realm, form: number): void {
   for (const id of submittableElements(form)) {
     if (isHTML(id, ...RESETTABLE)) {
       resetControl(R, id)
+    } else if (isFormAssociatedCustomElement(id)) {
+      enqueueFormReset(id)
     }
   }
 }
@@ -1973,7 +2012,9 @@ const HTMLFieldSetElement = {
   get_elements(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
     const fieldset = idOfSelf(self)
-    return (extra.elements ??= createCollection(R, fieldset, (id) => isListed(id))) as object
+    return (extra.elements ??= createCollection(R, fieldset, (id) => isListed(id), {
+      attributeSensitive: true,
+    })) as object
   },
 }
 

@@ -164,6 +164,7 @@ import {
   hasShadowRoots,
   refreshSlots,
   registerParsedShadowRoots,
+  trackShadowRoot,
   shadowHost,
   shadowImplementations,
   shadowInfo,
@@ -174,11 +175,12 @@ import {
   cloned as clonedCustomElements,
   connected,
   disconnected,
-  elementCreated,
   htmlConstructor,
   forgetNodes,
   moved,
   registryFor,
+  registryImplementations,
+  syncFormAssociated,
 } from './custom-elements.ts'
 
 const DOMException = {
@@ -218,6 +220,8 @@ const LEGACY_CODES: Record<string, number> = {
 }
 
 const HTMLTemplateElement = {
+  ...enumeratedAttribute('shadowRootMode', 'shadowrootmode', ['open', 'closed'], '', ''),
+  ...enumeratedAttribute('shadowRootSlotAssignment', 'shadowrootslotassignment', ['named', 'manual'], 'named', 'named'),
   get_content(R: Realm, self: Platform): object {
     const id = NodeImpl.id(self as NodeImpl)
     const contents = binding.templateContents(id)
@@ -281,7 +285,6 @@ hooks.baseURL = (document) => baseURL(document)
 hooks.setAttributeValue = setAttributeValue
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
   createAttr(R, document, namespace, prefix, localName, value)
-hooks.afterCreateElement = elementCreated
 hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
@@ -309,9 +312,11 @@ hooks.setTimeout = queueTask
 hooks.anyShadowRoots = hasShadowRoots
 hooks.shadowHost = shadowHost
 hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
+hooks.delegatesFocus = (root) => shadowInfo(root).delegatesFocus
 hooks.assignedSlot = assignedSlot
 hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
+hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
@@ -359,6 +364,7 @@ Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
 hooks.afterMutation = (R) => {
+  syncFormAssociated()
   hideRemovedPopovers(R)
   hooks.reconcileFrames()
   syncResources()
@@ -449,12 +455,12 @@ setLabelClick((R, control, event) => {
   }
   hooks.click(R, control)
 })
-hooks.afterClone = (R, source, copy, deep) => {
+hooks.afterClone = (R, source, copy, deep, fallback) => {
   if (kindOf(source) === DOCUMENT_NODE) {
     const { url, origin, contentType, encoding } = documentState(source)
     registerDocument(realmOf(source), copy, { url, origin, contentType, encoding }, documentInterfaces[source])
   }
-  clonedCustomElements(R, source, copy, deep)
+  clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3])
   if (!deep) {
     cloneControlState(source, copy)
     return
@@ -724,6 +730,7 @@ for (const group of [
   popoverImplementations,
   elementInternalsImplementations,
   ariaImplementations,
+  registryImplementations,
   embeddedImplementations,
   fontImplementations(),
 ] as Record<string, Record<string, unknown>>[]) {

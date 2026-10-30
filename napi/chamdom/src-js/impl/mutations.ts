@@ -4,7 +4,7 @@ import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
 import { attrState } from './attr.ts'
-import { parsed } from './custom-elements.ts'
+import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
 import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
@@ -73,19 +73,25 @@ export const mutations = {
     after(R)
   },
   setInnerHTML(R: Realm, id: number, html: string): void {
+    const registry = fragmentRegistry(id)
     noteRemoval(id, binding.templateContents(id))
     binding.setInnerHtml(id, html)
+    parsedWithRegistry(id, registry)
     parsed(id)
     after(R)
   },
   setHTMLUnsafe(R: Realm, id: number, html: string): void {
+    const registry = fragmentRegistry(id)
     noteRemoval(id, binding.templateContents(id))
     binding.setHtmlUnsafe(id, html)
+    parsedWithRegistry(id, registry)
     parsed(id)
     after(R)
   },
   parseFragment(context: number, html: string): number {
+    const registry = fragmentRegistry(context)
     const fragment = binding.parseFragment(context, html)
+    parsedWithRegistry(fragment, registry)
     parsed(fragment)
     return fragment
   },
@@ -129,7 +135,7 @@ export const mutations = {
   clone(R: Realm, id: number, deep: boolean): number {
     const copy = binding.cloneNode(id, deep)
     processMutationLog()
-    hooks.afterClone(R, id, copy, deep)
+    hooks.afterClone(R, id, copy, deep, null)
     return copy
   },
   splitText(R: Realm, id: number, offset: number): number {
