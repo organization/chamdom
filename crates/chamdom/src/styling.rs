@@ -980,6 +980,8 @@ fn resolve_element<'a>(
                 styles.pseudos.get(&PseudoElement::After).cloned(),
             ],
         );
+        // SAFETY: no traversal runs while lazy resolution does, so nothing else holds this data.
+        unsafe { element.ensure_data() }.styles = styles;
     }
     cache[&opaque_element(element.0.node())].clone()
 }
