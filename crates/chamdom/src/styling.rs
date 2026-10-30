@@ -718,6 +718,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.scroll-state.enabled", true);
         style_config::set_pref!("layout.css.scrollbar-styling.enabled", true);
         style_config::set_pref!("layout.css.text-autospace.enabled", true);
+        style_config::set_pref!("layout.css.block-step.enabled", true);
         style_config::set_pref!("layout.css.text-box.enabled", true);
         style_config::set_pref!("layout.css.text-combine-upright.enabled", true);
         style_config::set_pref!("layout.css.text-decoration-inset-percentage.enabled", true);
