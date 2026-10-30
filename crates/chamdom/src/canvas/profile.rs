@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock};
 use style::color::{AbsoluteColor, ColorSpace};
 use vello_cpu::Pixmap;
 
+use super::color::channel;
 use super::image::{premultiply, unpremultiply};
 
 type Matrix = [[f32; 3]; 3];
@@ -100,6 +101,17 @@ fn curve(tag: &[u8]) -> Option<Curve> {
     }
 }
 
+fn icc_tag<'a>(data: &'a [u8], signature: &[u8]) -> Option<&'a [u8]> {
+    (0..read_u32(data, 128)?).find_map(|index| {
+        let entry = 132 + index * 12;
+        if data.get(entry..entry + 4)? != signature {
+            return None;
+        }
+        let offset = read_u32(data, entry + 4)?;
+        data.get(offset..offset.checked_add(read_u32(data, entry + 8)?)?)
+    })
+}
+
 fn multiply(left: &Matrix, right: &Matrix) -> Matrix {
     from_fn(|row| from_fn(|column| (0..3).map(|k| left[row][k] * right[k][column]).sum()))
 }
@@ -183,16 +195,7 @@ impl Profile {
         if data.get(16..24)? != b"RGB XYZ " || data.get(36..40)? != b"acsp" {
             return None;
         }
-        let tag = |signature: &[u8]| {
-            (0..read_u32(data, 128)?).find_map(|index| {
-                let entry = 132 + index * 12;
-                if data.get(entry..entry + 4)? != signature {
-                    return None;
-                }
-                let offset = read_u32(data, entry + 4)?;
-                data.get(offset..offset.checked_add(read_u32(data, entry + 8)?)?)
-            })
-        };
+        let tag = |signature: &[u8]| icc_tag(data, signature);
         let colorant = |signature: &[u8]| {
             let tag = tag(signature).filter(|tag| tag.starts_with(b"XYZ "))?;
             Some([fixed(tag, 8)?, fixed(tag, 12)?, fixed(tag, 16)?])
@@ -269,5 +272,116 @@ impl<'a> Conversion<'a> {
             *pixel = premultiply([red, green, blue, alpha]);
         }
         converted
+    }
+}
+
+pub struct CmykProfile {
+    grid: usize,
+    inputs: Vec<Vec<f32>>,
+    table: Vec<f32>,
+    outputs: Vec<Vec<f32>>,
+    lab: bool,
+    wide: bool,
+}
+
+impl CmykProfile {
+    pub fn from_icc(data: &[u8]) -> Option<Self> {
+        let lab = match data.get(16..24)? {
+            b"CMYKLab " => true,
+            b"CMYKXYZ " => false,
+            _ => return None,
+        };
+        let tag = icc_tag(data, b"A2B0")?;
+        if tag.get(8..10)? != [4, 3] {
+            return None;
+        }
+        let grid = usize::from(*tag.get(10)?);
+        let (wide, input_entries, output_entries, mut offset) = match tag.get(..4)? {
+            b"mft1" => (false, 256, 256, 48),
+            b"mft2" => (
+                true,
+                usize::from(read_u16(tag, 48)?),
+                usize::from(read_u16(tag, 50)?),
+                52,
+            ),
+            _ => return None,
+        };
+        if grid < 2 || input_entries < 2 || output_entries < 2 {
+            return None;
+        }
+        let mut values = |count: usize| {
+            let table = (0..count)
+                .map(|index| {
+                    if wide {
+                        Some(f32::from(read_u16(tag, offset + index * 2)?) / 65535.0)
+                    } else {
+                        Some(f32::from(*tag.get(offset + index)?) / 255.0)
+                    }
+                })
+                .collect::<Option<Vec<_>>>();
+            offset += count * if wide { 2 } else { 1 };
+            table
+        };
+        let inputs = (0..4)
+            .map(|_| values(input_entries))
+            .collect::<Option<Vec<_>>>()?;
+        let table = values(grid.pow(4) * 3)?;
+        let outputs = (0..3)
+            .map(|_| values(output_entries))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            grid,
+            inputs,
+            table,
+            outputs,
+            lab,
+            wide,
+        })
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn to_display_p3(&self, ink: [f32; 4]) -> [u8; 3] {
+        let positions: [f32; 4] = from_fn(|channel| {
+            sample(&self.inputs[channel], ink[channel].clamp(0.0, 1.0)) * (self.grid - 1) as f32
+        });
+        let mut pcs = [0.0; 3];
+        for corner in 0..16_usize {
+            let mut weight = 1.0;
+            let mut index = 0;
+            for (channel, position) in positions.iter().enumerate() {
+                let low = (*position as usize).min(self.grid - 2);
+                let fraction = position - low as f32;
+                let high = (corner >> (3 - channel)) & 1;
+                weight *= if high == 1 { fraction } else { 1.0 - fraction };
+                index = index * self.grid + low + high;
+            }
+            for (component, value) in pcs.iter_mut().enumerate() {
+                *value += weight * self.table[index * 3 + component];
+            }
+        }
+        let [x, y, z]: [f32; 3] =
+            from_fn(|component| sample(&self.outputs[component], pcs[component].clamp(0.0, 1.0)));
+        let color = if self.lab && self.wide {
+            let opponent = |value: f32| value * 65535.0 / 256.0 - 128.0;
+            AbsoluteColor::new(
+                ColorSpace::Lab,
+                x * 65535.0 / 652.8,
+                opponent(y),
+                opponent(z),
+                1.0,
+            )
+        } else if self.lab {
+            let opponent = |value: f32| value * 255.0 - 128.0;
+            AbsoluteColor::new(ColorSpace::Lab, x * 100.0, opponent(y), opponent(z), 1.0)
+        } else {
+            let [x, y, z] = [x, y, z].map(|value| value * 65535.0 / 32768.0);
+            AbsoluteColor::new(ColorSpace::XyzD50, x, y, z, 1.0)
+        };
+        let [red, green, blue, _] = *color.to_color_space(ColorSpace::DisplayP3).raw_components();
+        [red, green, blue].map(channel)
     }
 }

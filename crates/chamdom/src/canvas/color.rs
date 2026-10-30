@@ -66,7 +66,7 @@ fn serialize_alpha(alpha: u8) -> String {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn channel(value: f32) -> u8 {
+pub(super) fn channel(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
