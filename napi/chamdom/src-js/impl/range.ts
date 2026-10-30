@@ -17,6 +17,7 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
+import { attrState } from './attr.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
@@ -404,10 +405,34 @@ function insertNode(R: Realm, state: LiveRange, node: number): void {
   }
 }
 
-const boundaryNode = (R: Realm, node: object): number => {
+const attrBoundaries = new WeakMap<object, number>()
+const boundaryAttrs = new Map<number, object>()
+
+function boundaryId(node: object): number {
+  const id = nodeId(node)
+  if (id !== 0) {
+    return id
+  }
+  const attr = Platform.unwrap(node)!
+  let standIn = attrBoundaries.get(attr)
+  if (standIn === undefined) {
+    // HACK: Attr nodes are not in the native tree, so an empty detached comment in the Attr's node
+    // document stands in for an Attr range boundary; both have no parent, no children and length 0.
+    standIn = binding.createComment(attrState(attr).document, '')
+    attrBoundaries.set(attr, standIn)
+    boundaryAttrs.set(standIn, node)
+  }
+  return standIn
+}
+
+const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id)
+
+const boundaryNode = (_: Realm, node: object): number => boundaryId(node)
+
+const contentNode = (R: Realm, node: object): number => {
   const id = nodeId(node)
   if (id === 0) {
-    throw domException(R, 'InvalidNodeTypeError', 'Attr nodes cannot be range boundaries.')
+    throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be inserted.')
   }
   return id
 }
@@ -442,10 +467,12 @@ function stringify(state: LiveRange): string {
 }
 
 export const AbstractRange = {
-  get_startContainer: (_: Realm, self: Platform) => (isOpaqueRange(self) ? undefined : wrap(rangeState(self).start)),
+  get_startContainer: (_: Realm, self: Platform) =>
+    isOpaqueRange(self) ? undefined : boundaryObject(rangeState(self).start),
   get_startOffset: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_startOffset(R, self) : rangeState(self).startOffset,
-  get_endContainer: (_: Realm, self: Platform) => (isOpaqueRange(self) ? undefined : wrap(rangeState(self).end)),
+  get_endContainer: (_: Realm, self: Platform) =>
+    isOpaqueRange(self) ? undefined : boundaryObject(rangeState(self).end),
   get_endOffset: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_endOffset(R, self) : rangeState(self).endOffset,
   get_collapsed: (R: Realm, self: Platform) =>
@@ -481,7 +508,7 @@ export const StaticRange = {
 export const Range = {
   construct: (R: Realm, newTarget: Function) => createRange(R, R.document, newTarget),
   get_commonAncestorContainer: (_: Realm, self: Platform) =>
-    wrap(commonAncestor(rangeState(self).start, rangeState(self).end)),
+    boundaryObject(commonAncestor(rangeState(self).start, rangeState(self).end)),
   setStart: (R: Realm, self: Platform, node: object, offset: number) =>
     setBoundary(R, rangeState(self), boundaryNode(R, node), offset, true),
   setEnd: (R: Realm, self: Platform, node: object, offset: number) =>
@@ -559,7 +586,7 @@ export const Range = {
   extractContents: (R: Realm, self: Platform) => wrap(processContents(R, rangeState(self), 'extract')),
   cloneContents: (R: Realm, self: Platform) => wrap(processContents(R, rangeState(self), 'clone')),
   insertNode(R: Realm, self: Platform, node: object): void {
-    insertNode(R, rangeState(self), boundaryNode(R, node))
+    insertNode(R, rangeState(self), contentNode(R, node))
   },
   surroundContents(R: Realm, self: Platform, newParent: object): void {
     const state = rangeState(self)
@@ -569,7 +596,7 @@ export const Range = {
         throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.')
       }
     }
-    const parent = boundaryNode(R, newParent)
+    const parent = contentNode(R, newParent)
     const kind = kindOf(parent)
     if (kind === DOCUMENT_NODE || kind === DOCUMENT_TYPE_NODE || kind === DOCUMENT_FRAGMENT_NODE) {
       throw domException(R, 'InvalidNodeTypeError', 'The new parent cannot be a document, doctype, or fragment.')
@@ -600,7 +627,7 @@ export const Range = {
   detach: () => {},
   isPointInRange(R: Realm, self: Platform, node: object, offset: number): boolean {
     const state = rangeState(self)
-    const id = nodeId(node)
+    const id = boundaryId(node)
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
       return false
     }
@@ -617,7 +644,7 @@ export const Range = {
   },
   comparePoint(R: Realm, self: Platform, node: object, offset: number): number {
     const state = rangeState(self)
-    const id = nodeId(node)
+    const id = boundaryId(node)
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
       throw domException(R, 'WrongDocumentError', 'The node is not in the same tree as the range.')
     }
@@ -637,7 +664,7 @@ export const Range = {
   },
   intersectsNode(_: Realm, self: Platform, node: object): boolean {
     const state = rangeState(self)
-    const id = nodeId(node)
+    const id = boundaryId(node)
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
       return false
     }
