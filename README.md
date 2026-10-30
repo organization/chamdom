@@ -9,15 +9,15 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 ## What it covers
 
 - DOM, events, ranges, traversal, mutation observers, shadow DOM and custom elements
-- HTML parser and serializer
+- HTML parser and serializer, including `setHTML` with the default sanitizer and the streaming insertion methods
 - Forms
 - CSSOM and `getComputedStyle`
-- Geometry from layout: `getBoundingClientRect`, `offset*`, `client*`, `elementFromPoint`
+- Geometry from layout: `getBoundingClientRect`, `getBoxQuads`, `offset*`, `client*`, `scroll*`, `elementFromPoint`, `innerText`
 - `ResizeObserver` and `IntersectionObserver`
-- Canvas 2D, including `getImageData` and `toDataURL`
+- Canvas 2D in sRGB and Display P3, including `getImageData`, `toDataURL` and `ImageBitmap`
 - Image loading and `FontFace`
 - `XMLHttpRequest`, `localStorage` and `sessionStorage`
-- Optional script execution in an isolated `vm` context
+- Optional script execution in an isolated `vm` context, with module scripts and import maps when Node runs with `--experimental-vm-modules`
 - Vitest and Jest environments
 - Compatibility modules for the jsdom, linkedom and happy-dom APIs
 
@@ -68,7 +68,7 @@ console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
 
 ## Status
 
-As of 2026-10-30, 203,892 of 221,881 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
+As of 2026-10-30, 218,937 of 230,022 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
@@ -85,7 +85,8 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 - Bun has not been tested. A WebAssembly fallback build for `wasm32-wasi` exists and is described in [docs/design/wasm.md](docs/design/wasm.md).
 - Running scripts is not a security boundary. Page scripts run in a `node:vm` context, and a script can reach Node.js from there, for example through a function constructor. XMLHttpRequest in a page can read `file:` URLs. Only run pages you trust.
 - `:hover`, `:active` and `:dir()` are not tracked.
-- `position: sticky` is laid out as static, and vertical writing modes are missing.
+- `position: sticky` is laid out as static.
+- Module scripts need Node's `--experimental-vm-modules` flag. Without it, `<script type=module>` does not run and `import()` rejects.
 - Restyle and relayout redo the whole document instead of the changed parts.
 - The canvas `filter` property only draws a single `blur()` or `drop-shadow()`.
 

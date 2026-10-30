@@ -42,7 +42,8 @@ Each worker runs in `wpt/worker.ts`:
 - Fetches test pages from `wptserve` over HTTP, or over HTTPS if the file name contains `.https.`.
 - For `.any.js` and `.window.js` files, requests the corresponding generated `.any.html` or `.window.html` endpoint.
 - Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option; `XMLHttpRequest` and `fetch()` connect to the network directly.
-- Intercepts and replaces two harness files: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click` and `send_keys`.
+- Runs with `--experimental-vm-modules` in `NODE_OPTIONS`, so module scripts, dynamic `import()` and import maps work.
+- Intercepts and replaces two harness files: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `get_computed_role` and `get_computed_label`.
 
 ## Expectations and alternate engines
 
