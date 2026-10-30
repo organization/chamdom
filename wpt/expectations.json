@@ -1,95 +1,39 @@
 {
   "css/css-align/parsing/align-content-computed.html": {
-    "pass": 11,
-    "total": 18
-  },
-  "css/css-align/parsing/align-content-valid.html": {
     "pass": 15,
-    "total": 19
+    "total": 18
   },
   "css/css-align/parsing/align-items-computed.html": {
-    "pass": 11,
+    "pass": 15,
     "total": 17
   },
-  "css/css-align/parsing/align-items-valid.html": {
-    "pass": 14,
-    "total": 18
-  },
   "css/css-align/parsing/align-self-computed.html": {
-    "pass": 12,
+    "pass": 16,
     "total": 18
-  },
-  "css/css-align/parsing/align-self-valid.html": {
-    "pass": 15,
-    "total": 19
   },
   "css/css-align/parsing/justify-content-computed.html": {
-    "pass": 11,
-    "total": 18
-  },
-  "css/css-align/parsing/justify-content-valid.html": {
-    "pass": 14,
+    "pass": 15,
     "total": 18
   },
   "css/css-align/parsing/justify-items-computed.html": {
-    "pass": 18,
-    "total": 24
-  },
-  "css/css-align/parsing/justify-items-valid.html": {
-    "pass": 20,
+    "pass": 22,
     "total": 24
   },
   "css/css-align/parsing/justify-self-computed.html": {
-    "pass": 14,
-    "total": 20
-  },
-  "css/css-align/parsing/justify-self-valid.html": {
-    "pass": 17,
-    "total": 21
-  },
-  "css/css-align/parsing/place-content-computed.html": {
-    "pass": 20,
-    "total": 25
-  },
-  "css/css-align/parsing/place-content-valid.html": {
-    "pass": 23,
-    "total": 26
-  },
-  "css/css-align/parsing/place-items-computed.html": {
-    "pass": 17,
-    "total": 21
-  },
-  "css/css-align/parsing/place-items-valid.html": {
     "pass": 18,
     "total": 20
   },
+  "css/css-align/parsing/place-content-computed.html": {
+    "pass": 22,
+    "total": 25
+  },
+  "css/css-align/parsing/place-items-computed.html": {
+    "pass": 19,
+    "total": 21
+  },
   "css/css-align/parsing/place-self-computed.html": {
-    "pass": 14,
-    "total": 18
-  },
-  "css/css-align/parsing/place-self-valid.html": {
     "pass": 16,
     "total": 18
-  },
-  "css/css-anchor-position/parsing/position-visibility-computed.html": {
-    "pass": 3,
-    "total": 19
-  },
-  "css/css-anchor-position/parsing/position-visibility-parsing.html": {
-    "pass": 16,
-    "total": 30
-  },
-  "css/css-animations/parsing/animation-delay-computed.html": {
-    "pass": 3,
-    "total": 4
-  },
-  "css/css-animations/parsing/animation-duration-computed.html": {
-    "pass": 14,
-    "total": 15
-  },
-  "css/css-animations/parsing/animation-iteration-count-computed.html": {
-    "pass": 1,
-    "total": 2
   },
   "css/css-animations/parsing/keyframe-selectors.html": {
     "pass": 9,
@@ -107,16 +51,8 @@
     "pass": 1,
     "total": 2
   },
-  "css/css-backgrounds/parsing/background-clip-computed.html": {
-    "pass": 8,
-    "total": 11
-  },
-  "css/css-backgrounds/parsing/background-clip-valid.html": {
-    "pass": 5,
-    "total": 9
-  },
   "css/css-backgrounds/parsing/background-computed.html": {
-    "pass": 32,
+    "pass": 36,
     "total": 39
   },
   "css/css-backgrounds/parsing/background-image-valid.html": {
@@ -140,20 +76,12 @@
     "total": 15
   },
   "css/css-backgrounds/parsing/background-shorthand-serialization.html": {
-    "pass": 7,
+    "pass": 9,
     "total": 11
   },
   "css/css-backgrounds/parsing/background-valid.html": {
-    "pass": 24,
+    "pass": 33,
     "total": 46
-  },
-  "css/css-backgrounds/parsing/border-image-outset-computed.html": {
-    "pass": 5,
-    "total": 7
-  },
-  "css/css-backgrounds/parsing/border-image-slice-computed.html": {
-    "pass": 5,
-    "total": 7
   },
   "css/css-backgrounds/parsing/border-image-source-computed.sub.html": {
     "pass": 9,
@@ -167,32 +95,12 @@
     "pass": 11,
     "total": 13
   },
-  "css/css-break/parsing/orphans-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-break/parsing/orphans-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-break/parsing/widows-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-break/parsing/widows-valid.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-cascade/all-prop-initial-xml.html": {
-    "pass": 406,
-    "total": 407
-  },
-  "css/css-cascade/at-scope-relative-syntax.html": {
-    "pass": 4,
-    "total": 8
+    "pass": 424,
+    "total": 427
   },
   "css/css-cascade/declaration-context.html": {
-    "pass": 5,
+    "pass": 16,
     "total": 28
   },
   "css/css-cascade/duplicate-stylesheets.html": {
@@ -226,10 +134,6 @@
   "css/css-cascade/layer-keyframes-override.html": {
     "pass": 0,
     "total": 4
-  },
-  "css/css-cascade/layer-media-query.html": {
-    "pass": 0,
-    "total": 8
   },
   "css/css-cascade/presentational-hints-rollback.html": {
     "pass": 8,
@@ -274,10 +178,6 @@
   "css/css-cascade/scope-deep.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/css-cascade/scope-hover.html": {
-    "pass": 0,
-    "total": 4
   },
   "css/css-cascade/scope-implicit-constructed-document.html": {
     "pass": 9,
@@ -324,7 +224,7 @@
     "total": 2
   },
   "css/css-cascade/scope-invalidation.html": {
-    "pass": 29,
+    "pass": 30,
     "total": 31
   },
   "css/css-cascade/scope-name-defining-rules.html": {
@@ -351,25 +251,9 @@
     "pass": 9,
     "total": 16
   },
-  "css/css-color/parsing/color-computed-color-function.html": {
-    "pass": 466,
-    "total": 468
-  },
   "css/css-color/parsing/color-computed-color-mix-function.html": {
     "pass": 972,
     "total": 973
-  },
-  "css/css-color/parsing/color-computed-hsl.html": {
-    "pass": 3751,
-    "total": 3753
-  },
-  "css/css-color/parsing/color-computed-hwb.html": {
-    "pass": 68,
-    "total": 70
-  },
-  "css/css-color/parsing/color-computed-lab.html": {
-    "pass": 128,
-    "total": 136
   },
   "css/css-color/parsing/color-computed-none.html": {
     "pass": 654,
@@ -379,29 +263,9 @@
     "pass": 557,
     "total": 570
   },
-  "css/css-color/parsing/color-computed-rgb.html": {
-    "pass": 97,
-    "total": 99
-  },
   "css/css-color/parsing/color-valid-color-mix-function.html": {
     "pass": 676,
     "total": 677
-  },
-  "css/css-color/parsing/contrast-color-function-calc-container.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-conditional/at-media-matches-001.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/at-media-matches-002.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/at-supports-matches.html": {
-    "pass": 0,
-    "total": 2
   },
   "css/css-conditional/at-supports-named-feature-001.html": {
     "pass": 8,
@@ -423,10 +287,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/css-conditional/container-queries/at-container-style-parsing.html": {
-    "pass": 6,
-    "total": 41
-  },
   "css/css-conditional/container-queries/canvas-as-container-005.html": {
     "pass": 1,
     "total": 2
@@ -438,14 +298,6 @@
   "css/css-conditional/container-queries/column-spanner-in-container.html": {
     "pass": 2,
     "total": 3
-  },
-  "css/css-conditional/container-queries/comma-separated-invalidation.html": {
-    "pass": 2,
-    "total": 3
-  },
-  "css/css-conditional/container-queries/container-for-shadow-dom.html": {
-    "pass": 15,
-    "total": 21
   },
   "css/css-conditional/container-queries/container-ident-function.html": {
     "pass": 0,
@@ -459,10 +311,6 @@
     "pass": 2,
     "total": 3
   },
-  "css/css-conditional/container-queries/container-name-tree-scoped.html": {
-    "pass": 3,
-    "total": 4
-  },
   "css/css-conditional/container-queries/container-selection-unknown-features.html": {
     "pass": 0,
     "total": 3
@@ -470,10 +318,6 @@
   "css/css-conditional/container-queries/container-type-containment.html": {
     "pass": 1,
     "total": 4
-  },
-  "css/css-conditional/container-queries/container-type-invalidation.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/css-conditional/container-queries/container-type-layout-invalidation.html": {
     "pass": 0,
@@ -488,94 +332,25 @@
     "pass": 0,
     "total": 1
   },
-  "css/css-conditional/container-queries/container-units-basic.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/css-conditional/container-queries/container-units-computational-independence.html": {
     "pass": 0,
     "total": 6
   },
-  "css/css-conditional/container-queries/container-units-content-box.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/container-units-in-at-container-dynamic.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/container-units-in-at-container-fallback.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/container-units-in-at-container.html": {
-    "pass": 0,
-    "total": 18
-  },
-  "css/css-conditional/container-queries/container-units-ineligible-container.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-conditional/container-queries/container-units-invalidation.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-conditional/container-queries/container-units-media-queries.html": {
-    "pass": 2,
-    "total": 8
-  },
-  "css/css-conditional/container-queries/container-units-selection.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/container-units-shadow.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/container-units-small-viewport-fallback.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/css-conditional/container-queries/container-units-svglength.html": {
     "pass": 0,
-    "total": 7,
-    "status": "ERROR"
+    "total": 7
   },
   "css/css-conditional/container-queries/container-units-typed-om.html": {
     "pass": 0,
     "total": 24
   },
-  "css/css-conditional/container-queries/counters-flex-circular.html": {
-    "pass": 3,
-    "total": 4
-  },
-  "css/css-conditional/container-queries/custom-property-style-queries.html": {
-    "pass": 6,
-    "total": 78
-  },
-  "css/css-conditional/container-queries/custom-property-style-query-change.html": {
-    "pass": 2,
-    "total": 6
-  },
   "css/css-conditional/container-queries/custom-property-style-query-multiline-var.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 5
   },
   "css/css-conditional/container-queries/deep-nested-inline-size-containers.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/css-conditional/container-queries/display-contents-dynamic-style-queries.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/display-contents-style-query-descendant-restyle.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/display-none.html": {
-    "pass": 17,
-    "total": 19
   },
   "css/css-conditional/container-queries/font-relative-units-dynamic.html": {
     "pass": 10,
@@ -596,10 +371,6 @@
   "css/css-conditional/container-queries/iframe-in-container-invalidation.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/css-conditional/container-queries/ineligible-containment.html": {
-    "pass": 0,
-    "total": 2
   },
   "css/css-conditional/container-queries/layout-dependent-focus.html": {
     "pass": 0,
@@ -626,32 +397,20 @@
     "total": 12
   },
   "css/css-conditional/container-queries/pseudo-elements-006.html": {
-    "pass": 0,
+    "pass": 6,
     "total": 8
   },
   "css/css-conditional/container-queries/pseudo-elements-007.html": {
-    "pass": 5,
+    "pass": 10,
     "total": 12
   },
   "css/css-conditional/container-queries/pseudo-elements-008.html": {
-    "pass": 0,
+    "pass": 6,
     "total": 9
   },
   "css/css-conditional/container-queries/pseudo-elements-013.html": {
     "pass": 0,
     "total": 3
-  },
-  "css/css-conditional/container-queries/query-container-name-dynamic.html": {
-    "pass": 1,
-    "total": 3
-  },
-  "css/css-conditional/container-queries/query-container-name.html": {
-    "pass": 1,
-    "total": 5
-  },
-  "css/css-conditional/container-queries/query-evaluation-style.html": {
-    "pass": 36,
-    "total": 91
   },
   "css/css-conditional/container-queries/query-evaluation.html": {
     "pass": 34,
@@ -660,10 +419,6 @@
   "css/css-conditional/container-queries/query-style-color-powerless.html": {
     "pass": 3,
     "total": 9
-  },
-  "css/css-conditional/container-queries/registered-color-style-queries.html": {
-    "pass": 0,
-    "total": 2
   },
   "css/css-conditional/container-queries/scroll-state/at-container-scrollable-parsing.html": {
     "pass": 5,
@@ -871,27 +626,7 @@
     "pass": 0,
     "total": 2
   },
-  "css/css-conditional/container-queries/style-container-for-shadow-dom.html": {
-    "pass": 2,
-    "total": 12
-  },
-  "css/css-conditional/container-queries/style-container-invalidation-inheritance.html": {
-    "pass": 1,
-    "total": 2
-  },
   "css/css-conditional/container-queries/style-not-sharing-float.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/style-query-attr-change-svg.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-conditional/container-queries/style-query-change-with-ancestor-zoom.html": {
-    "pass": 1,
-    "total": 3
-  },
-  "css/css-conditional/container-queries/style-query-container-name-change.html": {
     "pass": 0,
     "total": 1
   },
@@ -903,53 +638,13 @@
     "pass": 1,
     "total": 2
   },
-  "css/css-conditional/container-queries/style-query-document-element.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/style-query-no-cycle.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/style-query-registered-custom-em-change.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/style-query-registered-custom-rem-change.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/style-query-registered-custom-removed-initial.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-conditional/container-queries/style-query-registered-custom-root-relative-units-change.html": {
-    "pass": 1,
-    "total": 4
-  },
-  "css/css-conditional/container-queries/style-query-unset-on-root.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-conditional/container-queries/style-query-with-container-name-custom-change.html": {
-    "pass": 2,
-    "total": 3
-  },
   "css/css-conditional/container-queries/style-range-dynamic.html": {
-    "pass": 1,
+    "pass": 6,
     "total": 7
-  },
-  "css/css-conditional/container-queries/style-range-var-in-function-change.html": {
-    "pass": 2,
-    "total": 3
   },
   "css/css-conditional/container-queries/svg-foreignobject-child-container.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/css-conditional/container-queries/svg-root-size-container.html": {
-    "pass": 1,
-    "total": 2
   },
   "css/css-conditional/container-queries/top-layer-nested-dialog.html": {
     "pass": 2,
@@ -971,21 +666,13 @@
     "pass": 7,
     "total": 9
   },
-  "css/css-conditional/js/CSS-supports-selector-picker.html": {
-    "pass": 2,
-    "total": 6
-  },
   "css/css-conditional/js/supports-at-rule.html": {
     "pass": 23,
     "total": 25
   },
   "css/css-conditional/match-container-change-event.tentative.html": {
-    "pass": 0,
+    "pass": 15,
     "total": 17
-  },
-  "css/css-conditional/match-container.tentative.html": {
-    "pass": 0,
-    "total": 30
   },
   "css/css-contain/parsing/contain-computed.html": {
     "pass": 12,
@@ -999,14 +686,6 @@
     "pass": 0,
     "total": 3
   },
-  "css/css-display/parsing/display-computed.html": {
-    "pass": 85,
-    "total": 112
-  },
-  "css/css-display/parsing/display-valid.html": {
-    "pass": 81,
-    "total": 108
-  },
   "css/css-display/parsing/tentative/display-computed.html": {
     "pass": 8,
     "total": 10
@@ -1015,65 +694,29 @@
     "pass": 4,
     "total": 6
   },
-  "css/css-flexbox/parsing/flex-computed.html": {
-    "pass": 12,
-    "total": 14
-  },
-  "css/css-flexbox/parsing/flex-valid.html": {
-    "pass": 14,
-    "total": 16
-  },
   "css/css-fonts/parsing/font-face-width.html": {
     "pass": 17,
     "total": 19
   },
-  "css/css-fonts/parsing/font-feature-settings-computed.html": {
-    "pass": 8,
-    "total": 10
-  },
-  "css/css-fonts/parsing/font-palette-values-invalid.html": {
-    "pass": 3,
-    "total": 27
-  },
   "css/css-fonts/parsing/font-palette-values-valid.html": {
-    "pass": 16,
+    "pass": 35,
     "total": 36
   },
   "css/css-fonts/parsing/font-size-adjust-computed.html": {
-    "pass": 17,
-    "total": 20
-  },
-  "css/css-fonts/parsing/font-size-adjust-valid.html": {
     "pass": 18,
-    "total": 19
+    "total": 20
   },
   "css/css-fonts/parsing/font-size-computed.html": {
     "pass": 16,
     "total": 21
   },
   "css/css-fonts/parsing/font-style-computed.html": {
-    "pass": 15,
+    "pass": 16,
     "total": 17
   },
   "css/css-fonts/parsing/font-style-valid.html": {
-    "pass": 15,
+    "pass": 16,
     "total": 17
-  },
-  "css/css-fonts/parsing/font-weight-computed.html": {
-    "pass": 57,
-    "total": 58
-  },
-  "css/css-fonts/parsing/font-weight-valid.html": {
-    "pass": 21,
-    "total": 22
-  },
-  "css/css-fonts/parsing/font-width-computed.html": {
-    "pass": 28,
-    "total": 30
-  },
-  "css/css-fonts/parsing/font-width-valid.html": {
-    "pass": 28,
-    "total": 30
   },
   "css/css-fonts/parsing/palette-mix-computed.html": {
     "pass": 70,
@@ -1087,41 +730,9 @@
     "pass": 2,
     "total": 3
   },
-  "css/css-forms/parsing/checkmark-pseudo-element.html": {
-    "pass": 11,
-    "total": 16
-  },
-  "css/css-forms/parsing/picker-icon-pseudo-element.html": {
-    "pass": 11,
-    "total": 16
-  },
-  "css/css-forms/parsing/picker-select-pseudo-element.html": {
-    "pass": 9,
-    "total": 20
-  },
-  "css/css-grid/parsing/grid-area-computed.html": {
-    "pass": 34,
-    "total": 35
-  },
   "css/css-grid/parsing/grid-columns-rows-get-set-multiple.html": {
-    "pass": 17,
+    "pass": 38,
     "total": 40
-  },
-  "css/css-grid/parsing/grid-content-sized-columns-resolution.html": {
-    "pass": 0,
-    "total": 42
-  },
-  "css/css-grid/parsing/grid-template-columns-computed-implicit-track.html": {
-    "pass": 0,
-    "total": 24
-  },
-  "css/css-grid/parsing/grid-template-columns-computed-withcontent.html": {
-    "pass": 2,
-    "total": 30
-  },
-  "css/css-grid/parsing/grid-template-columns-computed.html": {
-    "pass": 6,
-    "total": 25
   },
   "css/css-grid/parsing/grid-template-columns-intrinsic-auto-repeat-computed-implicit-track.tentative.html": {
     "pass": 0,
@@ -1139,34 +750,6 @@
     "pass": 0,
     "total": 12
   },
-  "css/css-grid/parsing/grid-template-columns-repeat-intrinsic-valid.tentative.html": {
-    "pass": 0,
-    "total": 21
-  },
-  "css/css-grid/parsing/grid-template-node-not-connected.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/css-grid/parsing/grid-template-repeat-auto-computed-withcontent-001.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-grid/parsing/grid-template-repeat-auto-computed-withcontent-002.html": {
-    "pass": 0,
-    "total": 17
-  },
-  "css/css-grid/parsing/grid-template-rows-computed-implicit-track.html": {
-    "pass": 0,
-    "total": 24
-  },
-  "css/css-grid/parsing/grid-template-rows-computed-withcontent.html": {
-    "pass": 2,
-    "total": 27
-  },
-  "css/css-grid/parsing/grid-template-rows-computed.html": {
-    "pass": 6,
-    "total": 24
-  },
   "css/css-grid/parsing/grid-template-rows-intrinsic-auto-repeat-computed-implicit-track.tentative.html": {
     "pass": 0,
     "total": 12
@@ -1183,77 +766,9 @@
     "pass": 0,
     "total": 12
   },
-  "css/css-grid/parsing/grid-template-rows-repeat-intrinsic-valid.tentative.html": {
-    "pass": 0,
-    "total": 21
-  },
   "css/css-images/parsing/conic-gradient-calc-angle-percentage-valid.html": {
     "pass": 0,
     "total": 6
-  },
-  "css/css-images/parsing/image-rendering-computed.html": {
-    "pass": 3,
-    "total": 5
-  },
-  "css/css-images/parsing/image-rendering-valid.html": {
-    "pass": 3,
-    "total": 5
-  },
-  "css/css-images/parsing/image-resolution-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-images/parsing/object-fit-computed.html": {
-    "pass": 5,
-    "total": 6
-  },
-  "css/css-images/parsing/object-fit-valid.html": {
-    "pass": 5,
-    "total": 9
-  },
-  "css/css-inline/parsing/alignment-baseline-computed.html": {
-    "pass": 4,
-    "total": 9
-  },
-  "css/css-inline/parsing/alignment-baseline-valid.html": {
-    "pass": 4,
-    "total": 9
-  },
-  "css/css-inline/parsing/line-height-computed.html": {
-    "pass": 10,
-    "total": 13
-  },
-  "css/css-inline/parsing/vertical-align-computed.html": {
-    "pass": 19,
-    "total": 23
-  },
-  "css/css-inline/parsing/vertical-align-valid.html": {
-    "pass": 26,
-    "total": 30
-  },
-  "css/css-lists/parsing/counter-increment-computed.html": {
-    "pass": 8,
-    "total": 10
-  },
-  "css/css-lists/parsing/counter-increment-valid.html": {
-    "pass": 9,
-    "total": 10
-  },
-  "css/css-lists/parsing/counter-reset-computed.html": {
-    "pass": 8,
-    "total": 10
-  },
-  "css/css-lists/parsing/counter-reset-valid.html": {
-    "pass": 15,
-    "total": 16
-  },
-  "css/css-lists/parsing/counter-set-computed.html": {
-    "pass": 8,
-    "total": 10
-  },
-  "css/css-lists/parsing/counter-set-valid.html": {
-    "pass": 9,
-    "total": 10
   },
   "css/css-logical/parsing/block-size-computed.html": {
     "pass": 3,
@@ -1280,19 +795,15 @@
     "total": 16
   },
   "css/css-masking/parsing/clip-path-computed.html": {
-    "pass": 17,
+    "pass": 20,
     "total": 21
   },
   "css/css-masking/parsing/clip-path-valid.html": {
-    "pass": 49,
+    "pass": 53,
     "total": 54
   },
-  "css/css-masking/parsing/mask-computed.html": {
-    "pass": 25,
-    "total": 32
-  },
   "css/css-masking/parsing/mask-valid.sub.html": {
-    "pass": 30,
+    "pass": 37,
     "total": 55
   },
   "css/css-multicol/parsing/column-fill-computed.html": {
@@ -1307,41 +818,9 @@
     "pass": 0,
     "total": 4
   },
-  "css/css-multicol/parsing/column-pseudo-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/css-multicol/parsing/column-span-valid.html": {
     "pass": 2,
     "total": 3
-  },
-  "css/css-multicol/parsing/columns-computed.html": {
-    "pass": 9,
-    "total": 27
-  },
-  "css/css-multicol/parsing/columns-valid.html": {
-    "pass": 15,
-    "total": 24
-  },
-  "css/css-nesting/cssom.html": {
-    "pass": 12,
-    "total": 14
-  },
-  "css/css-nesting/invalid-inner-rules.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/css-nesting/nested-declarations-cssom.html": {
-    "pass": 8,
-    "total": 12
-  },
-  "css/css-nesting/nested-declarations-matching.html": {
-    "pass": 10,
-    "total": 11
-  },
-  "css/css-nesting/nested-rule-cssom-invalidation.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/css-overflow/parsing/block-ellipsis-valid.html": {
     "pass": 0,
@@ -1363,57 +842,13 @@
     "pass": 0,
     "total": 5
   },
-  "css/css-overflow/parsing/overflow-clip-margin-computed.html": {
-    "pass": 20,
-    "total": 25
-  },
-  "css/css-overflow/parsing/overflow-clip-margin.html": {
-    "pass": 26,
-    "total": 29
-  },
-  "css/css-overflow/parsing/overflow-computed.html": {
-    "pass": 28,
-    "total": 34
-  },
-  "css/css-overflow/parsing/scroll-axis-lock-computed.html": {
-    "pass": 0,
-    "total": 8
-  },
-  "css/css-overflow/parsing/scroll-axis-lock-valid.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-overflow/parsing/scroll-buttons-valid.html": {
-    "pass": 0,
-    "total": 37
-  },
-  "css/css-overflow/parsing/scroll-markers-computed.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-overflow/parsing/scroll-markers-computed.tentative.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-overflow/parsing/scroll-markers-valid.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-overflow/parsing/scroll-target-group-computed.html": {
-    "pass": 0,
-    "total": 8
-  },
-  "css/css-overflow/parsing/scroll-target-group-valid.html": {
-    "pass": 0,
-    "total": 6
-  },
   "css/css-overflow/parsing/webkit-box-computed.html": {
     "pass": 20,
     "total": 26
   },
   "css/css-page/parsing/margin-rules-001.html": {
-    "pass": 16,
-    "total": 17
+    "pass": 17,
+    "total": 33
   },
   "css/css-page/parsing/margin-rules-002.html": {
     "pass": 0,
@@ -1441,12 +876,8 @@
     "status": "ERROR"
   },
   "css/css-pseudo/parsing/highlight-pseudos-search-text.tentative.html": {
-    "pass": 27,
+    "pass": 31,
     "total": 39
-  },
-  "css/css-pseudo/parsing/highlight-pseudos.html": {
-    "pass": 28,
-    "total": 40
   },
   "css/css-pseudo/parsing/marker-supported-properties-in-animation.html": {
     "pass": 40,
@@ -1455,50 +886,6 @@
   "css/css-pseudo/parsing/marker-supported-properties.html": {
     "pass": 60,
     "total": 68
-  },
-  "css/css-pseudo/parsing/tree-abiding-pseudo-elements.html": {
-    "pass": 35,
-    "total": 41
-  },
-  "css/css-rhythm/parsing/block-step-align-computed.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-rhythm/parsing/block-step-align-valid.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "css/css-rhythm/parsing/block-step-computed.html": {
-    "pass": 0,
-    "total": 34
-  },
-  "css/css-rhythm/parsing/block-step-insert-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-rhythm/parsing/block-step-insert-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-rhythm/parsing/block-step-round-computed.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-rhythm/parsing/block-step-round-valid.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/css-rhythm/parsing/block-step-size-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-rhythm/parsing/block-step-size-valid.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-rhythm/parsing/block-step-valid.html": {
-    "pass": 0,
-    "total": 34
   },
   "css/css-ruby/parsing/ruby-merge-valid.html": {
     "pass": 0,
@@ -1521,24 +908,8 @@
     "total": 3
   },
   "css/css-shapes/parsing/shape-outside-computed.html": {
-    "pass": 19,
+    "pass": 28,
     "total": 32
-  },
-  "css/css-shapes/parsing/shape-outside-path-valid.html": {
-    "pass": 0,
-    "total": 9
-  },
-  "css/css-shapes/parsing/shape-outside-shape-valid.html": {
-    "pass": 0,
-    "total": 12
-  },
-  "css/css-size-adjust/parsing/text-size-adjust-computed.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-size-adjust/parsing/text-size-adjust-valid.html": {
-    "pass": 0,
-    "total": 7
   },
   "css/css-sizing/parsing/size-shorthand.html": {
     "pass": 0,
@@ -1556,18 +927,6 @@
     "pass": 12,
     "total": 16
   },
-  "css/css-text-decor/parsing/text-decoration-skip-spaces-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-text-decor/parsing/text-decoration-skip-spaces-valid.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/css-text/parsing/hanging-punctuation-valid.html": {
-    "pass": 0,
-    "total": 18
-  },
   "css/css-text/parsing/hyphenate-limit-lines-computed.html": {
     "pass": 0,
     "total": 5
@@ -1575,14 +934,6 @@
   "css/css-text/parsing/hyphenate-limit-lines-valid.html": {
     "pass": 0,
     "total": 3
-  },
-  "css/css-text/parsing/tab-size-computed.html": {
-    "pass": 8,
-    "total": 10
-  },
-  "css/css-text/parsing/text-align-all-valid.html": {
-    "pass": 0,
-    "total": 7
   },
   "css/css-text/parsing/text-align-last-computed.html": {
     "pass": 7,
@@ -1596,42 +947,6 @@
     "pass": 7,
     "total": 8
   },
-  "css/css-text/parsing/text-autospace-computed.html": {
-    "pass": 12,
-    "total": 32
-  },
-  "css/css-text/parsing/text-autospace-valid.html": {
-    "pass": 12,
-    "total": 31
-  },
-  "css/css-text/parsing/text-fit-computed.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "css/css-text/parsing/text-fit-valid.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "css/css-text/parsing/text-group-align-valid.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "css/css-text/parsing/text-spacing-computed.html": {
-    "pass": 0,
-    "total": 16
-  },
-  "css/css-text/parsing/text-spacing-trim-computed.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-text/parsing/text-spacing-trim-valid.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-text/parsing/text-spacing-valid.html": {
-    "pass": 0,
-    "total": 15
-  },
   "css/css-text/parsing/word-break-computed.html": {
     "pass": 4,
     "total": 5
@@ -1639,18 +954,6 @@
   "css/css-text/parsing/word-break-valid.html": {
     "pass": 4,
     "total": 6
-  },
-  "css/css-text/parsing/word-space-transform-computed.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/css-text/parsing/word-space-transform-valid.html": {
-    "pass": 0,
-    "total": 7
-  },
-  "css/css-transforms/parsing/perspective-origin-computed.html": {
-    "pass": 0,
-    "total": 21
   },
   "css/css-transforms/parsing/transform-box-computed.html": {
     "pass": 3,
@@ -1661,12 +964,8 @@
     "total": 5
   },
   "css/css-transforms/parsing/transform-computed.html": {
-    "pass": 0,
+    "pass": 6,
     "total": 9
-  },
-  "css/css-transforms/parsing/transform-origin-computed.html": {
-    "pass": 1,
-    "total": 23
   },
   "css/css-transforms/parsing/transform-valid.html": {
     "pass": 32,
@@ -1684,12 +983,8 @@
     "pass": 0,
     "total": 26
   },
-  "css/css-ui/parsing/caret-color-computed.html": {
-    "pass": 4,
-    "total": 12
-  },
   "css/css-ui/parsing/caret-color-valid.html": {
-    "pass": 8,
+    "pass": 12,
     "total": 15
   },
   "css/css-ui/parsing/cursor-computed.html": {
@@ -1813,10 +1108,6 @@
     "pass": 3,
     "total": 24
   },
-  "css/css-variables/variable-reference-perspective-origin.html": {
-    "pass": 0,
-    "total": 6
-  },
   "css/css-variables/variable-reference.html": {
     "pass": 10,
     "total": 18
@@ -1839,12 +1130,8 @@
     "pass": 2,
     "total": 36
   },
-  "css/css-view-transitions/parsing/view-transition-group-valid.tentative.html": {
-    "pass": 0,
-    "total": 7
-  },
   "css/cssom-view/checkVisibility.html": {
-    "pass": 10,
+    "pass": 16,
     "total": 17
   },
   "css/cssom-view/client-props-input.html": {
@@ -1887,14 +1174,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom-view/dom-element-scroll.html": {
-    "pass": 3,
-    "total": 4
-  },
-  "css/cssom-view/DOMRectList.html": {
-    "pass": 1,
-    "total": 2
-  },
   "css/cssom-view/Element-currentCSSZoom.html": {
     "pass": 0,
     "total": 2
@@ -1923,7 +1202,7 @@
     "total": 8
   },
   "css/cssom-view/elementFromPoint.html": {
-    "pass": 7,
+    "pass": 8,
     "total": 11
   },
   "css/cssom-view/elementFromPosition.html": {
@@ -1933,18 +1212,6 @@
   "css/cssom-view/elementsFromPoint-iframes.html": {
     "pass": 1,
     "total": 2
-  },
-  "css/cssom-view/elementsFromPoint-inline-htb-rtl.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom-view/elementsFromPoint-inline-vlr-rtl.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom-view/elementsFromPoint-inline-vrl-rtl.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/cssom-view/elementsFromPoint-simple.html": {
     "pass": 1,
@@ -1962,10 +1229,6 @@
     "pass": 7,
     "total": 9
   },
-  "css/cssom-view/getBoundingClientRect-content-visibility-hidden.html": {
-    "pass": 0,
-    "total": 4
-  },
   "css/cssom-view/getBoundingClientRect-empty-inline-002.html": {
     "pass": 2,
     "total": 4
@@ -1974,16 +1237,8 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom-view/getBoundingClientRect-newline.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom-view/getBoundingClientRect-scroll.html": {
-    "pass": 4,
-    "total": 6
-  },
   "css/cssom-view/getBoundingClientRect-shy.html": {
-    "pass": 2,
+    "pass": 6,
     "total": 12
   },
   "css/cssom-view/getBoundingClientRect-zoom.html": {
@@ -2025,10 +1280,6 @@
   "css/cssom-view/getClientRects-zoom.html": {
     "pass": 2,
     "total": 5
-  },
-  "css/cssom-view/HTMLBody-ScrollArea_quirksmode.html": {
-    "pass": 8,
-    "total": 10
   },
   "css/cssom-view/idlharness.html": {
     "pass": 0,
@@ -2103,21 +1354,9 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom-view/range-bounding-client-rect-rtl-ligature-split.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom-view/range-bounding-client-rect-with-display-contents.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/cssom-view/range-bounding-client-rect-with-nested-text.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/cssom-view/range-bounding-client-rect-with-shadow-dom.html": {
-    "pass": 2,
-    "total": 4
   },
   "css/cssom-view/range-client-rects-surrogate-indexing.html": {
     "pass": 0,
@@ -2148,7 +1387,7 @@
     "total": 28
   },
   "css/cssom-view/scroll-behavior-scrollintoview-nested.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "css/cssom-view/scroll-behavior-smooth-after-hiding-iframe.html": {
@@ -2185,12 +1424,8 @@
     "total": 3
   },
   "css/cssom-view/scrolling-quirks-vs-nonquirks.html": {
-    "pass": 23,
+    "pass": 29,
     "total": 30
-  },
-  "css/cssom-view/scrollingElement.html": {
-    "pass": 4,
-    "total": 8
   },
   "css/cssom-view/scrollIntoView-container.html": {
     "pass": 4,
@@ -2209,12 +1444,7 @@
     "total": 4
   },
   "css/cssom-view/scrollIntoView-iframes.html": {
-    "pass": 1,
-    "total": 4,
-    "status": "TIMEOUT"
-  },
-  "css/cssom-view/scrollIntoView-multiple-nested.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 4
   },
   "css/cssom-view/scrollIntoView-nearest-oversized-element.html": {
@@ -2338,15 +1568,11 @@
     "total": 3
   },
   "css/cssom/caretPositionFromPoint-textarea.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 4
   },
-  "css/cssom/caretPositionFromPoint-with-transformation.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/caretPositionFromPoint.html": {
-    "pass": 1,
+    "pass": 6,
     "total": 7
   },
   "css/cssom/caretRangeFromPoint-replace-document.tentative.html": {
@@ -2364,10 +1590,6 @@
   "css/cssom/computed-style-004.html": {
     "pass": 1,
     "total": 2
-  },
-  "css/cssom/computed-style-005.html": {
-    "pass": 1,
-    "total": 4
   },
   "css/cssom/css-style-attr-decl-block.html": {
     "pass": 6,
@@ -2449,49 +1671,13 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/getComputedStyle-calc.html": {
-    "pass": 4,
-    "total": 5
-  },
-  "css/cssom/getComputedStyle-detached-subtree.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "css/cssom/getComputedStyle-dynamic-subdoc.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/cssom/getComputedStyle-inset-inline-containing-block-vertical.html": {
     "pass": 0,
     "total": 2
   },
-  "css/cssom/getComputedStyle-insets-absolute.html": {
-    "pass": 108,
-    "total": 324
-  },
-  "css/cssom/getComputedStyle-insets-fixed.html": {
-    "pass": 108,
-    "total": 324
-  },
-  "css/cssom/getComputedStyle-insets-grid.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "css/cssom/getComputedStyle-insets-relative.html": {
-    "pass": 72,
-    "total": 252
-  },
   "css/cssom/getComputedStyle-insets-relpos-inline.html": {
     "pass": 0,
     "total": 4
-  },
-  "css/cssom/getComputedStyle-insets-sticky-container-for-abspos.html": {
-    "pass": 180,
-    "total": 252
-  },
-  "css/cssom/getComputedStyle-insets-sticky.html": {
-    "pass": 180,
-    "total": 252
   },
   "css/cssom/getComputedStyle-pseudo-checkmark.html": {
     "pass": 2,
@@ -2510,16 +1696,8 @@
     "total": 22
   },
   "css/cssom/getComputedStyle-pseudo.html": {
-    "pass": 16,
+    "pass": 20,
     "total": 28
-  },
-  "css/cssom/getComputedStyle-resolved-min-size-auto.html": {
-    "pass": 9,
-    "total": 16
-  },
-  "css/cssom/getComputedStyle-sticky-pos-percent.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/cssom/HTMLLinkElement-disabled-002.html": {
     "pass": 0,
@@ -2565,10 +1743,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/cssom/rule-restrictions.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/cssom/selectorText-modification-restyle-002.html": {
     "pass": 1,
     "total": 2
@@ -2578,7 +1752,7 @@
     "total": 2
   },
   "css/cssom/serialize-values.html": {
-    "pass": 688,
+    "pass": 696,
     "total": 697
   },
   "css/cssom/style-attr-stray-braces.tentative.html": {
@@ -2592,10 +1766,6 @@
   "css/cssom/style-set-property.html": {
     "pass": 19,
     "total": 21
-  },
-  "css/cssom/style-sheet-interfaces-001.html": {
-    "pass": 6,
-    "total": 7
   },
   "css/cssom/stylesheet-same-origin.sub.html": {
     "pass": 2,
@@ -2622,16 +1792,12 @@
     "total": 37
   },
   "css/filter-effects/parsing/filter-computed.html": {
-    "pass": 65,
+    "pass": 82,
     "total": 83
   },
   "css/filter-effects/parsing/filter-parsing-valid.html": {
-    "pass": 67,
+    "pass": 84,
     "total": 87
-  },
-  "css/mediaqueries/at-custom-media-cssom.html": {
-    "pass": 0,
-    "total": 10
   },
   "css/mediaqueries/display-mode.tentative.html": {
     "pass": 0,
@@ -2641,10 +1807,6 @@
     "pass": 10,
     "total": 16
   },
-  "css/mediaqueries/mq-dynamic-empty-children.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/mediaqueries/mq-non-matching-lazy-load.tentative.html": {
     "pass": 0,
     "total": 1
@@ -2653,30 +1815,21 @@
     "pass": 4,
     "total": 8
   },
-  "css/mediaqueries/preferences-colorScheme.tentative.https.html": {
-    "pass": 0,
-    "total": 13,
-    "status": "ERROR"
-  },
   "css/mediaqueries/preferences-contrast.tentative.https.html": {
-    "pass": 0,
-    "total": 14,
-    "status": "ERROR"
+    "pass": 13,
+    "total": 14
   },
   "css/mediaqueries/preferences-reducedData.tentative.https.html": {
-    "pass": 0,
-    "total": 13,
-    "status": "ERROR"
+    "pass": 12,
+    "total": 13
   },
   "css/mediaqueries/preferences-reducedMotion.tentative.https.html": {
-    "pass": 0,
-    "total": 13,
-    "status": "ERROR"
+    "pass": 12,
+    "total": 13
   },
   "css/mediaqueries/preferences-reducedTransparency.tentative.https.html": {
-    "pass": 0,
-    "total": 13,
-    "status": "ERROR"
+    "pass": 12,
+    "total": 13
   },
   "css/mediaqueries/prefers-reduced-data.html": {
     "pass": 13,
@@ -2687,32 +1840,16 @@
     "total": 16
   },
   "css/motion/parsing/offset-path-computed.html": {
-    "pass": 61,
+    "pass": 64,
     "total": 65
   },
   "css/motion/parsing/offset-path-parsing-valid.html": {
-    "pass": 65,
+    "pass": 69,
     "total": 70
   },
   "css/motion/parsing/offset-path-shape-parsing.html": {
     "pass": 32,
     "total": 35
-  },
-  "css/selectors/active-after-relayouts.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/active-display-none-001.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/active-inside-link.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/active-observable.html": {
-    "pass": 3,
-    "total": 17
   },
   "css/selectors/active-toplayer-001.html": {
     "pass": 0,
@@ -2746,10 +1883,6 @@
     "pass": 43,
     "total": 46
   },
-  "css/selectors/focus-visible-001.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/selectors/focus-visible-003.html": {
     "pass": 5,
     "total": 12,
@@ -2764,59 +1897,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/selectors/focus-visible-007.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-008.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-009.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-010.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-011.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-013.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "css/selectors/focus-visible-014.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-017-2.html": {
-    "pass": 1,
-    "total": 38
-  },
-  "css/selectors/focus-visible-017.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-019.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-021.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-022.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-023.html": {
-    "pass": 1,
-    "total": 2
-  },
   "css/selectors/focus-visible-024.html": {
     "pass": 1,
     "total": 3
@@ -2824,62 +1904,6 @@
   "css/selectors/focus-visible-025.html": {
     "pass": 1,
     "total": 3
-  },
-  "css/selectors/focus-visible-028.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/focus-visible-script-focus-001.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-002.tentative.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-003.tentative.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-004.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-005.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-006.tentative.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-007.tentative.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-012.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-013.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-014.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-015.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-016.tentative.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "css/selectors/focus-visible-script-focus-017.tentative.html": {
-    "pass": 1,
-    "total": 2
   },
   "css/selectors/focus-within-009.html": {
     "pass": 11,
@@ -2893,39 +1917,14 @@
     "pass": 0,
     "total": 3
   },
-  "css/selectors/hover-002.html": {
-    "pass": 0,
-    "total": 2
-  },
   "css/selectors/hover-boundary-events.html": {
     "pass": 0,
     "total": 1
-  },
-  "css/selectors/hover-toplayer-001.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "css/selectors/invalidation/fullscreen-pseudo-class-in-has.html": {
-    "pass": 0,
-    "total": 2,
-    "status": "TIMEOUT"
   },
   "css/selectors/invalidation/has-complexity.html": {
     "pass": 0,
     "total": 0,
     "status": "CRASH"
-  },
-  "css/selectors/invalidation/has-with-nesting-parent-containing-hover.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "css/selectors/invalidation/heading-pseudo-class-in-has-with-headingoffset.html": {
-    "pass": 35,
-    "total": 56
-  },
-  "css/selectors/invalidation/heading-pseudo-class-in-has-with-slot-reassignment.html": {
-    "pass": 33,
-    "total": 39
   },
   "css/selectors/invalidation/host-context-pseudo-class-in-has.html": {
     "pass": 4,
@@ -2981,12 +1980,8 @@
     "pass": 0,
     "total": 1
   },
-  "css/selectors/invalidation/user-valid-user-invalid.html": {
-    "pass": 0,
-    "total": 1
-  },
   "css/selectors/is-where-shadow.html": {
-    "pass": 1,
+    "pass": 2,
     "total": 3
   },
   "css/selectors/media/media-loading-state-timing.sub.html": {
@@ -3014,7 +2009,7 @@
     "total": 5
   },
   "css/selectors/modal-pseudo-class.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "css/selectors/open-pseudo.html": {
@@ -3042,15 +2037,15 @@
     "total": 10
   },
   "css/selectors/toplayer-transition-001.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "css/selectors/user-action-pseudo-top-layer.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 4
   },
   "css/selectors/user-invalid.html": {
-    "pass": 1,
+    "pass": 7,
     "total": 8
   },
   "css/selectors/user-valid-user-invalid-multifield-inputs.tentative.html": {
@@ -3058,20 +2053,12 @@
     "total": 3
   },
   "css/selectors/user-valid.html": {
-    "pass": 0,
+    "pass": 4,
     "total": 5
-  },
-  "css/selectors/valid-invalid-form-fieldset.html": {
-    "pass": 0,
-    "total": 1
   },
   "css/selectors/webkit-pseudo-element.html": {
     "pass": 1,
     "total": 6
-  },
-  "custom-elements/cross-realm-callback-report-exception.html": {
-    "pass": 0,
-    "total": 5
   },
   "custom-elements/element-internals-behaviors.tentative.html": {
     "pass": 1,
@@ -3154,18 +2141,6 @@
     "pass": 11,
     "total": 12
   },
-  "custom-elements/reactions/HTMLOptionElement.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "custom-elements/reactions/HTMLOptionsCollection.html": {
-    "pass": 5,
-    "total": 6
-  },
-  "custom-elements/reactions/HTMLSelectElement.html": {
-    "pass": 5,
-    "total": 7
-  },
   "custom-elements/registries/Element-innerHTML.html": {
     "pass": 11,
     "total": 12
@@ -3187,19 +2162,9 @@
     "pass": 0,
     "total": 11
   },
-  "custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html": {
-    "pass": 0,
-    "total": 11,
-    "status": "TIMEOUT"
-  },
   "custom-elements/throw-on-dynamic-markup-insertion-counter-reactions-xml-parser.xhtml": {
     "pass": 0,
     "total": 11
-  },
-  "custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html": {
-    "pass": 0,
-    "total": 11,
-    "status": "TIMEOUT"
   },
   "custom-elements/upgrading/upgrade-custom-element-error-event.html": {
     "pass": 0,
@@ -3223,7 +2188,7 @@
     "status": "TIMEOUT"
   },
   "dom/events/Event-dispatch-single-activation-behavior.html": {
-    "pass": 113,
+    "pass": 124,
     "total": 132
   },
   "dom/events/Event-dispatch-throwing-multiple-globals.html": {
@@ -3248,27 +2213,11 @@
     "pass": 0,
     "total": 1
   },
-  "dom/events/event-listener-not-fully-active-adopted-node.html": {
-    "pass": 3,
-    "total": 5
-  },
   "dom/events/event-listener-not-fully-active-navigated.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
   },
-  "dom/events/event-listener-not-fully-active-target.html": {
-    "pass": 4,
-    "total": 16
-  },
-  "dom/events/Event-timestamp-high-resolution.html": {
-    "pass": 0,
-    "total": 4
-  },
   "dom/events/Event-timestamp-high-resolution.https.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/events/Event-timestamp-safe-resolution.html": {
     "pass": 0,
     "total": 1
   },
@@ -3278,22 +2227,16 @@
   },
   "dom/events/EventListener-incumbent-global-1.sub.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "dom/events/EventListener-incumbent-global-2.sub.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "dom/events/EventListener-invoke-legacy.html": {
     "pass": 0,
     "total": 6,
     "status": "TIMEOUT"
-  },
-  "dom/events/EventTarget-dispatchEvent.html": {
-    "pass": 23,
-    "total": 25
   },
   "dom/events/mouse-event-retarget.html": {
     "pass": 0,
@@ -3476,15 +2419,9 @@
     "total": 0,
     "status": "CRASH"
   },
-  "dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html": {
-    "pass": 0,
-    "total": 2,
-    "status": "TIMEOUT"
-  },
   "dom/events/scrolling/scroll-cross-origin-iframes.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html": {
     "pass": 0,
@@ -3501,18 +2438,6 @@
   "dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html": {
     "pass": 0,
     "total": 1
-  },
-  "dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html": {
-    "pass": 1,
-    "total": 8
-  },
-  "dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html": {
-    "pass": 2,
-    "total": 8
-  },
-  "dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html": {
-    "pass": 2,
-    "total": 5
   },
   "dom/events/scrolling/scrollend-event-fired-to-document.html": {
     "pass": 0,
@@ -3578,17 +2503,29 @@
     "pass": 0,
     "total": 1
   },
-  "dom/events/scrolling/wheel-event-transactions-basic.html": {
+  "dom/events/scrolling/wheel-event-transactions-basic.html?include=scroll-over-scrollable-child": {
     "pass": 0,
-    "total": 3
+    "total": 1
+  },
+  "dom/events/scrolling/wheel-event-transactions-basic.html?include=target-basic": {
+    "pass": 0,
+    "total": 1
+  },
+  "dom/events/scrolling/wheel-event-transactions-basic.html?include=transaction-not-bound-to-scroll-frame": {
+    "pass": 0,
+    "total": 1
   },
   "dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html": {
     "pass": 0,
     "total": 1
   },
-  "dom/events/scrolling/wheel-event-transactions-target-display-change.html": {
+  "dom/events/scrolling/wheel-event-transactions-target-display-change.html?include=contents": {
     "pass": 0,
-    "total": 2
+    "total": 1
+  },
+  "dom/events/scrolling/wheel-event-transactions-target-display-change.html?include=none": {
+    "pass": 0,
+    "total": 1
   },
   "dom/events/scrolling/wheel-event-transactions-target-elements.html": {
     "pass": 0,
@@ -3602,9 +2539,13 @@
     "pass": 0,
     "total": 1
   },
-  "dom/events/scrolling/wheel-event-transactions-target-resize.html": {
+  "dom/events/scrolling/wheel-event-transactions-target-resize.html?include=passive-false": {
     "pass": 0,
-    "total": 2
+    "total": 1
+  },
+  "dom/events/scrolling/wheel-event-transactions-target-resize.html?include=passive-true": {
+    "pass": 0,
+    "total": 1
   },
   "dom/events/webkit-animation-end-event.html": {
     "pass": 3,
@@ -3626,7 +2567,11 @@
     "total": 13,
     "status": "TIMEOUT"
   },
-  "dom/idlharness.window.js": {
+  "dom/idlharness.window.js?exclude=Node": {
+    "pass": 0,
+    "total": 1
+  },
+  "dom/idlharness.window.js?include=Node": {
     "pass": 0,
     "total": 1
   },
@@ -3642,30 +2587,6 @@
     "pass": 6,
     "total": 7
   },
-  "dom/nodes/Document-adoptNode.html": {
-    "pass": 5,
-    "total": 7
-  },
-  "dom/nodes/Document-cloneNode-about-base-url-relative.window.js": {
-    "pass": 1,
-    "total": 4
-  },
-  "dom/nodes/Document-cloneNode-about-base-url.window.js": {
-    "pass": 1,
-    "total": 5
-  },
-  "dom/nodes/Document-cloneNode-base-url-xml.window.js": {
-    "pass": 2,
-    "total": 3
-  },
-  "dom/nodes/Document-cloneNode-base-url.window.js": {
-    "pass": 5,
-    "total": 11
-  },
-  "dom/nodes/Document-cloneNode-srcdoc-base-url.window.js": {
-    "pass": 1,
-    "total": 4
-  },
   "dom/nodes/Document-contentType/contentType/contenttype_bmp.html": {
     "pass": 0,
     "total": 1
@@ -3675,10 +2596,6 @@
     "total": 1
   },
   "dom/nodes/Document-contentType/contentType/contenttype_gif.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/nodes/Document-contentType/contentType/contenttype_javascripturi.html": {
     "pass": 0,
     "total": 1
   },
@@ -3698,14 +2615,6 @@
     "pass": 0,
     "total": 1
   },
-  "dom/nodes/Document-createElement-namespace.html": {
-    "pass": 48,
-    "total": 51
-  },
-  "dom/nodes/Document-createEvent.https.html": {
-    "pass": 267,
-    "total": 279
-  },
   "dom/nodes/Document-URL.html": {
     "pass": 0,
     "total": 1
@@ -3718,10 +2627,6 @@
   "dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html": {
     "pass": 0,
     "total": 1
-  },
-  "dom/nodes/Element-setAttributeNodeNS.html": {
-    "pass": 0,
-    "total": 3
   },
   "dom/nodes/insertion-removing-steps/frame-post-connection-steps.html": {
     "pass": 3,
@@ -3742,10 +2647,6 @@
   "dom/nodes/insertion-removing-steps/Node-appendChild-script-and-iframe.html": {
     "pass": 1,
     "total": 4
-  },
-  "dom/nodes/insertion-removing-steps/Node-appendChild-script-and-source-from-fragment.html": {
-    "pass": 0,
-    "total": 1
   },
   "dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html": {
     "pass": 2,
@@ -3818,12 +2719,8 @@
     "pass": 4,
     "total": 5
   },
-  "dom/nodes/moveBefore/fullscreen-preserve.html": {
-    "pass": 0,
-    "total": 1
-  },
   "dom/nodes/moveBefore/hover-style-update.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "dom/nodes/moveBefore/moveBefore-disconnected-id-map.html": {
@@ -3875,10 +2772,6 @@
     "pass": 0,
     "total": 1
   },
-  "dom/nodes/MutationObserver-childList.html": {
-    "pass": 38,
-    "total": 40
-  },
   "dom/nodes/MutationObserver-cross-realm-callback-report-exception.html": {
     "pass": 0,
     "total": 1
@@ -3895,21 +2788,9 @@
     "pass": 0,
     "total": 1
   },
-  "dom/nodes/namespaced-attribute-mutations.html": {
-    "pass": 23,
-    "total": 24
-  },
   "dom/nodes/node-creation-realm.html": {
     "pass": 10,
     "total": 13
-  },
-  "dom/nodes/Node-mutation-adoptNode.html": {
-    "pass": 1,
-    "total": 2
-  },
-  "dom/nodes/Node-normalize-2.html": {
-    "pass": 0,
-    "total": 2
   },
   "dom/nodes/node-realm-adoption-after-frame-removal.html": {
     "pass": 0,
@@ -3936,7 +2817,7 @@
     "total": 1
   },
   "dom/nodes/processing-instruction-attributes.html": {
-    "pass": 10,
+    "pass": 130,
     "total": 140
   },
   "dom/nodes/ProcessingInstruction-escapes-1.xhtml": {
@@ -3951,113 +2832,13 @@
     "pass": 0,
     "total": 1
   },
-  "dom/observable/tentative/observable-catch.any.js": {
-    "pass": 0,
-    "total": 9
-  },
-  "dom/observable/tentative/observable-constructor.any.js": {
-    "pass": 0,
-    "total": 44
-  },
-  "dom/observable/tentative/observable-constructor.window.js": {
-    "pass": 0,
-    "total": 4
-  },
-  "dom/observable/tentative/observable-drop.any.js": {
-    "pass": 0,
-    "total": 7
-  },
-  "dom/observable/tentative/observable-event-target.any.js": {
-    "pass": 0,
-    "total": 3
-  },
-  "dom/observable/tentative/observable-event-target.window.js": {
-    "pass": 0,
-    "total": 2
-  },
-  "dom/observable/tentative/observable-every.any.js": {
-    "pass": 0,
-    "total": 10
-  },
-  "dom/observable/tentative/observable-filter.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/observable/tentative/observable-finally.any.js": {
-    "pass": 0,
-    "total": 10
-  },
-  "dom/observable/tentative/observable-find.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/observable/tentative/observable-first.any.js": {
-    "pass": 0,
-    "total": 5
-  },
-  "dom/observable/tentative/observable-flatMap.any.js": {
-    "pass": 0,
-    "total": 7
-  },
-  "dom/observable/tentative/observable-forEach.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/observable/tentative/observable-forEach.window.js": {
-    "pass": 0,
-    "total": 2
-  },
   "dom/observable/tentative/observable-from.any.js": {
-    "pass": 0,
+    "pass": 46,
     "total": 48
   },
-  "dom/observable/tentative/observable-inspect.any.js": {
-    "pass": 0,
-    "total": 13
-  },
-  "dom/observable/tentative/observable-last.any.js": {
-    "pass": 0,
-    "total": 5
-  },
-  "dom/observable/tentative/observable-map.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/observable/tentative/observable-map.window.js": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/observable/tentative/observable-reduce.any.js": {
-    "pass": 0,
-    "total": 8
-  },
-  "dom/observable/tentative/observable-some.any.js": {
-    "pass": 0,
-    "total": 7
-  },
-  "dom/observable/tentative/observable-switchMap.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/observable/tentative/observable-take.any.js": {
-    "pass": 0,
-    "total": 6
-  },
   "dom/observable/tentative/observable-takeUntil.any.js": {
-    "pass": 0,
+    "pass": 11,
     "total": 12
-  },
-  "dom/observable/tentative/observable-takeUntil.window.js": {
-    "pass": 0,
-    "total": 2
-  },
-  "dom/observable/tentative/observable-toArray.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/ranges/Range-attribute-nodes.html": {
-    "pass": 8,
-    "total": 26
   },
   "dom/ranges/Range-cloneContents-around-shadow.tentative.html": {
     "pass": 3,
@@ -4075,32 +2856,12 @@
     "pass": 5,
     "total": 7
   },
-  "dom/ranges/Range-in-shadow-after-the-shadow-removed.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "dom/ranges/Range-mutations-normalize.html": {
-    "pass": 1,
-    "total": 4
-  },
-  "dom/ranges/tentative/OpaqueRange-auto-disconnect.html": {
-    "pass": 0,
-    "total": 17
-  },
-  "dom/ranges/tentative/OpaqueRange-basic.html": {
-    "pass": 0,
-    "total": 3
-  },
-  "dom/ranges/tentative/OpaqueRange-disconnect.html": {
-    "pass": 0,
-    "total": 5
-  },
   "dom/ranges/tentative/OpaqueRange-display-none.html": {
-    "pass": 0,
+    "pass": 16,
     "total": 18
   },
   "dom/ranges/tentative/OpaqueRange-geometry-basic.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 14
   },
   "dom/ranges/tentative/OpaqueRange-geometry-complexity-and-visibility.html": {
@@ -4108,11 +2869,11 @@
     "total": 6
   },
   "dom/ranges/tentative/OpaqueRange-geometry-multiline.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 13
   },
   "dom/ranges/tentative/OpaqueRange-geometry-mutations.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 12
   },
   "dom/ranges/tentative/OpaqueRange-highlight.html": {
@@ -4123,50 +2884,6 @@
     "pass": 0,
     "total": 11
   },
-  "dom/ranges/tentative/OpaqueRange-interactive-basic.html": {
-    "pass": 0,
-    "total": 16
-  },
-  "dom/ranges/tentative/OpaqueRange-interactive-overlap-and-selection.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "dom/ranges/tentative/OpaqueRange-offset.html": {
-    "pass": 0,
-    "total": 11
-  },
-  "dom/ranges/tentative/OpaqueRange-programmatic-updates.html": {
-    "pass": 0,
-    "total": 28
-  },
-  "dom/ranges/tentative/OpaqueRange-range-updates.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "dom/ranges/tentative/OpaqueRange-supported-elements.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "dom/ranges/tentative/OpaqueRange-unsupported-elements.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/ranges/tentative/OpaqueRange-update-event-order.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "dom/ranges/tentative/OpaqueRange-validation.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "dom/traversal/NodeIterator-removal-during-filtering.html": {
-    "pass": 2,
-    "total": 4
-  },
-  "dom/traversal/NodeIterator-removal.html": {
-    "pass": 18,
-    "total": 25
-  },
   "dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html": {
     "pass": 0,
     "total": 1
@@ -4174,10 +2891,6 @@
   "dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html": {
     "pass": 0,
     "total": 5
-  },
-  "domparsing/createContextualFragment-xhtml.xhtml": {
-    "pass": 0,
-    "total": 4
   },
   "domparsing/DOMParser-parseFromString-xml-doctype.html": {
     "pass": 2,
@@ -4191,10 +2904,6 @@
     "pass": 21,
     "total": 23
   },
-  "domparsing/DOMParser-parseFromString-xml.html": {
-    "pass": 12,
-    "total": 20
-  },
   "domparsing/html-unsafe-external-scripts-async.html": {
     "pass": 12,
     "total": 15,
@@ -4203,10 +2912,6 @@
   "domparsing/innerhtml-05.xhtml": {
     "pass": 0,
     "total": 1
-  },
-  "domparsing/insert_adjacent_html-xhtml.xhtml": {
-    "pass": 29,
-    "total": 30
   },
   "domparsing/positional-methods-with-parser-options.html": {
     "pass": 0,
@@ -4230,10 +2935,6 @@
   "domparsing/tentative/all-stream-methods-with-trusted-types-no-policy.html": {
     "pass": 6,
     "total": 12
-  },
-  "domparsing/tentative/stream-html-custom-element.html": {
-    "pass": 22,
-    "total": 40
   },
   "domparsing/tentative/stream-html-parser-blocking-script.html": {
     "pass": 23,
@@ -4308,14 +3009,6 @@
     "pass": 4,
     "total": 5
   },
-  "FileAPI/blob/Blob-array-buffer.any.js": {
-    "pass": 1,
-    "total": 5
-  },
-  "FileAPI/blob/Blob-bytes.any.js": {
-    "pass": 1,
-    "total": 5
-  },
   "FileAPI/blob/Blob-constructor-detached-buffer.any.js": {
     "pass": 0,
     "total": 4
@@ -4323,10 +3016,6 @@
   "FileAPI/blob/Blob-constructor.any.js": {
     "pass": 72,
     "total": 73
-  },
-  "FileAPI/blob/Blob-textStream.any.js": {
-    "pass": 0,
-    "total": 8
   },
   "FileAPI/BlobURL/cross-partition-navigation.https.html": {
     "pass": 0,
@@ -4346,39 +3035,11 @@
   "FileAPI/BlobURL/cross-partition.https.html": {
     "pass": 0,
     "total": 8,
-    "status": "ERROR"
+    "status": "TIMEOUT"
   },
   "FileAPI/BlobURL/opaque-origin.html": {
     "pass": 0,
     "total": 2
-  },
-  "FileAPI/file/send-file-form-iso-2022-jp.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "FileAPI/file/send-file-form-windows-1252.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "FileAPI/file/send-file-form-x-user-defined.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "FileAPI/file/send-file-formdata-controls.any.js": {
-    "pass": 0,
-    "total": 12
-  },
-  "FileAPI/file/send-file-formdata-punctuation.any.js": {
-    "pass": 0,
-    "total": 27
-  },
-  "FileAPI/file/send-file-formdata-utf-8.any.js": {
-    "pass": 0,
-    "total": 6
-  },
-  "FileAPI/file/send-file-formdata.any.js": {
-    "pass": 0,
-    "total": 1
   },
   "FileAPI/FileReader/workers.html": {
     "pass": 0,
@@ -4418,32 +3079,18 @@
     "total": 8
   },
   "FileAPI/url/cross-global-revoke.sub.html": {
-    "pass": 0,
-    "total": 3,
-    "status": "TIMEOUT"
-  },
-  "FileAPI/url/multi-global-origin-serialization.sub.html": {
-    "pass": 0,
-    "total": 1
+    "pass": 1,
+    "total": 3
   },
   "FileAPI/url/sandboxed-iframe.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
-  },
-  "FileAPI/url/unicode-origin.sub.html": {
-    "pass": 0,
-    "total": 1,
+    "pass": 23,
+    "total": 40,
     "status": "TIMEOUT"
   },
   "FileAPI/url/url-charset.window.js": {
     "pass": 0,
     "total": 2,
     "status": "ERROR"
-  },
-  "FileAPI/url/url-format.any.js": {
-    "pass": 3,
-    "total": 6
   },
   "FileAPI/url/url-in-tags-revoke.window.js": {
     "pass": 2,
@@ -4465,34 +3112,14 @@
     "status": "TIMEOUT"
   },
   "FileAPI/url/url-with-fetch.any.js": {
-    "pass": 9,
+    "pass": 14,
     "total": 16
-  },
-  "FileAPI/url/url-with-xhr.any.js": {
-    "pass": 11,
-    "total": 14
   },
   "html/canvas/color.window.js": {
     "pass": 13,
     "total": 15
   },
-  "html/canvas/element/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/color-type/2d.color.type.u8srgb.to.f16p3.to.u8srgb.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.detachedcanvas.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.svg.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/drawing-images-to-the-canvas/2d.drawImage.zerosource.image.html": {
     "pass": 0,
     "total": 1
   },
@@ -4524,14 +3151,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/element/fill-and-stroke-styles/2d.pattern.image.zeroheight.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/fill-and-stroke-styles/2d.pattern.image.zerowidth.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/element/fill-and-stroke-styles/2d.pattern.svgimage.nonexistent.html": {
     "pass": 0,
     "total": 1
@@ -4544,110 +3163,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.layers.colorMatrix.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.layers.dropShadow.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.beginLayer-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.ctm.getTransform.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.exceptions-are-no-op.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-restore.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.save-beginLayer-restore.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.invalid-calls.save-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.layer-rendering-state-reset-in-layer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.malformed-operations-with-promises.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/canvas/element/layers/2d.layer.malformed-operations.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer-save.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.valid-calls.beginLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/layers/2d.layer.valid-calls.save-beginLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/element/line-styles/2d.line.cross.html": {
     "pass": 0,
     "total": 1
@@ -4655,10 +3170,6 @@
   "html/canvas/element/line-styles/2d.line.join.round.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/canvas/element/manual/context-attributes/getContextAttributes.html": {
-    "pass": 11,
-    "total": 16
   },
   "html/canvas/element/manual/draw-element-image/animated-gif-pinned-to-element-image.tentative.html": {
     "pass": 0,
@@ -5116,18 +3627,15 @@
   },
   "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-background-image.tentative.https.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-frame.tentative.https.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/canvas/element/manual/draw-element-image/privacy/subframe-cross-origin-html-images.tentative.https.sub.html": {
     "pass": 0,
-    "total": 0,
-    "status": "TIMEOUT"
+    "total": 1
   },
   "html/canvas/element/manual/draw-element-image/privacy/svg/svg-images-ignored.tentative.https.sub.html": {
     "pass": 0,
@@ -5270,11 +3778,6 @@
     "pass": 150,
     "total": 151
   },
-  "html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_svg_image_with_foreign_object_does_not_taint.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "html/canvas/element/manual/fill-and-stroke-styles/pattern-from-image-cross-origin-taint.https.sub.html": {
     "pass": 0,
     "total": 1
@@ -5308,15 +3811,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/element/manual/filters/tentative/idl-conversions/canvas-filter-sequence-conversion.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-resize.html": {
-    "pass": 3,
-    "total": 6,
-    "status": "TIMEOUT"
-  },
   "html/canvas/element/manual/imagebitmap/canvas-createImageBitmap-video-resize.html": {
     "pass": 0,
     "total": 1,
@@ -5331,7 +3825,7 @@
     "total": 3
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-drawImage.html": {
-    "pass": 35,
+    "pass": 45,
     "total": 55
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-exif-orientation_none.html": {
@@ -5340,7 +3834,7 @@
     "status": "TIMEOUT"
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-flipY.html": {
-    "pass": 14,
+    "pass": 18,
     "total": 22
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-in-worker-transfer.html": {
@@ -5348,7 +3842,7 @@
     "total": 1
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-invalid-args.html": {
-    "pass": 62,
+    "pass": 78,
     "total": 93
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-origin.sub.html": {
@@ -5356,7 +3850,7 @@
     "total": 27
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-resolves-in-task.any.js": {
-    "pass": 22,
+    "pass": 28,
     "total": 34
   },
   "html/canvas/element/manual/imagebitmap/createImageBitmap-serializable.html": {
@@ -5373,6 +3867,11 @@
     "pass": 5,
     "total": 8
   },
+  "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html": {
+    "pass": 193,
+    "total": 208,
+    "status": "TIMEOUT"
+  },
   "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-video.html": {
     "pass": 0,
     "total": 32,
@@ -5384,39 +3883,14 @@
     "status": "TIMEOUT"
   },
   "html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage.https.html": {
-    "pass": 205,
-    "total": 240,
-    "status": "TIMEOUT"
+    "pass": 236,
+    "total": 240
   },
   "html/canvas/element/path-objects/2d.path.isPointInPath.basic.html": {
     "pass": 0,
     "total": 1
   },
   "html/canvas/element/path-objects/2d.path.isPointInStroke.scaleddashes.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.basics.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.pixelFormat.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.draw.baseline.ideographic.html": {
     "pass": 0,
     "total": 1
   },
@@ -5428,87 +3902,11 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/element/text/2d.text.measure.baselines.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.emHeights-low-ascent.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.emHeights-zero-descent.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.fillTextCluster-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.fillTextCluster-range.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.getActualBoundingBox-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.getActualBoundingBox-full-text.tentative.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "html/canvas/element/text/2d.text.measure.getActualBoundingBox.tentative.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "html/canvas/element/text/2d.text.measure.index-from-offset-edge-cases.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.index-from-offset-edges.tentative.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "html/canvas/element/text/2d.text.measure.index-from-offset.tentative.html": {
-    "pass": 0,
-    "total": 40
-  },
   "html/canvas/element/text/2d.text.measure.lang.html": {
     "pass": 0,
     "total": 1
   },
   "html/canvas/element/text/2d.text.measure.lang.inherit.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.selection-rects-baselines.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.selection-rects-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.selection-rects.tentative.html": {
-    "pass": 0,
-    "total": 24
-  },
-  "html/canvas/element/text/2d.text.measure.strokeTextCluster-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.strokeTextCluster-range.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.text-clusters-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.text-clusters-position.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/element/text/2d.text.measure.text-clusters-split.tentative.html": {
     "pass": 0,
     "total": 1
   },
@@ -5523,30 +3921,6 @@
   "html/canvas/element/text/parent-style-relative-units.html": {
     "pass": 1,
     "total": 2
-  },
-  "html/canvas/element/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.jpeg.linear.float.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "html/canvas/element/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.png.linear.float.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "html/canvas/offscreen/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/color-type/2d.color.type.u8srgb.to.f16p3.to.u8srgb.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/drawing-images-to-the-canvas/2d.drawImage.svg.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/drawing-images-to-the-canvas/2d.drawImage.zerosource.image.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.CSSHSL.html": {
     "pass": 0,
@@ -5564,110 +3938,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.layers.colorMatrix.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.layers.dropShadow.exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.beginLayer-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.ctm.getTransform.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.exceptions-are-no-op.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-restore.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.save-beginLayer-restore.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.invalid-calls.save-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.layer-rendering-state-reset-in-layer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.malformed-operations-with-promises.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/canvas/offscreen/layers/2d.layer.malformed-operations.html": {
-    "pass": 0,
-    "total": 5
-  },
-  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-endLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-save.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/layers/2d.layer.valid-calls.save-beginLayer.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/offscreen/line-styles/2d.line.cross.html": {
     "pass": 0,
     "total": 1
@@ -5675,10 +3945,6 @@
   "html/canvas/offscreen/line-styles/2d.line.join.round.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/canvas/offscreen/manual/context-attributes/getContextAttributes.html": {
-    "pass": 11,
-    "total": 16
   },
   "html/canvas/offscreen/manual/convert-to-blob/offscreencanvas.convert.to.blob.html": {
     "pass": 7,
@@ -5719,7 +3985,7 @@
     "total": 1
   },
   "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.getcontext.html": {
-    "pass": 4,
+    "pass": 5,
     "total": 8
   },
   "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.resize.html": {
@@ -5731,7 +3997,7 @@
     "total": 1
   },
   "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.to.imagebitmap.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 6
   },
   "html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfer.to.imagebitmap.nocrash.html": {
@@ -5771,22 +4037,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.draw.baseline.ideographic.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/offscreen/text/2d.text.drawing.style.fontKerning.html": {
     "pass": 0,
     "total": 1
@@ -5794,50 +4044,6 @@
   "html/canvas/offscreen/text/2d.text.fontVariantCaps2.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.baselines.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.emHeights-low-ascent.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.emHeights-zero-descent.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.fillTextCluster-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.fillTextCluster-range.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox-full-text.tentative.html": {
-    "pass": 0,
-    "total": 4
-  },
-  "html/canvas/offscreen/text/2d.text.measure.getActualBoundingBox.tentative.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "html/canvas/offscreen/text/2d.text.measure.index-from-offset-edge-cases.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.index-from-offset-edges.tentative.html": {
-    "pass": 0,
-    "total": 10
-  },
-  "html/canvas/offscreen/text/2d.text.measure.index-from-offset.tentative.html": {
-    "pass": 0,
-    "total": 40
   },
   "html/canvas/offscreen/text/2d.text.measure.lang.html": {
     "pass": 0,
@@ -5847,62 +4053,17 @@
     "pass": 0,
     "total": 1
   },
-  "html/canvas/offscreen/text/2d.text.measure.selection-rects-baselines.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.selection-rects-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.selection-rects.tentative.html": {
-    "pass": 0,
-    "total": 24
-  },
-  "html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-options.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-range.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.text-clusters-exceptions.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.text-clusters-position.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/canvas/offscreen/text/2d.text.measure.text-clusters-split.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/canvas/offscreen/text/2d.text.measure.width.nullCharacter.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.jpeg.linear.float.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.png.linear.float.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/dom/access-key-label.html": {
-    "pass": 1,
-    "total": 2
   },
   "html/dom/aria-attribute-reflection-enumerated.tentative.html": {
     "pass": 1735,
     "total": 1761
   },
   "html/dom/documents/dom-tree-accessors/Document.currentScript.html": {
-    "pass": 15,
-    "total": 18,
-    "status": "TIMEOUT"
+    "pass": 17,
+    "total": 18
   },
   "html/dom/documents/dom-tree-accessors/nameditem-names.html": {
     "pass": 18,
@@ -5912,47 +4073,15 @@
     "pass": 6,
     "total": 8
   },
-  "html/dom/documents/resource-metadata-management/document-lastModified-01.html": {
-    "pass": 2,
-    "total": 3
-  },
   "html/dom/documents/resource-metadata-management/document-lastModified.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/dom/elements/global-attributes/cdata-dir_auto.html": {
-    "pass": 1,
-    "total": 4
   },
   "html/dom/elements/global-attributes/dataset.html": {
     "pass": 7,
     "total": 8
   },
-  "html/dom/elements/global-attributes/dir-assorted.window.js": {
-    "pass": 39,
-    "total": 41
-  },
-  "html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js": {
-    "pass": 10,
-    "total": 21
-  },
-  "html/dom/elements/global-attributes/dir-slots-directionality.html": {
-    "pass": 10,
-    "total": 17
-  },
-  "html/dom/elements/global-attributes/lang-attribute.window.js": {
-    "pass": 0,
-    "total": 1
-  },
   "html/dom/elements/global-attributes/the-lang-attribute-003.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/dom/elements/global-attributes/the-lang-attribute-004.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/dom/elements/global-attributes/the-lang-attribute-006.html": {
     "pass": 0,
     "total": 1
   },
@@ -5964,19 +4093,23 @@
     "pass": 272,
     "total": 276
   },
-  "html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html": {
-    "pass": 0,
-    "total": 79
-  },
   "html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html": {
     "pass": 38,
     "total": 43
   },
   "html/dom/historical.html": {
-    "pass": 11,
+    "pass": 12,
     "total": 13
   },
-  "html/dom/idlharness.https.html": {
+  "html/dom/idlharness.https.html?exclude=(Document|Window|HTML.+)": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/dom/idlharness.https.html?include=(Document|Window)": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/dom/idlharness.https.html?include=HTML.+": {
     "pass": 0,
     "total": 1
   },
@@ -6054,11 +4187,11 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/dom/render-blocking/blocking-idl-attr.html": {
-    "pass": 3,
-    "total": 6
-  },
   "html/dom/render-blocking/element-render-blocking-011.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/dom/render-blocking/element-render-blocking-top-of-document.html?empty": {
     "pass": 0,
     "total": 1
   },
@@ -6117,40 +4250,20 @@
     "pass": 1,
     "total": 2
   },
-  "html/dom/self-origin.sub.html": {
-    "pass": 4,
-    "total": 11
-  },
   "html/dom/usvstring-reflection.https.html": {
     "pass": 11,
     "total": 19
-  },
-  "html/semantics/disabled-elements/disabled-checkbox-click.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/disabled-elements/disabled-event-dispatch-additional.tentative.html": {
-    "pass": 6,
-    "total": 8
-  },
-  "html/semantics/disabled-elements/disabled-event-dispatch.tentative.html": {
-    "pass": 8,
-    "total": 20
   },
   "html/semantics/disabled-elements/event-propagate-disabled-keyboard.tentative.html": {
     "pass": 29,
     "total": 30
   },
   "html/semantics/disabled-elements/event-propagate-disabled.tentative.html": {
-    "pass": 201,
+    "pass": 255,
     "total": 256
   },
-  "html/semantics/disabled-elements/fieldset-event-propagation.tentative.html": {
-    "pass": 3,
-    "total": 4
-  },
   "html/semantics/document-metadata/styling/LinkStyle.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 5
   },
   "html/semantics/document-metadata/the-base-element/base_multiple.html": {
@@ -6163,38 +4276,14 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/semantics/document-metadata/the-link-element/attr-link-fetchpriority.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/semantics/document-metadata/the-link-element/link-load-error-events.html": {
-    "pass": 11,
-    "total": 17
-  },
   "html/semantics/document-metadata/the-link-element/link-load-error-events.https.html": {
-    "pass": 8,
+    "pass": 14,
     "total": 17
   },
   "html/semantics/document-metadata/the-link-element/link-multiple-load-events.html": {
     "pass": 4,
     "total": 6,
     "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-link-element/link-style-data-url-quirks.html": {
-    "pass": 2,
-    "total": 3
-  },
-  "html/semantics/document-metadata/the-link-element/link-style-error-01.html": {
-    "pass": 14,
-    "total": 26
-  },
-  "html/semantics/document-metadata/the-link-element/link-style-error-limited-quirks.html": {
-    "pass": 12,
-    "total": 24
-  },
-  "html/semantics/document-metadata/the-link-element/link-style-error-quirks.html": {
-    "pass": 12,
-    "total": 24
   },
   "html/semantics/document-metadata/the-link-element/link-style-quirks-crossorigin.html": {
     "pass": 5,
@@ -6236,48 +4325,7 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/document-metadata/the-meta-element/http-equiv-and-name-2.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/attr-meta-http-equiv-refresh/allow-scripts-flag-changing-1.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/attr-meta-http-equiv-refresh/allow-scripts-flag-changing-2.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/attr-meta-http-equiv-refresh/dynamic-append.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/attr-meta-http-equiv-refresh/parsing.html": {
-    "pass": 48,
-    "total": 133,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/attr-meta-http-equiv-refresh/remove-from-document.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-enumerated-ascii-case-insensitive.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-lang-removal.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-lang-whitespace-end.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-lang-whitespace-start.html": {
     "pass": 0,
     "total": 1
   },
@@ -6289,20 +4337,6 @@
   "html/semantics/document-metadata/the-style-element/no-browsing-context.html": {
     "pass": 1,
     "total": 2
-  },
-  "html/semantics/document-metadata/the-style-element/style_disabled.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/document-metadata/the-style-element/style_events.html": {
-    "pass": 1,
-    "total": 2,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/document-metadata/the-style-element/style-error-01.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
   },
   "html/semantics/document-metadata/the-style-element/tentative/style-element-basic-import.html": {
     "pass": 0,
@@ -6389,14 +4423,6 @@
     "total": 2,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/image-maps/image-map-processing-model/hash-name-reference-dynamic.html": {
-    "pass": 2,
-    "total": 8
-  },
-  "html/semantics/embedded-content/image-maps/image-map-processing-model/hash-name-reference.html": {
-    "pass": 114,
-    "total": 168
-  },
   "html/semantics/embedded-content/media-elements/audio_loop_base.html": {
     "pass": 0,
     "total": 1
@@ -6448,7 +4474,7 @@
     "total": 6
   },
   "html/semantics/embedded-content/media-elements/error-sequence.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 10
   },
   "html/semantics/embedded-content/media-elements/event_canplay_noautoplay.html": {
@@ -6674,30 +4700,17 @@
     "total": 4
   },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/load-removes-queued-error-event.html": {
-    "pass": 1,
-    "total": 3,
-    "status": "TIMEOUT"
+    "pass": 2,
+    "total": 3
   },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-insert-before.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-moved.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-remove-addEventListener.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-remove-onerror.html": {
     "pass": 0,
     "total": 1
   },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-currentSrc.html": {
     "pass": 0,
-    "total": 1
+    "total": 1,
+    "status": "ERROR"
   },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-in-sync-event.html": {
     "pass": 0,
@@ -6707,31 +4720,7 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-insert-source-not-in-document.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-insert-source.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-load.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-move-source-audio.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-move-source-not-in-document.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-move-source-same-parent.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-move-source.html": {
     "pass": 0,
     "total": 1
   },
@@ -6747,35 +4736,11 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-set-src-networkState.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-control.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-insert-br.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-insert-source.html": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-insert-text.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-remove-source-after.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-remove-source.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-remove-text.html": {
     "pass": 0,
     "total": 1
   },
@@ -6791,47 +4756,317 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-source-media.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/media-elements/location-of-the-media-resource/currentSrc.html": {
-    "pass": 4,
-    "total": 18,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/media-elements/media_fragment_seek.html": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html": {
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=audio": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html": {
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=video": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html": {
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=audio": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/viewport.tentative.sub.html": {
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=video": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
+    "total": 1
   },
-  "html/semantics/embedded-content/media-elements/mime-types/canPlayType.html": {
-    "pass": 19,
-    "total": 60
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-if-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/cant-play-when-created-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=cross-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=direct&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=display&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=visibility&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/pause-when-hidden.tentative.sub.html?origin=same-origin&frame=nested&visibility=zero-size&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/viewport.tentative.sub.html?origin=cross-origin&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/viewport.tentative.sub.html?origin=cross-origin&media=video": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/viewport.tentative.sub.html?origin=same-origin&media=audio": {
+    "pass": 0,
+    "total": 1
+  },
+  "html/semantics/embedded-content/media-elements/media-playback-while-not-visible-permission-policy/viewport.tentative.sub.html?origin=same-origin&media=video": {
+    "pass": 0,
+    "total": 1
   },
   "html/semantics/embedded-content/media-elements/networkState_during_progress.html": {
     "pass": 2,
     "total": 4
-  },
-  "html/semantics/embedded-content/media-elements/no-autoplay-audio-history-back-does-not-play.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/embedded-content/media-elements/offsets-into-the-media-resource/currentTime-move-within-document.html": {
     "pass": 0,
@@ -7556,23 +5791,6 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-area-element/area-coords.html": {
-    "pass": 10,
-    "total": 32
-  },
-  "html/semantics/embedded-content/the-area-element/area-image-cursor.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-area-element/area-processing.html": {
-    "pass": 7,
-    "total": 14
-  },
-  "html/semantics/embedded-content/the-area-element/area-shape.html": {
-    "pass": 4,
-    "total": 17
-  },
   "html/semantics/embedded-content/the-audio-element/audio-loading-eager.html": {
     "pass": 0,
     "total": 1
@@ -7688,10 +5906,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-frame-element/frame-javascript-url-load-event.html": {
-    "pass": 0,
-    "total": 2
-  },
   "html/semantics/embedded-content/the-iframe-element/change_parentage.html": {
     "pass": 0,
     "total": 1,
@@ -7705,57 +5919,14 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-siblings-cross-site.sub.html": {
-    "pass": 2,
-    "total": 4,
-    "status": "TIMEOUT"
-  },
   "html/semantics/embedded-content/the-iframe-element/document-getters-return-null-for-cross-origin.html": {
     "pass": 1,
     "total": 2
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_01.htm": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_form_submission.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_in_src.htm": {
-    "pass": 0,
-    "total": 15
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_initial_insertion.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_loading_lazy.htm": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_not_about_blank.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_remove_srcdoc.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_javascript_url_xhr.html": {
-    "pass": 0,
-    "total": 2,
-    "status": "ERROR"
   },
   "html/semantics/embedded-content/the-iframe-element/iframe_navigate_ancestor-1.sub.html": {
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe_navigate_javascript_url.htm": {
-    "pass": 1,
-    "total": 2
   },
   "html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_script.html": {
     "pass": 0,
@@ -7868,7 +6039,7 @@
     "total": 1
   },
   "html/semantics/embedded-content/the-iframe-element/iframe-allowfullscreen.html": {
-    "pass": 0,
+    "pass": 3,
     "total": 4
   },
   "html/semantics/embedded-content/the-iframe-element/iframe-append-to-child-document.html": {
@@ -7899,15 +6070,7 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-meta-refresh.optional.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-navigation-navigate.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-window-open.html": {
     "pass": 0,
     "total": 1
   },
@@ -7920,7 +6083,7 @@
     "total": 1
   },
   "html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy.html": {
-    "pass": 3,
+    "pass": 4,
     "total": 5
   },
   "html/semantics/embedded-content/the-iframe-element/iframe-network-error.sub.html": {
@@ -7982,7 +6145,7 @@
     "total": 1
   },
   "html/semantics/embedded-content/the-iframe-element/sandbox-ascii-case-insensitive.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "html/semantics/embedded-content/the-iframe-element/sandbox-inherit-to-blank-document-unsandboxed-frame.html": {
@@ -8058,10 +6221,6 @@
     "total": 1,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-iframe-element/srcdoc-attribute-reset.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/the-iframe-element/srcdoc-lifecycle-crash-crbug-1472607.https.html": {
     "pass": 0,
     "total": 2
@@ -8070,25 +6229,12 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/adoption.html": {
-    "pass": 2,
-    "total": 8,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/embedded-content/the-img-element/already-loaded-image-sync-width.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/attr-img-fetchpriority.html": {
-    "pass": 0,
-    "total": 2
-  },
   "html/semantics/embedded-content/the-img-element/below-viewport-image-loading-lazy-load-event.html": {
     "pass": 0,
     "total": 1
   },
   "html/semantics/embedded-content/the-img-element/current-pixel-density/basic.html": {
-    "pass": 3,
+    "pass": 12,
     "total": 14
   },
   "html/semantics/embedded-content/the-img-element/current-pixel-density/error.html": {
@@ -8105,33 +6251,9 @@
     "total": 1,
     "status": "ERROR"
   },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode-path-changes-svg.tentative.html": {
-    "pass": 0,
-    "total": 6
-  },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode-path-changes.html": {
-    "pass": 5,
-    "total": 8
-  },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode-picture.html": {
-    "pass": 7,
-    "total": 8
-  },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode-svg.tentative.html": {
-    "pass": 0,
-    "total": 13
-  },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode-with-quick-attach-svg.tentative.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/embedded-content/the-img-element/decode/image-decode-with-quick-attach.html": {
-    "pass": 4,
+    "pass": 8,
     "total": 9
-  },
-  "html/semantics/embedded-content/the-img-element/decode/image-decode.html": {
-    "pass": 13,
-    "total": 15
   },
   "html/semantics/embedded-content/the-img-element/empty-src-no-current-request.html": {
     "pass": 1,
@@ -8174,22 +6296,14 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/embedded-content/the-img-element/img.complete.html": {
-    "pass": 18,
-    "total": 19
-  },
   "html/semantics/embedded-content/the-img-element/list-of-available-images-matching.https.html": {
     "pass": 0,
     "total": 0,
     "status": "ERROR"
   },
   "html/semantics/embedded-content/the-img-element/naturalWidth-naturalHeight-width-height.html": {
-    "pass": 36,
+    "pass": 107,
     "total": 258
-  },
-  "html/semantics/embedded-content/the-img-element/relevant-mutations.html": {
-    "pass": 94,
-    "total": 113
   },
   "html/semantics/embedded-content/the-img-element/sizes/implicit-sizes-ignores-width.html": {
     "pass": 0,
@@ -8213,16 +6327,12 @@
     "total": 179
   },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-2d.tentative.html": {
-    "pass": 34,
+    "pass": 68,
     "total": 100,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-img-element/sizes/sizes-auto-dynamic-attributes.html": {
-    "pass": 2,
-    "total": 3
-  },
   "html/semantics/embedded-content/the-img-element/sizes/sizes-auto.html": {
-    "pass": 51,
+    "pass": 64,
     "total": 74
   },
   "html/semantics/embedded-content/the-img-element/source-media-outside-doc.html": {
@@ -8243,12 +6353,8 @@
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-img-element/svg-img-density-vs-zoom.html": {
-    "pass": 0,
+    "pass": 4,
     "total": 9
-  },
-  "html/semantics/embedded-content/the-img-element/svg-img-zero-height-with-viewbox.html": {
-    "pass": 1,
-    "total": 2
   },
   "html/semantics/embedded-content/the-img-element/update-the-image-data/current-request-microtask-002.html": {
     "pass": 0,
@@ -8257,14 +6363,6 @@
   "html/semantics/embedded-content/the-img-element/update-the-image-data/current-request-microtask.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/semantics/embedded-content/the-img-element/usemap-casing.html": {
-    "pass": 7,
-    "total": 8
-  },
-  "html/semantics/embedded-content/the-img-element/width-height-attribute-parsing.html": {
-    "pass": 3,
-    "total": 17
   },
   "html/semantics/embedded-content/the-object-element/historical.html": {
     "pass": 2,
@@ -8323,7 +6421,7 @@
   },
   "html/semantics/embedded-content/the-video-element/video_timeupdate_on_seek.html": {
     "pass": 0,
-    "total": 0,
+    "total": 2,
     "status": "TIMEOUT"
   },
   "html/semantics/embedded-content/the-video-element/video-loading-eager.html": {
@@ -8358,11 +6456,6 @@
     "total": 3,
     "status": "TIMEOUT"
   },
-  "html/semantics/embedded-content/the-video-element/video-loading-lazy-source-poster-deferred.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
   "html/semantics/forms/attributes-common-to-form-controls/dirname-only-if-applies.html": {
     "pass": 2,
     "total": 4
@@ -8375,17 +6468,9 @@
     "pass": 0,
     "total": 2
   },
-  "html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html": {
-    "pass": 2,
-    "total": 5
-  },
   "html/semantics/forms/constraints/form-validation-validity-valueMissing.html": {
     "pass": 77,
     "total": 78
-  },
-  "html/semantics/forms/constraints/form-validation-willValidate.html": {
-    "pass": 71,
-    "total": 73
   },
   "html/semantics/forms/constraints/infinite_backtracking.tentative.html": {
     "pass": 0,
@@ -8440,10 +6525,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/forms/form-submission-0/constructing-form-data-set.html": {
-    "pass": 12,
-    "total": 13
-  },
   "html/semantics/forms/form-submission-0/form-double-submit-multiple-targets.html": {
     "pass": 0,
     "total": 1,
@@ -8462,11 +6543,6 @@
     "total": 3
   },
   "html/semantics/forms/form-submission-0/reparent-form-during-planned-navigation-task.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/forms/form-submission-0/submit-file.sub.html": {
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
@@ -8509,14 +6585,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/forms/input-change-event-properties.html": {
-    "pass": 2,
-    "total": 11
-  },
-  "html/semantics/forms/textfieldselection/selection-not-application.html": {
-    "pass": 63,
-    "total": 71
-  },
   "html/semantics/forms/textfieldselection/selection-start-end-extra.html": {
     "pass": 10,
     "total": 11
@@ -8525,22 +6593,10 @@
     "pass": 17,
     "total": 18
   },
-  "html/semantics/forms/the-button-element/active-onblur.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-button-element/button-activate-keyup-prevented.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/forms/the-button-element/button-activate.html": {
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
-  },
-  "html/semantics/forms/the-button-element/controls-inside-link-activation.tentative.html": {
-    "pass": 14,
-    "total": 49
   },
   "html/semantics/forms/the-fieldset-element/disabled-003.html": {
     "pass": 0,
@@ -8554,17 +6610,9 @@
     "pass": 1,
     "total": 2
   },
-  "html/semantics/forms/the-input-element/change-to-empty-value.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/forms/the-input-element/checkable-active-onblur-with-click.html": {
     "pass": 1,
     "total": 7
-  },
-  "html/semantics/forms/the-input-element/checkable-active-onblur.html": {
-    "pass": 0,
-    "total": 2
   },
   "html/semantics/forms/the-input-element/click-user-gesture.html": {
     "pass": 7,
@@ -8594,15 +6642,6 @@
     "pass": 7,
     "total": 8
   },
-  "html/semantics/forms/the-input-element/focus-dynamic-type-change-on-blur.html": {
-    "pass": 63,
-    "total": 81
-  },
-  "html/semantics/forms/the-input-element/focus-dynamic-type-change.html": {
-    "pass": 31,
-    "total": 40,
-    "status": "ERROR"
-  },
   "html/semantics/forms/the-input-element/image-width-height.html": {
     "pass": 3,
     "total": 32,
@@ -8628,36 +6667,11 @@
     "pass": 0,
     "total": 4
   },
-  "html/semantics/forms/the-input-element/password-delete-space.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/forms/the-input-element/radio-disconnected-group-owner.html": {
     "pass": 6,
     "total": 8
   },
-  "html/semantics/forms/the-input-element/radio-focus-navigation-checked.html": {
-    "pass": 1,
-    "total": 5
-  },
-  "html/semantics/forms/the-input-element/radio-focus-navigation-disabled.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-input-element/radio-focus-navigation-group-first-focus.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-input-element/radio-focus-navigation-group-focusable-focus.html": {
-    "pass": 0,
-    "total": 2
-  },
   "html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html": {
     "pass": 0,
     "total": 1
   },
@@ -8674,26 +6688,13 @@
     "pass": 0,
     "total": 21
   },
-  "html/semantics/forms/the-input-element/show-picker-cross-origin-iframe.html": {
-    "pass": 1,
-    "total": 4,
-    "status": "TIMEOUT"
-  },
   "html/semantics/forms/the-input-element/show-picker-disabled-readonly.html": {
-    "pass": 0,
+    "pass": 34,
     "total": 44
   },
   "html/semantics/forms/the-input-element/show-picker-user-gesture.html": {
-    "pass": 21,
+    "pass": 42,
     "total": 63
-  },
-  "html/semantics/forms/the-label-element/clicking-noninteractive-unlabelable-content.html": {
-    "pass": 49,
-    "total": 51
-  },
-  "html/semantics/forms/the-label-element/control-active-with-multiple-clicks.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/forms/the-label-element/forward-focus-to-associated-element.html": {
     "pass": 2,
@@ -8771,10 +6772,6 @@
   "html/semantics/forms/the-select-element/customizable-select/select-accessibility-minimum-target-size.html": {
     "pass": 0,
     "total": 6
-  },
-  "html/semantics/forms/the-select-element/customizable-select/select-ask-for-reset-base-appearance.html": {
-    "pass": 0,
-    "total": 2
   },
   "html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html": {
     "pass": 1,
@@ -8881,7 +6878,7 @@
     "total": 1
   },
   "html/semantics/forms/the-select-element/customizable-select/select-picker-hover-active-pseudo.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 4
   },
   "html/semantics/forms/the-select-element/customizable-select/select-picker-hover-after-picking.html": {
@@ -8897,7 +6894,7 @@
     "total": 1
   },
   "html/semantics/forms/the-select-element/customizable-select/select-picker-option-hover-while-dragging.optional.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
   },
   "html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-box-type.html": {
@@ -8948,23 +6945,15 @@
     "pass": 0,
     "total": 8
   },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-attribute-change.html": {
-    "pass": 0,
-    "total": 7
-  },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontent-cloned-option-is-not-an-option.tentative.html": {
     "pass": 0,
     "total": 1
   },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontent-insertion-removal.html": {
-    "pass": 1,
+    "pass": 2,
     "total": 4
   },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontent-list-box-pick.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-movebefore.html": {
     "pass": 0,
     "total": 1
   },
@@ -8972,33 +6961,13 @@
     "pass": 0,
     "total": 8
   },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-nested-select.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-nested.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-option-insertion.html": {
-    "pass": 1,
-    "total": 8
-  },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-queued-update.html": {
-    "pass": 1,
-    "total": 8
-  },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontent-restore.optional.html": {
     "pass": 0,
     "total": 2,
     "status": "TIMEOUT"
   },
-  "html/semantics/forms/the-select-element/customizable-select/selectedcontent-subtree-mutations.html": {
-    "pass": 0,
-    "total": 3
-  },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontent.html": {
-    "pass": 0,
+    "pass": 10,
     "total": 11
   },
   "html/semantics/forms/the-select-element/customizable-select/selectedcontentelement-attr.tentative.html": {
@@ -9070,30 +7039,9 @@
     "pass": 5,
     "total": 6
   },
-  "html/semantics/forms/the-select-element/show-picker-being-cv-hidden.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-select-element/show-picker-being-rendered.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/forms/the-select-element/show-picker-cross-origin-iframe.html": {
-    "pass": 1,
-    "total": 4,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/forms/the-select-element/show-picker-disabled.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/forms/the-select-element/show-picker-user-gesture.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 2
-  },
-  "html/semantics/forms/the-textarea-element/change-to-empty-value.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/forms/the-textarea-element/selection-after-whitespace-change.html": {
     "pass": 0,
@@ -9121,183 +7069,31 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/interactive-elements/the-details-element/details-name-exclusivity-fragment-insertion.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/interactive-elements/the-details-element/details-toggle-source-commandfor.tentative.html": {
     "pass": 0,
     "total": 1
   },
   "html/semantics/interactive-elements/the-details-element/details-toggle-source.html": {
-    "pass": 0,
+    "pass": 2,
     "total": 3
-  },
-  "html/semantics/interactive-elements/the-details-element/name-attribute.html": {
-    "pass": 2,
-    "total": 18,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-details-element/toggleEvent.html": {
-    "pass": 1,
-    "total": 11,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/abspos-dialog-layout.html": {
-    "pass": 3,
-    "total": 10
-  },
-  "html/semantics/interactive-elements/the-dialog-element/backdrop-receives-element-events.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/child-sequential-focus.html": {
-    "pass": 2,
-    "total": 5
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-active-document.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-autofocus-multiple-times.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-autofocus.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-cancel-events.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-cancel-preventDefault.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-cancel-with-input.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-cancel-with-select.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-canceling.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/interactive-elements/the-dialog-element/dialog-close-via-attribute.tentative.html": {
     "pass": 0,
     "total": 2
   },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-closedby-bounds-clicking.html": {
-    "pass": 4,
-    "total": 14
-  },
   "html/semantics/interactive-elements/the-dialog-element/dialog-closedby-corner-cases.html": {
-    "pass": 0,
-    "total": 30,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-closedby-show-stacked.html": {
-    "pass": 1,
-    "total": 4,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-closedby-start-open.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-closedby.html": {
-    "pass": 0,
-    "total": 27,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html": {
-    "pass": 3,
-    "total": 6
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-focus-shadow-double-nested.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-focus-shadow.html": {
-    "pass": 28,
-    "total": 50
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-focusability.html": {
-    "pass": 0,
-    "total": 1
+    "pass": 29,
+    "total": 30
   },
   "html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html": {
     "pass": 6,
     "total": 8,
     "status": "ERROR"
   },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-inert.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html": {
-    "pass": 0,
-    "total": 2
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-open-movebefore-setup.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html": {
-    "pass": 16,
-    "total": 40
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-simple.html": {
-    "pass": 1,
-    "total": 6
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-2.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-3.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-requestclose-recurse.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html": {
-    "pass": 7,
-    "total": 10
-  },
-  "html/semantics/interactive-elements/the-dialog-element/dialog-toggle-source.html": {
-    "pass": 1,
-    "total": 6
-  },
   "html/semantics/interactive-elements/the-dialog-element/focus-after-close.html": {
     "pass": 6,
     "total": 7,
     "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/inert-focus-in-frames.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/inert-inlines.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/interactive-elements/the-dialog-element/inert-label-focus.html": {
     "pass": 0,
@@ -9307,10 +7103,6 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/interactive-elements/the-dialog-element/inert-node-is-unfocusable.html": {
-    "pass": 5,
-    "total": 16
-  },
   "html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html": {
     "pass": 0,
     "total": 1
@@ -9318,19 +7110,6 @@
   "html/semantics/interactive-elements/the-dialog-element/inert-svg-hittest.html": {
     "pass": 1,
     "total": 2
-  },
-  "html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html": {
-    "pass": 1,
-    "total": 8
-  },
-  "html/semantics/interactive-elements/the-dialog-element/modal-dialog-ancestor-is-inert.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "ERROR"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/modal-dialog-blocks-mouse-events.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-visibility-hidden.html": {
     "pass": 2,
@@ -9340,48 +7119,17 @@
     "pass": 2,
     "total": 3
   },
-  "html/semantics/interactive-elements/the-dialog-element/multiple-centered-dialogs.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/non-modal-canceling.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/interactive-elements/the-dialog-element/non-modal-dialog-layout.html": {
     "pass": 0,
     "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/remove-dialog-should-unblock-document.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/interactive-elements/the-dialog-element/show-modal-focusing-steps.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-dialog-element/toggle-events.html": {
-    "pass": 10,
-    "total": 12,
-    "status": "ERROR"
   },
   "html/semantics/interactive-elements/the-dialog-element/top-layer-position.html": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/interactive-elements/the-summary-element/activation-behavior.html": {
-    "pass": 7,
-    "total": 9
-  },
   "html/semantics/interactive-elements/the-summary-element/anchor-with-inline-element.html": {
     "pass": 2,
     "total": 4,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/interactive-elements/the-summary-element/click-behavior-optional.tentative.html": {
-    "pass": 0,
-    "total": 1,
     "status": "TIMEOUT"
   },
   "html/semantics/interactive-elements/the-summary-element/interactive-content.html": {
@@ -9392,17 +7140,9 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/interestfor/interestelement-interface.tentative.html": {
-    "pass": 0,
-    "total": 6
-  },
   "html/semantics/interestfor/interestevent-dispatch-shadow.tentative.html": {
-    "pass": 0,
+    "pass": 1,
     "total": 3
-  },
-  "html/semantics/interestfor/interestevent-interface.tentative.html": {
-    "pass": 0,
-    "total": 11
   },
   "html/semantics/interestfor/interestfor-anchor-event-dispatch.tentative.html": {
     "pass": 0,
@@ -9412,7 +7152,12 @@
     "pass": 0,
     "total": 2
   },
-  "html/semantics/interestfor/interestfor-basic-behavior.tentative.html": {
+  "html/semantics/interestfor/interestfor-basic-behavior.tentative.html?method=focus": {
+    "pass": 0,
+    "total": 0,
+    "status": "ERROR"
+  },
+  "html/semantics/interestfor/interestfor-basic-behavior.tentative.html?method=hover": {
     "pass": 0,
     "total": 0,
     "status": "ERROR"
@@ -9433,11 +7178,35 @@
     "pass": 5,
     "total": 26
   },
-  "html/semantics/interestfor/interestfor-delay-end.tentative.html": {
+  "html/semantics/interestfor/interestfor-delay-end.tentative.html?method=focus": {
     "pass": 0,
     "total": 5
   },
-  "html/semantics/interestfor/interestfor-delay-start.tentative.html": {
+  "html/semantics/interestfor/interestfor-delay-end.tentative.html?method=hover": {
+    "pass": 0,
+    "total": 5
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=nested-offset&method=focus": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=nested-offset&method=hover": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=nested&method=focus": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=nested&method=hover": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=plain&method=focus": {
+    "pass": 0,
+    "total": 8
+  },
+  "html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=plain&method=hover": {
     "pass": 0,
     "total": 8
   },
@@ -9638,8 +7407,7 @@
   },
   "html/semantics/links/links-created-by-a-and-area-elements/target_blank_useractivation.html": {
     "pass": 0,
-    "total": 4,
-    "status": "ERROR"
+    "total": 4
   },
   "html/semantics/menu/tentative/button-invoke-menulist.html": {
     "pass": 0,
@@ -10015,30 +7783,33 @@
     "pass": 1068,
     "total": 1101
   },
-  "html/semantics/popovers/popover-focus-2.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
-  "html/semantics/popovers/popover-focus-5.html": {
+  "html/semantics/popovers/popover-focus-5.html?commandfor": {
     "pass": 5,
     "total": 6
+  },
+  "html/semantics/popovers/popover-focus-5.html?commandforelement": {
+    "pass": 5,
+    "total": 6
+  },
+  "html/semantics/popovers/popover-focus-5.html?imperative": {
+    "pass": 5,
+    "total": 6
+  },
+  "html/semantics/popovers/popover-focus-5.html?popovertargetelement": {
+    "pass": 5,
+    "total": 6
+  },
+  "html/semantics/popovers/popover-hide-inactive-document.html": {
+    "pass": 4,
+    "total": 8
   },
   "html/semantics/popovers/popover-hint-loseinterest-show-child.html": {
     "pass": 0,
     "total": 1
   },
-  "html/semantics/popovers/popover-hover-active-ancestors.html": {
-    "pass": 0,
-    "total": 3
-  },
   "html/semantics/popovers/popover-light-dismiss-command.html": {
     "pass": 13,
     "total": 14
-  },
-  "html/semantics/popovers/popover-light-dismiss-hint.html": {
-    "pass": 8,
-    "total": 10
   },
   "html/semantics/popovers/popover-light-dismiss-input-button.html": {
     "pass": 13,
@@ -10055,30 +7826,6 @@
   "html/semantics/popovers/popover-light-dismiss.html": {
     "pass": 32,
     "total": 33
-  },
-  "html/semantics/popovers/popover-overlay.html": {
-    "pass": 2,
-    "total": 4
-  },
-  "html/semantics/popovers/popover-top-layer-combinations.html": {
-    "pass": 2,
-    "total": 5
-  },
-  "html/semantics/popovers/popover-top-layer-interactions.html": {
-    "pass": 4,
-    "total": 9
-  },
-  "html/semantics/popovers/popover-top-layer-nesting-anchor.tentative.html": {
-    "pass": 15,
-    "total": 20
-  },
-  "html/semantics/popovers/popover-top-layer-nesting-hints.html": {
-    "pass": 15,
-    "total": 20
-  },
-  "html/semantics/popovers/popover-top-layer-nesting.html": {
-    "pass": 15,
-    "total": 20
   },
   "html/semantics/rellist-feature-detection.html": {
     "pass": 0,
@@ -10112,83 +7859,11 @@
     "pass": 0,
     "total": 1
   },
-  "html/semantics/scripting-1/the-script-element/execution-timing/040.html": {
-    "pass": 0,
-    "total": 1
-  },
   "html/semantics/scripting-1/the-script-element/execution-timing/083.html": {
     "pass": 0,
     "total": 1
   },
   "html/semantics/scripting-1/the-script-element/execution-timing/085.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/108.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/109.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/131.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/132.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/133.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/134.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/135.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/136.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/138.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/139.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/140.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/141.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/142.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/143.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/144.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/145.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-script-element/execution-timing/146-href.html": {
     "pass": 0,
     "total": 1
   },
@@ -10287,13 +7962,13 @@
     "status": "ERROR"
   },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html": {
-    "pass": 0,
-    "total": 0,
+    "pass": 1,
+    "total": 12,
     "status": "TIMEOUT"
   },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html": {
-    "pass": 0,
-    "total": 0,
+    "pass": 1,
+    "total": 12,
     "status": "TIMEOUT"
   },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-fetch-error.sub.html": {
@@ -10341,10 +8016,6 @@
     "pass": 0,
     "total": 0,
     "status": "ERROR"
-  },
-  "html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html": {
-    "pass": 0,
-    "total": 1
   },
   "html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html": {
     "pass": 4,
@@ -10399,265 +8070,69 @@
     "total": 0,
     "status": "ERROR"
   },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-createHTMLDocument-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-parse-error-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/after-prepare-iframe-success-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-parse-error-inline-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-empty-src-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-empty-src-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-createHTMLDocument-success-inline-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-parse-error-inline-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-empty-src-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-empty-src-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/moving-between-documents/before-prepare-iframe-success-inline-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-createHTMLDocument-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-fetch-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-fetch-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-parse-error-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-external-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-external-module.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 3,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/moving-between-documents/move-back-iframe-success-inline-classic.html": {
-    "pass": 1,
-    "total": 5,
-    "status": "TIMEOUT"
+    "pass": 4,
+    "total": 5
   },
   "html/semantics/scripting-1/the-script-element/muted-errors.sub.html": {
     "pass": 1,
@@ -10707,18 +8182,6 @@
     "pass": 0,
     "total": 3
   },
-  "html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html": {
-    "pass": 3,
-    "total": 5
-  },
-  "html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/tag-name.xhtml": {
-    "pass": 0,
-    "total": 1
-  },
-  "html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html": {
-    "pass": 2,
-    "total": 4
-  },
   "html/semantics/scripting-1/the-template-element/template-for/template-for-invokes-pagehide-with-end.html": {
     "pass": 0,
     "total": 1
@@ -10743,18 +8206,6 @@
     "pass": 0,
     "total": 8
   },
-  "html/semantics/sections/headingoffset-and-headingreset.html": {
-    "pass": 16,
-    "total": 61
-  },
-  "html/semantics/sections/headingoffset-mutations.html": {
-    "pass": 0,
-    "total": 45
-  },
-  "html/semantics/selectors/pseudo-classes/active-disabled.html": {
-    "pass": 0,
-    "total": 5
-  },
   "html/semantics/selectors/pseudo-classes/autofill.html": {
     "pass": 1,
     "total": 2
@@ -10762,11 +8213,6 @@
   "html/semantics/selectors/pseudo-classes/disabled.html": {
     "pass": 6,
     "total": 7
-  },
-  "html/semantics/selectors/pseudo-classes/focus-autofocus.html": {
-    "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
   },
   "html/semantics/selectors/pseudo-classes/focus.html": {
     "pass": 4,
@@ -10806,7 +8252,7 @@
     "status": "TIMEOUT"
   },
   "html/semantics/the-button-element/command-and-commandfor/button-event-dispatch.html": {
-    "pass": 25,
+    "pass": 38,
     "total": 57
   },
   "html/semantics/the-button-element/command-and-commandfor/event-dispatch-shadow.html": {
@@ -10814,45 +8260,20 @@
     "total": 1
   },
   "html/semantics/the-button-element/command-and-commandfor/fullscreen-behavior.tentative.html": {
-    "pass": 4,
+    "pass": 6,
     "total": 11
   },
-  "html/semantics/the-button-element/command-and-commandfor/invalid-element-types.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "ERROR"
-  },
   "html/semantics/the-button-element/command-and-commandfor/on-audio-behavior.tentative.html": {
-    "pass": 6,
+    "pass": 7,
     "total": 14
-  },
-  "html/semantics/the-button-element/command-and-commandfor/on-details-behavior.tentative.html": {
-    "pass": 11,
-    "total": 19
-  },
-  "html/semantics/the-button-element/command-and-commandfor/on-input-number.tentative.html": {
-    "pass": 2,
-    "total": 6
   },
   "html/semantics/the-button-element/command-and-commandfor/on-popover-behavior.html": {
     "pass": 27,
     "total": 28
   },
-  "html/semantics/the-button-element/command-and-commandfor/on-scroll-behavior.tentative.html": {
-    "pass": 19,
-    "total": 35
-  },
   "html/semantics/the-button-element/command-and-commandfor/on-video-behavior.tentative.html": {
-    "pass": 6,
+    "pass": 7,
     "total": 12
-  },
-  "html/syntax/charset/with-inheritance.html": {
-    "pass": 15,
-    "total": 22
-  },
-  "html/syntax/charset/xhr.html": {
-    "pass": 11,
-    "total": 22
   },
   "html/syntax/parsing-html-fragments/fragment-parse-form-in-template-002.html": {
     "pass": 0,
@@ -10861,10 +8282,6 @@
   "html/syntax/parsing-html-fragments/fragment-parse-form-owner-001.html": {
     "pass": 2,
     "total": 4
-  },
-  "html/syntax/parsing-html-fragments/innerHTML-setter-default-namespace.xhtml": {
-    "pass": 0,
-    "total": 2
   },
   "html/syntax/parsing-html-fragments/tokenizer-modes-001.html": {
     "pass": 9,
@@ -10918,34 +8335,82 @@
     "pass": 3,
     "total": 6
   },
-  "html/syntax/parsing/html5lib_url.html": {
-    "pass": 0,
-    "total": 1
+  "html/syntax/parsing/html5lib_url.html?file=processing-instructions": {
+    "pass": 117,
+    "total": 123
   },
-  "html/syntax/parsing/html5lib_write_single.html": {
+  "html/syntax/parsing/html5lib_url.html?file=scripted_foster01": {
     "pass": 0,
-    "total": 1
+    "total": 2
   },
-  "html/syntax/parsing/html5lib_write.html": {
+  "html/syntax/parsing/html5lib_url.html?file=search-element": {
+    "pass": 3,
+    "total": 8
+  },
+  "html/syntax/parsing/html5lib_url.html?file=template": {
+    "pass": 121,
+    "total": 127
+  },
+  "html/syntax/parsing/html5lib_url.html?file=tests_innerHTML_1": {
+    "pass": 80,
+    "total": 81
+  },
+  "html/syntax/parsing/html5lib_url.html?file=tests1": {
+    "pass": 111,
+    "total": 112
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=processing-instructions": {
+    "pass": 117,
+    "total": 123
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=scripted_foster01": {
     "pass": 0,
-    "total": 1
+    "total": 2
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=search-element": {
+    "pass": 3,
+    "total": 8
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=template": {
+    "pass": 119,
+    "total": 123
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=tests1": {
+    "pass": 111,
+    "total": 112
+  },
+  "html/syntax/parsing/html5lib_write_single.html?file=webkit02": {
+    "pass": 40,
+    "total": 44
+  },
+  "html/syntax/parsing/html5lib_write.html?file=processing-instructions": {
+    "pass": 117,
+    "total": 123
+  },
+  "html/syntax/parsing/html5lib_write.html?file=scripted_foster01": {
+    "pass": 0,
+    "total": 2
+  },
+  "html/syntax/parsing/html5lib_write.html?file=search-element": {
+    "pass": 3,
+    "total": 8
+  },
+  "html/syntax/parsing/html5lib_write.html?file=template": {
+    "pass": 119,
+    "total": 123
+  },
+  "html/syntax/parsing/html5lib_write.html?file=tests1": {
+    "pass": 111,
+    "total": 112
   },
   "html/syntax/parsing/inhead-noscript-head.html": {
     "pass": 0,
     "total": 1
   },
-  "html/syntax/parsing/insert-into-nonempty-document.html": {
-    "pass": 1,
-    "total": 4
-  },
   "html/syntax/parsing/the-end.html": {
     "pass": 2,
     "total": 4,
     "status": "TIMEOUT"
-  },
-  "html/syntax/parsing/unclosed-svg-script.html": {
-    "pass": 2,
-    "total": 5
   },
   "html/syntax/serializing-html-fragments/escaping.html": {
     "pass": 6,
@@ -11382,7 +8847,7 @@
     "total": 1
   },
   "intersection-observer/bounding-box.html": {
-    "pass": 1,
+    "pass": 4,
     "total": 5
   },
   "intersection-observer/callback-cross-realm-report-exception.html": {
@@ -11397,96 +8862,34 @@
     "pass": 0,
     "total": 1
   },
-  "intersection-observer/containing-block.html": {
-    "pass": 3,
-    "total": 5
-  },
-  "intersection-observer/cross-document-root.html": {
-    "pass": 1,
-    "total": 2
-  },
   "intersection-observer/cross-origin-iframe.sub.html": {
-    "pass": 0,
-    "total": 0,
-    "status": "CRASH"
+    "pass": 1,
+    "total": 5
   },
   "intersection-observer/cross-origin-tall-iframe.sub.html": {
     "pass": 0,
     "total": 1,
     "status": "TIMEOUT"
   },
-  "intersection-observer/display-none.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/edge-inclusive-intersection.html": {
-    "pass": 1,
-    "total": 5
-  },
-  "intersection-observer/fixed-position-child-scroll.html": {
-    "pass": 2,
-    "total": 3
-  },
-  "intersection-observer/fixed-position-scroll.html": {
-    "pass": 2,
-    "total": 3
-  },
   "intersection-observer/idlharness.window.js": {
     "pass": 0,
     "total": 1
-  },
-  "intersection-observer/iframe-no-root-with-wrapping-scroller.html": {
-    "pass": 2,
-    "total": 5
-  },
-  "intersection-observer/iframe-no-root.html": {
-    "pass": 2,
-    "total": 5
-  },
-  "intersection-observer/initial-observation-with-threshold.html": {
-    "pass": 1,
-    "total": 3
   },
   "intersection-observer/inline-client-rect.html": {
     "pass": 1,
     "total": 3
   },
-  "intersection-observer/isIntersecting-change-events.html": {
-    "pass": 4,
-    "total": 5
-  },
-  "intersection-observer/isIntersecting-threshold.html": {
-    "pass": 1,
-    "total": 3
-  },
   "intersection-observer/nested-cross-origin-iframe.sub.html": {
     "pass": 0,
-    "total": 1,
-    "status": "TIMEOUT"
-  },
-  "intersection-observer/remove-element.html": {
-    "pass": 2,
-    "total": 6
+    "total": 1
   },
   "intersection-observer/root-is-table-with-overflow-scroll.html": {
     "pass": 1,
     "total": 3
   },
-  "intersection-observer/root-margin-root-element.html": {
-    "pass": 3,
-    "total": 7
-  },
   "intersection-observer/root-margin.html": {
     "pass": 1,
     "total": 5
-  },
-  "intersection-observer/root-vertical-rl.html": {
-    "pass": 1,
-    "total": 3
-  },
-  "intersection-observer/same-document-root.html": {
-    "pass": 3,
-    "total": 7
   },
   "intersection-observer/same-origin-grand-child-iframe.sub.html": {
     "pass": 0,
@@ -11496,19 +8899,7 @@
     "pass": 0,
     "total": 1
   },
-  "intersection-observer/scroll-margin-4-val.html": {
-    "pass": 0,
-    "total": 1
-  },
   "intersection-observer/scroll-margin-clip-path.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-dynamic.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-horizontal.html": {
     "pass": 0,
     "total": 1
   },
@@ -11516,45 +8907,9 @@
     "pass": 1,
     "total": 2
   },
-  "intersection-observer/scroll-margin-nested-2.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-nested-3.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-nested.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-no-intersect.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-not-contained.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-percent.html": {
-    "pass": 0,
-    "total": 1
-  },
   "intersection-observer/scroll-margin-propagation.html": {
     "pass": 0,
     "total": 3
-  },
-  "intersection-observer/scroll-margin-with-border-outline.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin-zero.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "intersection-observer/scroll-margin.html": {
-    "pass": 0,
-    "total": 1
   },
   "intersection-observer/svg-clipped-rect-target.html": {
     "pass": 1,
@@ -11573,8 +8928,8 @@
     "total": 3
   },
   "intersection-observer/svg-intersection-with-fractional-bounds-2.html": {
-    "pass": 0,
-    "total": 1
+    "pass": 1,
+    "total": 6
   },
   "intersection-observer/svg-intersection-with-fractional-bounds.html": {
     "pass": 1,
@@ -11597,8 +8952,8 @@
     "total": 4
   },
   "intersection-observer/svg-viewbox.html": {
-    "pass": 0,
-    "total": 1
+    "pass": 1,
+    "total": 3
   },
   "intersection-observer/target-in-detached-document.html": {
     "pass": 1,
@@ -11652,10 +9007,6 @@
   "intersection-observer/transformed-iframe-004-same-origin.html": {
     "pass": 0,
     "total": 2
-  },
-  "intersection-observer/unclipped-root.html": {
-    "pass": 1,
-    "total": 3
   },
   "intersection-observer/v2/3d-transform-occlusion.html": {
     "pass": 0,
@@ -11721,7 +9072,7 @@
   },
   "intersection-observer/v2/simple-occlusion-svg-foreign-object.html": {
     "pass": 1,
-    "total": 2
+    "total": 4
   },
   "intersection-observer/v2/simple-occlusion.html": {
     "pass": 1,
@@ -11843,10 +9194,6 @@
   "shadow-dom/declarative/declarative-shadow-dom-opt-in.html": {
     "pass": 115,
     "total": 120
-  },
-  "shadow-dom/declarative/declarative-shadow-dom-write-to-iframe.html": {
-    "pass": 0,
-    "total": 1
   },
   "shadow-dom/declarative/declarative-with-disabled-shadow.html": {
     "pass": 0,
@@ -12011,7 +9358,7 @@
     "total": 4
   },
   "shadow-dom/Document-caretPositionFromPoint.tentative.html": {
-    "pass": 1,
+    "pass": 8,
     "total": 14
   },
   "shadow-dom/dragenter-related-target.html": {
@@ -12190,23 +9537,6 @@
     "pass": 1,
     "total": 3
   },
-  "shadow-dom/focus/focus-autofocus.html": {
-    "pass": 2,
-    "total": 5
-  },
-  "shadow-dom/focus/focus-method-delegatesFocus.html": {
-    "pass": 14,
-    "total": 15
-  },
-  "shadow-dom/focus/focus-method-with-delegatesFocus.html": {
-    "pass": 7,
-    "total": 8
-  },
-  "shadow-dom/focus/focus-pseudo-matches-on-shadow-host.html": {
-    "pass": 0,
-    "total": 20,
-    "status": "TIMEOUT"
-  },
   "shadow-dom/focus/focus-scroll-under-delegatesFocus.html": {
     "pass": 0,
     "total": 1,
@@ -12272,12 +9602,8 @@
     "pass": 1,
     "total": 2
   },
-  "shadow-dom/innerHTML-setter.xhtml": {
-    "pass": 2,
-    "total": 4
-  },
   "shadow-dom/leaktests/html-collection.html": {
-    "pass": 7,
+    "pass": 8,
     "total": 9
   },
   "shadow-dom/leaktests/selection.html": {
@@ -12304,10 +9630,6 @@
   "shadow-dom/scroll-to-the-fragment-in-shadow-tree.html": {
     "pass": 4,
     "total": 10
-  },
-  "shadow-dom/ShadowRoot-interface.html": {
-    "pass": 10,
-    "total": 12
   },
   "shadow-dom/slotchange-customelements.html": {
     "pass": 0,
