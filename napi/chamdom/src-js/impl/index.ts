@@ -114,7 +114,7 @@ import { matrixImplementations } from './matrix.ts'
 import { HTMLImageElement, forgetImages, imageAttributeChanged } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
 import { noteAttribute } from './states.ts'
-import { HTMLDialogElement, forgetModal } from './dialog.ts'
+import { HTMLDialogElement, detailsOpenChanged, forgetModal } from './dialog.ts'
 import {
   forgetPopovers,
   hideRemovedPopovers,
@@ -323,7 +323,7 @@ hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
-hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
+hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
   if (namespace === null && localName === 'popover') {
     popoverAttributeChanged(R, id)
@@ -332,6 +332,9 @@ hooks.attributeChanged = (R, id, localName, namespace, _oldValue, value) => {
   } else if (namespace === null) {
     elementReferenceChanged(id, localName)
     ariaReferenceChanged(id, localName)
+  }
+  if (namespace === null && localName === 'open' && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details') {
+    detailsOpenChanged(R, id, oldValue, value)
   }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)

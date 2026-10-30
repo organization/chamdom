@@ -69,6 +69,31 @@ function focusDelegate(id: number): number {
   return autofocus || first
 }
 
+const detailsToggleTasks = new Map<number, { oldState: string; cancelled: boolean }>()
+
+export function detailsOpenChanged(R: Realm, id: number, oldValue: string | null, value: string | null): void {
+  if ((oldValue === null) === (value === null)) {
+    return
+  }
+  const pending = detailsToggleTasks.get(id)
+  if (pending !== undefined) {
+    pending.cancelled = true
+  }
+  const task = { oldState: pending?.oldState ?? (oldValue === null ? 'closed' : 'open'), cancelled: false }
+  const newState = value === null ? 'closed' : 'open'
+  detailsToggleTasks.set(id, task)
+  hooks.setTimeout(
+    R,
+    () => {
+      if (!task.cancelled) {
+        detailsToggleTasks.delete(id)
+        fire(R, wrap(id)!, 'toggle', { oldState: task.oldState, newState }, IFACE.ToggleEvent)
+      }
+    },
+    0,
+  )
+}
+
 function toggle(R: Realm, id: number, oldState: string, newState: string): void {
   hooks.setTimeout(R, () => fire(R, wrap(id)!, 'toggle', { oldState, newState }, IFACE.ToggleEvent), 0)
 }
