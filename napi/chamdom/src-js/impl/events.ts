@@ -702,6 +702,17 @@ function compileHandler(R: Realm, raw: RawHandler, owner: EventTargetImpl): unkn
   }
 }
 
+export function eraseEventListeners(target: EventTargetImpl): void {
+  EventTargetImpl.peekHandlers(target)?.clear()
+  const listeners = EventTargetImpl.peekListeners(target)
+  for (const list of listeners?.values() ?? []) {
+    for (const listener of list) {
+      listener.removed = true
+    }
+  }
+  listeners?.clear()
+}
+
 export function getEventHandler(R: Realm, target: EventTargetImpl, type: string): unknown {
   const owner = eventHandlerOwner(target, type)
   ensureAttributeHandler(R, owner, type)

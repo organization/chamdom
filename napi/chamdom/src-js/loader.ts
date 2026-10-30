@@ -4,7 +4,7 @@ import { domException } from './errors.ts'
 import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
 import { cePop, cePush } from './impl/custom-elements.ts'
 import { getAttributeValue } from './impl/element.ts'
-import { fire, reportException } from './impl/events.ts'
+import { eraseEventListeners, fire, reportException } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
@@ -40,9 +40,11 @@ import {
   TEXT_NODE,
   write,
 } from './native.ts'
+import type { EventTargetImpl } from './objects.ts'
+import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import { type FetchedResource, resourceBody } from './redirects.ts'
-import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
+import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
 export type ResourceFetcher = (
@@ -278,7 +280,6 @@ interface ParserSession {
   deferred: number[]
   async: number[]
   scriptCreated: boolean
-  ignoreDestructiveWrites: number
   fetching: boolean
   writes: string
   steps: number[] | undefined
@@ -356,9 +357,9 @@ function evaluate(
   const previous = state.currentScript
   const module = typeof code !== 'string'
   state.currentScript = module || isShadowRootId(rootOf(script)) ? 0 : script
-  const ignoreWrites = (external || module) && session !== undefined
+  const ignoreWrites = external || module
   if (ignoreWrites) {
-    session.ignoreDestructiveWrites++
+    state.ignoreDestructiveWrites++
   }
   executing++
   try {
@@ -371,7 +372,7 @@ function evaluate(
     executing--
   }
   if (ignoreWrites) {
-    session.ignoreDestructiveWrites--
+    state.ignoreDestructiveWrites--
   }
   state.currentScript = previous
   if (external) {
@@ -722,7 +723,6 @@ export function loadDocument(R: Realm): void {
     deferred: [],
     async: [],
     scriptCreated: false,
-    ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
     steps: isXMLDocument(document) ? xmlScripts(document) : undefined,
@@ -747,6 +747,15 @@ export function documentOpen(R: Realm, document: number): void {
     return
   }
   binding.abortParser(document)
+  for (let node = document; node !== 0; node = following(node, document)) {
+    const wrapper = peekWrapper(node)
+    if (wrapper !== undefined) {
+      eraseEventListeners(Platform.unwrap(wrapper) as EventTargetImpl)
+    }
+  }
+  if (R.document === document && R.window !== undefined) {
+    eraseEventListeners(R.window)
+  }
   mutations.replaceAll(R, 0, document)
   binding.openParser(document, R.runScripts)
   sessions.set(state, {
@@ -755,7 +764,6 @@ export function documentOpen(R: Realm, document: number): void {
     deferred: [],
     async: [],
     scriptCreated: true,
-    ignoreDestructiveWrites: 0,
     fetching: false,
     writes: '',
     steps: undefined,
@@ -770,7 +778,7 @@ export function documentWrite(R: Realm, document: number, text: string): void {
   const state = documentState(document)
   let session = sessions.get(state)
   if (!hasInsertionPoint(document, session)) {
-    if (session !== undefined && session.ignoreDestructiveWrites > 0) {
+    if (state.ignoreDestructiveWrites > 0) {
       return
     }
     documentOpen(R, document)
