@@ -537,6 +537,21 @@ export const Document = {
       return ''
     }
   },
+  set_domain(R: Realm, self: Platform, value: string): void {
+    const document = docOf(self)
+    const host = Document.get_domain(R, self)
+    let suffix = ''
+    try {
+      suffix = new URL(`http://${value}`).hostname
+    } catch {}
+    if (
+      hooks.defaultView(document) === null ||
+      host === '' ||
+      (suffix !== host && (!suffix.includes('.') || /^[\d.]+$|^\[/.test(host) || !host.endsWith(`.${suffix}`)))
+    ) {
+      throw domException(R, 'SecurityError', `'${value}' is not a suffix of '${host}'.`)
+    }
+  },
   get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
   get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
   set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
