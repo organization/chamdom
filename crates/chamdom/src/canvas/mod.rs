@@ -27,6 +27,8 @@ pub use path::{CanvasPath, PathError};
 pub use profile::Profile;
 pub use vello_cpu::{Pixmap, kurbo, peniko};
 
+use crate::layout::caret;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Composite {
     Blend(Mix),
@@ -300,12 +302,14 @@ pub enum TextBaseline {
     Bottom,
 }
 
+#[derive(Clone, Copy)]
 pub struct TextOptions {
     pub align: TextAlign,
     pub baseline: TextBaseline,
     pub rtl: bool,
     pub letter_spacing: f32,
     pub word_spacing: f32,
+    pub cluster: Option<(usize, usize)>,
 }
 
 impl TextOptions {
@@ -329,7 +333,21 @@ impl TextOptions {
             rtl,
             letter_spacing: spacing.0,
             word_spacing: spacing.1,
+            cluster: None,
         }
+    }
+
+    fn shape(&self, content: &str, font: &text::FontSpec) -> text::Shaped {
+        let range = self.cluster.map(|(start, end)| {
+            caret::utf16_to_byte(content, start)..caret::utf16_to_byte(content, end)
+        });
+        text::shape(
+            content,
+            font,
+            (self.letter_spacing, self.word_spacing),
+            self.rtl,
+            range.as_ref(),
+        )
     }
 }
 
@@ -1127,12 +1145,15 @@ impl Context2D {
     }
 
     fn text_offsets(shaped: &text::Shaped, options: &TextOptions) -> (f64, f64) {
-        let width = shaped.width;
+        let (left, width) = match shaped.cluster {
+            Some((left, right)) => (left, right - left),
+            None => (0.0, shaped.width),
+        };
         let shift = match (options.align, options.rtl) {
             (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
             (TextAlign::Start, true) | (TextAlign::End, false) | (TextAlign::Right, _) => -width,
             (TextAlign::Center, _) => -width / 2.0,
-        };
+        } - left;
         let (ascent, descent) = (shaped.ascent, shaped.descent);
         let baseline = match options.baseline {
             TextBaseline::Top => ascent,
@@ -1162,7 +1183,7 @@ impl Context2D {
         {
             return;
         }
-        let layout = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        let layout = options.shape(content, font);
         if layout.runs.is_empty() {
             return;
         }
@@ -1196,7 +1217,7 @@ impl Context2D {
     }
 
     pub fn measure_text(content: &str, font: &text::FontSpec, options: &TextOptions) -> [f64; 12] {
-        let shaped = text::shape(content, font, options.letter_spacing, options.word_spacing);
+        let shaped = options.shape(content, font);
         let (shift, baseline) = Self::text_offsets(&shaped, options);
         let ink = shaped.ink.unwrap_or_default();
         let (ascent, descent) = (shaped.ascent, shaped.descent);
@@ -1214,6 +1235,75 @@ impl Context2D {
             -baseline,
             -(baseline + descent),
         ]
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    pub fn query_text(
+        content: &str,
+        font: &text::FontSpec,
+        options: &TextOptions,
+        kind: u32,
+        (first, second): (f64, f64),
+    ) -> Vec<f64> {
+        let shaped = options.shape(content, font);
+        let (shift, baseline) = Self::text_offsets(&shaped, options);
+        let layout = &shaped.layout;
+        let line = layout.lines().next().map(|line| *line.metrics());
+        let top = line.map_or(0.0, |line| f64::from(line.baseline));
+        let to_byte = |index: f64| caret::utf16_to_byte(content, index as usize);
+        match kind {
+            0 => {
+                let y = line.map_or(0.0, |line| {
+                    f32::midpoint(line.block_min_coord, line.block_max_coord)
+                });
+                let byte = caret::index_at(layout, (first - shift) as f32, y);
+                vec![caret::byte_to_utf16(content, byte) as f64]
+            }
+            1 => caret::range_rects(layout, to_byte(first)..to_byte(second), None)
+                .into_iter()
+                .flat_map(|[x, y, width, height]| {
+                    [
+                        f64::from(x) + shift,
+                        f64::from(y) - top + baseline,
+                        f64::from(width),
+                        f64::from(height),
+                    ]
+                })
+                .collect(),
+            2 => {
+                let clipped = TextOptions {
+                    cluster: Some((first as usize, second as usize)),
+                    ..*options
+                };
+                let ink = clipped.shape(content, font).ink.unwrap_or_default();
+                vec![shift + ink.x0, baseline + ink.y0, ink.width(), ink.height()]
+            }
+            _ => {
+                let range = to_byte(first)..to_byte(second);
+                let mut clusters: Vec<[f64; 4]> = caret::visual_clusters(layout)
+                    .into_iter()
+                    .filter(|placed| {
+                        let text = placed.cluster.text_range();
+                        text.start >= range.start && text.end <= range.end
+                    })
+                    .map(|placed| {
+                        let text = placed.cluster.text_range();
+                        [
+                            caret::byte_to_utf16(content, text.start) as f64,
+                            caret::byte_to_utf16(content, text.end) as f64,
+                            f64::from(placed.x) + shift,
+                            f64::from(placed.cluster.advance()),
+                        ]
+                    })
+                    .collect();
+                clusters.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                clusters.into_iter().flatten().collect()
+            }
+        }
     }
 
     pub fn fill_path(&mut self, shared: &Shared, path: &BezPath, rule: Fill) {
