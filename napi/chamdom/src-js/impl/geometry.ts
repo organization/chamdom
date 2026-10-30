@@ -132,10 +132,28 @@ const isHTML = (id: number, name: string): boolean =>
 
 const quirks = (document: number): boolean => binding.quirksMode(document) === 2
 
-const isViewportElement = (id: number): boolean => {
-  const document = ownerDocumentOf(id)
-  return quirks(document) ? id === bodyOf(document) : id === documentElementOf(document)
+const overflows = (id: number): string[] =>
+  ['overflow-x', 'overflow-y'].map((property) => binding.computedValue(id, property) ?? 'visible')
+
+function potentiallyScrollable(body: number): boolean {
+  const parent = parentOf(body)
+  return (
+    metrics(body) !== null &&
+    kindOf(parent) === ELEMENT_NODE &&
+    overflows(parent).some((value) => value !== 'visible') &&
+    overflows(body).some((value) => value !== 'visible' && value !== 'clip')
+  )
 }
+
+function scrollingElement(document: number): number {
+  if (!quirks(document)) {
+    return documentElementOf(document)
+  }
+  const body = bodyOf(document)
+  return body !== 0 && !potentiallyScrollable(body) ? body : 0
+}
+
+const isViewportElement = (id: number): boolean => id === scrollingElement(ownerDocumentOf(id))
 
 function clientRects(id: number): number[] {
   syncStates(id)
@@ -386,8 +404,6 @@ function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
 function hasScrollingBox(id: number): boolean {
   const document = ownerDocumentOf(id)
   const root = documentElementOf(document)
-  const overflows = (element: number): string[] =>
-    ['overflow-x', 'overflow-y'].map((property) => binding.computedValue(element, property) ?? 'visible')
   if (id === root || (id === bodyOf(document) && overflows(root).every((value) => value === 'visible'))) {
     return false
   }
@@ -694,8 +710,7 @@ const DocumentOrShadowRoot = {
 const Document = {
   ...DocumentOrShadowRoot,
   get_scrollingElement(_: Realm, self: Platform): object | null {
-    const document = docId(self)
-    return wrap(quirks(document) ? bodyOf(document) : documentElementOf(document))
+    return wrap(scrollingElement(docId(self)))
   },
 }
 
