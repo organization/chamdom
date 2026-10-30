@@ -521,12 +521,12 @@ export function updateImageData(id: number): void {
   }
   const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
+    const svg = bytes !== null && bytes[bytes.findIndex((byte) => byte > 0x20)] === 0x3c ? svgNatural(bytes) : null
     const natural: Natural | null =
-      decoded.length >= 3
+      svg ??
+      (decoded.length >= 3
         ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
-        : bytes === null
-          ? null
-          : svgNatural(bytes)
+        : null)
     if (natural === null) {
       fail()
       return false
