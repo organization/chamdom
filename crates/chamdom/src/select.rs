@@ -62,6 +62,27 @@ impl Direction {
     }
 }
 
+fn parse_non_negative_integer(value: &str) -> Option<u64> {
+    let value = value.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
+    let (negative, digits) = match value.as_bytes().first() {
+        Some(b'-') => (true, &value[1..]),
+        Some(b'+') => (false, &value[1..]),
+        _ => (false, value),
+    };
+    let end = digits
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let number = digits[..end].bytes().fold(0u64, |total, digit| {
+        total
+            .saturating_mul(10)
+            .saturating_add(u64::from(digit - b'0'))
+    });
+    (!negative || number == 0).then_some(number)
+}
+
 fn strong_direction(text: &str) -> Option<bool> {
     let classes = CodePointMapData::<BidiClass>::new();
     text.chars()
@@ -161,7 +182,35 @@ impl<'a> ElementRef<'a> {
             local_name!("h6") => 6,
             _ => return ElementState::empty(),
         };
+        let level = (level + self.heading_offset()).min(9);
         ElementState::from_bits_retain(level << style_dom::HEADING_LEVEL_OFFSET)
+    }
+
+    fn heading_offset(self) -> u64 {
+        let store = self.store();
+        let offset_name = LocalName::from("headingoffset");
+        let reset_name = LocalName::from("headingreset");
+        let mut offset = 0;
+        let mut current = Some(self);
+        while let Some(element) = current {
+            if element.0.name.ns == ns!(html) {
+                if let Some(value) = element.0.attribute(&ns!(), &offset_name) {
+                    offset += parse_non_negative_integer(value).unwrap_or(0).min(9);
+                }
+                if element.has_attribute(&reset_name) {
+                    break;
+                }
+            }
+            current = store.parent(element.node()).and_then(|parent| {
+                let parent = if store.is_shadow_root(parent) {
+                    NodeId::new(store.get(parent, Field::Name))?
+                } else {
+                    parent
+                };
+                Self::new(store, parent)
+            });
+        }
+        offset
     }
 
     pub(crate) fn direction_state(self) -> ElementState {

@@ -10,6 +10,7 @@ import { wrap } from '../wrap.ts'
 import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
+import { userActivationOf } from './popover.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
 import { documentState, parseURL } from './document.ts'
 import {
@@ -220,7 +221,6 @@ class HistoryImpl extends StateImpl<{ window: WindowImpl }> {}
 class NavigatorImpl extends StateImpl<{ window: WindowImpl }> {}
 class ScreenImpl extends StateImpl<{ window: WindowImpl }> {}
 class BarPropImpl extends StateImpl<{ window: WindowImpl }> {}
-class UserActivationImpl extends StateImpl<{ window: WindowImpl }> {}
 
 const ownerWindow = (self: Platform): WindowState => windowState(StateImpl.state(self as LocationImpl).window)
 
@@ -449,12 +449,9 @@ const Navigator = {
   get_pdfViewerEnabled: () => false,
   javaEnabled: () => false,
   get_maxTouchPoints: () => 0,
+  get_userActivation: (_: Realm, self: Platform) => userActivationOf(navigatorWindow(self).realm),
   registerProtocolHandler: () => {},
   unregisterProtocolHandler: () => {},
-  get_userActivation: (R: Realm, self: Platform) =>
-    cached(runtime(navigatorWindow(self)), 'userActivation', () =>
-      create(R, IFACE.UserActivation, UserActivationImpl, [StateImpl.state(self as NavigatorImpl)]),
-    ),
 }
 
 const TRANSIENT_ACTIVATION_DURATION = 5000
@@ -515,13 +512,6 @@ export function sameOriginWithTop(R: Realm): boolean {
     top.window === undefined ||
     storageOrigin(windowState(R.window)) === storageOrigin(windowState(top.window))
   )
-}
-
-const activationRealm = (self: Platform): Realm => windowState(StateImpl.state(self as UserActivationImpl).window).realm
-
-const UserActivation = {
-  get_hasBeenActive: (_: Realm, self: Platform) => activationTimestamp(activationRealm(self)) !== Infinity,
-  get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationRealm(self)),
 }
 
 const topRuntime = (R: Realm): WindowRuntime => {
@@ -681,7 +671,7 @@ const Storage = {
 
 const cached = <T extends object>(
   data: WindowRuntime,
-  key: 'location' | 'history' | 'navigator' | 'userActivation' | 'screen' | 'bars' | 'localStorage' | 'sessionStorage',
+  key: 'location' | 'history' | 'navigator' | 'screen' | 'bars' | 'localStorage' | 'sessionStorage',
   build: () => T,
 ): T => (data[key] ??= build()) as T
 
@@ -994,7 +984,6 @@ export const windowImplementations = {
   Location,
   History,
   Navigator,
-  UserActivation,
   Screen,
   BarProp,
   Storage,

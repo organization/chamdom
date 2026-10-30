@@ -34,6 +34,7 @@ import { File as HostFile } from 'node:buffer'
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
 import { enqueueFormReset, isCustomFormAssociated, isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
+import { firstSummary } from './html.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
 import { type FormRequest, hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -2087,8 +2088,13 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
       dialog = parentOf(dialog)
     }
     if (dialog !== 0) {
-      const result = submitter !== form ? (getAttributeValue(submitter, 'value') ?? undefined) : undefined
-      closeDialog(R, Platform.unwrap(wrap(dialog)!)!, result)
+      const result =
+        submitter === form
+          ? null
+          : isHTML(submitter, 'input') && inputType(submitter) === 'image'
+            ? '0,0'
+            : getAttributeValue(submitter, 'value')
+      closeDialog(R, dialog, result, 0)
     }
     return
   }
@@ -2968,7 +2974,7 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
   }
   if (isHTML(id, 'summary')) {
     const details = parentOf(id)
-    if (details === 0 || !isHTML(details, 'details')) {
+    if (details === 0 || !isHTML(details, 'details') || firstSummary(details) !== id) {
       return false
     }
     if (getAttributeValue(details, 'open') === null) {

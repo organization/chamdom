@@ -72,7 +72,8 @@ export function createEvent(
     type,
     init,
     target: null,
-    relatedTarget: (init.relatedTarget as object | null | undefined) ?? null,
+    relatedTarget:
+      ((iface === IFACE.InterestEvent ? init.source : init.relatedTarget) as object | null | undefined) ?? null,
     currentTarget: null,
     phase: NONE,
     flags: INITIALIZED,
@@ -830,6 +831,7 @@ const EVENT_INTERFACES = [
   'MessageEvent',
   'BeforeUnloadEvent',
   'CommandEvent',
+  'InterestEvent',
   'FormDataEvent',
   'TrackEvent',
   'MediaQueryListEvent',
@@ -1018,6 +1020,7 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
   }
   result.ToggleEvent.get_source = source
   result.CommandEvent.get_source = source
+  result.InterestEvent.get_source = source
   result.UIEvent.get_which = (_: Realm, self: Platform) => {
     const init = eventState(self).init
     if ('keyCode' in init) {

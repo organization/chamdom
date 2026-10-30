@@ -91,7 +91,7 @@ const boxOf = (display: string): Box => {
   return display.startsWith('inline') ? 'atomic' : 'block'
 }
 
-const firstSummary = (details: number): number => {
+export const firstSummary = (details: number): number => {
   for (let child = firstChildOf(details); child !== 0; child = nextSiblingOf(child)) {
     if (isHTMLName(child, 'summary')) {
       return child

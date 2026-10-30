@@ -9,8 +9,10 @@ import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } 
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
-import { popoverTrigger, showingPopovers } from './popover.ts'
+import { blockingDialog } from './dialog.ts'
+import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
+import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 
@@ -57,6 +59,24 @@ export function isFocusable(id: number): boolean {
 
 export const focusedElement = (document: number): number => documentState(document).activeElement
 
+function contentDocument(element: number): number {
+  const window = hooks.contentWindow(element)
+  return window === null ? 0 : nodeId(Reflect.get(window, 'document') as object)
+}
+
+export function topLevelFocusedElement(document: number): number {
+  let focused = focusedElement(topDocument(document))
+  for (let inner = focused === 0 ? 0 : contentDocument(focused); inner !== 0;) {
+    const nested = focusedElement(inner)
+    if (nested === 0) {
+      break
+    }
+    focused = nested
+    inner = contentDocument(nested)
+  }
+  return focused
+}
+
 const withFocus = new Set<number>()
 
 export const focusedDocuments = (): Set<number> => withFocus
@@ -67,8 +87,7 @@ const frameOf = (document: number): Realm['frame'] => {
 }
 
 function blurFrameContents(element: number): void {
-  const window = hooks.contentWindow(element)
-  const document = window === null ? 0 : nodeId(Reflect.get(window, 'document') as object)
+  const document = contentDocument(element)
   if (document !== 0 && documentState(document).activeElement !== 0) {
     setFocus(realmOfNode(document), document, 0)
   }
@@ -223,13 +242,48 @@ const delegatesFocus = (id: number): boolean => {
   return shadow !== 0 && hooks.delegatesFocus(shadow)
 }
 
-function focusDelegate(host: number): number {
-  const shadow = hooks.shadowRootOf(host)
-  for (let node = following(shadow, shadow); node !== 0; node = following(node, shadow)) {
+const isFocusableArea = (id: number): boolean => isFocusable(id) && !delegatesFocus(id)
+
+const isDialog = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog'
+
+function focusableAreaFor(id: number): number {
+  if (!delegatesFocus(id)) {
+    return 0
+  }
+  const focused = focusedElement(ownerDocumentOf(id))
+  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused) ? focused : focusDelegate(id)
+}
+
+export function autofocusDelegate(target: number): number {
+  for (let node = following(target, target); node !== 0; node = following(node, target)) {
+    if (kindOf(node) !== ELEMENT_NODE || getAttributeValue(node, 'autofocus') === null) {
+      continue
+    }
+    const area = isFocusableArea(node) ? node : focusableAreaFor(node)
+    if (area !== 0) {
+      return area
+    }
+  }
+  return 0
+}
+
+export function focusDelegate(target: number): number {
+  const shadow = kindOf(target) === ELEMENT_NODE ? hooks.shadowRootOf(target) : 0
+  if (shadow !== 0 && !hooks.delegatesFocus(shadow)) {
+    return 0
+  }
+  const where = shadow === 0 ? target : shadow
+  const autofocus = autofocusDelegate(where)
+  if (autofocus !== 0) {
+    return autofocus
+  }
+  const dialog = isDialog(target)
+  for (let node = following(where, where); node !== 0; node = following(node, where)) {
     if (kindOf(node) !== ELEMENT_NODE) {
       continue
     }
-    const area = delegatesFocus(node) ? focusDelegate(node) : isFocusable(node) ? node : 0
+    const candidate = isFocusableArea(node) && (!dialog || tabIndexOf(node) >= 0)
+    const area = candidate ? node : focusableAreaFor(node)
     if (area !== 0) {
       return area
     }
@@ -238,7 +292,7 @@ function focusDelegate(host: number): number {
 }
 
 export function focus(R: Realm, id: number, _options: unknown): void {
-  const target = delegatesFocus(id) ? focusDelegate(id) : isFocusable(id) ? id : 0
+  const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0
   if (target === 0) {
     return
   }
@@ -290,6 +344,83 @@ export function activeElement(root: number): object | null {
   return wrap(documentElementOf(document))
 }
 
+const autofocusCandidates = new Map<number, number[]>()
+const autofocusProcessed = new Set<number>()
+
+function topDocument(document: number): number {
+  let top = document
+  for (let frame = frameOf(top); frame !== undefined; frame = frameOf(top)) {
+    top = ownerDocumentOf(frame.element)
+  }
+  return top
+}
+
+export function autofocusInserted(id: number): void {
+  const document = ownerDocumentOf(id)
+  if (!documentState(document).browsingContext) {
+    return
+  }
+  const top = topDocument(document)
+  if (autofocusProcessed.has(top)) {
+    return
+  }
+  const candidates = (autofocusCandidates.get(top) ?? []).filter((candidate) => candidate !== id)
+  candidates.push(id)
+  autofocusCandidates.set(top, candidates)
+  scheduleRendering(realmOfNode(top))
+}
+
+export function autofocusDone(document: number): void {
+  const top = topDocument(document)
+  autofocusCandidates.delete(top)
+  autofocusProcessed.add(top)
+}
+
+export const hasAutofocusCandidates = (document: number): boolean => autofocusCandidates.has(document)
+
+const hasTargetElement = (document: number): boolean => targetElement(document, documentState(document).url) !== 0
+
+export function flushAutofocusCandidates(top: number): void {
+  const candidates = autofocusCandidates.get(top)
+  if (candidates === undefined || autofocusProcessed.has(top)) {
+    return
+  }
+  if (focusedElement(top) !== 0 || hasTargetElement(top)) {
+    autofocusDone(top)
+    return
+  }
+  while (candidates.length > 0) {
+    const element = candidates.shift()!
+    const document = ownerDocumentOf(element)
+    if (!documentState(document).browsingContext || topDocument(document) !== top) {
+      continue
+    }
+    let blocked = false
+    for (let current = document; current !== 0;) {
+      blocked ||= hasTargetElement(current)
+      const frame = frameOf(current)
+      current = frame === undefined ? 0 : ownerDocumentOf(frame.element)
+    }
+    if (blocked) {
+      continue
+    }
+    const target = isFocusableArea(element) ? element : focusableAreaFor(element)
+    if (target !== 0) {
+      autofocusDone(top)
+      focus(realmOfNode(target), target, {})
+      return
+    }
+  }
+  autofocusCandidates.delete(top)
+}
+
+export function forgetAutofocus(documents: number[]): void {
+  for (const document of documents) {
+    autofocusCandidates.delete(document)
+    autofocusProcessed.delete(document)
+  }
+}
+
 export function inertFixup(id: number): void {
   const document = ownerDocumentOf(id)
   const focused = focusedElement(document)
@@ -307,13 +438,25 @@ export function focusFixup(document: number, removed: number): void {
 }
 
 const tabIndexOf = (id: number): number =>
-  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ??
-  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog' ? -1 : 0)
+  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ?? (isDialog(id) && !isEditingHost(id) ? -1 : 0)
 
-function isInert(id: number): boolean {
+export function isInert(id: number): boolean {
+  const blocker = blockingDialog(ownerDocumentOf(id))
+  if (blocker !== 0) {
+    let node = id
+    while (node !== 0 && node !== blocker) {
+      node = flatParent(node)
+    }
+    if (node === 0) {
+      return true
+    }
+  }
   for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
     if (kindOf(node) === ELEMENT_NODE && getAttributeValue(node, 'inert') !== null) {
       return true
+    }
+    if (node === blocker) {
+      break
     }
   }
   return false

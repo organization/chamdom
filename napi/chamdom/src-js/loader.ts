@@ -3,6 +3,7 @@ import vm from 'node:vm'
 import { domException } from './errors.ts'
 import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
 import { cePop, cePush } from './impl/custom-elements.ts'
+import { noteMarkup } from './impl/dialog.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { eraseEventListeners, fire, reportException } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
@@ -578,6 +579,7 @@ export function scriptSourceSet(script: number): void {
 
 function flushWrites(document: number, session: ParserSession): void {
   if (session.writes !== '') {
+    noteMarkup(session.writes)
     binding.parserWrite(document, session.writes)
     session.writes = ''
   }
@@ -699,6 +701,7 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
 }
 
 export function startParser(document: number, html: string, scripting: boolean, locations = false): void {
+  noteMarkup(html)
   binding.openParser(document, scripting, locations)
   binding.parserAppend(document, html)
   binding.closeParser(document)
@@ -945,6 +948,7 @@ function stopHTMLStream(stream: HTMLStream): void {
 }
 
 export function writeHTMLStream(stream: HTMLStream, text: string): void {
+  noteMarkup(text)
   binding.parserAppend(stream.parser, text)
   pumpHTMLStream(stream)
 }

@@ -5,7 +5,10 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
+import { blockingDialog } from './dialog.ts'
 import { bodyOf } from './document.ts'
+import { isInert } from './focus.ts'
+import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
 import { retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
@@ -16,7 +19,7 @@ import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 
-interface RectState {
+export interface RectState {
   x: number
   y: number
   width: number
@@ -236,14 +239,14 @@ function nearViewport(id: number): boolean {
   )
 }
 
-function getBoundingClientRect(R: Realm, self: Platform): object {
-  const id = idOfSelf(self)
+export function clientBox(id: number): RectState | null {
   const found = metrics(id)
-  if (found === null) {
-    return rect(R, 0, 0, 0, 0)
-  }
-  const box = viewportRect(id, found.x, found.y, found.width, found.height)
-  return rect(R, box.x, box.y, box.width, box.height)
+  return found === null ? null : viewportRect(id, found.x, found.y, found.width, found.height)
+}
+
+function getBoundingClientRect(R: Realm, self: Platform): object {
+  const box = clientBox(idOfSelf(self))
+  return box === null ? rect(R, 0, 0, 0, 0) : rect(R, box.x, box.y, box.width, box.height)
 }
 
 function getClientRects(R: Realm, self: Platform): object {
@@ -698,7 +701,17 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
   syncStates(document)
   const target = wrap(context)
   const result: object[] = []
-  for (const id of binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)) {
+  const blocker = blockingDialog(document)
+  const hits = binding
+    .elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    .filter((id) => !isInert(id))
+    .map((id) => ({ id, layer: topLayerPosition(id) }))
+    .sort((a, b) => b.layer - a.layer)
+    .map((hit) => hit.id)
+  if (blocker !== 0 && !hits.includes(blocker) && binding.computedValue(blocker, 'display', '::backdrop') !== 'none') {
+    hits.push(blocker)
+  }
+  for (const id of hits) {
     const element = retarget(wrap(id), target)!
     if (!result.includes(element)) {
       result.push(element)

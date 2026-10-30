@@ -7,8 +7,9 @@ import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { fire, reportException } from './events.ts'
-import { blur, focusedElement } from './focus.ts'
+import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
 import { metrics, rect, viewportRect } from './geometry.ts'
+import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { isBeingRendered } from './html.ts'
@@ -131,6 +132,7 @@ export function renderingWanted(R: Realm): boolean {
   const rendering = renderings.get(R)
   return (
     focusedElement(R.document) !== 0 ||
+    hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
     (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0))
   )
@@ -148,6 +150,9 @@ function updateRendering(R: Realm): void {
     scheduleRendering(R)
     return
   }
+  if (R.frame === undefined) {
+    flushAutofocusCandidates(R.document)
+  }
   const rendering = renderingOf(R)
   if (resized.delete(R)) {
     fire(R, R.global, 'resize', {}, undefined, true)
@@ -161,6 +166,7 @@ function updateRendering(R: Realm): void {
     }
   }
   reportMediaChanges(R)
+  runFullscreenSteps(R, R.document)
   if (closed(R)) {
     return
   }
