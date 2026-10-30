@@ -4,7 +4,7 @@ import { domException } from './errors.ts'
 import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
 import { cePop, cePush } from './impl/custom-elements.ts'
 import { getAttributeValue } from './impl/element.ts'
-import { eraseEventListeners, fire, reportException } from './impl/events.ts'
+import { eraseEventListeners, fire, reportException, withIncumbent } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
 import { asciiLowercase } from './impl/node.ts'
@@ -331,7 +331,7 @@ export function runScript(R: Realm, code: string, filename: string, lineOffset =
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    vm.runInContext(code, R.context, { filename, lineOffset, ...scriptOptions(R, base) })
+    withIncumbent(R, () => vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base) }))
   } catch (error) {
     reportException(R, error)
   }

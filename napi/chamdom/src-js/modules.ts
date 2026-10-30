@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 
 import { baseURL } from './impl/document.ts'
-import { reportException } from './impl/events.ts'
+import { reportException, withIncumbent } from './impl/events.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { JAVASCRIPT_TYPES } from './loader.ts'
@@ -556,7 +556,7 @@ export function runModuleScript(script: ModuleScript): void {
   const record = script.record!
   let evaluation: Promise<void>
   try {
-    evaluation = record.evaluate()
+    evaluation = withIncumbent(R, () => record.evaluate())
   } catch (error) {
     reportException(R, error)
     return
