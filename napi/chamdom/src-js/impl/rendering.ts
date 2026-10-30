@@ -6,7 +6,7 @@ import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { fire, reportException } from './events.ts'
-import { blur, focusedElement } from './focus.ts'
+import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
 import { metrics, rect } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
@@ -129,6 +129,7 @@ export function renderingWanted(R: Realm): boolean {
   const rendering = renderings.get(R)
   return (
     focusedElement(R.document) !== 0 ||
+    hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
     (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0))
   )
@@ -145,6 +146,9 @@ function updateRendering(R: Realm): void {
   if (hooks.renderBlocked(R.document)) {
     scheduleRendering(R)
     return
+  }
+  if (R.frame === undefined) {
+    flushAutofocusCandidates(R.document)
   }
   const rendering = renderingOf(R)
   if (resized.delete(R)) {

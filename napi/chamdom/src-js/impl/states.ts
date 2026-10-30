@@ -82,7 +82,7 @@ const current = (previous: Synced | undefined): boolean =>
   previous.focus === focusVersion() &&
   previous.modal === modalVersion()
 
-function targetElement(document: number, url: string): number {
+export function targetElement(document: number, url: string): number {
   const hash = url.indexOf('#')
   if (hash < 0 || hash === url.length - 1) {
     return 0
