@@ -7,6 +7,7 @@ import { attrState } from './attr.ts'
 import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
+import type { SanitizerConfig } from './sanitizer.ts'
 import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const after = (R: Realm): void => {
@@ -80,19 +81,20 @@ export const mutations = {
     parsed(id)
     after(R)
   },
-  setHTMLUnsafe(R: Realm, id: number, html: string): void {
-    const registry = fragmentRegistry(id)
-    noteRemoval(id, binding.templateContents(id))
-    binding.setHtmlUnsafe(id, html)
-    parsedWithRegistry(id, registry)
-    parsed(id)
-    after(R)
-  },
-  parseFragment(context: number, html: string): number {
-    const registry = fragmentRegistry(context)
-    const fragment = binding.parseFragment(context, html)
-    parsedWithRegistry(fragment, registry)
-    parsed(fragment)
+  parseFragment(
+    context: number,
+    html: string,
+    allowShadowRoots = false,
+    runScripts = false,
+    sanitizer: SanitizerConfig | null = null,
+    registryContext: number | null = context,
+  ): number {
+    const registry = registryContext === null ? null : fragmentRegistry(registryContext)
+    const fragment = binding.parseFragment(context, html, allowShadowRoots, runScripts, sanitizer)
+    if (registryContext !== null) {
+      parsedWithRegistry(fragment, registry)
+      parsed(fragment)
+    }
     return fragment
   },
   adopt(R: Realm, id: number, document: number): void {

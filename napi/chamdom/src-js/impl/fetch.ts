@@ -71,6 +71,7 @@ async function bodyBytes(body: unknown): Promise<Uint8Array> {
 export function fetchGlobals(R: Realm): Record<string, unknown> {
   class Response {
     #body: Promise<Uint8Array>
+    #stream: ReadableStream<Uint8Array> | null
     readonly #type: string
     readonly #url: string
     readonly #status: number
@@ -84,6 +85,18 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
         throw new R.intrinsics.RangeError(`The status ${status} is outside the range [200, 599].`)
       }
       this.#body = bodyBytes(body)
+      this.#stream =
+        body === null || body === undefined
+          ? null
+          : new ReadableStream<Uint8Array>(
+              {
+                pull: async (controller) => {
+                  controller.enqueue(await this.#consume())
+                  controller.close()
+                },
+              },
+              { highWaterMark: 0 },
+            )
       this.#headers = new Headers(init.headers)
       this.#type = this.#headers.get('content-type') ?? (typeof body === 'string' ? 'text/plain;charset=UTF-8' : '')
       this.#status = status
@@ -117,6 +130,10 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
 
     get redirected(): boolean {
       return false
+    }
+
+    get body(): ReadableStream<Uint8Array> | null {
+      return this.#stream
     }
 
     get bodyUsed(): boolean {

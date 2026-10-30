@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::iter;
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
@@ -13,6 +14,7 @@ use crate::element::{Attribute, ElementRecord};
 use crate::layout::DocumentLayout;
 use crate::names::Names;
 use crate::parse::DocumentParser;
+use crate::sanitize::Sanitizer;
 use crate::shadow::ShadowRootRecord;
 use crate::sheets::{ImportRecord, SheetRecord};
 use crate::styling::{DocumentStyle, ShadowStyle};
@@ -187,6 +189,7 @@ pub struct Store {
 pub struct Tree {
     pub(crate) store: Box<Store>,
     pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
+    pub(crate) safe_sanitizer: Option<Rc<Sanitizer>>,
     pub(crate) styles: HashMap<NodeId, Box<DocumentStyle>>,
     pub(crate) layouts: HashMap<NodeId, Box<DocumentLayout>>,
     pub(crate) sheets: Vec<Option<SheetRecord>>,
@@ -237,6 +240,7 @@ impl Default for Tree {
         Self {
             store,
             parsers: HashMap::new(),
+            safe_sanitizer: None,
             styles: HashMap::new(),
             layouts: HashMap::new(),
             sheets: Vec::new(),

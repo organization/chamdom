@@ -5,10 +5,11 @@ import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
-import { documentState, newDocument, registerDocument } from './document.ts'
+import { documentState, newDocument, originOf, registerDocument } from './document.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { idOfSelf } from './node.ts'
+import { sanitizerConfig } from './sanitizer.ts'
 
 const PARSER_ERROR_NAMESPACE = 'http://www.mozilla.org/newlayout/xml/parsererror.xml'
 
@@ -40,6 +41,20 @@ export const DOMParser = {
     }
     return wrap(parseXMLDocument(R, markup, type, url))!
   },
+}
+
+function parseHTMLDocument(R: Realm, html: string, options: { sanitizer?: unknown }, safe: boolean): object {
+  const document = binding.parseHtmlSanitized(html, sanitizerConfig(R, options, safe))
+  registerDocument(R, document, { contentType: 'text/html', url: 'about:blank', origin: originOf(R.document) })
+  hooks.registerParsedShadowRoots(document)
+  return wrap(document)!
+}
+
+export const DocumentParsing = {
+  static_parseHTML: (R: Realm, html: string, options: { sanitizer?: unknown }) =>
+    parseHTMLDocument(R, html, options, true),
+  static_parseHTMLUnsafe: (R: Realm, html: string, options: { sanitizer?: unknown }) =>
+    parseHTMLDocument(R, html, options, false),
 }
 
 class XMLSerializerImpl extends StateImpl<object> {}
