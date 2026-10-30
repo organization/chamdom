@@ -116,6 +116,7 @@ export function load(): Model {
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
       partial interface ShadowRoot { Element? elementFromPoint(double x, double y); sequence<Element> elementsFromPoint(double x, double y); };
+      partial interface SVGImageElement { Promise<undefined> decode(); };
     `),
   )
   roots.push(...parse(STREAMING_METHODS))
