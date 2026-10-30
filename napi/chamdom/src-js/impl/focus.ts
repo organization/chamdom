@@ -367,8 +367,7 @@ export function focusFixup(document: number, removed: number): void {
 }
 
 const tabIndexOf = (id: number): number =>
-  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ??
-  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog' ? -1 : 0)
+  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ?? (isDialog(id) && !isEditingHost(id) ? -1 : 0)
 
 export function isInert(id: number): boolean {
   const blocker = blockingDialog(ownerDocumentOf(id))

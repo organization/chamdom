@@ -229,6 +229,15 @@ function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boo
   return false
 }
 
+function containsFocus(dialog: number, focused: number): boolean {
+  for (let node = focused; node !== 0; node = flatParent(node)) {
+    if (node === dialog) {
+      return true
+    }
+  }
+  return isShadowIncludingInclusiveAncestor(dialog, focused)
+}
+
 export function closeDialog(R: Realm, id: number, result: string | null, source: number): void {
   if (!isOpen(id)) {
     return
@@ -257,7 +266,7 @@ export function closeDialog(R: Realm, id: number, result: string | null, source:
     const element = state.previous
     state.previous = 0
     const focused = focusedElement(ownerDocumentOf(id))
-    if ((focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)) || wasModal) {
+    if ((focused !== 0 && containsFocus(id, focused)) || wasModal) {
       focus(realmOfNode(element), element, {})
     }
   }
@@ -279,6 +288,8 @@ export function requestCloseDialog(id: number, returnValue: string | null, sourc
     requestCloseWatcher(state.watcher, false)
   } finally {
     state.enableForRequestClose = false
+    state.requestCloseReturnValue = null
+    state.requestCloseSource = 0
   }
 }
 
