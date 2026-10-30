@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use cssparser::ToCss as _;
 use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
 use html5ever::{local_name, ns};
+use selectors::SelectorList;
 use selectors::matching::QuirksMode as SelectorQuirksMode;
-use selectors::parser::SelectorParseErrorKind;
+use selectors::parser::{ParseRelative, SelectorParseErrorKind};
 use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
@@ -20,13 +21,15 @@ use style::queries::{FeatureType, QueryCondition};
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
+use style::stylesheets::container_rule::ContainerCondition;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::{
-    AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaEvaluator,
-    DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet, StylesheetLoader,
+    AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaCondition,
+    CustomMediaEvaluator, DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet,
+    StylesheetLoader,
 };
-use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
+use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
 use style::values::CssUrl;
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
@@ -301,6 +304,39 @@ fn child_rules(rule: &CssRule, guard: &SharedRwLockReadGuard) -> Option<Arc<Lock
     }
 }
 
+type Nesting = (CssRuleTypes, Option<CssRuleType>);
+
+fn nested(context: Nesting, rule_type: CssRuleType) -> Nesting {
+    let (mut types, relative) = context;
+    types.insert(rule_type);
+    let relative = if matches!(rule_type, CssRuleType::Style | CssRuleType::Scope) {
+        Some(rule_type)
+    } else {
+        relative
+    };
+    (types, relative)
+}
+
+fn enclosing_nesting(
+    rules: &Locked<CssRules>,
+    guard: &SharedRwLockReadGuard,
+    key: usize,
+    context: Nesting,
+) -> Option<Nesting> {
+    for rule in &rules.read_with(guard).0 {
+        if rule_key(rule) == key {
+            return Some(context);
+        }
+        if let Some(children) = child_rules(rule, guard)
+            && let Some(found) =
+                enclosing_nesting(&children, guard, key, nested(context, rule.rule_type()))
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn find_rule(
     rules: &Locked<CssRules>,
     guard: &SharedRwLockReadGuard,
@@ -370,7 +406,42 @@ fn parse_media(text: &str, mode: QuirksMode) -> MediaList {
     MediaList::parse(&mut context, &mut Parser::new(text))
 }
 
+pub(crate) fn parse_container_query(
+    text: &str,
+    mode: QuirksMode,
+) -> Option<Vec<ContainerCondition>> {
+    let context = ParserContext::new(
+        Origin::Author,
+        &URL_DATA,
+        Some(CssRuleType::Container),
+        ParsingMode::DEFAULT,
+        quirks(mode),
+        Cow::default(),
+        None,
+        None,
+        AttrTaint::default(),
+    );
+    Parser::new(text)
+        .parse_entirely(|input| {
+            input.parse_comma_separated(|input| ContainerCondition::parse(&context, input))
+        })
+        .ok()
+}
+
 impl Tree {
+    pub fn container_query_text(&self, document: NodeId, query: &str) -> String {
+        parse_container_query(query, self.document(document).quirks_mode).map_or_else(
+            String::new,
+            |conditions| {
+                conditions
+                    .iter()
+                    .map(ToCss::to_css_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+        )
+    }
+
     pub fn media_text(&self, document: NodeId, query: &str) -> String {
         parse_media(query, self.document(document).quirks_mode).to_css_string()
     }
@@ -379,11 +450,7 @@ impl Tree {
         let record = self.document(document);
         let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
         let mode = quirks(record.quirks_mode);
-        let device = make_device(
-            viewport,
-            record.screen.unwrap_or(viewport),
-            record.quirks_mode,
-        );
+        let device = make_device(record);
         let context = ParserContext::new(
             Origin::Author,
             &URL_DATA,
@@ -434,12 +501,7 @@ impl Tree {
 
     pub fn match_media(&self, document: NodeId, query: &str) -> bool {
         let record = self.document(document);
-        let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
-        let device = make_device(
-            viewport,
-            record.screen.unwrap_or(viewport),
-            record.quirks_mode,
-        );
+        let device = make_device(record);
         parse_media(query, record.quirks_mode).evaluate(
             &device,
             quirks(record.quirks_mode),
@@ -903,6 +965,10 @@ impl Tree {
             let guard = self.store.style_lock.read();
             match self.rule(handle, key) {
                 Some(CssRule::Media(rule)) => Some(rule.media_queries.clone()),
+                Some(CssRule::CustomMedia(rule)) => match &rule.condition {
+                    CustomMediaCondition::MediaList(list) => Some(list.clone()),
+                    _ => None,
+                },
                 Some(CssRule::Import(rule)) => match &rule.read_with(&guard).stylesheet {
                     ImportSheet::Sheet(child) => Some(child.media.clone()),
                     _ => None,
@@ -929,6 +995,28 @@ impl Tree {
         }
         let rule = find_rule(&root, &guard, parent)?;
         child_rules(&rule, &guard)
+    }
+
+    fn nesting(&self, handle: u32, key: usize) -> Nesting {
+        let Some(record) = self.sheet(handle) else {
+            return Nesting::default();
+        };
+        let guard = self.store.style_lock.read();
+        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
+        enclosing_nesting(&root, &guard, key, Nesting::default()).unwrap_or_default()
+    }
+
+    fn ensure_rule_list(&self, handle: u32, parent: usize) -> Option<Arc<Locked<CssRules>>> {
+        if let Some(rules) = self.rule_list(handle, parent) {
+            return Some(rules);
+        }
+        let Some(CssRule::Style(rule)) = self.rule(handle, parent) else {
+            return None;
+        };
+        let lock = &self.store.style_lock;
+        let rules = CssRules::new(Vec::new(), lock);
+        rule.write_with(&mut lock.write()).rules = Some(rules.clone());
+        Some(rules)
     }
 
     fn keyframe(&self, handle: u32, key: usize) -> Option<Arc<Locked<Keyframe>>> {
@@ -1060,21 +1148,19 @@ impl Tree {
         text: &str,
         index: usize,
     ) -> Result<usize, DomError> {
-        let rules = self.rule_list(handle, parent).ok_or(DomError::IndexSize)?;
+        let rules = self
+            .ensure_rule_list(handle, parent)
+            .ok_or(DomError::IndexSize)?;
         let record = self.sheet(handle).ok_or(DomError::InvalidState)?;
         let lock = self.store.style_lock.clone();
         let collector = ImportCollector::new(quirks(self.document(record.document).quirks_mode));
+        let (containing, relative) = match self.rule(handle, parent) {
+            Some(rule) => nested(self.nesting(handle, parent), rule.rule_type()),
+            _ => Nesting::default(),
+        };
         let parsed = {
             let guard = lock.read();
             let contents = record.sheet.0.contents.read_with(&guard).clone();
-            let containing = if parent == 0 {
-                CssRuleTypes::default()
-            } else {
-                self.rule(handle, parent)
-                    .map_or_else(CssRuleTypes::default, |rule| {
-                        CssRuleTypes::from(rule.rule_type())
-                    })
-            };
             rules
                 .read_with(&guard)
                 .parse_rule_for_insert(
@@ -1083,7 +1169,7 @@ impl Tree {
                     &contents,
                     index,
                     containing,
-                    None,
+                    relative,
                     record
                         .owner
                         .is_some()
@@ -1137,7 +1223,20 @@ impl Tree {
             Some(_) => return false,
             None => return self.set_keyframe_selector(handle, key, text),
         };
-        let Ok(selectors) = SelectorParser::parse_author_origin_no_namespace(text, &URL_DATA)
+        let relative = match self.nesting(handle, key).1 {
+            Some(CssRuleType::Style) => ParseRelative::ForNesting,
+            Some(CssRuleType::Scope) => ParseRelative::ForScope,
+            _ => ParseRelative::No,
+        };
+        let namespaces = Namespaces::default();
+        let parser = SelectorParser {
+            stylesheet_origin: Origin::Author,
+            namespaces: &namespaces,
+            url_data: &URL_DATA,
+            for_supports_rule: false,
+        };
+        let Ok(selectors) =
+            Parser::new(text).parse_entirely(|input| SelectorList::parse(&parser, input, relative))
         else {
             return false;
         };
@@ -1201,6 +1300,7 @@ impl Tree {
             Some(CssRule::Style(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::NestedDeclarations(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::Page(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::PositionTry(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(_) => None,
             None => self
                 .keyframe(handle, key)
@@ -1331,6 +1431,41 @@ impl Tree {
         self.touch_sheets();
     }
 
+    fn declarations_rule_type(&self, handle: u32, key: usize) -> CssRuleType {
+        match self.rule(handle, key) {
+            Some(CssRule::Page(_)) => CssRuleType::Page,
+            Some(CssRule::PositionTry(_)) => CssRuleType::PositionTry,
+            Some(_) => CssRuleType::Style,
+            None => CssRuleType::Keyframe,
+        }
+    }
+
+    pub fn set_rule_property(
+        &mut self,
+        handle: u32,
+        key: usize,
+        name: &str,
+        value: &str,
+        important: bool,
+    ) -> bool {
+        let (Some(record), Some(block)) = (self.sheet(handle), self.declaration_block(handle, key))
+        else {
+            return false;
+        };
+        let mode = quirks(self.document(record.document).quirks_mode);
+        let current = block.read_with(&self.store.style_lock.read()).clone();
+        let rule_type = self.declarations_rule_type(handle, key);
+        let Some(updated) =
+            crate::cssom::declaration_set(current, name, value, important, mode, rule_type)
+        else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        *block.write_with(&mut lock.write()) = updated;
+        self.touch_sheets();
+        true
+    }
+
     pub fn set_rule_declarations(&mut self, handle: u32, key: usize, css: &str) -> bool {
         let Some(record) = self.sheet(handle) else {
             return false;
@@ -1339,7 +1474,8 @@ impl Tree {
         let Some(block) = self.declaration_block(handle, key) else {
             return false;
         };
-        let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), CssRuleType::Style);
+        let rule_type = self.declarations_rule_type(handle, key);
+        let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), rule_type);
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = parsed;
         self.touch_sheets();
@@ -1432,6 +1568,16 @@ impl Tree {
                     ),
                 ]
             }
+            CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
+            CssRule::CustomMedia(rule) => vec![
+                rule.name.to_css_string(),
+                match rule.condition {
+                    CustomMediaCondition::True => "true",
+                    CustomMediaCondition::False => "false",
+                    CustomMediaCondition::MediaList(_) => "",
+                }
+                .to_owned(),
+            ],
             _ => Vec::new(),
         }
     }
@@ -1443,9 +1589,34 @@ impl Tree {
         let guard = self.store.style_lock.read();
         match rule {
             CssRule::Media(rule) => rule.media_queries.read_with(&guard).to_css_string(),
+            CssRule::CustomMedia(rule) => match &rule.condition {
+                CustomMediaCondition::MediaList(list) => list.read_with(&guard).to_css_string(),
+                _ => String::new(),
+            },
             CssRule::Supports(rule) => rule.condition.to_css_string(),
             CssRule::Container(rule) => rule.conditions.to_css_string(),
             _ => String::new(),
+        }
+    }
+
+    pub fn rule_matches(&self, handle: u32, key: usize) -> bool {
+        match self.rule(handle, key) {
+            Some(CssRule::Media(rule)) => {
+                let Some(record) = self.sheet(handle) else {
+                    return false;
+                };
+                let document = self.document(record.document);
+                let device = make_device(document);
+                rule.media_queries
+                    .read_with(&self.store.style_lock.read())
+                    .evaluate(
+                        &device,
+                        quirks(document.quirks_mode),
+                        &mut CustomMediaEvaluator::none(),
+                    )
+            }
+            Some(CssRule::Supports(rule)) => rule.enabled,
+            _ => false,
         }
     }
 

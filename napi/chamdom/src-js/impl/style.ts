@@ -113,6 +113,10 @@ function setValue(R: Realm, state: StyleState, property: string, value: string, 
     binding.setFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property), value)
     return
   }
+  if (state.rule !== null) {
+    binding.setRuleProperty(state.rule.sheet, state.rule.key, propertyName(property), value, priority !== '')
+    return
+  }
   const next = binding.styleSet(
     state.context,
     inlineOf(state),
@@ -153,7 +157,7 @@ export const CSSStyleDeclaration = {
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
     checkWritable(R, state)
-    commit(R, state, fontFace(state) !== null ? value : binding.styleText(state.context, inlineOf(state), value))
+    commit(R, state, state.rule !== null ? value : binding.styleText(state.context, inlineOf(state), value))
   },
   get_length(_: Realm, self: Platform): number {
     const state = styleState(self)
@@ -214,19 +218,33 @@ export const fontFaceStyle = (R: Realm, sheet: number, key: number, owner: objec
 const descriptorName = (attribute: string): string =>
   attribute.includes('-') ? attribute : attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
 
-export const CSSFontFaceDescriptors = Object.fromEntries(
-  ATTRIBUTES.CSSFontFaceDescriptors.flatMap((attribute) => [
-    [`get_${attribute}`, (_: Realm, self: Platform) => getValue(styleState(self), descriptorName(attribute))],
-    [
-      `set_${attribute}`,
-      (R: Realm, self: Platform, value: string) => setValue(R, styleState(self), descriptorName(attribute), value, ''),
-    ],
-  ]),
-)
+const descriptors = (attributes: readonly string[]): Record<string, unknown> =>
+  Object.fromEntries(
+    attributes.flatMap((attribute) => [
+      [`get_${attribute}`, (_: Realm, self: Platform) => getValue(styleState(self), descriptorName(attribute))],
+      [
+        `set_${attribute}`,
+        (R: Realm, self: Platform, value: string) =>
+          setValue(R, styleState(self), descriptorName(attribute), value, ''),
+      ],
+    ]),
+  )
+
+export const CSSFontFaceDescriptors = descriptors(ATTRIBUTES.CSSFontFaceDescriptors)
+
+export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDescriptors)
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
     createStyle(R, [
+      { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
+    ]),
+    owner,
+  )
+
+export const positionTryStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
+  tie(
+    create(R, IFACE.CSSPositionTryDescriptors, CSSStyleDeclarationImpl, [
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,

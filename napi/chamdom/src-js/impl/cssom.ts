@@ -2,14 +2,16 @@ import { IFACE } from '../generated/ids.ts'
 import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName } from '../native.ts'
-import { NodeImpl, StateImpl } from '../objects.ts'
+import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
 import { baseURL, parseURL } from './document.ts'
 import { getAttributeValue } from './element.ts'
+import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
-import { fontFaceStyle, ruleStyle } from './style.ts'
+import { syncStates } from './states.ts'
+import { fontFaceStyle, positionTryStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -76,7 +78,9 @@ const RULE_INTERFACES: Record<number, string> = {
   19: 'CSSFontPaletteValuesRule',
   20: 'CSSPropertyRule',
   21: 'CSSScopeRule',
+  23: 'CSSPositionTryRule',
   24: 'CSSNestedDeclarations',
+  25: 'CSSCustomMediaRule',
 }
 
 const LEGACY_TYPES = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14])
@@ -354,7 +358,7 @@ const CSSMediaRule = {
       self,
     ))
   },
-  get_matches: () => false,
+  get_matches: (_: Realm, self: Platform) => binding.ruleMatches(ruleState(self).sheet, ruleState(self).key),
 }
 
 const ruleNames = (self: Platform): string[] => binding.ruleNames(ruleState(self).sheet, ruleState(self).key)
@@ -450,7 +454,64 @@ export function setAdoptedSheets(R: Realm, self: Platform, values: object[]): vo
   binding.setAdoptedSheets(document, handles)
 }
 
+interface ContainerQueryListState {
+  element: number
+  query: string
+  matches: boolean
+}
+
+class ContainerQueryListImpl extends EventTargetStateImpl<ContainerQueryListState> {}
+
+const containerLists = new WeakMap<Realm, object[]>()
+
+const containerState = (self: Platform): ContainerQueryListState =>
+  EventTargetStateImpl.state(self as ContainerQueryListImpl)
+
+function containerMatches(state: ContainerQueryListState): boolean {
+  if (state.query === '') {
+    return false
+  }
+  syncStates(state.element)
+  return binding.matchContainer(state.element, state.query)
+}
+
+export function reportContainerChanges(R: Realm): void {
+  const changed: object[] = []
+  for (const list of containerLists.get(R) ?? []) {
+    const state = containerState(Platform.unwrap(list)!)
+    const matches = containerMatches(state)
+    if (matches !== state.matches) {
+      state.matches = matches
+      changed.push(list)
+    }
+  }
+  for (const list of changed) {
+    fire(R, list, 'change', {})
+  }
+}
+
+const ContainerQueryList = {
+  get_query: (_: Realm, self: Platform) => containerState(self).query,
+  get_matches: (_: Realm, self: Platform) => containerMatches(containerState(self)),
+}
+
+function matchContainer(R: Realm, self: Platform, query: string): object {
+  const element = idOfSelf(self)
+  const state = { element, query: binding.containerQueryText(ownerDocumentOf(element), query), matches: false }
+  state.matches = containerMatches(state)
+  const list = create(R, IFACE.ContainerQueryList, ContainerQueryListImpl, [state])
+  let lists = containerLists.get(R)
+  if (lists === undefined) {
+    lists = []
+    containerLists.set(R, lists)
+  }
+  lists.push(list)
+  return list
+}
+
 export const cssomImplementations = {
+  ContainerQueryList,
+  Element: { matchContainer },
   StyleSheet,
   CSSStyleSheet,
   CSSRuleList,
@@ -459,7 +520,7 @@ export const cssomImplementations = {
   CSSStyleRule,
   CSSConditionRule,
   CSSMediaRule,
-  CSSSupportsRule: {},
+  CSSSupportsRule: { get_matches: CSSMediaRule.get_matches },
   CSSFontFaceRule: {
     get_style(R: Realm, self: Platform): object {
       const state = ruleState(self)
@@ -540,6 +601,30 @@ export const cssomImplementations = {
     get_fontFamily: (_: Realm, self: Platform) => ruleNames(self)[1] ?? '',
     get_basePalette: (_: Realm, self: Platform) => ruleNames(self)[2] ?? '',
     get_overrideColors: (_: Realm, self: Platform) => ruleNames(self)[3] ?? '',
+  },
+  CSSPositionTryRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_style(R: Realm, self: Platform): object {
+      const state = ruleState(self)
+      return (state.style ??= positionTryStyle(R, state.sheet, state.key, contextOf(self), self))
+    },
+  },
+  CSSCustomMediaRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_query(R: Realm, self: Platform): object | boolean {
+      const kind = ruleNames(self)[1]
+      if (kind === 'true' || kind === 'false') {
+        return kind === 'true'
+      }
+      const state = ruleState(self)
+      return (state.media ??= mediaList(
+        R,
+        state.sheet,
+        state.key,
+        () => binding.ruleCondition(state.sheet, state.key),
+        self,
+      ))
+    },
   },
   CSSNestedDeclarations: { get_style: CSSStyleRule.get_style },
   MediaList,

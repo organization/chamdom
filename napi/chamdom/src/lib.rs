@@ -1183,6 +1183,21 @@ pub fn source_size(document: u32, sizes: String) -> f64 {
 }
 
 #[napi(catch_unwind)]
+pub fn set_prefers_dark(document: u32, dark: bool) {
+    with(|tree| tree.set_prefers_dark(node(document), dark));
+}
+
+#[napi(catch_unwind)]
+pub fn match_container(element: u32, query: String) -> bool {
+    with(|tree| tree.match_container(node(element), &query))
+}
+
+#[napi(catch_unwind)]
+pub fn container_query_text(document: u32, query: String) -> String {
+    with(|tree| tree.container_query_text(node(document), &query))
+}
+
+#[napi(catch_unwind)]
 pub fn media_text(document: u32, query: String) -> String {
     with(|tree| tree.media_text(node(document), &query))
 }
@@ -1384,6 +1399,22 @@ pub fn rule_names(sheet: u32, key: f64) -> Vec<String> {
 #[napi(catch_unwind)]
 pub fn rule_condition(sheet: u32, key: f64) -> String {
     with(|tree| tree.rule_condition(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn set_rule_property(
+    sheet: u32,
+    key: f64,
+    name: String,
+    value: String,
+    important: bool,
+) -> bool {
+    with(|tree| tree.set_rule_property(sheet, rule_key(key), &name, &value, important))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_matches(sheet: u32, key: f64) -> bool {
+    with(|tree| tree.rule_matches(sheet, rule_key(key)))
 }
 
 #[napi(catch_unwind)]

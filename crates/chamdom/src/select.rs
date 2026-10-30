@@ -26,6 +26,64 @@ use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, T
 
 pub(crate) const STATE_KNOWN: u64 = 1 << 63;
 
+static HEADING_OFFSET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingoffset"));
+static HEADING_RESET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingreset"));
+
+fn heading_offset_value(value: &str) -> u64 {
+    let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
+    if value.starts_with('-') {
+        return 0;
+    }
+    let value = value.strip_prefix('+').unwrap_or(value);
+    let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    match value[..digits].parse::<u64>() {
+        Ok(number) => number.min(9),
+        Err(_) if digits > 0 => 9,
+        Err(_) => 0,
+    }
+}
+
+impl Store {
+    pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
+        let name = match self.node_type(node) {
+            NodeType::Element => self
+                .element(node)?
+                .attribute(&ns!(), &local_name!("slot"))
+                .unwrap_or(""),
+            NodeType::Text | NodeType::CDataSection => "",
+            _ => return None,
+        };
+        let host = self.parent(node)?;
+        let root = self.element(host)?.shadow_root?;
+        let record = self.shadow_roots[self.get(root, Field::Data) as usize];
+        if record.init.slot_assignment == SlotAssignment::Manual {
+            return None;
+        }
+        self.descendants(root).find(|&candidate| {
+            self.element(candidate).is_some_and(|element| {
+                element.name.ns == ns!(html)
+                    && element.name.local == local_name!("slot")
+                    && element
+                        .attribute(&ns!(), &local_name!("name"))
+                        .unwrap_or("")
+                        == name
+            })
+        })
+    }
+
+    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
+        let root = self.root(slot);
+        if !self.is_shadow_root(root) {
+            return Vec::new();
+        }
+        NodeId::new(self.get(root, Field::Name)).map_or_else(Vec::new, |host| {
+            self.children(host)
+                .filter(|&child| self.assigned_slot(child) == Some(slot))
+                .collect()
+        })
+    }
+}
+
 const AUTO_DIRECTION_INPUT_TYPES: [&str; 10] = [
     "hidden", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button",
 ];
@@ -60,27 +118,6 @@ impl Direction {
             Self::Auto => "auto",
         }
     }
-}
-
-fn parse_non_negative_integer(value: &str) -> Option<u64> {
-    let value = value.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
-    let (negative, digits) = match value.as_bytes().first() {
-        Some(b'-') => (true, &value[1..]),
-        Some(b'+') => (false, &value[1..]),
-        _ => (false, value),
-    };
-    let end = digits
-        .find(|character: char| !character.is_ascii_digit())
-        .unwrap_or(digits.len());
-    if end == 0 {
-        return None;
-    }
-    let number = digits[..end].bytes().fold(0u64, |total, digit| {
-        total
-            .saturating_mul(10)
-            .saturating_add(u64::from(digit - b'0'))
-    });
-    (!negative || number == 0).then_some(number)
 }
 
 fn strong_direction(text: &str) -> Option<bool> {
@@ -188,26 +225,25 @@ impl<'a> ElementRef<'a> {
 
     fn heading_offset(self) -> u64 {
         let store = self.store();
-        let offset_name = LocalName::from("headingoffset");
-        let reset_name = LocalName::from("headingreset");
-        let mut offset = 0;
-        let mut current = Some(self);
-        while let Some(element) = current {
-            if element.0.name.ns == ns!(html) {
-                if let Some(value) = element.0.attribute(&ns!(), &offset_name) {
-                    offset += parse_non_negative_integer(value).unwrap_or(0).min(9);
-                }
-                if element.has_attribute(&reset_name) {
+        let mut offset: u64 = 0;
+        let mut current = Some(self.node());
+        while let Some(node) = current {
+            if let Some(element) = store.element(node)
+                && element.name.ns == ns!(html)
+            {
+                offset += element
+                    .attribute(&ns!(), &HEADING_OFFSET)
+                    .map_or(0, heading_offset_value);
+                if offset >= 9 || element.attribute(&ns!(), &HEADING_RESET).is_some() {
                     break;
                 }
             }
-            current = store.parent(element.node()).and_then(|parent| {
-                let parent = if store.is_shadow_root(parent) {
-                    NodeId::new(store.get(parent, Field::Name))?
+            current = store.parent(node).map(|parent| {
+                if store.is_shadow_root(parent) {
+                    NodeId::new(store.get(parent, Field::Name)).unwrap_or(parent)
                 } else {
                     parent
-                };
-                Self::new(store, parent)
+                }
             });
         }
         offset
@@ -417,25 +453,8 @@ impl Element for ElementRef<'_> {
 
     fn assigned_slot(&self) -> Option<Self> {
         let store = self.store();
-        let host = store.parent(self.node())?;
-        let root = store.element(host)?.shadow_root?;
-        let record = store.shadow_roots[store.get(root, Field::Data) as usize];
-        if record.init.slot_assignment == SlotAssignment::Manual {
-            return None;
-        }
-        let name = self.0.attribute(&ns!(), &local_name!("slot")).unwrap_or("");
         store
-            .descendants(root)
-            .find(|&node| {
-                store.element(node).is_some_and(|element| {
-                    element.name.ns == ns!(html)
-                        && element.name.local == local_name!("slot")
-                        && element
-                            .attribute(&ns!(), &local_name!("name"))
-                            .unwrap_or("")
-                            == name
-                })
-            })
+            .assigned_slot(self.node())
             .and_then(|slot| Self::new(store, slot))
     }
 

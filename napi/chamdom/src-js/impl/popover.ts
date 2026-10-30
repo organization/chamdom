@@ -23,7 +23,8 @@ import {
   focusedElement,
   isKeyboardActivated,
   navigateSequentially,
-  notePointerInput,
+  noteKeyboardInput,
+  notePointerFocus,
   setActivated,
   setNavigationStart,
 } from './focus.ts'
@@ -1130,13 +1131,17 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   } else if (node !== 0 && (state.type === 'pointerup' || state.type === 'pointercancel')) {
     setPointedElement('active', ownerDocumentOf(node), 0)
   }
-  if (state.type === 'mousedown' || state.type === 'pointerdown' || state.type === 'keydown') {
-    notePointerInput(node === 0 ? R : realmOfNode(node), state.type !== 'keydown')
-  }
   if ((state.type === 'pointerdown' || state.type === 'mousedown') && node !== 0) {
     setActivated(node, false)
   } else if ((state.type === 'pointerup' || state.type === 'mouseup') && !isKeyboardActivated(node)) {
     setActivated(0, false)
+  }
+  notePointerFocus(false)
+  if ((state.type === 'input' || state.type === 'change') && node !== 0) {
+    noteUserInput(node, state.type === 'change')
+  }
+  if (state.type === 'keydown' && node !== 0 && !init.ctrlKey && !init.altKey && !init.metaKey) {
+    noteKeyboardInput(ownerDocumentOf(node))
   }
   const global = node === 0 ? R : realmOfNode(node)
   if (
@@ -1164,9 +1169,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   }
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
-  }
-  if (state.type === 'input' && node !== 0) {
-    noteUserInput(node)
+    notePointerFocus(notCanceled)
   }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
