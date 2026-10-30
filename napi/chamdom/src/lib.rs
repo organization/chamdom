@@ -198,12 +198,19 @@ pub struct SanitizerElementInput {
 }
 
 #[napi(object)]
+pub struct SanitizerTargetInput {
+    pub target: String,
+}
+
+#[napi(object)]
 pub struct SanitizerInput {
     pub elements: Option<Vec<SanitizerElementInput>>,
     pub remove_elements: Option<Vec<SanitizerNameInput>>,
     pub replace_with_children_elements: Option<Vec<SanitizerNameInput>>,
     pub attributes: Option<Vec<SanitizerNameInput>>,
     pub remove_attributes: Option<Vec<SanitizerNameInput>>,
+    pub processing_instructions: Option<Vec<SanitizerTargetInput>>,
+    pub remove_processing_instructions: Option<Vec<SanitizerTargetInput>>,
     pub comments: Option<bool>,
     pub data_attributes: Option<bool>,
     #[napi(js_name = "javascriptURLs")]
@@ -228,6 +235,10 @@ fn sanitizer_names(list: Option<Vec<SanitizerNameInput>>) -> Option<Vec<Sanitize
     })
 }
 
+fn sanitizer_targets(list: Option<Vec<SanitizerTargetInput>>) -> Option<Vec<String>> {
+    list.map(|list| list.into_iter().map(|item| item.target).collect())
+}
+
 fn sanitizer(input: SanitizerInput) -> Sanitizer {
     Sanitizer {
         elements: input.elements.map(|elements| {
@@ -245,6 +256,9 @@ fn sanitizer(input: SanitizerInput) -> Sanitizer {
             .unwrap_or_default(),
         attributes: sanitizer_names(input.attributes),
         remove_attributes: sanitizer_names(input.remove_attributes).unwrap_or_default(),
+        processing_instructions: sanitizer_targets(input.processing_instructions),
+        remove_processing_instructions: sanitizer_targets(input.remove_processing_instructions)
+            .unwrap_or_default(),
         comments: input.comments == Some(true),
         data_attributes: input.data_attributes == Some(true),
         javascript_urls: input.javascript_urls == Some(true),

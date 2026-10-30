@@ -27,6 +27,8 @@ pub struct Sanitizer {
     pub replace_with_children_elements: Vec<SanitizerName>,
     pub attributes: Option<Vec<SanitizerName>>,
     pub remove_attributes: Vec<SanitizerName>,
+    pub processing_instructions: Option<Vec<String>>,
+    pub remove_processing_instructions: Vec<String>,
     pub comments: bool,
     pub data_attributes: bool,
     pub javascript_urls: bool,
@@ -82,6 +84,16 @@ impl Sanitizer {
             SanitizerAction::Remove
         } else {
             SanitizerAction::Keep
+        }
+    }
+
+    pub fn allows_processing_instruction(&self, target: &str) -> bool {
+        match &self.processing_instructions {
+            Some(list) => list.iter().any(|item| item == target),
+            None => !self
+                .remove_processing_instructions
+                .iter()
+                .any(|item| item == target),
         }
     }
 

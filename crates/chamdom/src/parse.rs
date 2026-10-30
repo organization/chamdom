@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 
 use html5ever::TokenizerResult;
 use html5ever::interface::Tracer;
-use html5ever::tendril::{StrTendril, TendrilSink};
+use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
@@ -32,6 +32,8 @@ struct Sink {
     sanitizer: Option<Sanitizer>,
     actions: RefCell<HashMap<NodeId, SanitizerAction>>,
     redirects: RefCell<HashMap<NodeId, (NodeId, Option<NodeId>)>>,
+    question: Cell<bool>,
+    instruction: RefCell<Option<(String, String)>>,
 }
 
 #[derive(Default)]
@@ -312,6 +314,38 @@ impl TokenSink for Recorder {
     type Handle = NodeId;
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
+        let sink = &self.builder.sink;
+        match &token {
+            // HACK: html5ever has no processing instruction tokens and turns `<?` into a bogus
+            // comment; only its parse error message tells that comment apart from `<!?` or `</?`.
+            Token::ParseError(message) => {
+                if message == "Saw ? in state TagOpen" {
+                    sink.question.set(true);
+                }
+            }
+            Token::CommentToken(text) if sink.question.replace(false) => {
+                *sink.instruction.borrow_mut() = processing_instruction(text);
+                let result = self.record(token, line_number);
+                sink.instruction.borrow_mut().take();
+                return result;
+            }
+            _ => sink.question.set(false),
+        }
+        self.record(token, line_number)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+impl Recorder {
+    fn record(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let Some(locator) = self.tracking() else {
             return self.builder.process_token(token, line_number);
         };
@@ -337,15 +371,6 @@ impl TokenSink for Recorder {
         }
         locator.previous.set(locator.consumed());
         result
-    }
-
-    fn end(&self) {
-        self.builder.end();
-    }
-
-    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
-        self.builder
-            .adjusted_current_node_present_but_not_in_html_namespace()
     }
 }
 
@@ -378,6 +403,8 @@ impl Sink {
             sanitizer: None,
             actions: RefCell::default(),
             redirects: RefCell::default(),
+            question: Cell::new(false),
+            instruction: RefCell::default(),
         }
     }
 
@@ -620,6 +647,21 @@ impl TreeSink for Sink {
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
+        if let Some((target, data)) = self.instruction.borrow_mut().take() {
+            let instruction =
+                self.tree()
+                    .create_processing_instruction(self.document, &target, &data);
+            if self
+                .sanitizer
+                .as_ref()
+                .is_some_and(|sanitizer| !sanitizer.allows_processing_instruction(&target))
+            {
+                self.actions
+                    .borrow_mut()
+                    .insert(instruction, SanitizerAction::Remove);
+            }
+            return instruction;
+        }
         let comment = self.tree().create_comment(self.document, &text);
         if self
             .sanitizer
@@ -965,10 +1007,49 @@ impl DocumentParser {
     }
 }
 
+const fn is_html_space(character: char) -> bool {
+    matches!(character, '\t' | '\n' | '\x0C' | ' ')
+}
+
+fn processing_instruction(comment: &str) -> Option<(String, String)> {
+    let rest = comment.strip_prefix('?')?;
+    if !rest.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_') {
+        return None;
+    }
+    let end = rest
+        .find(|character: char| {
+            !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+        })
+        .unwrap_or(rest.len());
+    let (target, after) = rest.split_at(end);
+    if !(after.is_empty()
+        || after.starts_with(|character: char| is_html_space(character) || character == '?'))
+        || target.eq_ignore_ascii_case("xml")
+        || target.eq_ignore_ascii_case("xml-stylesheet")
+    {
+        return None;
+    }
+    let data = after.trim_start_matches(is_html_space);
+    Some((
+        target.to_owned(),
+        data.strip_suffix('?').unwrap_or(data).to_owned(),
+    ))
+}
+
 fn options(scripting: bool) -> ParseOpts {
     let mut options = ParseOpts::default();
     options.tree_builder.scripting_enabled = scripting;
     options
+}
+
+fn run_parser(builder: TreeBuilder<NodeId, Sink>, options: TokenizerOpts, html: &str) {
+    let tokenizer = Tokenizer::new(Recorder { builder }, options);
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from(html));
+    while !input.is_empty() {
+        let _ = tokenizer.feed(&input);
+    }
+    tokenizer.end();
 }
 
 impl Tree {
@@ -986,7 +1067,12 @@ impl Tree {
         let document = self.create_document(false);
         let mut sink = Sink::new(self, document, true);
         sink.sanitizer = sanitizer;
-        html5ever::parse_document(sink, options(scripting)).one(StrTendril::from(html));
+        let options = options(scripting);
+        run_parser(
+            TreeBuilder::new(sink, options.tree_builder),
+            options.tokenizer,
+            html,
+        );
         self.resume_mutation_log(log);
         document
     }
@@ -1004,19 +1090,8 @@ impl Tree {
     ) -> NodeId {
         let log = self.suspend_mutation_log();
         let owner = self.owner_document(context);
-        let scratch = self.create_document(false);
-        let quirks_mode = self.document(owner).quirks_mode;
-        self.store.document_mut(scratch).quirks_mode = quirks_mode;
-        let mut parser = html5ever::driver::parse_fragment_for_element(
-            Sink::new(self, scratch, fragment.allow_shadow_roots),
-            options(scripting),
-            context,
-            scripting,
-            None,
-        );
-        parser.tokenizer.sink.sink.run_scripts = fragment.run_scripts;
-        parser.tokenizer.sink.sink.sanitizer = fragment.sanitizer;
-        parser.one(StrTendril::from(html));
+        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment);
+        run_parser(builder, options, html);
         let fragment = self.create_document_fragment(owner);
         if let Some(root) = self.document_element(scratch) {
             while let Some(child) = self.first_child(root) {
@@ -1048,14 +1123,12 @@ impl Tree {
         self.parsers.insert(document, Box::new(parser));
     }
 
-    pub fn open_fragment_parser(
+    fn fragment_builder(
         &mut self,
         context: NodeId,
-        parent: NodeId,
-        before: Option<NodeId>,
         scripting: bool,
         fragment: FragmentOptions,
-    ) -> NodeId {
+    ) -> (TreeBuilder<NodeId, Sink>, NodeId, TokenizerOpts) {
         let owner = self.owner_document(context);
         let scratch = self.create_document(false);
         let quirks_mode = self.document(owner).quirks_mode;
@@ -1067,7 +1140,25 @@ impl Tree {
             None,
             options.tree_builder,
         );
+        builder.sink.run_scripts = fragment.run_scripts;
+        builder.sink.sanitizer = fragment.sanitizer;
         let state = builder.tokenizer_state_for_context_elem(scripting);
+        let options = TokenizerOpts {
+            initial_state: Some(state),
+            ..options.tokenizer
+        };
+        (builder, scratch, options)
+    }
+
+    pub fn open_fragment_parser(
+        &mut self,
+        context: NodeId,
+        parent: NodeId,
+        before: Option<NodeId>,
+        scripting: bool,
+        fragment: FragmentOptions,
+    ) -> NodeId {
+        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment);
         if let Some(root) = self.document_element(scratch) {
             builder
                 .sink
@@ -1075,16 +1166,9 @@ impl Tree {
                 .borrow_mut()
                 .insert(root, (parent, before));
         }
-        builder.sink.sanitizer = fragment.sanitizer;
         *builder.sink.tree.borrow_mut() = None;
         let parser = DocumentParser {
-            tokenizer: Tokenizer::new(
-                Recorder { builder },
-                TokenizerOpts {
-                    initial_state: Some(state),
-                    ..options.tokenizer
-                },
-            ),
+            tokenizer: Tokenizer::new(Recorder { builder }, options),
             input: BufferQueue::default(),
             written: BufferQueue::default(),
             closed: false,
