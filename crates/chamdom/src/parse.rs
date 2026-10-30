@@ -37,6 +37,7 @@ struct Sink {
     patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
     instruction: RefCell<Option<(String, String)>>,
+    created: Cell<Option<NodeId>>,
 }
 
 #[derive(Default)]
@@ -318,13 +319,15 @@ impl TokenSink for Recorder {
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
         let closes_script = matches!(&token, Token::TagToken(tag)
-            if tag.kind == TagKind::EndTag && tag.name == local_name!("script"))
+            if tag.name == local_name!("script") && (tag.kind == TagKind::EndTag || tag.self_closing))
             && self
                 .builder
                 .adjusted_current_node_present_but_not_in_html_namespace();
         if closes_script {
-            let before = self.held();
+            let mut before = self.held();
+            self.builder.sink.created.set(None);
             let result = self.process(token, line_number);
+            before.extend(self.builder.sink.created.get());
             return match self.closed_svg_script(&before) {
                 Some(script) if matches!(result, TokenSinkResult::Continue) => {
                     TokenSinkResult::Script(script)
@@ -443,6 +446,7 @@ impl Sink {
             patches: RefCell::default(),
             question: Cell::new(false),
             instruction: RefCell::default(),
+            created: Cell::new(None),
         }
     }
 
@@ -731,6 +735,7 @@ impl TreeSink for Sink {
         let local = name.local.clone();
         let null_registry = has_registry_attribute(&attributes);
         let element = self.tree().create_element(self.document, name, attributes);
+        self.created.set(Some(element));
         if script && !self.run_scripts {
             self.tree()
                 .store
