@@ -818,6 +818,8 @@ const EVENT_INTERFACES = [
   'CompositionEvent',
   'PointerEvent',
   'TouchEvent',
+  'DeviceMotionEvent',
+  'DeviceOrientationEvent',
   'DragEvent',
   'ErrorEvent',
   'HashChangeEvent',

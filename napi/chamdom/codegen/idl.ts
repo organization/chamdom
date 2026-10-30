@@ -39,6 +39,7 @@ export const SPECS = [
   'css-fonts-5',
   'wai-aria',
   'observable',
+  'orientation-event',
 ]
 
 const streamingMethods = (positions: string[]): string =>
