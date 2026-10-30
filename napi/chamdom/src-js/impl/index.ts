@@ -146,7 +146,7 @@ import {
   forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
-  isFormControlDisabled,
+  isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
   setLabelClick,
@@ -446,6 +446,7 @@ hooks.setCookie = (document, value) => {
 }
 hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
 hooks.hasActivationBehavior = hasActivationBehavior
+hooks.disabledFormControl = isDisabledFormControl
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
 hooks.activationBehavior = (R, id, event, target) => {
@@ -477,7 +478,7 @@ hooks.afterClone = (R, source, copy, deep, fallback) => {
 }
 const clicking = new Set<number>()
 hooks.click = (R, id) => {
-  if (isFormControlDisabled(id) || clicking.has(id)) {
+  if (isDisabledFormControl(id) || clicking.has(id)) {
     return
   }
   clicking.add(id)

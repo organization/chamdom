@@ -326,6 +326,11 @@ function appendToPath(
 const hasActivationBehavior = (value: object): boolean =>
   isNodeObject(value) && hooks.hasActivationBehavior(nodeIdOfObject(value))
 
+const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick'])
+
+const isDisabledFormControl = (value: object): boolean =>
+  isNodeObject(value) && hooks.disabledFormControl(nodeIdOfObject(value))
+
 export function dispatch(R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean {
   const state = eventState(event)
   state.flags |= DISPATCH
@@ -333,7 +338,11 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
   let activationTarget: object | null = null
   let relatedTarget = retarget(state.relatedTarget, target)
   let clearTargets = false
-  if (target !== relatedTarget || target === state.relatedTarget) {
+  const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event)
+  if (
+    (target !== relatedTarget || target === state.relatedTarget) &&
+    !(stopAtDisabled && isDisabledFormControl(target))
+  ) {
     const isActivationEvent = state.type === 'click' && isMouseEvent(event)
     if (isActivationEvent && hasActivationBehavior(target)) {
       activationTarget = target
@@ -345,6 +354,9 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     let parent = parentOf(target, state)
     let currentTarget = target
     while (parent !== null) {
+      if (stopAtDisabled && isDisabledFormControl(parent)) {
+        break
+      }
       if (slottable !== null) {
         slottable = null
         const parentId = isNodeObject(parent) ? nodeIdOfObject(parent) : 0
