@@ -419,22 +419,22 @@ const parentForBoundary = (R: Realm, id: number): number => {
   return parent
 }
 
-function stringify(state: LiveRange): string {
+export function stringify(state: LiveRange, included: (text: number) => boolean = () => true): string {
   const { start, startOffset, end, endOffset } = state
   if (start === end && isText(start)) {
-    return binding.data(start).substring(startOffset, endOffset)
+    return included(start) ? binding.data(start).substring(startOffset, endOffset) : ''
   }
   let result = ''
-  if (isText(start)) {
+  if (isText(start) && included(start)) {
     result += binding.data(start).substring(startOffset)
   }
   const root = rootOfRange(state)
   for (let node = following(root, root); node !== 0; node = following(node, root)) {
-    if (isText(node) && isContained(state, node)) {
+    if (isText(node) && isContained(state, node) && included(node)) {
       result += binding.data(node)
     }
   }
-  if (isText(end)) {
+  if (isText(end) && included(end)) {
     result += binding.data(end).substring(0, endOffset)
   }
   return result
