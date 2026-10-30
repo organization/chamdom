@@ -456,6 +456,10 @@ export const HTMLElement = {
     return DIR_VALUES.includes(value) ? value : ''
   },
   set_dir: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'dir', value),
+  get_accessKeyLabel(_: Realm, self: Platform): string {
+    const key = getAttributeValue(idOfSelf(self), 'accesskey') ?? ''
+    return [...key].length === 1 && !/[\t\n\f\r ]/.test(key) ? `Alt+${key.toUpperCase()}` : ''
+  },
   get_hidden(_: Realm, self: Platform): boolean | string {
     const value = getAttributeValue(idOfSelf(self), 'hidden')
     if (value === null) {
