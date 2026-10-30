@@ -815,6 +815,7 @@ pub fn layout_metrics(env: &Env, element: u32, mut buffer: Float64Array) -> Resu
             .iter()
             .chain(&metrics.border)
             .chain(&metrics.padding)
+            .chain(&metrics.margin)
             .chain(&metrics.scroll)
             .map(|&value| f64::from(value))
             .chain([if metrics.inline { 1.0 } else { 0.0 }]);

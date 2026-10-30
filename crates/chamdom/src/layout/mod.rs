@@ -109,6 +109,7 @@ pub struct Metrics {
     pub rect: [f32; 4],
     pub border: [f32; 4],
     pub padding: [f32; 4],
+    pub margin: [f32; 4],
     pub scroll: [f32; 2],
     pub inline: bool,
 }
@@ -492,6 +493,7 @@ impl Tree {
             let size = item.layout.size;
             let border = item.layout.border;
             let padding = item.layout.padding;
+            let margin = item.layout.margin;
             let own = padding_box(item);
             let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
             let end = scroll_origin_is_end(item);
@@ -504,6 +506,7 @@ impl Tree {
                 rect: [item.origin.x, item.origin.y, size.width, size.height],
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
+                margin: [margin.top, margin.right, margin.bottom, margin.left],
                 scroll: [
                     if end.x {
                         own.right - overflow.left
@@ -535,6 +538,7 @@ impl Tree {
             rect: union,
             border: [0.0; 4],
             padding: [0.0; 4],
+            margin: [0.0; 4],
             scroll: [0.0; 2],
             inline: true,
         })
@@ -561,7 +565,12 @@ impl Tree {
     }
 
     pub fn layout_client_rects(&mut self, element: NodeId) -> Vec<[f32; 4]> {
-        if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
+        if !self.is_connected(element)
+            || !matches!(
+                self.node_type(element),
+                NodeType::Element | NodeType::Text | NodeType::CDataSection
+            )
+        {
             return Vec::new();
         }
         let document = self.owner_document(element);
