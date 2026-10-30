@@ -8,7 +8,14 @@ import { documentState } from './document.ts'
 import { closeDialog, dialogFocusingSteps, isModal, requestCloseDialog, showModalDialog } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { dispatch, eventState, fire } from './events.ts'
-import { focus, focusedElement, isFocusable, navigateSequentially, setNavigationStart } from './focus.ts'
+import {
+  focus,
+  focusedElement,
+  isFocusable,
+  navigateSequentially,
+  notePointerInput,
+  setNavigationStart,
+} from './focus.ts'
 import { embeddedImplementations } from './embedded.ts'
 import { formOwner, inputType, isDisabled, isSteppable, isSubmitButton, stepControl } from './forms.ts'
 import { scrollByPage } from './geometry.ts'
@@ -861,6 +868,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   const isPointer = state.type === 'pointerdown' || state.type === 'pointerup'
   if (isPointer && node !== 0) {
     lightDismiss(R, node, state.type)
+  }
+  if (state.type === 'mousedown' || state.type === 'pointerdown' || state.type === 'keydown') {
+    notePointerInput(state.type !== 'keydown')
   }
   const notCanceled = dispatch(R, impl, target)
   const global = node === 0 ? R : realmOfNode(node)
