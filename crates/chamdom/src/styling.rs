@@ -35,7 +35,7 @@ use style::media_queries::{MediaList, MediaType};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
-    ComputedValues, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
+    ComputedValues, Importance, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
     parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
@@ -57,7 +57,7 @@ use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
-use style::values::{AtomIdent, GenericAtomIdent};
+use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
@@ -1644,26 +1644,21 @@ impl Tree {
                     );
                 }
                 let shorthand = property.as_shorthand()?;
-                let mut css = String::new();
+                let mut context = resolved::Context {
+                    style: &style,
+                    for_property: id.clone(),
+                    current_longhand: None,
+                };
+                let mut block = PropertyDeclarationBlock::new();
                 for longhand in shorthand.longhands() {
-                    let value =
-                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand));
-                    css.push_str(longhand.name());
-                    css.push(':');
-                    css.push_str(&value);
-                    css.push(';');
+                    block.push(
+                        style.computed_or_resolved_declaration(longhand, Some(&mut context)),
+                        Importance::Normal,
+                    );
                 }
-                let quirks = self.document(self.owner_document(element)).quirks_mode;
-                let block = parse_style_attribute(
-                    &css,
-                    &URL_DATA,
-                    None,
-                    selector_quirks_mode(quirks),
-                    CssRuleType::Style,
-                );
                 let mut value = String::new();
                 block
-                    .property_value_to_css(&id, &mut value)
+                    .shorthand_to_css(shorthand, &mut value)
                     .expect("writing to a String does not fail");
                 Some(value)
             }
