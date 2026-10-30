@@ -1415,6 +1415,23 @@ impl Tree {
             }
             CssRule::LayerStatement(rule) => rule.names.iter().map(ToCss::to_css_string).collect(),
             CssRule::Keyframes(rule) => vec![rule.read_with(&guard).name.as_atom().to_string()],
+            CssRule::FontPaletteValues(rule) => {
+                let list = |items: Vec<String>| items.join(", ");
+                vec![
+                    rule.name.to_css_string(),
+                    list(rule.family_names.iter().map(ToCss::to_css_string).collect()),
+                    rule.base_palette
+                        .as_ref()
+                        .map(ToCss::to_css_string)
+                        .unwrap_or_default(),
+                    list(
+                        rule.override_colors
+                            .iter()
+                            .map(ToCss::to_css_string)
+                            .collect(),
+                    ),
+                ]
+            }
             _ => Vec::new(),
         }
     }
