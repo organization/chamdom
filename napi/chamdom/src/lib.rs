@@ -753,8 +753,8 @@ pub fn css_supports_declaration(name: String, value: String) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn style_text(context: u32, css: String) -> String {
-    with(|tree| tree.style_text(node(context), &css))
+pub fn style_text(context: u32, inline: u32, css: String) -> String {
+    with(|tree| tree.style_text(node(context), NodeId::new(inline), &css))
 }
 
 #[napi(catch_unwind)]
@@ -775,18 +775,28 @@ pub fn style_important(context: u32, css: String, name: String) -> bool {
 #[napi(catch_unwind)]
 pub fn style_set(
     context: u32,
+    inline: u32,
     css: String,
     name: String,
     value: String,
     important: bool,
 ) -> Option<String> {
-    with(|tree| tree.style_set(node(context), &css, &name, &value, important))
+    with(|tree| {
+        tree.style_set(
+            node(context),
+            NodeId::new(inline),
+            &css,
+            &name,
+            &value,
+            important,
+        )
+    })
 }
 
 #[napi(catch_unwind)]
-pub fn style_remove(context: u32, css: String, name: String) -> Option<Vec<String>> {
+pub fn style_remove(context: u32, inline: u32, css: String, name: String) -> Option<Vec<String>> {
     with(|tree| {
-        tree.style_remove(node(context), &css, &name)
+        tree.style_remove(node(context), NodeId::new(inline), &css, &name)
             .map(|(text, removed)| vec![text, removed])
     })
 }
