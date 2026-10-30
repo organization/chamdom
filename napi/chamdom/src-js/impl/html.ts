@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { ELEMENT_NODE, NS_HTML, TEXT_NODE, binding, elementLocalName, namespaceOf } from '../native.ts'
+import { ELEMENT_NODE, NS_HTML, NS_SVG, TEXT_NODE, binding, elementLocalName, namespaceOf } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -13,7 +13,8 @@ import { mutations } from './mutations.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseInteger } from './reflect.ts'
 import { syncStates } from './states.ts'
-import { childrenOf, firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { assignedSlot } from './shadow.ts'
+import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const isHTMLName = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -23,116 +24,370 @@ export function isBeingRendered(id: number): boolean {
   return binding.isBeingRendered(id)
 }
 
-const REPLACED = new Set([
-  'select',
-  'textarea',
-  'input',
-  'img',
-  'video',
+const NO_RENDERED_CHILDREN = new Set([
   'audio',
+  'br',
   'canvas',
-  'iframe',
   'embed',
+  'iframe',
+  'img',
+  'input',
+  'meter',
+  'noscript',
   'object',
+  'progress',
+  'textarea',
+  'video',
 ])
 
-const isBlockLevel = (display: string): boolean =>
-  display !== 'contents' &&
-  display !== 'ruby' &&
-  !display.startsWith('ruby-') &&
-  !display.startsWith('inline') &&
-  (!display.startsWith('table-') || display === 'table-caption')
+const SVG_HIDDEN = new Set([
+  'clipPath',
+  'defs',
+  'desc',
+  'filter',
+  'linearGradient',
+  'marker',
+  'mask',
+  'metadata',
+  'pattern',
+  'radialGradient',
+  'script',
+  'style',
+  'symbol',
+  'title',
+])
 
-function innerText(id: number): string {
-  if (!isBeingRendered(id)) {
-    return binding.textContent(id) ?? ''
+const SVG_TEXT = new Set(['a', 'text', 'textPath', 'tspan'])
+
+const TABLE_INTERNAL = new Set([
+  'table',
+  'inline-table',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-row',
+  'table-column-group',
+  'table-column',
+])
+
+type Box = 'block' | 'inline' | 'atomic' | 'cell' | 'row'
+
+const boxOf = (display: string): Box => {
+  if (display === 'contents' || display === 'inline' || display.startsWith('ruby')) {
+    return 'inline'
   }
-  const items: (string | number)[] = []
-  const computed = (element: number, property: string): string => binding.computedValue(element, property) ?? ''
-  const frames: { child: number; visible: boolean; preserve: boolean; breaks: number }[] = []
-  const enter = (node: number, breaks: number): void => {
-    frames.push({
-      child: firstChildOf(node),
-      visible: computed(node, 'visibility') === 'visible',
-      preserve: computed(node, 'white-space-collapse') !== 'collapse',
-      breaks,
-    })
+  if (display === 'table-cell') {
+    return 'cell'
   }
-  enter(id, 0)
-  while (frames.length > 0) {
-    const frame = frames[frames.length - 1]
-    const child = frame.child
-    if (child === 0) {
-      frames.pop()
-      if (frame.breaks > 0) {
-        items.push(frame.breaks)
-      }
-      continue
-    }
-    frame.child = nextSiblingOf(child)
-    const kind = kindOf(child)
-    if (kind === TEXT_NODE) {
-      if (frame.visible) {
-        const data = binding.data(child)
-        items.push(frame.preserve ? data : data.replace(/[\t\n\f\r ]+/g, ' '))
-      }
-      continue
-    }
-    if (kind !== ELEMENT_NODE) {
-      continue
-    }
-    const display = computed(child, 'display')
-    if (display === 'none') {
-      continue
-    }
-    const name = namespaceOf(child) === NS_HTML ? elementLocalName(child) : ''
-    if (name === 'br') {
-      items.push('\n')
-      continue
-    }
-    if (display === 'table-cell') {
-      if (items.length > 0 && parentOf(child) !== 0 && child !== firstElement(parentOf(child))) {
-        items.push('\t')
-      }
-      enter(child, 0)
-      continue
-    }
-    const breaks = name === 'p' ? 2 : isBlockLevel(display) || display === 'table-row' ? 1 : 0
-    if (breaks > 0) {
-      items.push(breaks)
-    }
-    if (!REPLACED.has(name)) {
-      enter(child, breaks)
-    } else if (breaks > 0) {
-      items.push(breaks)
-    }
+  if (display === 'table-row') {
+    return 'row'
   }
-  let text = ''
-  let pending = 0
-  for (const item of items) {
-    if (typeof item === 'number') {
-      pending = Math.max(pending, item)
-      continue
-    }
-    if (item === '') {
-      continue
-    }
-    if (pending > 0 && text !== '') {
-      text = text.replace(/ +$/, '') + '\n'.repeat(pending)
-    }
-    pending = 0
-    text += text === '' || text.endsWith('\n') ? item.replace(/^ /, '') : item
+  if (display === 'table-caption') {
+    return 'block'
   }
-  return text.replace(/ +$/, '').replace(/ +\n/g, '\n')
+  if (display.startsWith('table-')) {
+    return 'inline'
+  }
+  return display.startsWith('inline') ? 'atomic' : 'block'
 }
 
-const firstElement = (parent: number): number => {
-  for (const child of childrenOf(parent)) {
-    if (kindOf(child) === ELEMENT_NODE) {
+const firstSummary = (details: number): number => {
+  for (let child = firstChildOf(details); child !== 0; child = nextSiblingOf(child)) {
+    if (isHTMLName(child, 'summary')) {
       return child
     }
   }
   return 0
+}
+
+function childRendered(parent: number, child: number): boolean {
+  if (kindOf(parent) !== ELEMENT_NODE) {
+    return true
+  }
+  const name = elementLocalName(parent)
+  const namespace = namespaceOf(parent)
+  if (namespace === NS_SVG) {
+    if (name === 'foreignObject') {
+      return true
+    }
+    if (kindOf(child) !== ELEMENT_NODE) {
+      return SVG_TEXT.has(name)
+    }
+    return namespaceOf(child) === NS_SVG && !SVG_HIDDEN.has(elementLocalName(child))
+  }
+  if (namespace !== NS_HTML) {
+    return true
+  }
+  if (NO_RENDERED_CHILDREN.has(name)) {
+    return false
+  }
+  if (name === 'details' && getAttributeValue(parent, 'open') === null) {
+    return child === firstSummary(parent)
+  }
+  return binding.shadowRoot(parent) === 0 || assignedSlot(child) !== 0
+}
+
+const languageOf = (element: number): string | undefined => {
+  for (let current = element; current !== 0 && kindOf(current) === ELEMENT_NODE; current = parentOf(current)) {
+    const lang = getAttributeValue(current, 'lang')
+    if (lang !== null) {
+      try {
+        return Intl.getCanonicalLocales(lang)[0]
+      } catch {
+        return undefined
+      }
+    }
+  }
+  return undefined
+}
+
+function transformText(text: string, transform: string, element: number): string {
+  switch (transform) {
+    case 'uppercase':
+      return text.toLocaleUpperCase(languageOf(element))
+    case 'lowercase':
+      return text.toLocaleLowerCase(languageOf(element))
+    case 'capitalize': {
+      const lang = languageOf(element)
+      return text.replace(
+        /(^|[^\p{L}\p{N}])(\p{L})/gu,
+        (_, before: string, letter: string) => before + letter.toLocaleUpperCase(lang),
+      )
+    }
+    default:
+      return text
+  }
+}
+
+function innerText(id: number): string {
+  let select = false
+  let option = false
+  for (let child = id, parent = parentOf(id); ; child = parent, parent = parentOf(parent)) {
+    option ||= isHTMLName(child, 'option')
+    if (isHTMLName(child, 'select')) {
+      select = true
+    }
+    if (parent === 0 || kindOf(parent) !== ELEMENT_NODE) {
+      break
+    }
+    if (!childRendered(parent, child)) {
+      return binding.textContent(id) ?? ''
+    }
+  }
+  if (!isBeingRendered(id)) {
+    return binding.textContent(id) ?? ''
+  }
+  const items: (string | number)[] = []
+  const displays = new Map<number, string>()
+  const lastRows = new Map<number, number>()
+  let lineStart = true
+  let pending: boolean | null = null
+  const display = (element: number): string => {
+    let value = displays.get(element)
+    if (value === undefined) {
+      value = binding.computedValue(element, 'display') ?? 'inline'
+      displays.set(element, value)
+    }
+    return value
+  }
+  const space = (visible: boolean): void => {
+    if (!lineStart && pending === null) {
+      pending = visible
+    }
+  }
+  const content = (text: string, visible: boolean): void => {
+    if (pending === true) {
+      items.push(' ')
+    }
+    pending = null
+    lineStart = false
+    if (visible && text !== '') {
+      items.push(text)
+    }
+  }
+  const lineBreak = (item: string | number, visible: boolean): void => {
+    pending = null
+    lineStart = true
+    if (visible) {
+      items.push(item)
+    }
+  }
+  const isLastCell = (cell: number): boolean => {
+    for (let next = nextSiblingOf(cell); next !== 0; next = nextSiblingOf(next)) {
+      if (kindOf(next) === ELEMENT_NODE && display(next) === 'table-cell') {
+        return false
+      }
+    }
+    return true
+  }
+  const lastRowOf = (container: number): number => {
+    let last = 0
+    const visit = (node: number): void => {
+      for (let child = firstChildOf(node); child !== 0; child = nextSiblingOf(child)) {
+        if (kindOf(child) !== ELEMENT_NODE) {
+          continue
+        }
+        const value = display(child)
+        if (value === 'table-row') {
+          last = child
+        } else if (value !== 'none' && value !== 'table-cell' && value !== 'table' && value !== 'inline-table') {
+          visit(child)
+        }
+      }
+    }
+    visit(container)
+    return last
+  }
+  const isLastRow = (row: number): boolean => {
+    let table = parentOf(row)
+    while (kindOf(table) === ELEMENT_NODE && display(table) !== 'table' && display(table) !== 'inline-table') {
+      table = parentOf(table)
+    }
+    if (kindOf(table) !== ELEMENT_NODE) {
+      table = parentOf(row)
+    }
+    let last = lastRows.get(table)
+    if (last === undefined) {
+      last = lastRowOf(table)
+      lastRows.set(table, last)
+    }
+    return last === row
+  }
+  const text = (data: string, parent: number, style: { visible: boolean; collapse: string; transform: string }) => {
+    if (TABLE_INTERNAL.has(display(parent)) && /^[ \t\n\r\f]*$/.test(data)) {
+      return
+    }
+    const { collapse, visible } = style
+    const collapsible = collapse === 'collapse' || collapse === 'preserve-breaks'
+    const pattern = collapse === 'collapse' ? /([ \t\n\r]+)/ : collapse === 'preserve-breaks' ? /(\n|[ \t\r]+)/ : /(\n)/
+    for (const piece of data.split(pattern)) {
+      if (piece === '') {
+        continue
+      }
+      if (piece === '\n' && collapse !== 'collapse') {
+        lineBreak('\n', visible)
+      } else if (collapsible && ' \t\n\r'.includes(piece[0])) {
+        space(visible)
+      } else {
+        content(transformText(piece, style.transform, parent), visible)
+      }
+    }
+  }
+  const nested = (visible: boolean, breaks: number, body: () => void): void => {
+    content('', visible)
+    if (visible && breaks > 0) {
+      items.push(breaks)
+    }
+    lineStart = true
+    pending = null
+    body()
+    pending = null
+    if (visible && breaks > 0) {
+      items.push(breaks)
+    }
+    lineStart = false
+  }
+  const walk = (parent: number, inSelect: boolean, inOption: boolean): void => {
+    let style: { visible: boolean; collapse: string; transform: string } | undefined
+    for (let child = firstChildOf(parent); child !== 0; child = nextSiblingOf(child)) {
+      if (!childRendered(parent, child)) {
+        continue
+      }
+      const kind = kindOf(child)
+      if (kind === TEXT_NODE && (!inSelect || inOption)) {
+        style ??= {
+          visible: binding.computedValue(parent, 'visibility') === 'visible',
+          collapse: binding.computedValue(parent, 'white-space-collapse') ?? 'collapse',
+          transform: binding.computedValue(parent, 'text-transform') ?? 'none',
+        }
+        text(binding.data(child), parent, style)
+      } else if (kind === ELEMENT_NODE) {
+        element(child, inSelect, inOption)
+      }
+    }
+  }
+  const element = (node: number, inSelect: boolean, inOption: boolean): void => {
+    const namespace = namespaceOf(node)
+    const name = elementLocalName(node)
+    const inSVG = namespace === NS_SVG && namespaceOf(parentOf(node)) === NS_SVG
+    const value = display(node)
+    if (value === 'none' && !inSVG) {
+      return
+    }
+    const visible = binding.computedValue(node, 'visibility') === 'visible'
+    let box = boxOf(value)
+    let descend = true
+    if (inSVG) {
+      box = name === 'foreignObject' ? 'atomic' : 'inline'
+    } else if (namespace === NS_SVG) {
+      box = box === 'block' ? 'block' : 'atomic'
+    } else if (namespace === NS_HTML) {
+      if (name === 'br') {
+        lineBreak('\n', visible)
+        return
+      }
+      if (name === 'select') {
+        walk(node, true, false)
+        return
+      }
+      if (name === 'option' || name === 'optgroup') {
+        box = 'block'
+        inOption ||= name === 'option'
+      } else if (NO_RENDERED_CHILDREN.has(name)) {
+        box = box === 'inline' || box === 'atomic' ? 'atomic' : 'block'
+        descend = false
+      }
+    }
+    const breaks = namespace === NS_HTML && name === 'p' ? 2 : box === 'block' ? 1 : 0
+    const body = (): void => {
+      if (descend) {
+        walk(node, inSelect, inOption)
+      }
+    }
+    switch (box) {
+      case 'block':
+        lineBreak(breaks, visible)
+        body()
+        lineBreak(breaks, visible)
+        break
+      case 'atomic':
+        nested(visible, breaks, body)
+        break
+      case 'cell':
+        lineStart = true
+        pending = null
+        body()
+        lineBreak('\t', visible && !isLastCell(node))
+        break
+      case 'row':
+        body()
+        lineBreak('\n', visible && !isLastRow(node))
+        break
+      default:
+        if (visible && breaks > 0) {
+          items.push(breaks)
+        }
+        body()
+        if (visible && breaks > 0) {
+          items.push(breaks)
+        }
+    }
+  }
+  walk(id, select, option)
+  let result = ''
+  let breaks = 0
+  for (const item of items) {
+    if (typeof item === 'number') {
+      breaks = Math.max(breaks, item)
+    } else if (item !== '') {
+      if (result !== '' && breaks > 0) {
+        result += '\n'.repeat(breaks)
+      }
+      breaks = 0
+      result += item
+    }
+  }
+  return result
 }
 
 function setInnerText(R: Realm, id: number, value: string): void {
