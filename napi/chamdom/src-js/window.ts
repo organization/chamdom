@@ -143,6 +143,17 @@ hooks.registerRealm = (document, R) => {
   documentRealms[document] ??= R
 }
 
+function realmTextEncoder(R: Realm): typeof TextEncoder {
+  return class TextEncoder extends globalThis.TextEncoder {
+    override encode(input?: string): Uint8Array<ArrayBuffer> {
+      const bytes = super.encode(input)
+      const result = new R.intrinsics.Uint8Array(bytes.length)
+      result.set(bytes)
+      return result
+    }
+  }
+}
+
 function hideVisualApis(global: Record<PropertyKey, unknown>): void {
   const document = global.document as object
   Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })
@@ -270,7 +281,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     performance,
     URL: WindowURL,
     URLSearchParams,
-    TextEncoder,
+    TextEncoder: realmTextEncoder(R),
     TextDecoder,
     TextEncoderStream,
     TextDecoderStream,
