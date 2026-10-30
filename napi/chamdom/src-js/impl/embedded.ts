@@ -146,10 +146,11 @@ function delayLoadEvent(state: MediaState, id: number, delaying: boolean): void 
 }
 
 function fetchMedia(R: Realm, id: number, url: URL): Promise<unknown> {
-  if (R.fetchResource === undefined || !R.loadSubresources || !/^https?:$/.test(url.protocol)) {
-    return new Promise((resolve) => queueTask(R, () => resolve(null), 0))
-  }
-  return R.fetchResource(url.href, wrap(id), R.requests.signal).catch(() => null)
+  const fetched =
+    R.fetchResource === undefined || !R.loadSubresources || !/^https?:$/.test(url.protocol)
+      ? Promise.resolve(null)
+      : R.fetchResource(url.href, wrap(id), R.requests.signal).catch(() => null)
+  return fetched.then(() => new Promise((resolve) => queueTask(R, () => resolve(null), 0)))
 }
 
 function sourceFailure(R: Realm, self: Platform): void {
