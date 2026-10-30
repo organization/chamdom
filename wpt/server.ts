@@ -12,7 +12,8 @@ const SERVE =
 
 export const workerEnv: NodeJS.ProcessEnv = {
   ...process.env,
-  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(fileURLToPath(HOSTS)).href}`.trim(),
+  NODE_OPTIONS:
+    `${process.env.NODE_OPTIONS ?? ''} --experimental-vm-modules --no-warnings=ExperimentalWarning --import=${pathToFileURL(fileURLToPath(HOSTS)).href}`.trim(),
   NODE_EXTRA_CA_CERTS: `${ROOT}tools/certs/cacert.pem`,
 }
 
