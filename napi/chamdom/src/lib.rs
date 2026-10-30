@@ -1092,6 +1092,36 @@ pub fn rule_declarations(sheet: u32, key: f64) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn font_face_text(sheet: u32, key: f64) -> String {
+    with(|tree| tree.font_face_text(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn set_font_face_text(sheet: u32, key: f64, text: String) {
+    with(|tree| tree.set_font_face_text(sheet, rule_key(key), &text));
+}
+
+#[napi(catch_unwind)]
+pub fn font_face_names(sheet: u32, key: f64) -> Vec<String> {
+    with(|tree| tree.font_face_names(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn font_face_descriptor(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.font_face_descriptor(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn set_font_face_descriptor(sheet: u32, key: f64, name: String, value: String) -> bool {
+    with(|tree| tree.set_font_face_descriptor(sheet, rule_key(key), &name, &value))
+}
+
+#[napi(catch_unwind)]
+pub fn remove_font_face_descriptor(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.remove_font_face_descriptor(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
 pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
     with(|tree| tree.set_rule_declarations(sheet, rule_key(key), &css))
 }

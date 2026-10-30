@@ -1021,8 +1021,10 @@ function emitAttribute(
   const reflected = isEventHandler ? undefined : reflection(member)
   const isStatic = member.special === 'static'
   const self = isStatic ? '' : `${receiver(iface, global, name, lenient)}\n    `
-  const implGet = isStatic ? `${impl}.static_get_${name}` : `${impl}.get_${name}`
-  const implSet = isStatic ? `${impl}.static_set_${name}` : `${impl}.set_${name}`
+  const implMember = (prefix: string): string =>
+    /^[A-Za-z_$][\w$]*$/.test(name) ? `${impl}.${prefix}${name}` : `${impl}[${json(prefix + name)}]`
+  const implGet = implMember(isStatic ? 'static_get_' : 'get_')
+  const implSet = implMember(isStatic ? 'static_set_' : 'set_')
   const converted = convert(
     member.idlType,
     'v',

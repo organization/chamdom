@@ -116,7 +116,14 @@ import {
   popoverImplementations,
 } from './popover.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
-import { CSS, CSSStyleDeclaration, CSSStyleProperties, computedStyle, inlineStyle } from './style.ts'
+import {
+  CSS,
+  CSSFontFaceDescriptors,
+  CSSStyleDeclaration,
+  CSSStyleProperties,
+  computedStyle,
+  inlineStyle,
+} from './style.ts'
 import {
   adoptedSheets,
   cssomImplementations,
@@ -507,6 +514,7 @@ implementations.Document.open = (R: Realm, self: Platform, ...args: string[]) =>
 implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarkup(R, self)
 implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
 implementations.CSSStyleProperties = CSSStyleProperties
+implementations.CSSFontFaceDescriptors = CSSFontFaceDescriptors
 implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
 const loadingAttribute = {
   get_loading: (_: Realm, self: Platform) =>

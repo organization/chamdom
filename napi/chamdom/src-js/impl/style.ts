@@ -1,5 +1,5 @@
 import { CSS_PROPERTIES } from '../generated/css.ts'
-import { END, IFACE } from '../generated/ids.ts'
+import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { attributeVersion, binding, elementLocalName, treeVersion } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
@@ -22,7 +22,7 @@ interface StyleState {
   names: { source: string; list: string[] } | null
   computed: ComputedValues | null
   context: number
-  rule: { sheet: number; key: number } | null
+  rule: { sheet: number; key: number; fontFace?: true } | null
 }
 
 class CSSStyleDeclarationImpl extends StateImpl<StyleState> {}
@@ -43,7 +43,13 @@ const canonical = (name: string): string => {
 
 const propertyName = (name: string): string => (name.startsWith('--') ? name : asciiLowercase(name))
 
+const fontFace = (state: StyleState): { sheet: number; key: number } | null =>
+  state.rule?.fontFace === true ? state.rule : null
+
 const sourceOf = (state: StyleState): string => {
+  if (state.rule?.fontFace === true) {
+    return binding.fontFaceText(state.rule.sheet, state.rule.key)
+  }
   if (state.rule !== null) {
     return binding.ruleDeclarations(state.rule.sheet, state.rule.key) ?? ''
   }
@@ -51,6 +57,10 @@ const sourceOf = (state: StyleState): string => {
 }
 
 function namesOf(state: StyleState): string[] {
+  const rule = fontFace(state)
+  if (rule !== null) {
+    return binding.fontFaceNames(rule.sheet, rule.key)
+  }
   const source = sourceOf(state)
   if (state.names?.source !== source) {
     state.names = { source, list: binding.styleNames(state.context, source) }
@@ -59,7 +69,9 @@ function namesOf(state: StyleState): string[] {
 }
 
 function commit(R: Realm, state: StyleState, text: string): void {
-  if (state.rule !== null) {
+  if (state.rule?.fontFace === true) {
+    binding.setFontFaceText(state.rule.sheet, state.rule.key, text)
+  } else if (state.rule !== null) {
     binding.setRuleDeclarations(state.rule.sheet, state.rule.key, text)
   } else if (state.element === 0) {
     state.text = text
@@ -71,6 +83,10 @@ function commit(R: Realm, state: StyleState, text: string): void {
 function getValue(state: StyleState, property: string): string {
   if (state.computed !== null) {
     return state.computed.get(canonical(property)) ?? ''
+  }
+  const rule = fontFace(state)
+  if (rule !== null) {
+    return binding.fontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
   }
   return binding.styleValue(state.context, sourceOf(state), propertyName(property))
 }
@@ -90,6 +106,11 @@ function setValue(R: Realm, state: StyleState, property: string, value: string, 
   if (priority !== '' && asciiLowercase(priority) !== 'important') {
     return
   }
+  const rule = fontFace(state)
+  if (rule !== null) {
+    binding.setFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property), value)
+    return
+  }
   const next = binding.styleSet(state.context, sourceOf(state), propertyName(property), value, priority !== '')
   if (next !== null) {
     commit(R, state, next)
@@ -98,6 +119,10 @@ function setValue(R: Realm, state: StyleState, property: string, value: string, 
 
 function removeValue(R: Realm, state: StyleState, property: string): string {
   checkWritable(R, state)
+  const rule = fontFace(state)
+  if (rule !== null) {
+    return binding.removeFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
+  }
   const result = binding.styleRemove(state.context, sourceOf(state), propertyName(property))
   if (result === null) {
     return ''
@@ -111,12 +136,15 @@ const styleState = (self: Platform): StyleState => StateImpl.state(self as CSSSt
 export const CSSStyleDeclaration = {
   get_cssText(_: Realm, self: Platform): string {
     const state = styleState(self)
-    return state.computed !== null ? '' : binding.styleText(state.context, sourceOf(state))
+    if (state.computed !== null) {
+      return ''
+    }
+    return fontFace(state) !== null ? sourceOf(state) : binding.styleText(state.context, sourceOf(state))
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
     checkWritable(R, state)
-    commit(R, state, binding.styleText(state.context, value))
+    commit(R, state, fontFace(state) !== null ? value : binding.styleText(state.context, value))
   },
   get_length(_: Realm, self: Platform): number {
     const state = styleState(self)
@@ -132,7 +160,9 @@ export const CSSStyleDeclaration = {
   getPropertyValue: (_: Realm, self: Platform, property: string) => getValue(styleState(self), property),
   getPropertyPriority(_: Realm, self: Platform, property: string): string {
     const state = styleState(self)
-    return state.computed === null && binding.styleImportant(state.context, sourceOf(state), propertyName(property))
+    return state.computed === null &&
+      fontFace(state) === null &&
+      binding.styleImportant(state.context, sourceOf(state), propertyName(property))
       ? 'important'
       : ''
   },
@@ -155,6 +185,35 @@ export function inlineStyle(R: Realm, self: Platform): object {
     self,
   )) as object
 }
+
+export const fontFaceStyle = (R: Realm, sheet: number, key: number, owner: object): object =>
+  tie(
+    create(R, IFACE.CSSFontFaceDescriptors, CSSStyleDeclarationImpl, [
+      {
+        element: 0,
+        readonly: false,
+        text: '',
+        names: null,
+        computed: null,
+        context: 0,
+        rule: { sheet, key, fontFace: true },
+      },
+    ]),
+    owner,
+  )
+
+const descriptorName = (attribute: string): string =>
+  attribute.includes('-') ? attribute : attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+
+export const CSSFontFaceDescriptors = Object.fromEntries(
+  ATTRIBUTES.CSSFontFaceDescriptors.flatMap((attribute) => [
+    [`get_${attribute}`, (_: Realm, self: Platform) => getValue(styleState(self), descriptorName(attribute))],
+    [
+      `set_${attribute}`,
+      (R: Realm, self: Platform, value: string) => setValue(R, styleState(self), descriptorName(attribute), value, ''),
+    ],
+  ]),
+)
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
