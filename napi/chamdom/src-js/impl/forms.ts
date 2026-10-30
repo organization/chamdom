@@ -497,7 +497,34 @@ export function isChecked(id: number): boolean {
   return state !== undefined && state.checkedSet ? state.checked : getAttributeValue(id, 'checked') !== null
 }
 
-function radioGroup(id: number): number[] {
+export function isRadioNavigationTarget(id: number): boolean {
+  if (!isHTML(id, 'input') || inputType(id) !== 'radio') {
+    return true
+  }
+  const group = radioGroup(id, true).filter((radio) => !isDisabled(radio))
+  return group.length === 0 || (group.find(isChecked) ?? group[0]) === id
+}
+
+export function nextRadio(id: number, forward: boolean): number {
+  if (!isHTML(id, 'input') || inputType(id) !== 'radio') {
+    return 0
+  }
+  const group = radioGroup(id, true).filter((radio) => radio === id || !isDisabled(radio))
+  const index = group.indexOf(id)
+  const next = group[(index + (forward ? 1 : group.length - 1)) % group.length]
+  return next === undefined || next === id ? 0 : next
+}
+
+export function checkRadio(R: Realm, id: number): void {
+  if (isChecked(id)) {
+    return
+  }
+  setChecked(id, true, true)
+  fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
+  fire(R, wrap(id)!, 'change', { bubbles: true })
+}
+
+function radioGroup(id: number, self = false): number[] {
   const name = getAttributeValue(id, 'name')
   if (name === null || name === '') {
     return []
@@ -510,7 +537,7 @@ function radioGroup(id: number): number[] {
   const group: number[] = []
   for (let node = root; node !== 0; node = following(node, root)) {
     if (
-      node !== id &&
+      (self || node !== id) &&
       isHTML(node, 'input') &&
       inputType(node) === 'radio' &&
       getAttributeValue(node, 'name') === name &&
