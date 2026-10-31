@@ -44,6 +44,7 @@ use taffy::{
 };
 
 use self::fonts::TextContext;
+use self::table::TableWrapper;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::ensure_sufficient_stack;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
@@ -516,12 +517,13 @@ impl Tree {
         HashMap<NodeId, ContainerScrollState>,
     ) {
         let (mut styles, generated) = self.collect_styles(root);
-        self.emulate_tables(document, &mut styles);
+        let wrappers = self.emulate_tables(document, &mut styles);
         let key = self.layout_key(document);
         let mut builder = Builder {
             tree: self,
             document,
             styles: &styles,
+            wrappers: &wrappers,
             generated: &generated,
             boxes: Vec::new(),
             principal: HashMap::new(),
@@ -588,19 +590,8 @@ impl Tree {
                     .intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE)
             })
             .filter_map(|(node, _)| {
-                let item = &layout.boxes[*layout.principal.get(node)?];
-                let size = item.layout.size;
-                let border = item.layout.border;
-                let padding = item.layout.padding;
-                Some((
-                    *node,
-                    [
-                        (size.width - border.left - border.right - padding.left - padding.right)
-                            .max(0.0),
-                        (size.height - border.top - border.bottom - padding.top - padding.bottom)
-                            .max(0.0),
-                    ],
-                ))
+                let content = content_size(&layout.boxes[*layout.principal.get(node)?]);
+                Some((*node, [content.width, content.height]))
             })
             .collect();
         let scroll_states = styles
@@ -1833,6 +1824,7 @@ struct Builder<'a> {
     tree: &'a Tree,
     document: NodeId,
     styles: &'a HashMap<NodeId, Arc<ComputedValues>>,
+    wrappers: &'a HashMap<NodeId, TableWrapper>,
     generated: &'a Generated,
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
@@ -1890,6 +1882,24 @@ impl Builder<'_> {
         let display = style.get_box().display;
         if display.is_none() || display.is_contents() {
             return None;
+        }
+        if let Some(wrapper) = self.wrappers.get(&element) {
+            let index = self.push(element, false, wrapper.style.clone(), Kind::FlowRoot);
+            self.principal.insert(element, index);
+            for &caption in &wrapper.before {
+                if let Some(child) = self.element_box(caption) {
+                    self.boxes[index].children.push(child);
+                }
+            }
+            let grid = self.push(element, true, style, Kind::Grid);
+            self.boxes[index].children.push(grid);
+            self.queue.push((grid, element));
+            for &caption in &wrapper.after {
+                if let Some(child) = self.element_box(caption) {
+                    self.boxes[index].children.push(child);
+                }
+            }
+            return Some(index);
         }
         let replaced = replaced_size(self.tree, element, &style).is_some();
         if !replaced && inline_flow(display) && !is_out_of_flow(&style) {
@@ -2136,11 +2146,21 @@ impl Builder<'_> {
     fn build_items(&mut self, index: usize, element: NodeId) {
         let mut items = Vec::new();
         self.flatten(element, &mut items);
+        let captions = self
+            .wrappers
+            .get(&element)
+            .map(|wrapper| [&wrapper.before[..], &wrapper.after[..]]);
         let mut run = Vec::new();
         for item in items {
             let child_box = match item {
                 Item::Text(_) => {
                     run.push(item);
+                    continue;
+                }
+                Item::Element(child)
+                    if captions
+                        .is_some_and(|lists| lists.iter().any(|list| list.contains(&child))) =>
+                {
                     continue;
                 }
                 Item::Element(child) => {
