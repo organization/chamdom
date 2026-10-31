@@ -709,6 +709,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.nth-child-of.enabled", true);
         style_config::set_pref!("layout.css.class-prefix-selector.enabled", true);
         style_config::set_pref!("layout.css.has-slotted-argument.enabled", true);
+        style_config::set_pref!("layout.css.host-context.enabled", true);
         style_config::set_pref!("layout.css.at-scope.enabled", true);
         style_config::set_pref!("layout.css.starting-style-at-rules.enabled", true);
         style_config::set_pref!("layout.css.properties-and-values.enabled", true);
