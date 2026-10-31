@@ -28,7 +28,7 @@ import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
 import { following, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
-import { RangeImpl, comparePoints, nodeLength } from './range.ts'
+import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
 
 export interface RectState {
   x: number
@@ -794,6 +794,7 @@ const DocumentOrShadowRoot = {
 const Document = {
   ...DocumentOrShadowRoot,
   caretPositionFromPoint,
+  caretRangeFromPoint,
   get_scrollingElement(_: Realm, self: Platform): object | null {
     return wrap(scrollingElement(docId(self)))
   },
@@ -1052,8 +1053,7 @@ const CaretPosition = {
   },
 }
 
-function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
-  const document = docId(self)
+function caretAt(document: number, x: number, y: number): { node: number; offset: number } | null {
   const view = viewport(document)
   if (hooks.defaultView(document) === null || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
     return null
@@ -1061,10 +1061,20 @@ function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number):
   syncStates(document)
   const [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
   if (node !== undefined) {
-    return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
+    return { node, offset }
   }
   const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
-  return element === undefined ? null : create(R, IFACE.CaretPosition, CaretImpl, [{ node: element, offset: 0 }])
+  return element === undefined ? null : { node: element, offset: 0 }
+}
+
+function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
+  const caret = caretAt(docId(self), x, y)
+  return caret === null ? null : create(R, IFACE.CaretPosition, CaretImpl, [caret])
+}
+
+function caretRangeFromPoint(R: Realm, self: Platform, x = 0, y = 0): object | null {
+  const caret = caretAt(docId(self), x, y)
+  return caret === null ? null : collapsedRange(R, caret.node, kindOf(caret.node) === ELEMENT_NODE ? 0 : caret.offset)
 }
 
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
