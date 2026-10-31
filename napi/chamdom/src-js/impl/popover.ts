@@ -1104,8 +1104,25 @@ interface Pointer {
   over: number[]
 }
 
-const pointers = new Map<number, Pointer>()
-let mouseOver: number[] = []
+interface Input {
+  pointers: Map<number, Pointer>
+  mouseOver: number[]
+}
+
+const inputs = new WeakMap<Realm, Input>()
+
+function inputOf(R: Realm): Input {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  let input = inputs.get(top)
+  if (input === undefined) {
+    input = { pointers: new Map(), mouseOver: [] }
+    inputs.set(top, input)
+  }
+  return input
+}
 
 const BOUNDARY_TRIGGERS = new Set(['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup'])
 
@@ -1216,11 +1233,17 @@ function boundaryEvents(
   }
 }
 
-function updateBoundary(kind: 'pointer' | 'mouse', pointer: Pointer | undefined, node: number, init: object): void {
-  const old = pointer === undefined ? mouseOver : pointer.over
+function updateBoundary(
+  kind: 'pointer' | 'mouse',
+  input: Input,
+  pointer: Pointer | undefined,
+  node: number,
+  init: object,
+): void {
+  const old = pointer === undefined ? input.mouseOver : pointer.over
   const next = node === 0 ? [] : framePath(node)
   if (pointer === undefined) {
-    mouseOver = next
+    input.mouseOver = next
   } else {
     pointer.over = next
   }
@@ -1247,8 +1270,9 @@ export function pointerRemoved(node: number, parent: number): void {
     const index = path.findIndex(removed)
     return index === -1 ? path : [...path.slice(0, index), ...(kindOf(parent) === ELEMENT_NODE ? [parent] : [])]
   }
-  mouseOver = replace(mouseOver)
-  for (const pointer of pointers.values()) {
+  const input = inputOf(realmOfNode(parent))
+  input.mouseOver = replace(input.mouseOver)
+  for (const pointer of input.pointers.values()) {
     pointer.over = replace(pointer.over)
     if (pointer.pending !== 0 && removed(pointer.pending)) {
       pointer.pending = 0
@@ -1267,7 +1291,8 @@ const POINTER_TYPES = new Set([
   'pointerleave',
 ])
 
-function pointerOf(id: number): Pointer {
+function pointerOf(R: Realm, id: number): Pointer {
+  const { pointers } = inputOf(R)
   let pointer = pointers.get(id)
   if (pointer === undefined) {
     pointer = { pressed: false, pending: 0, override: 0, over: [] }
@@ -1277,7 +1302,7 @@ function pointerOf(id: number): Pointer {
 }
 
 function processPendingCapture(R: Realm, pointerId: number, init: Record<string, unknown>): void {
-  const pointer = pointerOf(pointerId)
+  const pointer = pointerOf(R, pointerId)
   const event = { bubbles: true, composed: true, pointerId, pointerType: init.pointerType, isPrimary: init.isPrimary }
   if (pointer.override !== 0 && pointer.override !== pointer.pending && connected(pointer.override)) {
     fire(R, wrap(pointer.override)!, 'lostpointercapture', event, IFACE.PointerEvent)
@@ -1289,7 +1314,7 @@ function processPendingCapture(R: Realm, pointerId: number, init: Record<string,
 }
 
 function activePointer(R: Realm, pointerId: number): Pointer {
-  const pointer = pointers.get(pointerId) ?? (pointerId === 1 ? pointerOf(1) : undefined)
+  const pointer = inputOf(R).pointers.get(pointerId) ?? (pointerId === 1 ? pointerOf(R, 1) : undefined)
   if (pointer === undefined) {
     throw domException(R, 'NotFoundError', 'There is no active pointer with the given id.')
   }
@@ -1314,8 +1339,8 @@ const POINTER_CAPTURE = {
       pointer.pending = 0
     }
   },
-  hasPointerCapture: (_: Realm, self: Platform, pointerId: number) =>
-    pointers.get(pointerId)?.pending === idOfSelf(self),
+  hasPointerCapture: (R: Realm, self: Platform, pointerId: number) =>
+    inputOf(R).pointers.get(pointerId)?.pending === idOfSelf(self),
 }
 
 function accessKeyElement(document: number, key: string): number {
@@ -1348,7 +1373,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   const pointerId = POINTER_TYPES.has(state.type) && typeof init.pointerId === 'number' ? init.pointerId : undefined
   const hit = nodeId(target)
   if (pointerId !== undefined) {
-    const pointer = pointerOf(pointerId)
+    const pointer = pointerOf(R, pointerId)
     if (state.type === 'pointerdown') {
       pointer.pressed = true
     }
@@ -1365,7 +1390,8 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (node !== 0 && BOUNDARY_TRIGGERS.has(state.type)) {
     updateBoundary(
       state.type.startsWith('pointer') ? 'pointer' : 'mouse',
-      pointerId === undefined ? undefined : pointerOf(pointerId),
+      inputOf(R),
+      pointerId === undefined ? undefined : pointerOf(R, pointerId),
       node,
       init,
     )
@@ -1407,12 +1433,12 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   dropCancelableIfPassive(impl, target)
   const notCanceled = dispatch(R, impl, target)
   if (pointerId !== undefined && (state.type === 'pointerup' || state.type === 'pointercancel')) {
-    const pointer = pointerOf(pointerId)
+    const pointer = pointerOf(R, pointerId)
     pointer.pressed = false
     pointer.pending = 0
     processPendingCapture(R, pointerId, init)
     const hover = init.pointerType !== 'touch' && state.type === 'pointerup'
-    updateBoundary('pointer', pointer, hover && connected(hit) ? hit : 0, init)
+    updateBoundary('pointer', inputOf(R), pointer, hover && connected(hit) ? hit : 0, init)
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled && windowFullyActive(global)) {
     if (!loseAllInterest(global, node === 0 ? R.document : ownerDocumentOf(node))) {
