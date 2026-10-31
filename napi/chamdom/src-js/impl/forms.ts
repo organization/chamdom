@@ -781,6 +781,9 @@ export const displaySize = (select: number): number => {
 export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1
 
 function setSelected(option: number, selected: boolean): void {
+  if (selected) {
+    enableMutationLog()
+  }
   const state = controlState(option)
   if (state.selected !== selected || !state.selectedSet) {
     bumpAttributeVersion()
@@ -1071,6 +1074,21 @@ export function flushSelectedContent(R: Realm): void {
     optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
   )
   const changed = new Map<number, boolean>()
+  const winners = new Map<number, number>()
+  for (const option of batches.flat()) {
+    const select = isHTML(option, 'option') ? selectOf(option) : 0
+    if (select !== 0 && !isMultiple(select) && optionSelected(option)) {
+      winners.set(select, option)
+    }
+  }
+  for (const [select, winner] of winners) {
+    for (const other of optionsOf(select)) {
+      if (other !== winner && optionSelected(other)) {
+        setSelected(other, false)
+        changed.set(select, true)
+      }
+    }
+  }
   roots.forEach((root, index) => {
     const later = roots.slice(index + 1)
     for (const option of batches[index]) {
