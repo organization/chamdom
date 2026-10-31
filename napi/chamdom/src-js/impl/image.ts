@@ -853,6 +853,8 @@ export function imageInserted(id: number): void {
     (state.state === 'unavailable' && !state.pending && !deferred.has(id) && state.source !== null)
   ) {
     updateImageData(id)
+  } else if (deferred.has(id) && isConnected(id)) {
+    scheduleRendering(realmOfNode(id))
   }
 }
 
