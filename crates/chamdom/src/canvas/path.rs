@@ -292,15 +292,19 @@ impl CanvasPath {
             return Err(PathError::IndexSize);
         }
         let sweep = if anticlockwise {
-            if start - end >= TAU {
+            let sweep = (start - end).rem_euclid(TAU);
+            if start - end >= TAU || (sweep == 0.0 && end > start) {
                 -TAU
             } else {
-                -(start - end).rem_euclid(TAU)
+                -sweep
             }
-        } else if end - start >= TAU {
-            TAU
         } else {
-            (end - start).rem_euclid(TAU)
+            let sweep = (end - start).rem_euclid(TAU);
+            if end - start >= TAU || (sweep == 0.0 && start > end) {
+                TAU
+            } else {
+                sweep
+            }
         };
         let arc = Arc {
             center,
