@@ -80,6 +80,7 @@ export interface DocumentState {
   sandbox?: string[]
   domain?: string
   ignoreDestructiveWrites: number
+  firstPaint?: number
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -107,9 +108,14 @@ export function documentState(document: number): DocumentState {
   return state
 }
 
+export function syncDocumentBase(document: number): void {
+  binding.setDocumentBase(document, fallbackBaseURL(document), documentState(document).baseURLOverride)
+}
+
 export function registerDocument(R: Realm, document: number, state: Partial<DocumentState> = {}, iface?: number): void {
   documentRealms[document] = R
   Object.assign(documentState(document), state)
+  syncDocumentBase(document)
   if (state.browsingContext === true) {
     pinDocument(document)
   }
@@ -157,9 +163,40 @@ export function baseURL(document: number): string {
   }
 }
 
+const SPECIAL_QUERY_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'file:'])
+const UTF8_OUTPUTS = new Set(['UTF-8', 'UTF-16LE', 'UTF-16BE', 'replacement'])
+
+function encodeQuery(value: string, encoding: string): string {
+  const fragment = value.indexOf('#')
+  const start = value.indexOf('?')
+  if (start === -1 || (fragment !== -1 && fragment < start)) {
+    return value
+  }
+  const end = fragment === -1 ? value.length : fragment
+  let query = ''
+  for (const character of value.slice(start + 1, end)) {
+    if (character.charCodeAt(0) < 0x80) {
+      query += character
+      continue
+    }
+    const bytes = binding.encodeText(character, encoding)
+    query +=
+      bytes[0] === 0x26
+        ? `%26%23${character.codePointAt(0)}%3B`
+        : Array.from(bytes, (byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`).join('')
+  }
+  return value.slice(0, start + 1) + query + value.slice(end)
+}
+
 export function parseURL(document: number, value: string): URL | null {
   try {
-    return new URL(value, baseURL(document))
+    const base = baseURL(document)
+    const url = new URL(value, base)
+    const encoding = documentState(document).encoding
+    if (UTF8_OUTPUTS.has(encoding) || !SPECIAL_QUERY_SCHEMES.has(url.protocol) || !/[^\0-\x7f]/.test(value)) {
+      return url
+    }
+    return new URL(encodeQuery(value, encoding), base)
   } catch {
     return null
   }
@@ -352,6 +389,28 @@ function supportedNames(self: Platform): string[] {
 class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
 export const originOf = (document: number): string => documentState(document).origin ?? documentState(document).url
+
+export function checkSandboxedOrigin(R: Realm, document: number): void {
+  const sandbox = documentState(document).sandbox
+  if (sandbox !== undefined && !sandbox.includes('allow-same-origin')) {
+    throw domException(R, 'SecurityError', 'The document has an opaque origin.')
+  }
+}
+
+export function sameOriginDomain(first: number, second: number): boolean {
+  if (first === second) {
+    return true
+  }
+  const [a, b] = [first, second].map((document) => new URL(originOf(document)))
+  if (a.origin === 'null' || b.origin === 'null') {
+    return originOf(first) === originOf(second)
+  }
+  const [domainA, domainB] = [documentState(first).domain, documentState(second).domain]
+  if (domainA !== undefined || domainB !== undefined) {
+    return domainA === domainB && a.protocol === b.protocol
+  }
+  return a.origin === b.origin
+}
 
 function createHTMLDocument(R: Realm, title: string | undefined, creator: number): number {
   const document = newDocument(R, false, { contentType: 'text/html', origin: originOf(creator) })
@@ -567,8 +626,14 @@ export const Document = {
     state.domain = host
   },
   get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
-  get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
-  set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
+  get_cookie(R: Realm, self: Platform): string {
+    checkSandboxedOrigin(R, docOf(self))
+    return hooks.getCookie(docOf(self))
+  },
+  set_cookie(R: Realm, self: Platform, value: string): void {
+    checkSandboxedOrigin(R, docOf(self))
+    hooks.setCookie(docOf(self), value)
+  },
   get_lastModified(_: Realm, self: Platform): string {
     const date = documentState(docOf(self)).lastModified ?? new Date()
     const pad = (value: number): string => `${value}`.padStart(2, '0')

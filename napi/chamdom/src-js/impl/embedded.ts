@@ -39,12 +39,4 @@ export const embeddedImplementations = {
   ...mediaImplementations,
   ...textTrackImplementations,
   HTMLMediaElement: { ...mediaImplementations.HTMLMediaElement, ...textTrackImplementations.HTMLMediaElement },
-  HTMLObjectElement: {
-    get_contentDocument: () => null,
-    get_contentWindow: () => null,
-    getSVGDocument: () => null,
-  },
-  HTMLEmbedElement: {
-    getSVGDocument: () => null,
-  },
 }

@@ -25,6 +25,7 @@ use style::context::{
     RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext, StyleContext,
     ThreadLocalStyleContext,
 };
+use style::custom_properties::AttrTaint;
 use style::data::{ElementData, ElementDataMut, ElementDataRef, ElementDataWrapper, ElementStyles};
 use style::device::Device;
 use style::device::servo::{FontMetricsProvider, MediaData};
@@ -34,6 +35,7 @@ use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::media_queries::{MediaList, MediaType};
+use style::parser::{Parse, ParserContext};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
@@ -64,8 +66,10 @@ use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::FontSize;
+use style::values::specified::color::{ColorScheme, ColorSchemeFlags};
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
+use style_traits::ParsingMode;
 
 use crate::animation::{Animations, Cx, recascade};
 use crate::layout::takes_size_containment;
@@ -959,7 +963,7 @@ pub(crate) struct ShadowStyle {
     version: u32,
 }
 
-type DeviceInputs = ((f32, f32), (f32, f32), Preferences);
+type DeviceInputs = ((f32, f32), (f32, f32), Preferences, u8);
 
 fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
     let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
@@ -967,7 +971,25 @@ fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
         viewport,
         record.screen.unwrap_or(viewport),
         record.preferences,
+        record.page_color_schemes,
     )
+}
+
+fn parse_color_scheme(text: &str) -> Option<ColorScheme> {
+    let context = ParserContext::new(
+        Origin::Author,
+        &URL_DATA,
+        Some(CssRuleType::Style),
+        ParsingMode::DEFAULT,
+        selectors::matching::QuirksMode::NoQuirks,
+        std::borrow::Cow::default(),
+        None,
+        None,
+        AttrTaint::default(),
+    );
+    cssparser::Parser::new(text)
+        .parse_entirely(|parser| ColorScheme::parse(&context, parser))
+        .ok()
 }
 
 pub(crate) struct DocumentStyle {
@@ -992,8 +1014,8 @@ impl DocumentStyle {
 }
 
 pub(crate) fn make_device(record: &DocumentRecord) -> Device {
-    let (viewport, screen, preferences) = device_inputs(record);
-    Device::new(
+    let (viewport, screen, preferences, page_color_schemes) = device_inputs(record);
+    let mut device = Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DefaultFontMetrics),
         MediaData {
@@ -1014,7 +1036,9 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
             prefers_reduced_transparency: preferences.reduced_transparency,
             prefers_reduced_data: preferences.reduced_data,
         },
-    )
+    );
+    device.set_page_color_schemes(ColorSchemeFlags::from_bits_truncate(page_color_schemes));
+    device
 }
 
 pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
@@ -1284,6 +1308,22 @@ impl Tree {
         ]
     }
 
+    fn page_color_schemes(&self, document: NodeId) -> u8 {
+        self.descendants(document)
+            .filter_map(|node| self.element(node))
+            .filter(|element| {
+                element.name.ns == ns!(html)
+                    && element.name.local == local_name!("meta")
+                    && element
+                        .attribute(&ns!(), &local_name!("name"))
+                        .is_some_and(|name| name.eq_ignore_ascii_case("color-scheme"))
+            })
+            .find_map(|element| {
+                parse_color_scheme(element.attribute(&ns!(), &local_name!("content"))?)
+            })
+            .map_or(0, |scheme| scheme.bits.bits())
+    }
+
     pub(crate) fn prepare_styles(&mut self, document: NodeId) {
         if self
             .styles
@@ -1291,6 +1331,11 @@ impl Tree {
             .is_some_and(|style| style.prepared == Some(self.prepared_key()))
         {
             return;
+        }
+        let schemes = self.page_color_schemes(document);
+        if self.document(document).page_color_schemes != schemes {
+            self.store.document_mut(document).page_color_schemes = schemes;
+            self.update_device(document);
         }
         let quirks = self.document(document).quirks_mode;
         let inputs = device_inputs(self.document(document));
@@ -1468,30 +1513,31 @@ impl Tree {
 
     fn refresh_inline_style(&mut self, element: NodeId, quirks: QuirksMode) {
         let lock = self.store.style_lock.clone();
-        let record = self.store.element_mut(element);
+        let Some(record) = self.store.element(element) else {
+            return;
+        };
         let source = record
             .attribute(&ns!(), &local_name!("style"))
             .map(str::to_owned);
-        match source {
-            None => record.inline_style = None,
-            Some(source) => {
-                if record
-                    .inline_style
-                    .as_ref()
-                    .is_some_and(|(old, _)| *old == source)
-                {
-                    return;
-                }
-                let block = parse_style_attribute(
-                    &source,
-                    &URL_DATA,
-                    None,
-                    selector_quirks_mode(quirks),
-                    CssRuleType::Style,
-                );
-                record.inline_style = Some((source, Arc::new(lock.wrap(block))));
-            }
+        let Some(source) = source else {
+            self.store.element_mut(element).inline_style = None;
+            return;
+        };
+        if record
+            .inline_style
+            .as_ref()
+            .is_some_and(|(old, _)| *old == source)
+        {
+            return;
         }
+        let block = parse_style_attribute(
+            &source,
+            &self.document_base(self.owner_document(element)),
+            None,
+            selector_quirks_mode(quirks),
+            CssRuleType::Style,
+        );
+        self.store.element_mut(element).inline_style = Some((source, Arc::new(lock.wrap(block))));
     }
 
     pub fn set_scripting(&mut self, document: NodeId, scripting: bool) {

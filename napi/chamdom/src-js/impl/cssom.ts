@@ -1,5 +1,5 @@
 import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
-import { linkSheetURL } from '../loader.ts'
+import { linkOriginClean, linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName, isConnected } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
@@ -230,10 +230,31 @@ const StyleSheet = {
   },
 }
 
+function cleanSheetState(R: Realm, self: Platform): ReturnType<typeof sheetState> {
+  const state = sheetState(self)
+  const owner = binding.sheetOwner(state.sheet)
+  if (owner !== 0 && elementLocalName(owner) === 'link' && !linkOriginClean(owner)) {
+    throw domException(R, 'SecurityError', 'Cannot access rules of a cross-origin style sheet.')
+  }
+  return state
+}
+
 const CSSStyleSheet = {
-  construct(R: Realm, newTarget: Function, options: { media?: unknown; disabled?: boolean }): object {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    options: { baseURL?: string | null; media?: unknown; disabled?: boolean },
+  ): object {
     const media = typeof options.media === 'string' ? options.media : undefined
-    const sheet = binding.createSheet(R.document, media)
+    let base: string | undefined
+    if (options.baseURL !== undefined && options.baseURL !== null) {
+      const parsed = parseURL(R.document, options.baseURL)
+      if (parsed === null) {
+        throw domException(R, 'NotAllowedError', 'The base URL is not valid.')
+      }
+      base = parsed.href
+    }
+    const sheet = binding.createSheet(R.document, media, base)
     const object = create(
       R,
       IFACE.CSSStyleSheet,
@@ -249,22 +270,22 @@ const CSSStyleSheet = {
   },
   get_ownerRule: (_: Realm, self: Platform) => ownerRuleOf(sheetState(self)),
   get_cssRules(R: Realm, self: Platform): object {
-    const state = sheetState(self)
+    const state = cleanSheetState(R, self)
     return (state.rules ??= ruleList(R, state.sheet, 0, null, self))
   },
   get_rules: (R: Realm, self: Platform) => CSSStyleSheet.get_cssRules(R, self),
   insertRule: (R: Realm, self: Platform, rule: string, index: number) =>
-    insert(R, sheetState(self).sheet, 0, rule, index),
+    insert(R, cleanSheetState(R, self).sheet, 0, rule, index),
   deleteRule(R: Realm, self: Platform, index: number): void {
-    remove(R, sheetState(self).sheet, 0, index)
+    remove(R, cleanSheetState(R, self).sheet, 0, index)
   },
   addRule(R: Realm, self: Platform, selector: string, style: string, index?: number): number {
-    const sheet = sheetState(self).sheet
+    const sheet = cleanSheetState(R, self).sheet
     insert(R, sheet, 0, `${selector} { ${style} }`, index ?? entries(sheet, 0).length / 2)
     return -1
   },
   removeRule(R: Realm, self: Platform, index: number): void {
-    remove(R, sheetState(self).sheet, 0, index)
+    remove(R, cleanSheetState(R, self).sheet, 0, index)
   },
   replaceSync(R: Realm, self: Platform, text: string): void {
     const state = sheetState(self)

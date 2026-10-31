@@ -45,6 +45,7 @@ import {
   documentState,
   documentStates,
   registerDocument,
+  sameOriginDomain,
 } from './document.ts'
 import {
   DOMTokenList,
@@ -96,6 +97,7 @@ import {
   documentOpen,
   documentWrite,
   forgetResources,
+  linkDisabledRemoved,
   loadLink,
   scriptAsync,
   scriptSourceSet,
@@ -428,12 +430,22 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   ) {
     scriptSourceSet(id)
   }
-  if (localName === 'src' || localName === 'srcdoc') {
+  const embedding = namespaceOf(id) === NS_HTML ? elementLocalName(id) : ''
+  if (
+    localName === 'src' ||
+    localName === 'srcdoc' ||
+    (localName === 'data' && embedding === 'object') ||
+    (localName === 'type' &&
+      (embedding === 'embed' || (embedding === 'object' && getAttributeValue(id, 'data') === null)))
+  ) {
     hooks.frameAttributeChanged(id)
   } else if (localName === 'width' || localName === 'height' || localName === 'style') {
     hooks.frameResized(id)
   }
   if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
+    if (localName === 'disabled' && value === null) {
+      linkDisabledRemoved(id)
+    }
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
@@ -766,16 +778,24 @@ implementations.HTMLScriptElement = {
     }
   },
 }
+function contentDocument(R: Realm, element: number): object | null {
+  const window = hooks.contentWindow(element)
+  const document = window === null ? null : (Reflect.get(window, 'document') as object)
+  return document !== null && sameOriginDomain(nodeIdOf(document), R.document) ? document : null
+}
+
+function svgDocument(R: Realm, element: number): object | null {
+  const document = contentDocument(R, element)
+  return document !== null && documentState(nodeIdOf(document)).contentType === 'image/svg+xml' ? document : null
+}
+
 const frameElement = {
   ...loadingAttribute,
   get_srcdoc: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'srcdoc') ?? '',
   set_srcdoc: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'srcdoc', value),
   get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
-  get_contentDocument(_: Realm, self: Platform): object | null {
-    const window = hooks.contentWindow(idOfSelf(self))
-    return window === null ? null : (Reflect.get(window, 'document') as object)
-  },
-  getSVGDocument: () => null,
+  get_contentDocument: (R: Realm, self: Platform) => contentDocument(R, idOfSelf(self)),
+  getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
 }
 implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement }
 implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement }
@@ -787,6 +807,16 @@ implementations.MathMLElement = {
   focus: HTMLElement.focus,
   blur: HTMLElement.blur,
   get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
+}
+implementations.HTMLObjectElement = {
+  ...implementations.HTMLObjectElement,
+  get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
+  get_contentDocument: (R: Realm, self: Platform) => contentDocument(R, idOfSelf(self)),
+  getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
+}
+implementations.HTMLEmbedElement = {
+  ...implementations.HTMLEmbedElement,
+  getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
 }
 implementations.SVGElement = {
   get_dataset: HTMLElement.get_dataset,
@@ -845,7 +875,14 @@ implementations.HTMLStyleElement = {
 implementations.HTMLLinkElement = {
   ...implementations.HTMLLinkElement,
   get_sheet: ownerSheet,
-  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['alternate', 'stylesheet']),
+  get_relList: (R: Realm, self: Platform) =>
+    tokenList(R, self, 'rel', ['alternate', 'expect', 'modulepreload', 'stylesheet']),
+}
+const linkRelList = {
+  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['noopener', 'noreferrer', 'opener']),
+}
+for (const name of ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLFormElement']) {
+  implementations[name] = { ...implementations[name], ...linkRelList }
 }
 
 for (const [name, entry] of Object.entries(formImplementations)) {

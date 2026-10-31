@@ -1,11 +1,11 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, TEXT_NODE, binding, elementLocalName } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
-import { bodyOf } from './document.ts'
+import { bodyOf, documentState } from './document.ts'
 import { fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
 import { metrics, rect, viewportRect } from './geometry.ts'
@@ -14,7 +14,7 @@ import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
-import { isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { animationsWanted, updateAnimations } from './animations.ts'
@@ -228,6 +228,43 @@ function updateRendering(R: Realm): void {
     return
   }
   loadVisibleImages(R)
+  markPaintTiming(R, time)
+}
+
+const CONTENTFUL = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select'])
+
+function contentful(document: number): boolean {
+  const body = bodyOf(document)
+  let found = false
+  forEachDescendant(body === 0 ? document : body, (id) => {
+    const kind = kindOf(id)
+    const element = kind === TEXT_NODE ? parentOf(id) : kind === ELEMENT_NODE ? id : 0
+    if (
+      element !== 0 &&
+      kindOf(element) === ELEMENT_NODE &&
+      (kind === ELEMENT_NODE ? CONTENTFUL.has(elementLocalName(id)) : binding.data(id).trim() !== '') &&
+      isBeingRendered(element)
+    ) {
+      found = true
+    }
+    return found
+  })
+  return found
+}
+
+function markPaintTiming(R: Realm, time: number): void {
+  const state = documentState(R.document)
+  if (R.visual && state.firstPaint === undefined && contentful(R.document)) {
+    state.firstPaint = time
+  }
+}
+
+export function paintTimes(R: Realm): number | undefined {
+  const time = documentState(R.document).firstPaint
+  if (time === undefined && R.visual && !hooks.renderBlocked(R.document)) {
+    scheduleRendering(R)
+  }
+  return time
 }
 
 const flatParent = (id: number): number => {

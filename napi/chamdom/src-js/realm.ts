@@ -30,6 +30,14 @@ export interface Realm {
   notImplemented: ((message: string) => void) | undefined
   runScripts: boolean
   frame: { element: number; parent: Realm; release?: () => void; navigation?: number } | undefined
+  auxiliary?: {
+    creator: number
+    navigator: Realm
+    sandbox?: string[]
+    runScripts: boolean
+    navigation?: number
+    release?: () => void
+  }
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined

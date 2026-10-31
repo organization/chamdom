@@ -7,7 +7,7 @@ import vm from 'node:vm'
 
 import * as toughCookie from 'tough-cookie'
 
-import { documentState } from '../impl/document.ts'
+import { documentState, syncDocumentBase } from '../impl/document.ts'
 import { toBytes } from '../encoding.ts'
 import type { CookieAccess, NetworkFetcher } from '../redirects.ts'
 import { binding, isXMLDocument } from '../native.ts'
@@ -358,6 +358,7 @@ export class JSDOM {
       }
       const document = nodeId(this[kWindow].document)
       documentState(document).url = url.href
+      syncDocumentBase(document)
     }
   }
 
