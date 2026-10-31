@@ -356,6 +356,24 @@ impl<'a> ElementRef<'a> {
         self.contained_text_auto_directionality(false)
     }
 
+    pub(crate) fn has_slotted_state(self) -> ElementState {
+        let store = self.store();
+        let has_slotted = self.shadow_host_of_slot().is_some()
+            && store.assigned_nodes.get(&self.node()).is_some_and(|nodes| {
+                nodes.iter().any(|&node| {
+                    Self::new(store, node).is_none_or(|element| {
+                        element.shadow_host_of_slot().is_none()
+                            || !element.has_slotted_state().is_empty()
+                    })
+                })
+            });
+        if has_slotted {
+            ElementState::HAS_SLOTTED
+        } else {
+            ElementState::empty()
+        }
+    }
+
     fn shadow_host_of_slot(self) -> Option<Self> {
         let store = self.store();
         let root = store.root(self.node());
@@ -578,6 +596,7 @@ impl Element for ElementRef<'_> {
                 return !flag.is_empty() && self.direction_state().contains(flag);
             }
             NonTSPseudoClass::Heading(levels) => return levels.matches_state(self.heading_state()),
+            NonTSPseudoClass::HasSlotted => return !self.has_slotted_state().is_empty(),
             NonTSPseudoClass::CustomState(state) => return self.has_custom_state(&state.0),
             _ => {}
         }
