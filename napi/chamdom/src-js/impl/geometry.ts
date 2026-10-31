@@ -1010,7 +1010,7 @@ function scrollRectIntoView(
     scrolled.x = Math.min(left, Math.max(0, (extent?.scrollWidth ?? 0) - view.innerWidth))
     scrolled.y = Math.min(top, Math.max(0, (extent?.scrollHeight ?? 0) - view.innerHeight))
   }
-  const frame = frameOf(document)
+  const frame = options.container === 'nearest' ? undefined : frameOf(document)
   const box = frame === undefined ? null : metrics(frame.element)
   const origin = frame === undefined ? null : paddingOrigin(frame.element)
   if (
