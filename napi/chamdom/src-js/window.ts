@@ -386,6 +386,12 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   for (const [name, value] of Object.entries(R.exposed)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
+  Object.defineProperty(global, 'HTMLDocument', {
+    value: R.exposed.Document,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  })
   if (R.globalDescriptors !== undefined) {
     Object.defineProperties(global, Object.getOwnPropertyDescriptors(R.globalDescriptors))
   }
