@@ -421,7 +421,21 @@ function scrollSize(id: number, axis: 0 | 1): number {
   if (found === null || found.inline) {
     return 0
   }
-  const size = Math.round(axis === 0 ? found.scrollWidth : found.scrollHeight)
+  let size = axis === 0 ? found.scrollWidth : found.scrollHeight
+  const value = textEntryValue(id)
+  if (value !== null && value !== '') {
+    const scroll = storedScroll(id) ?? { left: 0, top: 0 }
+    const rects = binding.controlTextRects(id, value, 0, value.length, isHTML(id, 'textarea'))
+    for (let index = 0; index + 3 < rects.length; index += 4) {
+      size = Math.max(
+        size,
+        axis === 0
+          ? rects[index] + rects[index + 2] + scroll.left - found.x - found.border[3] + found.padding[1]
+          : rects[index + 1] + rects[index + 3] + scroll.top - found.y - found.border[0] + found.padding[2],
+      )
+    }
+  }
+  size = Math.round(size)
   return isViewportElement(id) ? Math.max(size, clientSize(id, axis)) : size
 }
 
