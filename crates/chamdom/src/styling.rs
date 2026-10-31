@@ -1690,6 +1690,28 @@ impl Tree {
         matches
     }
 
+    pub fn computed_custom_property_names(
+        &mut self,
+        element: NodeId,
+        pseudo: Option<&str>,
+    ) -> Vec<String> {
+        let style = match pseudo {
+            None => self.computed_style(element),
+            Some(name) => {
+                parse_pseudo(name).and_then(|pseudo| self.computed_pseudo_style(element, &pseudo))
+            }
+        };
+        let Some(style) = style else {
+            return Vec::new();
+        };
+        let properties = style.custom_properties();
+        (0..)
+            .map_while(|index| properties.property_at(index))
+            .filter(|(_, value)| value.is_some())
+            .map(|(name, _)| format!("--{name}"))
+            .collect()
+    }
+
     pub fn computed_value(
         &mut self,
         element: NodeId,
