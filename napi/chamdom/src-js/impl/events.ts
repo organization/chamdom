@@ -532,6 +532,14 @@ function targetInInactiveWindow(target: object): boolean {
   return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm)
 }
 
+function listenerRealm(callback: object, fallback: Realm): Realm {
+  try {
+    return callbackRealm(callback) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 function innerInvoke(
   state: EventState,
   event: Platform,
@@ -556,7 +564,7 @@ function innerInvoke(
     if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
       continue
     }
-    const window = state.realm.window
+    const window = listenerRealm(listener.callback, state.realm).window
     const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window)
     const currentEvent = windowState?.currentEvent
     if (windowState !== undefined && !invocationTargetInShadowTree) {
