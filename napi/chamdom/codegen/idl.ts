@@ -249,6 +249,7 @@ export function load(): Model {
         attribute EventHandler onchange;
       };
       partial interface SVGImageElement { Promise<undefined> decode(); };
+      partial interface Document { Range? caretRangeFromPoint(optional double x = 0, optional double y = 0); };
       [Exposed=Window] interface OpaqueRange : AbstractRange {
         DOMRectList getClientRects();
         DOMRect getBoundingClientRect();

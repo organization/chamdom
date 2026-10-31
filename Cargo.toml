@@ -64,6 +64,7 @@ stylo_malloc_size_of = { git = "https://github.com/organization/stylo", branch =
 stylo_static_prefs = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 stylo_taffy = { path = "vendor/stylo_taffy" }
 stylo_traits = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+taffy = { path = "vendor/taffy" }
 to_shmem = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 to_shmem_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 vello_cpu = { path = "vendor/vello_cpu" }

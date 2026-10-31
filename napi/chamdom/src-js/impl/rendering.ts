@@ -6,9 +6,10 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
-import { fire, reportException } from './events.ts'
+import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import { metrics, rect, viewportRect } from './geometry.ts'
+import { metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
@@ -215,6 +216,7 @@ function updateRendering(R: Realm): void {
   if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
     blur(R, focused)
   }
+  resnapViewport(document)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
@@ -267,6 +269,25 @@ export function paintTimes(R: Realm): number | undefined {
   return time
 }
 
+function resnapViewport(document: number): void {
+  const root = documentElementOf(document)
+  if (root === 0 || (binding.computedValue(root, 'scroll-snap-type') ?? 'none') === 'none') {
+    return
+  }
+  const view = hooks.defaultView(document) as {
+    scrollX: number
+    scrollY: number
+    scroll(options: { left: number; top: number; behavior: string }): unknown
+  } | null
+  if (view === null) {
+    return
+  }
+  const [left, top] = binding.layoutSnapDestination(root, view.scrollX, view.scrollY)
+  if (left !== view.scrollX || top !== view.scrollY) {
+    view.scroll({ left, top, behavior: 'instant' })
+  }
+}
+
 const flatParent = (id: number): number => {
   const parent = parentOf(id)
   return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
@@ -284,12 +305,17 @@ interface Boxes {
   content: [number, number]
   border: [number, number]
   offset: [number, number]
+  vertical: boolean
 }
 
 function boxes(id: number): Boxes {
   const found = metrics(id)
+  const svg = found === null ? svgContentSize(id) : null
+  if (svg !== null) {
+    return { content: svg, border: svg, offset: [0, 0], vertical: false }
+  }
   if (found === null || found.inline) {
-    return { content: [0, 0], border: [0, 0], offset: [0, 0] }
+    return { content: [0, 0], border: [0, 0], offset: [0, 0], vertical: false }
   }
   const [top, right, bottom, left] = found.border
   const [paddingTop, paddingRight, paddingBottom, paddingLeft] = found.padding
@@ -300,12 +326,14 @@ function boxes(id: number): Boxes {
     ],
     border: [found.width, found.height],
     offset: [paddingLeft, paddingTop],
+    vertical: !(binding.computedValue(id, 'writing-mode') ?? 'horizontal-tb').startsWith('horizontal'),
   }
 }
 
-function observedSize(observation: ResizeObservation): [number, number] {
-  const measured = boxes(observation.target)
-  return observation.box === 'border-box' ? measured.border : measured.content
+const logical = (size: [number, number], vertical: boolean): [number, number] => (vertical ? [size[1], size[0]] : size)
+
+function observedSize(observation: ResizeObservation, measured = boxes(observation.target)): [number, number] {
+  return logical(observation.box === 'border-box' ? measured.border : measured.content, measured.vertical)
 }
 
 const resizeState = (self: Platform): ResizeState => StateImpl.state(self as ResizeObserverImpl)
@@ -348,9 +376,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
       const state = resizeState(observer)
       const entries = state.active.map((observation) => {
         const measured = boxes(observation.target)
-        const current = observation.box === 'border-box' ? measured.border : measured.content
-        observation.inline = current[0]
-        observation.block = current[1]
+        ;[observation.inline, observation.block] = observedSize(observation, measured)
+        const border = logical(measured.border, measured.vertical)
+        const content = logical(measured.content, measured.vertical)
         next = Math.min(next, depth(observation.target))
         return create(R, IFACE.ResizeObserverEntry, EntryImpl, [
           {
@@ -363,9 +391,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
               measured.content[1],
               IFACE.DOMRectReadOnly,
             ),
-            borderBoxSize: Object.freeze([size(R, measured.border[0], measured.border[1])]),
-            contentBoxSize: Object.freeze([size(R, measured.content[0], measured.content[1])]),
-            devicePixelContentBoxSize: Object.freeze([size(R, measured.content[0], measured.content[1])]),
+            borderBoxSize: Object.freeze([size(R, border[0], border[1])]),
+            contentBoxSize: Object.freeze([size(R, content[0], content[1])]),
+            devicePixelContentBoxSize: Object.freeze([size(R, content[0], content[1])]),
           },
         ])
       })
@@ -373,7 +401,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
       try {
         Reflect.apply(state.callback, observer, [entries, observer])
       } catch (error) {
-        reportException(R, error)
+        reportException(callbackRealm(state.callback) ?? R, error)
       }
     }
     if (closed(R)) {
@@ -400,8 +428,12 @@ const ResizeObserver = {
   observe(R: Realm, self: Platform, target: object, options: { box?: string } = {}): void {
     const state = resizeState(self)
     const id = nodeId(target)
+    const box = options.box ?? 'content-box'
+    if (state.observations.some((observation) => observation.target === id && observation.box === box)) {
+      return
+    }
     state.observations = state.observations.filter((observation) => observation.target !== id)
-    state.observations.push({ target: id, box: options.box ?? 'content-box', inline: 0, block: 0 })
+    state.observations.push({ target: id, box, inline: -1, block: -1 })
     renderingOf(state.realm).resize.add(self as ResizeObserverImpl)
     scheduleRendering(R)
   },
@@ -496,7 +528,8 @@ const domRect = (R: Realm, box: Box): object =>
 function clientBox(id: number, padding: boolean): Box | null {
   const found = metrics(id)
   if (found === null) {
-    return null
+    const svg = svgRect(id)
+    return svg === null ? null : { left: svg.x, top: svg.y, right: svg.x + svg.width, bottom: svg.y + svg.height }
   }
   const [top, right, bottom, left] = padding ? found.border : [0, 0, 0, 0]
   const box = viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)
@@ -612,14 +645,23 @@ function computeIntersection(
     if (clipped === null) {
       return null
     }
-    const origin = viewportRect(
+    const left = found.x + found.border[3] + found.padding[3]
+    const top = found.y + found.border[0] + found.padding[0]
+    const origin = viewportRect(frame.element, left, top, 0, 0)
+    const mapped = viewportRect(
       frame.element,
-      found.x + found.border[3] + found.padding[3],
-      found.y + found.border[0] + found.padding[0],
-      0,
-      0,
+      left + clipped.left,
+      top + clipped.top,
+      clipped.right - clipped.left,
+      clipped.bottom - clipped.top,
     )
-    clipped = shift(clipped, origin.x, origin.y)
+    if (
+      (mapped.width < 1e-3 && clipped.right > clipped.left) ||
+      (mapped.height < 1e-3 && clipped.bottom > clipped.top)
+    ) {
+      return null
+    }
+    clipped = { left: mapped.x, top: mapped.y, right: mapped.x + mapped.width, bottom: mapped.y + mapped.height }
     x += origin.x
     y += origin.y
     node = frame.element
@@ -696,7 +738,7 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
           try {
             Reflect.apply(state.callback, observer, [entries, observer])
           } catch (error) {
-            reportException(R, error)
+            reportException(callbackRealm(state.callback) ?? R, error)
           }
         }
       },

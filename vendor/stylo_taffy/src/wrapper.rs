@@ -226,7 +226,14 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
     #[inline]
     fn contain(&self) -> taffy::Contain {
         let box_styles = self.style.get_box();
-        convert::contain(box_styles.contain, self.effective_display())
+        let display = self.effective_display();
+        let mut contain = convert::contain(box_styles.contain, display);
+        let inline = display.outside() == stylo::DisplayOutside::Inline
+            && display.inside() == stylo::DisplayInside::Flow;
+        if box_styles.container_type.is_size_container_type() && !inline {
+            contain |= taffy::Contain::FORMATTING_CONTEXT;
+        }
+        contain
     }
 
     #[inline]

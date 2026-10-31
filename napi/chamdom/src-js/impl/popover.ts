@@ -52,7 +52,7 @@ import {
   stepControl,
   stepSelect,
 } from './forms.ts'
-import { metrics, scrollByPage, viewportRect } from './geometry.ts'
+import { keyboardScroll, metrics, scrollByPage, viewportRect } from './geometry.ts'
 import { pointerSelection } from './selection.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -1298,6 +1298,17 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     ) {
       hooks.click(global, node)
     }
+  }
+  if (
+    notCanceled &&
+    node !== 0 &&
+    state.type === 'keydown' &&
+    !init.ctrlKey &&
+    !init.altKey &&
+    !init.metaKey &&
+    !(init.key === ' ' && keyboardActivatable(node, true))
+  ) {
+    keyboardScroll(global, node, String(init.key), init.shiftKey === true)
   }
   if (state.type === 'keyup' && init.key === ' ') {
     setActivated(0, false)
