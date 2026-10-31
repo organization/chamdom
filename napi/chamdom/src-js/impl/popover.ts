@@ -15,7 +15,7 @@ import {
   showModalDialog,
 } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { dispatch, eventState, fire } from './events.ts'
+import { dispatch, dropCancelableIfPassive, eventState, fire } from './events.ts'
 import {
   autofocusDelegate,
   autofocusDone,
@@ -1171,6 +1171,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     lightDismiss(R, node, state.type)
     lightDismissDialogs(node, state.type, Number(init.clientX ?? 0), Number(init.clientY ?? 0))
   }
+  dropCancelableIfPassive(impl, target)
   const notCanceled = dispatch(R, impl, target)
   if (pointerId !== undefined && (state.type === 'pointerup' || state.type === 'pointercancel')) {
     const pointer = pointerOf(pointerId)
