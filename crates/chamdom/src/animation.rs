@@ -15,8 +15,8 @@ use style::properties::longhands::animation_fill_mode::computed_value::single_va
 use style::properties::longhands::animation_play_state::computed_value::single_value::T as AnimationPlayState;
 use style::properties::{
     ComputedValues, FirstLineReparenting, Importance, LonghandId, OwnedPropertyDeclarationId,
-    PropertyDeclaration, PropertyDeclarationBlock, PropertyId, SourcePropertyDeclaration,
-    parse_one_declaration_into,
+    PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
+    SourcePropertyDeclaration, parse_one_declaration_into,
 };
 use style::rule_cache::RuleCacheConditions;
 use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree};
@@ -257,9 +257,7 @@ pub fn animatable_property(name: &str) -> Option<String> {
             let property = property.unaliased();
             match property.longhand_or_shorthand() {
                 Ok(longhand) => longhand.is_animatable(),
-                Err(shorthand) => shorthand
-                    .longhands()
-                    .any(LonghandId::is_animatable),
+                Err(shorthand) => shorthand.longhands().any(LonghandId::is_animatable),
             }
         }
         PropertyId::Custom(_) => true,
@@ -1430,8 +1428,12 @@ impl Animations {
         let duration = f64::from(ui.transition_duration_mod(index).seconds()) * 1000.0;
         let delay = f64::from(ui.transition_delay_mod(index).seconds()) * 1000.0;
         let easing = ui.transition_timing_function_mod(index);
+        let discrete = match id {
+            PropertyDeclarationId::Longhand(longhand) => longhand.is_discrete_animatable(),
+            PropertyDeclarationId::Custom(_) => false,
+        };
         let transitionable = id.is_animatable()
-            && (allow_discrete || !id.is_discrete_animatable())
+            && (allow_discrete || !discrete)
             && (allow_discrete || from.interpolable_with(&to));
         let combined = duration.max(0.0) + delay;
         let existing = running.iter().position(|&id| {
