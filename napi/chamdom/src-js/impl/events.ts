@@ -340,7 +340,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
   let clearTargets = false
   const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event)
   if (
-    (target !== relatedTarget || target === state.relatedTarget) &&
+    (target !== relatedTarget || target === state.relatedTarget || Platform.iface(event) === IFACE.InterestEvent) &&
     !(stopAtDisabled && isDisabledFormControl(target))
   ) {
     const isActivationEvent = state.type === 'click' && isMouseEvent(event)

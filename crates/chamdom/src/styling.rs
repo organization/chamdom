@@ -832,6 +832,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.forced-color-adjust.enabled", true);
         style_config::set_pref!("layout.css.hyphens.enabled", true);
         style_config::set_pref!("layout.css.initial-letter.enabled", true);
+        style_config::set_pref!("layout.css.interest-invokers.enabled", true);
         style_config::set_pref!("layout.css.line-clamp.enabled", true);
         style_config::set_pref!("layout.css.margin-rules.enabled", true);
         style_config::set_pref!("layout.css.masking.enabled", true);
