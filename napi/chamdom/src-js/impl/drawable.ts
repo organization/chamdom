@@ -1,12 +1,12 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, isConnected, namespaceOf } from '../native.ts'
-import { NodeImpl, StateImpl } from '../objects.ts'
+import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { type FetchedResource, resourceBody } from '../redirects.ts'
-import { canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
+import { canvasGeneration, canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
 import { baseURL, originOf } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { createEvent, eventState, fire } from './events.ts'
@@ -32,6 +32,7 @@ interface CanvasPaintState {
   realm: Realm
   requested: boolean
   snapshots: Map<number, Snapshot>
+  generations: Map<number, number>
 }
 
 interface ElementImageState {
@@ -58,7 +59,7 @@ const isDrawableCanvas = (id: number): boolean => getAttributeValue(id, 'content
 function paintStateOf(R: Realm, canvas: number): CanvasPaintState {
   let state = paintStates.get(canvas)
   if (state === undefined) {
-    state = { realm: R, requested: false, snapshots: new Map() }
+    state = { realm: R, requested: false, snapshots: new Map(), generations: new Map() }
     paintStates.set(canvas, state)
   }
   return state
@@ -401,8 +402,16 @@ const eventConstructor =
   (R: Realm, newTarget: Function, type: string, init: Record<string, unknown>): object =>
     createEvent(R, iface, type, init, newTarget)
 
+const originFor = (url: string): string | null => {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
 function loadCssImages(R: Realm, document: number, urls: string[]): void {
-  const origin = new URL(originOf(document)).origin
+  const origin = originFor(originOf(document))
   for (const url of urls) {
     if (loadingImages.has(url)) {
       continue
@@ -416,7 +425,8 @@ function loadCssImages(R: Realm, document: number, urls: string[]): void {
       }
       scheduleRendering(R)
     }
-    const sameOrigin = (target: string): boolean => /^(?:data|blob):/i.test(target) || new URL(target).origin === origin
+    const sameOrigin = (target: string): boolean =>
+      /^(?:data|blob):/i.test(target) || (origin !== null && originFor(target) === origin)
     loadingImages.add(url)
     if (url.startsWith('data:')) {
       finish(decodeDataUrl(url)?.bytes ?? null, true)
@@ -537,14 +547,93 @@ function registerFrames(R: Realm, root: number, depth = 0): void {
 
 export const hasDrawableCanvases = (R: Realm): boolean => (drawableCanvases.get(R)?.size ?? 0) > 0
 
+interface PaintEvent {
+  realm: Realm
+  canvas: number
+  changed: number[]
+}
+
+const isClosed = (R: Realm): boolean => R.window === undefined || EventTargetStateImpl.state(R.window).closed === true
+
+function topRealm(R: Realm): Realm {
+  let top = R
+  while (top.frame !== undefined && !isClosed(top.frame.parent)) {
+    top = top.frame.parent
+  }
+  return top
+}
+
+function frameDepth(R: Realm): number {
+  let depth = 0
+  for (let realm = R; realm.frame !== undefined; realm = realm.frame.parent) {
+    depth++
+  }
+  return depth
+}
+
 export function paintCanvases(R: Realm): void {
-  const document = R.document
-  const canvases = liveCanvases(R)
-  if (canvases.length === 0) {
+  const top = topRealm(R)
+  if (top !== R) {
+    if (hasDrawableCanvases(R)) {
+      scheduleRendering(top)
+    }
     return
   }
-  const events: { canvas: number; changed: number[] }[] = []
+  const realms = [...drawableCanvases.keys()]
+    .filter((realm) => !isClosed(realm) && topRealm(realm) === R)
+    .sort((a, b) => frameDepth(b) - frameDepth(a))
+  const events: PaintEvent[] = []
   const repainted = new Set<number>()
+  const states = realms.flatMap((realm) =>
+    [...(drawableCanvases.get(realm) ?? [])].flatMap((canvas) => paintStates.get(canvas) ?? []),
+  )
+  for (const state of states) {
+    for (const [nested, generation] of state.generations) {
+      if (generation !== canvasGeneration(nested)) {
+        repainted.add(nested)
+      }
+    }
+  }
+  for (const realm of realms) {
+    paintRealm(realm, repainted, events)
+  }
+  const record = (state: CanvasPaintState, keep: boolean): void => {
+    const generations = new Map<number, number>()
+    for (const snapshot of state.snapshots.values()) {
+      for (const nested of snapshot.canvases) {
+        generations.set(
+          nested,
+          keep ? (state.generations.get(nested) ?? canvasGeneration(nested)) : canvasGeneration(nested),
+        )
+      }
+    }
+    state.generations = generations
+  }
+  const fired = new Set<number>()
+  for (const { realm, canvas, changed } of events) {
+    const target = wrap(canvas)
+    if (target !== null && !isClosed(realm)) {
+      fire(realm, target, 'paint', { changedElements: changed.map((id) => wrap(id)) }, IFACE.CanvasPaintEvent)
+    }
+    fired.add(canvas)
+    const state = paintStates.get(canvas)
+    if (state !== undefined) {
+      record(state, false)
+    }
+  }
+  for (const realm of realms) {
+    for (const canvas of drawableCanvases.get(realm) ?? []) {
+      const state = paintStates.get(canvas)
+      if (state !== undefined && !fired.has(canvas)) {
+        record(state, true)
+      }
+    }
+  }
+}
+
+function paintRealm(R: Realm, repainted: Set<number>, events: PaintEvent[]): void {
+  const document = R.document
+  const canvases = liveCanvases(R)
   let waiting = false
   for (const canvas of canvases.reverse()) {
     const state = paintStateOf(R, canvas)
@@ -592,19 +681,13 @@ export function paintCanvases(R: Realm): void {
     }
     state.snapshots = next
     if (changed.length > 0 || removed || state.requested) {
-      events.push({ canvas, changed })
+      events.push({ realm: R, canvas, changed })
       repainted.add(canvas)
     }
     state.requested = false
   }
   if (waiting) {
-    scheduleRendering(R)
-  }
-  for (const { canvas, changed } of events) {
-    const target = wrap(canvas)
-    if (target !== null) {
-      fire(R, target, 'paint', { changedElements: changed.map((id) => wrap(id)) }, IFACE.CanvasPaintEvent)
-    }
+    scheduleRendering(topRealm(R))
   }
 }
 

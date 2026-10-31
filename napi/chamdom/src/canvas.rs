@@ -914,6 +914,11 @@ pub fn drawable_canvases(document: u32) -> Vec<u32> {
 }
 
 #[napi(catch_unwind)]
+pub fn canvas_generation(handle: u32) -> u32 {
+    with(|tree| tree.canvases.generation(handle))
+}
+
+#[napi(catch_unwind)]
 pub fn canvas_drawables(canvas: u32) -> Vec<u32> {
     with(|tree| {
         NodeId::new(canvas).map_or_else(Vec::new, |canvas| {

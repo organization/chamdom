@@ -157,6 +157,11 @@ function assertOriginClean(R: Realm, handle: number | undefined): void {
   }
 }
 
+export function canvasGeneration(element: number): number {
+  const handle = contextHandles.get(element)
+  return handle === undefined ? 0 : binding.canvasGeneration(handle)
+}
+
 export const contextState = (self: Platform): ContextState => StateImpl.state(self as Context2DImpl)
 const handleOf = (self: Platform): number => contextState(self).handle
 
