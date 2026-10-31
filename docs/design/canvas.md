@@ -2,7 +2,7 @@
 
 ## Context
 
-chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. The Rust side lives in `crates/chamdom/src/canvas` (`mod.rs` for contexts, state and drawing, `path.rs`, `color.rs`, `text.rs`, `image.rs`, `svg.rs`) and `napi/chamdom/src/canvas.rs`. The JavaScript side lives in `napi/chamdom/src-js/impl`: `canvas.ts` (`HTMLCanvasElement`, `CanvasRenderingContext2D`, `OffscreenCanvas`, `Path2D`, `CanvasGradient`, `CanvasPattern`, `ImageData`, `ImageBitmap`, `createImageBitmap`, `TextMetrics`), `image.ts` (`HTMLImageElement` loading), `fonts.ts` (`FontFace`, `FontFaceSet`, `document.fonts`), `matrix.ts` (`DOMMatrix`, `DOMPoint`) and `fetch.ts` (a subset of `fetch` and `Response`).
+chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. The Rust side lives in `crates/chamdom/src/canvas` (`mod.rs` for contexts, state and drawing, `path.rs`, `color.rs`, `text.rs`, `image.rs`, `svg.rs`) and `napi/chamdom/src/canvas.rs`. The JavaScript side lives in `napi/chamdom/src-js/impl`: `canvas.ts` (`HTMLCanvasElement`, `CanvasRenderingContext2D`, `OffscreenCanvas`, `Path2D`, `CanvasGradient`, `CanvasPattern`, `ImageData`, `ImageBitmap`, `createImageBitmap`, `TextMetrics`), `image.ts` (`HTMLImageElement` loading), `fonts.ts` (`FontFace`, `FontFaceSet`, `document.fonts`), `matrix.ts` (`DOMMatrix`, `DOMPoint`), `fetch.ts` (a subset of `fetch` and `Response`), `drawable.ts` (HTML-in-canvas) and `media.ts`, `text-tracks.ts` and `webvtt.ts` (media elements). The element painter for HTML-in-canvas is `crates/chamdom/src/layout/paint.rs`, and the media header reader is `crates/chamdom/src/media.rs`.
 
 | Crate      | Version                               | Use                                                  |
 | ---------- | ------------------------------------- | ---------------------------------------------------- |
@@ -31,7 +31,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 - Points are transformed by the current transform when they are added, so the context path is stored in canvas pixels. `Path2D` objects are stored untransformed and transformed when they are filled, stroked or used as a clip.
 - Fills draw the device-space path with an identity transform and give the paint the current transform. Strokes map the path back through the inverse transform and stroke it with the current transform, so line width and dashes are in user units. Nothing is stroked when the transform cannot be inverted.
-- `arc`, `ellipse`, `arcTo` and `roundRect` follow the HTML spec's argument checks and build kurbo arcs as cubic curves. `isPointInPath` counts points on the edge as inside.
+- `arc`, `ellipse`, `arcTo` and `roundRect` follow the HTML spec's argument checks and build kurbo arcs as cubic curves. `isPointInPath` counts points on the edge as inside. An arc whose angles differ by a whole multiple of 2π against its direction draws a full turn.
 
 ## Styles
 
@@ -44,7 +44,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 - Canvas contexts, `ImageData` and decoded images carry a color profile, implemented in `crates/chamdom/src/canvas/profile.rs`.
 - A decoded image takes its profile from the PNG `cICP` chunk (checked first), the PNG `iCCP` chunk, JPEG and WebP ICC data, or the PNG sRGB default.
-- `getContext` reads `colorSpace` (`"srgb"` or `"display-p3"`) and its other options in dictionary order.
+- `getContext` reads `colorSpace` (`"srgb"` or `"display-p3"`) and its other options in dictionary order, also when it returns the context that already exists.
 - Conversions between color spaces go through XYZ D50 as CSS Color 4 describes. They apply to `drawImage`, patterns, `putImageData`, and `getImageData` with a `colorSpace` argument.
 - CSS colors are converted into the canvas color space, and `fillStyle` and `strokeStyle` serialize them the HTML-compatible way.
 - PNGs from `toDataURL` and `toBlob` carry a `cICP` chunk for the canvas color space.
@@ -54,7 +54,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Text
 
-- The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element, and serializes the font without `line-height`.
+- The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element and `lh` relative to its line height, and serializes the font without `line-height`.
 - Parley shapes the text with the shared font context, which maps every generic family to Ahem and also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
 - Text is laid out with the context's `direction` as its bidi base direction.
 - The alphabetic, hanging and ideographic baselines come from the font's BASE table, and the em box is the ascent and descent scaled to sum to 1em. Without a BASE table the hanging baseline sits at 0.8 of the ascent and the ideographic baseline at the descent. `maxWidth` scales the text horizontally around the anchor, and `fontKerning: "none"` turns kerning off.
@@ -69,25 +69,47 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - `OffscreenCanvas` uses the same context code with the `OffscreenCanvasRenderingContext2D` interface. `transferToImageBitmap` takes a snapshot of the bitmap and clears it without resetting the context state.
 - `ImageBitmap` and `ImageData` are serializable through structured cloning (`src-js/structured-clone.ts`), and `ImageBitmap` is transferable. `postMessage` with a transfer list, `structuredClone` and history state use it, and clones are created in the target window's realm.
 - `getContext('bitmaprenderer')` returns an `ImageBitmapRenderingContext` on canvas elements. `OffscreenCanvas` does not offer it.
-- SVG `<image>` elements load their `href` and can be canvas image sources.
-- SVG documents are rasterized at their natural size: the root's `width` and `height` (or its `viewBox`, or 300x150), the `viewBox` transform, `g` transforms, `fill`, `stroke`, `stroke-width` and `fill-rule` from attributes or style declarations, and `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` and `path`. Text, `use`, gradients, patterns, clip paths and masks are not drawn.
+- SVG `<image>` elements, including those created by the parser, load their `href` and can be canvas image sources.
+- SVG documents are rasterized at their natural size: the root's `width` and `height` (or its `viewBox`, or 300x150), the `viewBox` transform, `g` transforms, `fill`, `stroke`, `stroke-width`, `fill-rule`, `fill-opacity` and `stroke-opacity` from attributes or style declarations, percentage lengths, and `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` and `path`. Text, `use`, gradients, patterns, clip paths and masks are not drawn.
 - An image whose natural width or height is 0 is not usable as an image source.
-- Canvases, patterns and `ImageBitmap` objects track whether they are origin-clean. Reading pixels from a tainted canvas throws `SecurityError`, and cloning a tainted `ImageBitmap` throws `DataCloneError`. Images from `blob:` URLs are origin-clean.
-- Media elements run the resource selection algorithm. chamdom does not decode media, so every resource ends in the failure steps: `MediaError` code 4 and an `error` event.
+- Canvases, patterns and `ImageBitmap` objects track whether they are origin-clean, and `reset()` or a change to a canvas's `width` or `height` makes it origin-clean again. Reading pixels from a tainted canvas throws `SecurityError`, and cloning a tainted `ImageBitmap` throws `DataCloneError`. Images from `blob:` URLs are origin-clean.
+
+## HTML-in-canvas
+
+- A canvas with `content=drawable` keeps its own size. Its children are laid out in block flow inside its content box. Its direct children are blockified and forced to `position: static` by Stylo's `StyleAdjuster`. Drawable elements get `isolation: isolate` and become the containing block of absolutely and fixed positioned descendants.
+- The paint step runs in the rendering update after `IntersectionObserver`. For each drawable element, it builds a display list: backgrounds, borders, border radius, text, images, transforms, opacity, overflow clips, masks, SVG and iframes. It compares a fingerprint of the list with the previous one.
+- `CanvasPaintEvent` goes to child frames first, and within a document in reverse tree order. When a nested canvas is painted again, the outer canvas that holds it counts as changed too. `requestPaint()`, or an attribute change in a document that has drawable canvases, schedules a rendering update.
+- `drawElementImage()`, `captureElementImage()` and `ElementImage` rasterize the snapshot in the target canvas color space, including Display P3, and draw it through the same path as `drawImage`. The default size is the CSS size times the canvas grid scale. Drawing updates `canvasTransform` and `canvasClip` automatically.
+- `updateElementGeometry()` computes transforms in CSS pixels. The drawable element border box is placed at the canvas content origin and its CSS transform applies first. `getBoundingClientRect` and hit testing use the result. Hit testing only inspects the ordered list that the canvas keeps.
+- Cross-origin images, CSS images and iframes, tainted canvases and gradients or patterns from outside the subtree are not drawn. Visited state is not supported, so links always paint with unvisited colors. CSS images load when a snapshot needs them, and canvas painting waits until they finish loading.
+- Element images also paint `::first-line`, `::first-letter`, inline SVG with `use`, gradients and patterns, and images from `embed` and `object`.
+- `transferControlToOffscreen()` sends size and contents to the placeholder canvas in the rendering update. `OffscreenCanvas` element geometry updates are batched in a microtask, and `elementgeometryupdate` fires when they finish.
+
+## Media elements
+
+- `crates/chamdom/src/media.rs` reads container headers for WebM/Matroska, MP4 (including fragmented MP4), Ogg (Vorbis, Opus, FLAC, Theora), WAV, FLAC and MP3. It extracts duration, the size of the first video track, audio and video track counts, and WebVTT track kinds inside WebM. It does not decode media.
+- The whole resource is fetched through `fetchResource`, `data:`, `blob:`, or a `Blob` in `srcObject` before its header is read.
+- The HTML media steps run for metadata, `readyState` changes and events, autoplay, suspending on `preload="none"`, `play()` and `pause()` promises, and `load()` resolving or rejecting pending play promises.
+- A playback clock advances `currentTime` in real time with `playbackRate`. `timeupdate` fires every 250 ms. `seeking`, `seeked`, `loop` and `ended` work. `buffered`, `played` and `seekable` return ranges, and a `#t=` media fragment sets the start position.
+- Poster images give a video its size, and lazy posters wait until the video is visible. `controlsList`, `AudioTrack` lists and `VideoTrack` lists are implemented. Media elements removed from the document pause, and playing elements are kept alive from garbage collection.
+- Text tracks support `TextTrack`, `TextTrackList`, `TextTrackCueList`, `VTTCue` with `getCueAsHTML`, `<track>` loading steps, automatic text track selection and a WebVTT parser. The cue processing algorithm runs on the playback clock, firing `enter`, `exit` and `cuechange` events and handling `pauseOnExit`. Character references in cue text are decoded with html5ever's table in `crates/chamdom/src/escape.rs`.
+- Under the tentative permissions policy for media playback while not visible, when an iframe allow attribute disables the feature and an ancestor frame is not rendered, has `visibility: hidden`, or has an empty content box, `play()` rejects with `NotAllowedError` and playing media pauses.
+- Media elements do not decode video frames or play audio. The full resource is fetched at once, so streaming, `stalled` events and partial buffered ranges are not supported. Text track loading does not perform CORS checks, so a cross-origin track without a `crossorigin` attribute fails. `MediaSource` and Web Audio are not implemented, and video frames cannot be used as canvas image sources.
 
 ## Fonts
 
-- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch.
+- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and registering a face again replaces the earlier font.
 - Registered fonts are shared by the whole process, not kept per document.
 - `document.fonts.ready` resolves when no font load is pending.
 
 ## Not implemented
 
-- `url()` references to SVG filters, and drawing `turbulence`
-- SVG text, `use` and paint servers in images
-- Video sources
-- `toDataURL` types other than PNG
-- `transferControlToOffscreen`
+- `url()` references to SVG filters, `feImage`, and drawing `turbulence`
+- SVG text, `use`, paint servers, clip paths and masks in SVG images
+- Video sources, because frames are not decoded
+- Transferring `ImageBitmap` or `OffscreenCanvas` to workers, because workers are not implemented
+- `toDataURL` and `toBlob` types other than PNG
+- In drawable elements: `backdrop-filter`, `box-reflect`, `shape-outside`, SVG `mask` and `marker`, `use` elements that reference external documents, `::marker`, `::details-content`, `::selection`, and snapshots of inline drawable elements
 
 ## vello_cpu changes
 
@@ -98,6 +120,6 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Tests
 
-The WPT runner includes `html/canvas`: 4,272 of 4,767 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 201 of 203, `fill-and-stroke-styles` 247 of 257 and `text` 181 of 188.
+The WPT runner includes `html/canvas`: 4,514 of 4,776 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 202 of 203, `fill-and-stroke-styles` 248 of 257 and `text` 176 of 188. In `element/manual/` and `offscreen/manual/`, the `draw-element-image` tests for HTML-in-canvas pass 230 of 279 subtests in 156 files.
 
 Very wide strokes on segments shorter than the line width differ from browsers: kurbo joins the inner side of a corner with a straight line between the offset ends, while Skia goes through the corner point.
