@@ -1,5 +1,5 @@
 use std::cell::UnsafeCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
@@ -67,6 +67,7 @@ use style::values::specified::FontSize;
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 
+use crate::animation::{Animations, Cx, recascade};
 use crate::layout::takes_size_containment;
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
@@ -1069,17 +1070,22 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
     }
 }
 
+fn specifies_animations(style: Option<&Arc<ComputedValues>>) -> bool {
+    style.is_some_and(|style| {
+        let ui = style.get_ui();
+        ui.specifies_animations() || ui.specifies_transitions()
+    })
+}
+
 fn collect_traversed(
     cache: &mut UndisplayedStyleCache,
     pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
     root: ElementRef<'_>,
-    animated: &HashSet<OpaqueNode>,
+    animations: &mut Animations,
 ) {
     let mut stack = vec![root];
     while let Some(element) = stack.pop() {
-        if animated.contains(&element.as_node_ref().opaque()) {
-            continue;
-        }
+        let node = element.0.node();
         let Some(data) = element.borrow_data() else {
             continue;
         };
@@ -1087,15 +1093,31 @@ fn collect_traversed(
         let Some(primary) = styles.primary.as_ref() else {
             continue;
         };
+        let before = styles.pseudos.get(&PseudoElement::Before);
+        let after = styles.pseudos.get(&PseudoElement::After);
+        if animations.node_is_active(node)
+            || specifies_animations(Some(primary))
+            || specifies_animations(before)
+            || specifies_animations(after)
+        {
+            continue;
+        }
         if !primary.is_display_contents() {
-            cache.insert(opaque_element(element.0.node()), primary.clone());
-            pseudos.insert(
-                element.0.node(),
-                [
-                    styles.pseudos.get(&PseudoElement::Before).cloned(),
-                    styles.pseudos.get(&PseudoElement::After).cloned(),
-                ],
-            );
+            cache.insert(opaque_element(node), primary.clone());
+            pseudos.insert(node, [before.cloned(), after.cloned()]);
+        }
+        animations
+            .before_change
+            .insert((node, None), primary.clone());
+        for (pseudo, style) in [
+            (PseudoElement::Before, before),
+            (PseudoElement::After, after),
+        ] {
+            if let Some(style) = style {
+                animations
+                    .before_change
+                    .insert((node, Some(pseudo)), style.clone());
+            }
         }
         if !primary.get_box().display.is_none() {
             stack.extend(
@@ -1107,10 +1129,79 @@ fn collect_traversed(
     }
 }
 
+fn ancestors_rendered(cache: &UndisplayedStyleCache, element: ElementRef<'_>) -> bool {
+    let mut current = element.as_node_ref().traversal_parent();
+    while let Some(ancestor) = current {
+        if cache
+            .get(&opaque_element(ancestor.0.node()))
+            .is_some_and(|style| style.get_box().display.is_none())
+        {
+            return false;
+        }
+        current = ancestor.as_node_ref().traversal_parent();
+    }
+    true
+}
+
+fn animate_styles(
+    animations: &mut Animations,
+    cx: &Cx<'_>,
+    element: ElementRef<'_>,
+    mut styles: ElementStyles,
+    parent: Option<&ComputedValues>,
+    layout_parent: Option<&ComputedValues>,
+    rendered: bool,
+) -> ElementStyles {
+    let Some(base) = styles.primary.take() else {
+        return styles;
+    };
+    let rendered = rendered && !base.get_box().display.is_none();
+    let primary = animations.process(
+        cx,
+        element,
+        None,
+        base.clone(),
+        parent,
+        layout_parent,
+        rendered,
+    );
+    let changed = !Arc::ptr_eq(&primary, &base);
+    for pseudo in [PseudoElement::Before, PseudoElement::After] {
+        let Some(style) = styles.pseudos.get(&pseudo).cloned() else {
+            continue;
+        };
+        let layout = if primary.is_display_contents() {
+            layout_parent
+        } else {
+            Some(&*primary)
+        };
+        let style = if changed {
+            recascade(cx, element, pseudo, &style, Some(&primary), layout)
+        } else {
+            style
+        };
+        let style = animations.process(
+            cx,
+            element,
+            Some(pseudo),
+            style,
+            Some(&primary),
+            layout,
+            rendered,
+        );
+        styles.pseudos.set(&pseudo, style);
+    }
+    styles.primary = Some(primary);
+    styles
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_element<'a>(
     context: &mut StyleContext<'_, ElementRef<'a>>,
     cache: &mut UndisplayedStyleCache,
     pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    animations: &mut Animations,
+    cx: &Cx<'_>,
     element: ElementRef<'a>,
     depth: usize,
 ) -> Arc<ComputedValues> {
@@ -1136,6 +1227,19 @@ fn resolve_element<'a>(
         )
         .resolve_style(parent_style.as_deref(), layout_parent_style.as_deref())
         .into();
+        let rendered = parent_style
+            .as_ref()
+            .is_none_or(|style| !style.get_box().display.is_none())
+            && (!animations.has_document(cx.document) || ancestors_rendered(cache, element));
+        let styles = animate_styles(
+            animations,
+            cx,
+            element,
+            styles,
+            parent_style.as_deref(),
+            layout_parent_style.as_deref(),
+            rendered,
+        );
         if styles
             .primary()
             .flags
@@ -1488,10 +1592,16 @@ impl Tree {
         if let Some(cached) = style.cache.get(&opaque_element(element)) {
             return Some(cached.clone());
         }
+        let DocumentStyle {
+            stylist,
+            cache,
+            pseudos,
+            ..
+        } = &mut **style;
         let author = self.store.style_lock.read();
         let ua = USER_AGENT.lock.read();
         let shared = SharedStyleContext {
-            stylist: &style.stylist,
+            stylist,
             visited_styles_enabled: false,
             options: GLOBAL_STYLE_DATA.options.clone(),
             guards: StylesheetGuards {
@@ -1512,10 +1622,18 @@ impl Tree {
             shared: &shared,
             thread_local: &mut thread_local,
         };
+        let cx = Cx {
+            stylist,
+            guards: &shared.guards,
+            lock: &self.store.style_lock,
+            document,
+        };
         let primary = resolve_element(
             &mut context,
-            &mut style.cache,
-            &mut style.pseudos,
+            cache,
+            pseudos,
+            &mut self.animations,
+            &cx,
             target,
             depth,
         );
@@ -1544,6 +1662,7 @@ impl Tree {
         let Some(mut style) = self.styles.remove(&document) else {
             return Vec::new();
         };
+        let mut animations = std::mem::take(&mut self.animations);
         let DocumentStyle {
             stylist,
             cache,
@@ -1580,21 +1699,19 @@ impl Tree {
             if token.should_traverse() {
                 traverse_dom(&traversal, token, None);
             }
-            let animated: HashSet<OpaqueNode> = traversal
-                .shared
-                .animations
-                .sets
-                .read()
-                .keys()
-                .map(|key| key.node)
-                .collect();
-            collect_traversed(cache, pseudos, element, &animated);
+            collect_traversed(cache, pseudos, element, &mut animations);
             *traversed = true;
         }
         let mut thread_local = ThreadLocalStyleContext::new();
         let mut context = StyleContext {
             shared: &traversal.shared,
             thread_local: &mut thread_local,
+        };
+        let cx = Cx {
+            stylist: traversal.shared.stylist,
+            guards: &traversal.shared.guards,
+            lock: &self.store.style_lock,
+            document,
         };
         let mut resolved = Vec::new();
         let mut stack = vec![root];
@@ -1606,7 +1723,15 @@ impl Tree {
                 cached.clone()
             } else {
                 let depth = element.as_node_ref().depth();
-                resolve_element(&mut context, cache, pseudos, element, depth)
+                resolve_element(
+                    &mut context,
+                    cache,
+                    pseudos,
+                    &mut animations,
+                    &cx,
+                    element,
+                    depth,
+                )
             };
             if primary.get_box().display.is_none() {
                 continue;
@@ -1616,6 +1741,10 @@ impl Tree {
         }
         drop(thread_local);
         thread_state::exit(ThreadState::LAYOUT);
+        drop(traversal);
+        drop(ua);
+        drop(author);
+        self.animations = animations;
         self.styles.insert(document, style);
         resolved
     }
@@ -1727,10 +1856,10 @@ impl Tree {
     }
 
     fn pseudo_style(
-        &self,
+        &mut self,
         element: NodeId,
         pseudo: PseudoElement,
-        primary: &ComputedValues,
+        primary: &Arc<ComputedValues>,
     ) -> Option<Arc<ComputedValues>> {
         let document = self.owner_document(element);
         let style = self.styles.get(&document)?;
@@ -1750,15 +1879,36 @@ impl Tree {
         };
         let target = ElementRef::new(&self.store, element)?;
         thread_state::enter(ThreadState::LAYOUT);
-        let result = style.stylist.lazily_compute_pseudo_element_style(
-            &guards,
-            target,
-            &pseudo,
-            RuleInclusion::All,
-            primary,
-            false,
-            Some(&|candidate: &PseudoElement| *candidate == pseudo),
-        );
+        let result = style
+            .stylist
+            .lazily_compute_pseudo_element_style(
+                &guards,
+                target,
+                &pseudo,
+                RuleInclusion::All,
+                primary,
+                false,
+                Some(&|candidate: &PseudoElement| *candidate == pseudo),
+            )
+            .map(|computed| {
+                let cx = Cx {
+                    stylist: &style.stylist,
+                    guards: &guards,
+                    lock: &self.store.style_lock,
+                    document,
+                };
+                let rendered = !primary.get_box().display.is_none()
+                    && ancestors_rendered(&style.cache, target);
+                self.animations.process(
+                    &cx,
+                    target,
+                    Some(pseudo),
+                    computed,
+                    Some(primary),
+                    Some(primary),
+                    rendered,
+                )
+            });
         thread_state::exit(ThreadState::LAYOUT);
         result
     }
@@ -1884,4 +2034,18 @@ impl Tree {
             }
         }
     }
+
+    pub(crate) fn stylist(&self, document: NodeId) -> Option<&Stylist> {
+        self.styles.get(&document).map(|style| &style.stylist)
+    }
+
+    pub(crate) fn inheritance_parent(&self, element: NodeId) -> Option<NodeId> {
+        NodeRef::new(&self.store, element)
+            .traversal_parent()
+            .map(|parent| parent.0.node())
+    }
+}
+
+pub(crate) fn user_agent_guard() -> style::shared_lock::SharedRwLockReadGuard<'static> {
+    USER_AGENT.lock.read()
 }

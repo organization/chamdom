@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 
 use crate::element::Attribute;
@@ -813,6 +815,13 @@ impl Tree {
         for resource in resources {
             self.store.record_resource(resource);
         }
+        if !connected && self.animations.has_style_state() {
+            let nodes: HashSet<NodeId> = self
+                .shadow_including_inclusive_descendants(node)
+                .into_iter()
+                .collect();
+            self.animations.disconnect(&nodes);
+        }
     }
 
     pub fn adopt(&mut self, node: NodeId, document: NodeId) {
@@ -866,6 +875,7 @@ impl Tree {
         {
             return;
         }
+        let forgotten: HashSet<NodeId> = nodes.iter().copied().collect();
         for node in nodes {
             if let Some(contents) = self
                 .element(node)
@@ -878,6 +888,7 @@ impl Tree {
             self.store.release(node);
             released.push(node);
         }
+        self.animations.forget_nodes(&forgotten);
     }
 
     pub fn release_detached(&mut self, root: NodeId) -> Vec<NodeId> {

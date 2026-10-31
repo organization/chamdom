@@ -27,6 +27,8 @@ export const SPECS = [
   'svg-paths',
   'css-animations',
   'css-transitions',
+  'css-animations-2',
+  'web-animations',
   'clipboard-apis',
   'css-cascade',
   'css-cascade-6',
@@ -160,10 +162,19 @@ export function load(): Model {
   roots.push(...parse('typedef DOMString CSSOMString;'))
   roots.push(
     ...parse(`
-      [Exposed=Window] interface AnimationTimeline { readonly attribute double? currentTime; };
-      dictionary DocumentTimelineOptions { DOMHighResTimeStamp originTime = 0; };
-      [Exposed=Window] interface DocumentTimeline : AnimationTimeline { constructor(optional DocumentTimelineOptions options = {}); };
-      partial interface Document { readonly attribute DocumentTimeline timeline; };
+      partial interface AnimationTimeline { readonly attribute double? currentTime; };
+      partial interface Animation { attribute double? startTime; attribute double? currentTime; };
+      partial dictionary EffectTiming { double delay = 0; double endDelay = 0; (unrestricted double or DOMString) duration = "auto"; };
+      partial dictionary ComputedEffectTiming { unrestricted double endTime; unrestricted double activeDuration; double? localTime; };
+      [Exposed=Window] interface CSSTransition : Animation { readonly attribute CSSOMString transitionProperty; };
+      partial interface TransitionEvent { readonly attribute CSSTransition? animation; };
+      partial dictionary TransitionEventInit { CSSTransition? animation = null; };
+      [Exposed=Window] interface AnimationPlaybackEvent : Event {
+        constructor(DOMString type, optional AnimationPlaybackEventInit eventInitDict = {});
+        readonly attribute double? currentTime;
+        readonly attribute double? timelineTime;
+      };
+      dictionary AnimationPlaybackEventInit : EventInit { double? currentTime = null; double? timelineTime = null; };
     `),
   )
   roots.push(

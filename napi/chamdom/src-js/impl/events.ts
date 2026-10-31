@@ -880,6 +880,7 @@ const EVENT_INTERFACES = [
   'TextEvent',
   'AnimationEvent',
   'TransitionEvent',
+  'AnimationPlaybackEvent',
   'ClipboardEvent',
 ] as const
 
