@@ -213,7 +213,7 @@ fn cluster_end(cluster: &[u8]) -> u64 {
         {
             let relative = i16::from_be_bytes([offset[0], offset[1]]);
             let start = base.saturating_add_signed(i64::from(relative));
-            latest = latest.max(start + extra);
+            latest = latest.max(start.saturating_add(extra));
         }
     };
     for element in elements(cluster) {
@@ -397,17 +397,17 @@ fn fragment_end(traf: &[u8], tracks: &[Track]) -> Option<f64> {
             .filter(|bit| flags & **bit != 0)
             .count()
             * 4;
+        if flags & 0x100 == 0 {
+            total = total.saturating_add(default_duration.saturating_mul(count));
+            continue;
+        }
         for _ in 0..count {
-            total += if flags & 0x100 == 0 {
-                default_duration
-            } else {
-                be(slice(trun, cursor, 4)?)
-            };
+            total = total.saturating_add(be(slice(trun, cursor, 4)?));
             cursor += stride;
         }
     }
     let timescale = tracks.iter().find(|track| track.id == id)?.timescale;
-    Some(seconds(start + total, timescale))
+    Some(seconds(start.saturating_add(total), timescale))
 }
 
 struct Stream {
