@@ -777,6 +777,7 @@ export const Element = {
     } else {
       throw domException(R, 'SyntaxError', `'${position}' is not a valid position.`)
     }
+    const registryContext = context
     if (
       kindOf(context) !== 1 ||
       (binding.namespaceUri(context) === 'http://www.w3.org/1999/xhtml' &&
@@ -785,7 +786,10 @@ export const Element = {
     ) {
       context = check(R, binding.createElement(ownerDocumentOf(id), 'body'))
     }
-    insertAdjacent(R, id, where, parseMarkupFragment(R, context, html))
+    const fragment = isXMLDocument(ownerDocumentOf(context))
+      ? parseMarkupFragment(R, context, html)
+      : mutations.parseFragment(context, html, false, false, null, registryContext)
+    insertAdjacent(R, id, where, fragment)
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   ...ParentNode,
