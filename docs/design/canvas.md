@@ -98,6 +98,6 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Tests
 
-The WPT runner includes `html/canvas`: 4,223 of 4,767 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 201 of 203, `fill-and-stroke-styles` 247 of 257 and `text` 181 of 188.
+The WPT runner includes `html/canvas`: 4,272 of 4,767 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 201 of 203, `fill-and-stroke-styles` 247 of 257 and `text` 181 of 188.
 
 Very wide strokes on segments shorter than the line width differ from browsers: kurbo joins the inner side of a corner with a straight line between the offset ends, while Skia goes through the corner point.

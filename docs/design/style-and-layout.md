@@ -10,6 +10,16 @@ Stylo (crate `stylo`, library `style`) runs in servo mode. It comes from the `ch
 
 The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser, and lets the servo build parse `@container`, the `container` shorthand and `@page` when their prefs are on. It also builds the standard properties and values that upstream compiles only for Gecko, such as scroll snapping, column rules, the `break-*` values, motion path, `contain-intrinsic-*`, SVG presentation properties and the ruby `display` types, each behind a `layout.css.*.enabled` pref. It also adds the CSS gap decoration properties, which upstream Stylo does not define: `row-rule-*`, `rule-*`, `*-rule-inset-*`, `*-rule-break`, `*-rule-visibility-items` and `rule-overlap`. `column-rule-color`, `column-rule-style` and `column-rule-width` now take lists with `repeat()`. The width, style and color lists animate discretely. The servo build also evaluates the standard media features that upstream leaves out, such as `color`, `monochrome`, `device-aspect-ratio`, `overflow-block`, `update`, `prefers-reduced-motion`, `forced-colors` and `scripting`. They report what a desktop browser with an sRGB display and no user preferences would. Colors follow the current CSS Color 4 and 5 rules for missing and powerless components, `color-layers()` and the `palette-mix()` value of `font-palette` are parsed, and the servo selector parser accepts the view transition pseudo-elements.
 
+The servo selector parser also takes the class prefix selector `.foo-*`, `:has-slotted` and `:has-slotted()`, `:host-context()`, `:in-range`, `::highlight()`, the media element pseudo-classes (`:playing`, `:paused`, `:seeking`, `:buffering`, `:stalled`, `:muted` and `:volume-locked`) and unknown `::-webkit-*` pseudo-elements, which parse but never match. The class prefix selector, `:has-slotted()` and `:host-context()` are drafts and sit behind `layout.css.class-prefix-selector.enabled`, `layout.css.has-slotted-argument.enabled` and `layout.css.host-context.enabled`. `:host:has()` matches against the host's shadow tree.
+
+Container queries take `scroll-state()` with its `scrollable`, `scrolled`, `snapped` and `stuck` features, and a container query with an unknown feature never matches. The servo build adds the `prefers-reduced-data`, `display-state`, `resizable` and `navigation-controls` media features, and the embedder tells it which font formats and techs `font-format()` and `font-tech()` accept.
+
+The first argument of `var()` can be any value that substitutes to a custom property name, and `ident()` builds an identifier from strings, identifiers and integers. An empty custom property serializes as a single space, as CSS Variables 1 requires. A custom property that substitutes to `revert`, `revert-layer` or `revert-rule` rolls back to the declarations it won over.
+
+The servo build parses `@counter-style` behind `layout.css.counter-style-rule.enabled` and the margin at-rules inside `@page`, and adds `page`, `page-orientation` and the `size` descriptor. Outside `@page`, `size` is a shorthand for `width` and `height`. An `@scope` rule without a prelude uses the parent of the sheet's owner element as its root, and `@import ... scope()` scopes the imported rules. Inside `@keyframes`, `@page` and `@position-try`, declarations follow that rule's restrictions even when the rule is nested in a style rule, and margin rules take the properties that style rules take.
+
+Other additions include `hyphenate-limit-lines`, `ruby-merge`, `ruby-overhang`, `outline-color: auto`, `scroll-snap-type: pair`, `text-align: justify-all`, `text-align-last: match-parent`, the newer `word-break` keywords, `forced-color-adjust: preserve-parent-color`, `column-fill: balance-all` and `url()` in `filter`. `color-mix()` percentages and `steps()` counts are resolved at computed-value time.
+
 ### Stylesheets and CSSOM
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header.
@@ -22,11 +32,13 @@ The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser
 ### Resolving styles
 
 - Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. The cache is cleared when the tree version, the attribute version or the set of sheets changes, and style preparation is skipped when none of them changed since the last call.
-- Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:popover-open`, `:fullscreen`, `:hover`, `:active`, `:user-valid`, `:user-invalid`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
+- Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:popover-open`, `:fullscreen`, `:hover`, `:active`, `:user-valid`, `:user-invalid`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`, and the paused, buffering and muted states of media elements) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits.
 - `:focus-visible` follows the Selectors 4 heuristics per document: a trusted `keydown` without a modifier key turns it on, focus moved by a trusted `mousedown` turns it off unless the element is editable or a `select`, focus moved by a script keeps the current setting, and `focus({ focusVisible })` sets it.
 - `:hover` and `:active` follow the target of trusted pointer events, which only the WPT runner sends. The chain includes flat tree ancestors and the control of a hovered or pressed `label`, and stops at top layer elements.
-- Rust adds two kinds of state itself. `:dir()` uses the `LTR` and `RTL` bits, worked out from the `dir` attribute, the parent's direction and, for `dir=auto` and `<bdi>`, the first strong character of the text. For text inputs and `<textarea>`, JavaScript mirrors the current value to Rust so that `dir=auto` can read it. `:heading` uses the heading level bits, which are set for `h1` to `h6`.
-- Size container queries read each container's content box size from the last layout. When a layout finds that a `container-type: size` or `inline-size` element changed size, the document's styles are computed again and laid out again, at most four times in a row. `getComputedStyle` on an element inside a size container lays out the document first when the layout is out of date.
+- Rust adds some state itself. Links get the unvisited bit, and a slot with assigned nodes gets the bit for `:has-slotted`. `:dir()` uses the `LTR` and `RTL` bits, worked out from the `dir` attribute, the parent's direction and, for `dir=auto` and `<bdi>`, the first strong character of the text. For text inputs and `<textarea>`, JavaScript mirrors the current value to Rust so that `dir=auto` can read it. `:heading` uses the heading level bits, which are set for `h1` to `h6`.
+- Size container queries read each container's content box size from the last layout. When a layout finds that a `container-type: size` or `inline-size` element changed size, the document's styles are computed again and laid out again until the sizes settle, at most 64 times in a row, stopping early when a size returns to the one from two passes before. `getComputedStyle` on an element inside a size container lays out the document first when the layout is out of date.
+- Size containment from `container-type` and `contain: size` is applied, so a container's size in the contained axes does not depend on its content. `container-type` does not make an element the containing block of fixed boxes, following CSSWG issue 10544.
+- `scroll-state()` queries read, for each `container-type: scroll-state` element, the directions it can still scroll in, from the last layout and the scroll offsets that JavaScript reports, and the direction of its last relative scroll. `stuck` and `snapped` never match, because sticky positioning and scroll snapping are missing.
 - JavaScript computes the state again only after a tree change, a change to an attribute that can affect state (`disabled`, `checked`, `value`, `open` and others), a form state change, a focus change, a modal dialog opening or closing, a `designMode` change or a document URL change.
 
 ### Shadow DOM
@@ -37,9 +49,9 @@ The fork adds `:dir()`, `:heading` and `:heading()` to the servo selector parser
 
 ### Computed values
 
-- `getComputedStyle` reads values with Stylo's `computed_value_to_string`. Shorthands are rebuilt from their computed longhands.
+- `getComputedStyle` reads values with Stylo's `computed_value_to_string`. Shorthands are serialized from a declaration block that holds the resolved values of their longhands, as Gecko does. Logical properties and aliases are first mapped to the physical property for the element's writing mode. Descriptors that are not allowed in style rules, such as those of `@page`, return the empty string, and the list of declarations includes custom properties and leaves out `all`.
 - As CSSOM requires, the declarations are empty for elements that are not connected, not in the flat tree (such as unslotted children of a shadow host), or in a frame whose element is not rendered. jsdom computes styles for detached elements from their inline styles, and 4 dom-testing-library tests that check visibility on a detached container rely on that.
-- Pseudo-elements that Stylo knows (`::before`, `::after`, `::marker` and others) are computed with `Stylist::lazily_compute_pseudo_element_style`.
+- The pseudo-element argument is parsed with Stylo's selector parser, and the pseudo-elements Stylo knows (`::before`, `::after`, `::marker`, `::first-line`, `::column` and others) are computed with `Stylist::lazily_compute_pseudo_element_style`.
 - Stylo does not implement `overlay`, so JavaScript answers it from the dialog's modal state.
 - `matchMedia` evaluates the query with Stylo against the document's viewport, 1024 by 768 unless the window options say otherwise. Each rendering update checks the `MediaQueryList` objects of the window again and fires `change` at those whose result changed.
 
@@ -103,6 +115,8 @@ Only the bundled Ahem font (public domain, CC0) is registered, and every generic
 
 Intersection rectangles are not clipped by ancestors' overflow.
 
+`document.timeline` has only `currentTime`, which reports the time of the last rendering update. There are no CSS animations, transitions or Web Animations.
+
 ## Results
 
 ### WPT
@@ -111,9 +125,9 @@ The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elemen
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 231,269 / 237,170 | 156,412 / 221,031 |
-| The 2,576 CSS and observer files | 49,266 / 51,372   | 28,391 / 47,890   |
-| The 1,186 CSS `parsing/` files   | 31,380 / 31,998   | 18,423 / 31,882   |
+| All 9,153 files                  | 232,380 / 237,175 | 156,412 / 221,031 |
+| The 2,576 CSS and observer files | 50,153 / 51,377   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 31,699 / 31,998   | 18,423 / 31,882   |
 
 The subtest totals differ between engines because some tests generate one subtest per supported CSS property.
 
@@ -134,4 +148,5 @@ happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zer
 - `:hover` and `:active` do not follow events dispatched from scripts.
 - Restyle and relayout are not incremental.
 - `position: sticky` is missing; sticky boxes are laid out as static.
-- Size containment from `container-type` is not applied in layout, so a container's size still depends on its content.
+- CSS animations, transitions and Web Animations are missing.
+- Media elements do not decode, so `:playing`, `:paused` and `:buffering` follow only the paused flag and the network state, and `:seeking` and `:stalled` never match.

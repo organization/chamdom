@@ -11,7 +11,7 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 - DOM, events, ranges, traversal, mutation observers, shadow DOM, custom elements and observables
 - HTML parser and serializer, including `setHTML` with the default sanitizer and the streaming insertion methods
 - Forms, dialogs, popovers, `details` and the Fullscreen API
-- CSSOM, `getComputedStyle` and container queries
+- CSSOM, `getComputedStyle`, `@scope`, `@layer` and container queries, including `scroll-state()`
 - Geometry from layout: `getBoundingClientRect`, `getBoxQuads`, `offset*`, `client*`, `scroll*`, `elementFromPoint`, `innerText`
 - `ResizeObserver` and `IntersectionObserver`
 - Canvas 2D in sRGB and Display P3 with 8-bit or float16 storage, including filters, layers, `getImageData`, `toDataURL` and `ImageBitmap`
@@ -68,7 +68,7 @@ console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
 
 ## Status
 
-As of 2026-10-31, 231,269 of 237,170 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
+As of 2026-10-31, 232,380 of 237,175 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
@@ -85,7 +85,8 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 - Bun has not been tested. A WebAssembly fallback build for `wasm32-wasi` exists and is described in [docs/design/wasm.md](docs/design/wasm.md).
 - Running scripts is not a security boundary. Page scripts run in a `node:vm` context, and a script can reach Node.js from there, for example through a function constructor. XMLHttpRequest in a page can read `file:` URLs. Only run pages you trust.
 - `:hover` and `:active` follow only trusted pointer input, which the WPT runner sends through its WebDriver stand-in. Events dispatched from scripts, including those from user-event, do not change them.
-- `position: sticky` is laid out as static.
+- `position: sticky` is laid out as static, and scroll snapping is missing.
+- CSS animations, transitions and Web Animations are not implemented.
 - Module scripts need Node's `--experimental-vm-modules` flag. Without it, `<script type=module>` does not run and `import()` rejects.
 - Restyle and relayout redo the whole document instead of the changed parts.
 - Canvas filters that reference SVG filters with `url()` draw without a filter, and media elements never decode audio or video.
