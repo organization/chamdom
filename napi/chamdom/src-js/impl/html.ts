@@ -14,6 +14,7 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseInteger } from './reflect.ts'
 import { syncStates } from './states.ts'
 import { assignedSlot } from './shadow.ts'
+import { selectPickerOf } from './picker.ts'
 import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const isHTMLName = (id: number, ...names: string[]): boolean =>
@@ -170,7 +171,10 @@ function innerText(id: number): string {
     if (parent === 0 || kindOf(parent) !== ELEMENT_NODE) {
       break
     }
-    if (!childRendered(parent, child)) {
+    if (
+      !childRendered(parent, child) ||
+      (isHTMLName(parent, 'select') && !isHTMLName(child, 'option', 'optgroup', 'hr') && selectPickerOf(parent) === 0)
+    ) {
       return binding.textContent(id) ?? ''
     }
   }
