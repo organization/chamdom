@@ -25,6 +25,7 @@ export const SPECS = [
   'encoding',
   'SVG',
   'svg-paths',
+  'mathml-core',
   'css-animations',
   'css-transitions',
   'clipboard-apis',
