@@ -489,14 +489,17 @@ export const NamedNodeMap = {
   },
 }
 
+const documentOf = (id: number): number => (kindOf(id) === DOCUMENT_NODE ? id : ownerDocumentOf(id))
+
 function tagNameCollection(R: Realm, root: number, qualifiedName: string): object {
   if (qualifiedName === '*') {
     return createCollection(R, root, () => true)
   }
   const lowered = asciiLowercase(qualifiedName)
+  const htmlDocument = !isXMLDocument(documentOf(root))
   return createCollection(R, root, (id) => {
     const name = qualifiedNameOf(id)
-    return hasHTMLNames(id) ? name === lowered : name === qualifiedName
+    return htmlDocument && namespaceOf(id) === NS_HTML ? name === lowered : name === qualifiedName
   })
 }
 
@@ -546,7 +549,9 @@ const cachedCollection = (self: Platform, key: string, build: () => object): obj
 
 export const GetElements = {
   getElementsByTagName: (R: Realm, self: Platform, qualifiedName: string) =>
-    cachedCollection(self, `tag:${qualifiedName}`, () => tagNameCollection(R, idOfSelf(self), qualifiedName)),
+    cachedCollection(self, `tag:${isXMLDocument(documentOf(idOfSelf(self)))}:${qualifiedName}`, () =>
+      tagNameCollection(R, idOfSelf(self), qualifiedName),
+    ),
   getElementsByTagNameNS: (R: Realm, self: Platform, namespace: string | null, localName: string) =>
     cachedCollection(self, `tagNS:${namespace}\0${localName}`, () =>
       tagNameNSCollection(R, idOfSelf(self), namespace, localName),
