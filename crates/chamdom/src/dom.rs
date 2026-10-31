@@ -448,7 +448,9 @@ impl Tree {
         child: Option<NodeId>,
     ) -> Result<(), DomError> {
         use NodeType::{Document, DocumentType, Element, Text};
-        if self.root(parent) != self.root(node) || self.is_inclusive_ancestor(node, parent) {
+        if self.shadow_including_root(parent) != self.shadow_including_root(node)
+            || self.is_host_including_inclusive_ancestor(node, parent)
+        {
             return Err(DomError::HierarchyRequest);
         }
         if child.is_some_and(|child| self.parent(child) != Some(parent)) {
