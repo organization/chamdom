@@ -35,10 +35,11 @@ use style::media_queries::{MediaList, MediaType};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
-    ComputedValues, Importance, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
-    parse_style_attribute,
+    ComputedValues, Importance, PropertyDeclaration, PropertyDeclarationBlock,
+    PropertyDeclarationId, PropertyId, parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
+use style::rule_tree::{CascadeLevel, CascadeOrigin};
 use style::selector_parser::{
     AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap, extended_filtering,
 };
@@ -46,6 +47,7 @@ use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
+use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::{
     AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
     Stylesheet,
@@ -56,6 +58,7 @@ use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
+use style::values::specified::FontSize;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
@@ -566,8 +569,27 @@ impl<'a> TElement for ElementRef<'a> {
     >(
         &self,
         _: VisitedHandlingMode,
-        _: &mut V,
+        hints: &mut V,
     ) {
+        if self.0.name.ns != ns!(html) || self.0.name.local != local_name!("font") {
+            return;
+        }
+        let Some(size) = self
+            .0
+            .attribute(&ns!(), &local_name!("size"))
+            .and_then(legacy_font_size)
+        else {
+            return;
+        };
+        let block = PropertyDeclarationBlock::with_one(
+            PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
+            Importance::Normal,
+        );
+        hints.push(ApplicableDeclarationBlock::from_declarations(
+            Arc::new(self.0.store().style_lock.wrap(block)),
+            CascadeLevel::new(CascadeOrigin::PresHints),
+            LayerOrder::root(),
+        ));
     }
 
     fn local_name(&self) -> &LocalName {
@@ -617,6 +639,29 @@ impl<'a> TElement for ElementRef<'a> {
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
         self.0.attribute(&namespace.0, &name.0).map(str::to_owned)
     }
+}
+
+/// <https://html.spec.whatwg.org/multipage/#rules-for-parsing-a-legacy-font-size>
+fn legacy_font_size(value: &str) -> Option<u8> {
+    let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (sign, digits) = match value.as_bytes().first()? {
+        b'+' => (1, &value[1..]),
+        b'-' => (-1, &value[1..]),
+        _ => (0, value),
+    };
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let number = digits[..end].parse::<i64>().unwrap_or(i64::MAX);
+    let size = match sign {
+        1 => 3i64.saturating_add(number),
+        -1 => 3i64.saturating_sub(number),
+        _ => number,
+    };
+    u8::try_from(size.clamp(1, 7)).ok()
 }
 
 #[derive(Debug)]
