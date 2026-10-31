@@ -756,7 +756,7 @@ impl Tree {
                 margin: [margin.top, margin.right, margin.bottom, margin.left],
                 scroll: scroll_size(layout, index, extent),
                 scroll_from_end: [end.x, end.y],
-                inline: false,
+                inline: item.kind != Kind::Replaced && inline_flow(item.style.get_box().display),
             });
         }
         let rects = self.fragments(layout, element);
@@ -1886,12 +1886,19 @@ impl Builder<'_> {
     }
 
     fn element_box(&mut self, element: NodeId) -> Option<usize> {
-        let style = self.styles.get(&element)?.clone();
+        let mut style = self.styles.get(&element)?.clone();
         let display = style.get_box().display;
         if display.is_none() || display.is_contents() {
             return None;
         }
         let replaced = replaced_size(self.tree, element, &style).is_some();
+        if !replaced && inline_flow(display) && !is_out_of_flow(&style) {
+            style = self.tree.derived_style(self.document, &style, |builder| {
+                builder.reset_margin_struct();
+                builder.reset_padding_struct();
+                builder.reset_border_struct();
+            });
+        }
         let kind = if replaced {
             Kind::Replaced
         } else {
