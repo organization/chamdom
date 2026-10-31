@@ -60,6 +60,13 @@ const MAX_INLINE_DEPTH: usize = 256;
 
 const CONTAINER_PASSES: usize = 64;
 
+// HACK: an inline box without text of its own gets a zero-width character, which parley shapes to an
+// empty run with the box's font metrics, so the box still gets a position and a line fragment. A
+// word joiner adds no line break opportunity; after white space, where the line can already break,
+// a zero-width space keeps the break before the box's position instead of removing it.
+const EMPTY_INLINE_MARKER: &str = "\u{2060}";
+const EMPTY_INLINE_MARKER_AFTER_SPACE: &str = "\u{200b}";
+
 pub(crate) static FONT_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn with_text<R>(f: impl FnOnce(&mut TextContext) -> R) -> R {
@@ -519,6 +526,8 @@ impl Tree {
             blocks: HashMap::new(),
             queue: Vec::new(),
             texts: Vec::new(),
+            glyphs: 0,
+            after_space: false,
         };
         let root_box = builder.element_box(root);
         builder.drain();
@@ -940,6 +949,9 @@ impl Tree {
         };
         let item = &layout.boxes[root];
         let Some(text) = item.text.as_deref() else {
+            if self.node_type(element) == NodeType::Element {
+                return vec![text_rect(item, 0.0, 0.0, 0.0, 0.0)];
+            }
             return Vec::new();
         };
         let inside = |node: u32| {
@@ -951,21 +963,23 @@ impl Tree {
         };
         let mut rects = Vec::new();
         for line in text.lines() {
-            let mut line_rect: Option<[f32; 4]> = None;
+            let mut runs: Option<Rect<f32>> = None;
+            let mut boxes: Option<Rect<f32>> = None;
             for entry in line.items() {
-                let rect = match entry {
+                match entry {
                     PositionedLayoutItem::GlyphRun(run) => {
                         if !inside(run.style().brush) {
                             continue;
                         }
                         let metrics = run.run().font_metrics();
-                        text_rect(
+                        let rect = text_rect(
                             item,
                             run.offset(),
                             run.baseline() - metrics.ascent,
                             run.advance(),
                             metrics.ascent + metrics.descent,
-                        )
+                        );
+                        runs = Some(unite(runs, physical_rect(rect)));
                     }
                     PositionedLayoutItem::InlineBox(inline_box) => {
                         let Ok(child) = usize::try_from(inline_box.id) else {
@@ -976,24 +990,39 @@ impl Tree {
                         {
                             continue;
                         }
-                        text_rect(
+                        let rect = text_rect(
                             item,
                             inline_box.x,
                             inline_box.y,
                             inline_box.width,
                             inline_box.height,
-                        )
+                        );
+                        boxes = Some(unite(boxes, physical_rect(rect)));
                     }
-                };
-                line_rect = Some(line_rect.map_or(rect, |current| {
-                    let left = current[0].min(rect[0]);
-                    let top = current[1].min(rect[1]);
-                    let right = (current[0] + current[2]).max(rect[0] + rect[2]);
-                    let bottom = (current[1] + current[3]).max(rect[1] + rect[3]);
-                    [left, top, right - left, bottom - top]
-                }));
+                }
             }
-            rects.extend(line_rect);
+            let line_rect = match (runs, boxes) {
+                (Some(runs), Some(boxes)) if item.style.writing_mode.is_vertical() => Rect {
+                    top: runs.top.min(boxes.top),
+                    bottom: runs.bottom.max(boxes.bottom),
+                    ..runs
+                },
+                (Some(runs), Some(boxes)) => Rect {
+                    left: runs.left.min(boxes.left),
+                    right: runs.right.max(boxes.right),
+                    ..runs
+                },
+                (runs, boxes) => match runs.or(boxes) {
+                    Some(rect) => rect,
+                    None => continue,
+                },
+            };
+            rects.push([
+                line_rect.left,
+                line_rect.top,
+                line_rect.right - line_rect.left,
+                line_rect.bottom - line_rect.top,
+            ]);
         }
         rects
     }
@@ -1440,6 +1469,15 @@ fn scroll_origin_is_end(item: &LayoutBox) -> Point<bool> {
     }
 }
 
+fn physical_rect([left, top, width, height]: [f32; 4]) -> Rect<f32> {
+    Rect {
+        left,
+        right: left + width,
+        top,
+        bottom: top + height,
+    }
+}
+
 fn text_rect(item: &LayoutBox, x: f32, y: f32, width: f32, height: f32) -> [f32; 4] {
     let outer = padding_box(item);
     let padding = item.layout.padding;
@@ -1799,6 +1837,8 @@ struct Builder<'a> {
     blocks: HashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
     texts: Vec<(usize, String)>,
+    glyphs: usize,
+    after_space: bool,
 }
 
 impl Builder<'_> {
@@ -2123,6 +2163,7 @@ impl Builder<'_> {
                 &text_style(brush, &root_style),
             );
             builder.set_base_direction(base_direction(&root_style));
+            self.after_space = false;
             for item in items {
                 self.push_inline(&mut builder, index, item, &mut content, 0);
             }
@@ -2138,6 +2179,43 @@ impl Builder<'_> {
         }
     }
 
+    fn push_inline_element(
+        &mut self,
+        builder: &mut parley::TreeBuilder<'_, u32>,
+        root: usize,
+        element: NodeId,
+        style: &ComputedValues,
+        content: &mut bool,
+        depth: usize,
+    ) {
+        self.inline_roots.insert(element, root);
+        let styled = depth < MAX_INLINE_DEPTH;
+        if styled {
+            builder.push_style_span(text_style(element.get(), style));
+        }
+        let mut items = Vec::new();
+        self.flatten(element, &mut items);
+        let glyphs = self.glyphs;
+        for child in &items {
+            ensure_sufficient_stack(|| {
+                self.push_inline(builder, root, child, content, depth + 1);
+            });
+        }
+        if self.glyphs == glyphs {
+            builder.push_style_modification_span(&[StyleProperty::Brush(element.get())]);
+            builder.push_text(if self.after_space {
+                EMPTY_INLINE_MARKER_AFTER_SPACE
+            } else {
+                EMPTY_INLINE_MARKER
+            });
+            self.after_space = false;
+            builder.pop_style_span();
+        }
+        if styled {
+            builder.pop_style_span();
+        }
+    }
+
     fn push_inline(
         &mut self,
         builder: &mut parley::TreeBuilder<'_, u32>,
@@ -2149,9 +2227,16 @@ impl Builder<'_> {
         match *item {
             Item::Text(text) => {
                 self.inline_roots.insert(text, root);
-                *content |= !self.is_collapsible(text);
+                if !self.is_collapsible(text) {
+                    *content = true;
+                    self.glyphs += 1;
+                }
+                let data = self.tree.data(text);
+                if !data.is_empty() {
+                    self.after_space = data.ends_with(is_white_space);
+                }
                 builder.push_style_modification_span(&[StyleProperty::Brush(text.get())]);
-                builder.push_text(self.tree.data(text));
+                builder.push_text(data);
                 builder.pop_style_span();
             }
             Item::Generated(element, which) => {
@@ -2161,6 +2246,10 @@ impl Builder<'_> {
                 let display = style.get_box().display;
                 if inline_flow(display) && !is_out_of_flow(&style) {
                     *content |= !text.is_empty();
+                    self.glyphs += usize::from(!text.is_empty());
+                    if !text.is_empty() {
+                        self.after_space = text.ends_with(is_white_space);
+                    }
                     builder.push_style_span(text_style(element.get(), &style));
                     builder.push_text(&text);
                     builder.pop_style_span();
@@ -2204,27 +2293,17 @@ impl Builder<'_> {
                 } else if self.tree.is_html_element(element, &local_name!("br")) {
                     self.inline_roots.insert(element, root);
                     *content = true;
-                    builder.push_style_modification_span(&[StyleProperty::WhiteSpaceCollapse(
-                        WhiteSpaceCollapse::Preserve,
-                    )]);
+                    self.glyphs += 1;
+                    self.after_space = true;
+                    builder.push_style_modification_span(&[
+                        StyleProperty::Brush(element.get()),
+                        StyleProperty::WhiteSpaceCollapse(WhiteSpaceCollapse::Preserve),
+                    ]);
+                    builder.push_text(EMPTY_INLINE_MARKER);
                     builder.push_text("\n");
                     builder.pop_style_span();
                 } else if inline_flow(display) && !replaced {
-                    self.inline_roots.insert(element, root);
-                    let styled = depth < MAX_INLINE_DEPTH;
-                    if styled {
-                        builder.push_style_span(text_style(element.get(), &style));
-                    }
-                    let mut items = Vec::new();
-                    self.flatten(element, &mut items);
-                    for child in &items {
-                        ensure_sufficient_stack(|| {
-                            self.push_inline(builder, root, child, content, depth + 1);
-                        });
-                    }
-                    if styled {
-                        builder.pop_style_span();
-                    }
+                    self.push_inline_element(builder, root, element, &style, content, depth);
                 } else if let Some(child) = self.element_box(element) {
                     *content = true;
                     self.boxes[root].children.push(child);
@@ -2768,6 +2847,10 @@ impl LayoutGridContainer for Pass<'_> {
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo<Atom>) {
         self.boxes[box_index(node)].grid = Some(Box::new(info));
     }
+}
+
+const fn is_white_space(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
 fn inline_outside(display: Display) -> bool {
