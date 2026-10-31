@@ -320,7 +320,10 @@ export function focus(R: Realm, id: number, options: unknown): void {
 export function blur(R: Realm, id: number): void {
   const document = ownerDocumentOf(id)
   const focused = focusedElement(document)
-  if (focused === id || (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(id, focused))) {
+  if (
+    focused === id ||
+    (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(hooks.shadowRootOf(id), focused))
+  ) {
     setFocus(R, document, 0)
   }
 }
