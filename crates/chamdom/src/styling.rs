@@ -606,6 +606,16 @@ impl<'a> TElement for ElementRef<'a> {
         _: VisitedHandlingMode,
         hints: &mut V,
     ) {
+        if self.0.name.ns == ns!(svg) {
+            if let Some(block) = svg_presentation_hints(&self.0.attributes) {
+                hints.push(ApplicableDeclarationBlock::from_declarations(
+                    Arc::new(self.0.store().style_lock.wrap(block)),
+                    CascadeLevel::new(CascadeOrigin::PresHints),
+                    LayerOrder::root(),
+                ));
+            }
+            return;
+        }
         if self.0.name.ns != ns!(html) || self.0.name.local != local_name!("font") {
             return;
         }
@@ -1129,6 +1139,61 @@ fn collect_traversed(
             );
         }
     }
+}
+
+const SVG_PRESENTATION_ATTRIBUTES: [&str; 20] = [
+    "color",
+    "display",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+    "opacity",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "visibility",
+];
+
+/// <https://svgwg.org/svg2-draft/styling.html#PresentationAttributes>
+fn svg_presentation_hints(attributes: &[crate::Attribute]) -> Option<PropertyDeclarationBlock> {
+    let mut block = PropertyDeclarationBlock::new();
+    for attribute in attributes {
+        if attribute.name.ns != ns!()
+            || !SVG_PRESENTATION_ATTRIBUTES.contains(&&*attribute.name.local)
+        {
+            continue;
+        }
+        let Ok(id) = PropertyId::parse_enabled_for_all_content(&attribute.name.local) else {
+            continue;
+        };
+        let mut declarations = style::properties::SourcePropertyDeclaration::default();
+        if style::properties::parse_one_declaration_into(
+            &mut declarations,
+            id,
+            &attribute.value,
+            style::stylesheets::Origin::Author,
+            &URL_DATA,
+            None,
+            style_traits::ParsingMode::ALLOW_UNITLESS_LENGTH,
+            selectors::matching::QuirksMode::NoQuirks,
+            CssRuleType::Style,
+        )
+        .is_ok()
+        {
+            block.extend(declarations.drain(), Importance::Normal);
+        }
+    }
+    (!block.is_empty()).then_some(block)
 }
 
 fn resolve_element<'a>(
