@@ -616,8 +616,15 @@ export function isDisabled(id: number): boolean {
     return true
   }
   if (isHTML(id, 'option')) {
-    const parent = parentOf(id)
-    return parent !== 0 && isHTML(parent, 'optgroup') && getAttributeValue(parent, 'disabled') !== null
+    for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+      if (isHTML(ancestor, 'select', 'hr', 'datalist', 'option')) {
+        return false
+      }
+      if (isHTML(ancestor, 'optgroup')) {
+        return getAttributeValue(ancestor, 'disabled') !== null
+      }
+    }
+    return false
   }
   for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'fieldset') && getAttributeValue(ancestor, 'disabled') !== null) {
@@ -735,8 +742,7 @@ function optgroupBetween(node: number, select: number): boolean {
   return false
 }
 
-function selectOf(option: number): number {
-  let optgroups = 0
+function selectOf(option: number, optgroups = 0): number {
   for (let ancestor = parentOf(option); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'select')) {
       return ancestor
@@ -2747,7 +2753,7 @@ export function stateBits(id: number): number {
     isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
     isFormAssociatedCustomElement(id)
   ) {
-    const select = isHTML(id, 'option', 'optgroup') ? selectOf(id) : 0
+    const select = isHTML(id, 'option') ? selectOf(id) : isHTML(id, 'optgroup') ? selectOf(id, 1) : 0
     bits += isDisabled(id) || (select !== 0 && isDisabled(select)) ? STATE.disabled : STATE.enabled
   }
   let mutable = false
