@@ -1230,6 +1230,12 @@ pub fn computed_value(element: u32, property: String, pseudo: Option<String>) ->
 }
 
 #[napi(catch_unwind)]
+pub fn physical_property(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
+    with(|tree| tree.physical_property(node(element), &property, pseudo.as_deref()))
+        .map(str::to_owned)
+}
+
+#[napi(catch_unwind)]
 pub fn in_flat_tree(node_id: u32) -> bool {
     with(|tree| tree.in_flat_tree(node(node_id)))
 }
