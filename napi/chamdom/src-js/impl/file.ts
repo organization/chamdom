@@ -8,6 +8,7 @@ import { domException } from '../errors.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
+import { serializableInterfaces } from '../structured-clone.ts'
 import { fire, objectOf } from './events.ts'
 import { hooks } from './hooks.ts'
 
@@ -86,6 +87,16 @@ export function createBlob(R: Realm, blob: HostBlob, name?: string, lastModified
     return create(R, IFACE.File, BlobImpl, [{ blob, name, lastModified: lastModified ?? Date.now() }])
   }
   return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0 }])
+}
+
+for (const iface of [IFACE.Blob, IFACE.File]) {
+  serializableInterfaces.set(iface, {
+    serialize: (_: Realm, value: Platform) => ({ ...blobState(value), file: iface === IFACE.File }),
+    deserialize(R: Realm, data: unknown): object {
+      const { blob, name, lastModified, file } = data as BlobState & { file: boolean }
+      return createBlob(R, blob, file ? name : undefined, lastModified)
+    },
+  })
 }
 
 const Blob = {
