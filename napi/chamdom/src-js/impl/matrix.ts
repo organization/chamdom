@@ -2,6 +2,7 @@ import { IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
+import { serializableInterfaces } from '../structured-clone.ts'
 import type { Realm } from '../realm.ts'
 
 export interface MatrixState {
@@ -775,6 +776,17 @@ export const pointValues = (value: object): PointState => pointState(value as Pl
 
 export const createPoint = (R: Realm, state: PointState, readOnly = false): object =>
   create(R, readOnly ? IFACE.DOMPointReadOnly : IFACE.DOMPoint, PointImpl, [state])
+
+for (const readOnly of [true, false]) {
+  serializableInterfaces.set(readOnly ? IFACE.DOMPointReadOnly : IFACE.DOMPoint, {
+    serialize: (_: Realm, value: Platform) => ({ ...pointState(value) }),
+    deserialize: (R: Realm, data: unknown) => createPoint(R, { ...(data as PointState) }, readOnly),
+  })
+  serializableInterfaces.set(readOnly ? IFACE.DOMMatrixReadOnly : IFACE.DOMMatrix, {
+    serialize: (_: Realm, value: Platform) => ({ m: [...matrixState(value).m], is2D: matrixState(value).is2D }),
+    deserialize: (R: Realm, data: unknown) => createMatrix(R, data as MatrixState, readOnly),
+  })
+}
 
 const pointConstructor =
   (readOnly: boolean) =>
