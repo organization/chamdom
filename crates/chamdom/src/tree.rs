@@ -238,7 +238,7 @@ pub struct Tree {
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
     pub(crate) implicit_anchors: HashMap<NodeId, NodeId>,
-    pub(crate) anchor_memory: HashMap<NodeId, crate::layout::AnchorMemory>,
+    pub(crate) anchor_memory: HashMap<crate::layout::BoxKey, crate::layout::AnchorMemory>,
     pub(crate) is_values: HashMap<NodeId, String>,
     pub(crate) animations: Box<crate::animation::Animations>,
     pub(crate) animated_sheets: (u32, HashSet<NodeId>),
@@ -924,7 +924,7 @@ impl Tree {
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.anchor_memory
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
+            .retain(|&(node, _), _| store.get(node, Field::Kind) != 0);
         self.implicit_anchors.retain(|&node, &mut anchor| {
             store.get(node, Field::Kind) != 0 && store.get(anchor, Field::Kind) != 0
         });

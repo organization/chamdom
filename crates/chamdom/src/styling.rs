@@ -2306,10 +2306,9 @@ impl Tree {
         pseudo: Option<&str>,
     ) -> Option<String> {
         let style = self.style_of(element, pseudo)?;
-        let style = match pseudo {
-            None => self.anchored_style(element).unwrap_or(style),
-            Some(_) => style,
-        };
+        let style = self
+            .anchored_style(element, pseudo, &style)
+            .unwrap_or(style);
         let id = match PropertyId::parse_enabled_for_all_content(property).ok()? {
             PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
             custom @ PropertyId::Custom(_) => custom,

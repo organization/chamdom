@@ -1,5 +1,5 @@
 mod anchor;
-pub(crate) use anchor::AnchorMemory;
+pub(crate) use anchor::{AnchorMemory, BoxKey};
 pub(crate) mod caret;
 mod fonts;
 pub(crate) mod paint;
@@ -1232,13 +1232,8 @@ impl Tree {
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
-        let principal = match pseudo.map(parse_pseudo) {
-            Some(Some(PseudoElement::Before)) => Some(*layout.generated.get(&(element, 0))?),
-            Some(Some(PseudoElement::After)) => Some(*layout.generated.get(&(element, 1))?),
-            Some(Some(PseudoElement::InterestButton)) => {
-                Some(*layout.generated.get(&(element, 2))?)
-            }
-            Some(_) => return None,
+        let principal = match pseudo {
+            Some(_) => Some(layout.box_of(element, pseudo)?),
             None => layout.principal.get(&element).copied(),
         };
         if pseudo.is_some()
@@ -1294,14 +1289,19 @@ impl Tree {
         })
     }
 
-    pub fn resolved_value(&mut self, element: NodeId, property: &str) -> Option<String> {
+    pub fn resolved_value(
+        &mut self,
+        element: NodeId,
+        property: &str,
+        pseudo: Option<&str>,
+    ) -> Option<String> {
         if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
             return None;
         }
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
-        let &index = layout.principal.get(&element)?;
+        let index = layout.box_of(element, pseudo)?;
         let item = &layout.boxes[index];
         let pixels = |value: f32| CSSPixelLength::new(value).to_css_string();
         let size = item.layout.size;
@@ -1746,6 +1746,19 @@ impl Tree {
 
     pub(crate) fn release_layouts(&mut self, document: NodeId) {
         self.layouts.remove(&document);
+    }
+}
+
+impl DocumentLayout {
+    fn box_of(&self, element: NodeId, pseudo: Option<&str>) -> Option<usize> {
+        let which = match pseudo.map(parse_pseudo) {
+            None => return self.principal.get(&element).copied(),
+            Some(Some(PseudoElement::Before)) => 0,
+            Some(Some(PseudoElement::After)) => 1,
+            Some(Some(PseudoElement::InterestButton)) => 2,
+            Some(_) => return None,
+        };
+        self.generated.get(&(element, which)).copied()
     }
 }
 
