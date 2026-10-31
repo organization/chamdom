@@ -13,8 +13,9 @@ use selectors::matching::{
     ElementSelectorFlags, MatchingContext, MatchingForInvalidation, MatchingMode,
     NeedsSelectorFlags, QuirksMode as SelectorQuirksMode, SelectorCaches, VisitedHandlingMode,
 };
+use selectors::parser::{Combinator, Component, ParseRelative};
 use selectors::sink::Push;
-use selectors::{Element, OpaqueElement};
+use selectors::{Element, OpaqueElement, SelectorList};
 use style::Atom;
 use style::animation::DocumentAnimationSet;
 use style::applicable_declarations::ApplicableDeclarationBlock;
@@ -40,7 +41,8 @@ use style::properties::{
 };
 use style::queries::values::PrefersColorScheme;
 use style::selector_parser::{
-    AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap, extended_filtering,
+    AttrValue, Lang, NonTSPseudoClass, PseudoElement, SelectorParser, SnapshotMap,
+    extended_filtering,
 };
 use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
@@ -48,8 +50,8 @@ use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{
-    AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
-    Stylesheet,
+    AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Namespaces, Origin,
+    OriginSet, Stylesheet,
 };
 use style::stylist::{CascadeData, RuleInclusion, Stylist};
 use style::thread_state::{self, ThreadState};
@@ -808,23 +810,45 @@ struct StyleKey {
     attributes: u32,
 }
 
-pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
-    let (legacy, rest) = match name.strip_prefix("::") {
-        Some(rest) => (false, rest),
-        None => (true, name.strip_prefix(':')?),
+pub fn parse_pseudo(text: &str) -> Option<PseudoElement> {
+    if !text.starts_with(':') {
+        return None;
+    }
+    let mut tokens = cssparser::Parser::new(text);
+    let mut trailing_space = false;
+    while let Ok(token) = tokens.next_including_whitespace() {
+        trailing_space = matches!(token, cssparser::Token::WhiteSpace(_));
+    }
+    if trailing_space {
+        return None;
+    }
+    enable_preferences();
+    let namespaces = Namespaces::default();
+    let parser = SelectorParser {
+        stylesheet_origin: Origin::Author,
+        namespaces: &namespaces,
+        url_data: &URL_DATA,
+        for_supports_rule: false,
     };
-    let pseudo = match rest.to_ascii_lowercase().as_str() {
-        "before" => PseudoElement::Before,
-        "after" => PseudoElement::After,
-        "first-letter" => PseudoElement::FirstLetter,
-        "marker" if !legacy => PseudoElement::Marker,
-        "placeholder" if !legacy => PseudoElement::Placeholder,
-        "backdrop" if !legacy => PseudoElement::Backdrop,
-        "selection" if !legacy => PseudoElement::Selection,
-        "file-selector-button" if !legacy => PseudoElement::FileSelectorButton,
-        _ => return None,
+    let list = cssparser::Parser::new(text)
+        .parse_entirely(|input| SelectorList::parse(&parser, input, ParseRelative::No))
+        .ok()?;
+    let [selector] = list.slice() else {
+        return None;
     };
-    Some(pseudo)
+    let mut pseudo = None;
+    for component in selector.iter_raw_match_order() {
+        match component {
+            Component::PseudoElement(found) if pseudo.is_none() => pseudo = Some(*found),
+            Component::Combinator(Combinator::PseudoElement) => {}
+            _ => return None,
+        }
+    }
+    pseudo.filter(PseudoElement::names_one_element)
+}
+
+pub fn pseudo_element_name(text: &str) -> Option<String> {
+    parse_pseudo(text).map(|pseudo| cssparser::ToCss::to_css_string(&pseudo))
 }
 
 #[derive(Default)]
@@ -1618,7 +1642,7 @@ impl Tree {
             RuleInclusion::All,
             primary,
             false,
-            None,
+            Some(&|candidate: &PseudoElement| *candidate == pseudo),
         );
         thread_state::exit(ThreadState::LAYOUT);
         result
