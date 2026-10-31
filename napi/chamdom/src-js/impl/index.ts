@@ -66,7 +66,15 @@ import {
   eventState,
   windowObject,
 } from './events.ts'
-import { activeElement, focusFixup, focusRemoved, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
+import {
+  activeElement,
+  focus,
+  focusFixup,
+  focusRemoved,
+  focusedDocuments,
+  forgetAutofocus,
+  inertFixup,
+} from './focus.ts'
 import { ObservableEventTarget, observableImplementations } from './observable.ts'
 import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
 import { hooks } from './hooks.ts'
@@ -519,6 +527,9 @@ setLabelClick((R, control, event) => {
   const targetId = target === null ? 0 : nodeIdOf(target)
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
     return false
+  }
+  if (eventState(event).trusted) {
+    focus(R, control, {})
   }
   hooks.click(R, control)
   return true
