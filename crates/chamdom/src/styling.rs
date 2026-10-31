@@ -46,6 +46,7 @@ use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
+use style::stylesheets::container_rule::ContainerScrollState;
 use style::stylesheets::{
     AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
     Stylesheet,
@@ -604,6 +605,17 @@ impl<'a> TElement for ElementRef<'a> {
             size.map(|size| Au::from_f32_px(size[0])),
             size.map(|size| Au::from_f32_px(size[1])),
         )
+    }
+
+    fn query_scroll_state(&self) -> ContainerScrollState {
+        let store = self.0.store();
+        let node = self.0.node();
+        store
+            .container_scroll_states
+            .get(&store.owner_document(node))
+            .and_then(|states| states.get(&node))
+            .copied()
+            .unwrap_or_default()
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
@@ -1278,10 +1290,10 @@ impl Tree {
 
     pub fn computed_style(&mut self, element: NodeId) -> Option<Arc<ComputedValues>> {
         let style = self.resolve(element, true)?;
-        if style
-            .flags
-            .contains(ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE)
-            && self.settle_containers(self.owner_document(element))
+        if style.flags.intersects(
+            ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE
+                | ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SCROLL_STATE_CONTAINER_TYPE,
+        ) && self.settle_containers(self.owner_document(element))
         {
             return self.resolve(element, true);
         }

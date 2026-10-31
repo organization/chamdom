@@ -20,6 +20,7 @@ use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::{ComputedValues, LonghandId, PropertyId};
 use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc;
+use style::stylesheets::container_rule::ContainerScrollState;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::computed::position::Inset;
@@ -449,17 +450,25 @@ impl Tree {
         if !self.layout_fresh(document) {
             let root = self.document_element(document)?;
             for _ in 0..4 {
-                let (layout, sizes) = self.build_layout(document, root);
+                let (layout, sizes, scroll_states) = self.build_layout(document, root);
                 self.layouts.insert(document, Box::new(layout));
                 if self
                     .store
                     .container_sizes
                     .get(&document)
                     .map_or(sizes.is_empty(), |old| *old == sizes)
+                    && self
+                        .store
+                        .container_scroll_states
+                        .get(&document)
+                        .map_or(scroll_states.is_empty(), |old| *old == scroll_states)
                 {
                     break;
                 }
                 self.store.container_sizes.insert(document, sizes);
+                self.store
+                    .container_scroll_states
+                    .insert(document, scroll_states);
                 if let Some(style) = self.styles.get_mut(&document) {
                     style.invalidate();
                 }
@@ -468,11 +477,16 @@ impl Tree {
         self.layouts.get(&document).map(|layout| &**layout)
     }
 
+    #[allow(clippy::type_complexity)]
     fn build_layout(
         &mut self,
         document: NodeId,
         root: NodeId,
-    ) -> (DocumentLayout, HashMap<NodeId, [f32; 2]>) {
+    ) -> (
+        DocumentLayout,
+        HashMap<NodeId, [f32; 2]>,
+        HashMap<NodeId, ContainerScrollState>,
+    ) {
         let (mut styles, generated) = self.collect_styles(root);
         self.emulate_tables(document, &mut styles);
         let key = self.layout_key(document);
@@ -559,7 +573,119 @@ impl Tree {
                 ))
             })
             .collect();
-        (layout, sizes)
+        let scroll_states = styles
+            .iter()
+            .filter(|(_, style)| {
+                style
+                    .get_box()
+                    .container_type
+                    .intersects(ContainerType::SCROLL_STATE)
+            })
+            .filter_map(|(node, _)| {
+                let index = *layout.principal.get(node)?;
+                Some((*node, self.scroll_state(&layout, document, *node, index)))
+            })
+            .collect();
+        (layout, sizes, scroll_states)
+    }
+
+    fn scroll_state(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        element: NodeId,
+        index: usize,
+    ) -> ContainerScrollState {
+        let item = &layout.boxes[index];
+        let html = self.document_element(document);
+        let propagated = self.body(document) == Some(element)
+            && html
+                .and_then(|html| layout.principal.get(&html))
+                .is_some_and(|&root| {
+                    let root = &layout.boxes[root];
+                    let overflow = TaffyStyloStyle::new(&*root.style, root.flags).overflow();
+                    overflow.x == Overflow::Visible && overflow.y == Overflow::Visible
+                });
+        let (client, scroll, end) = if html == Some(element) {
+            let (width, height) = layout.key.viewport;
+            (
+                [width, height],
+                scroll_size(layout, index, layout.extent),
+                Point { x: false, y: false },
+            )
+        } else if is_scroll_container(item) && !propagated {
+            let own = padding_box(item);
+            let scroll = scroll_size(layout, index, Size::ZERO);
+            (
+                [
+                    (own.right - own.left).round(),
+                    (own.bottom - own.top).round(),
+                ],
+                [scroll[0].round(), scroll[1].round()],
+                scroll_origin_is_end(item),
+            )
+        } else {
+            return ContainerScrollState::empty();
+        };
+        let (offset, scrolled) = self
+            .store
+            .scroll_positions
+            .get(&element)
+            .copied()
+            .unwrap_or_default();
+        let range = |axis: usize, from_end: bool| {
+            let limit = (scroll[axis] - client[axis]).max(0.0);
+            if from_end {
+                [-limit, 0.0]
+            } else {
+                [0.0, limit]
+            }
+        };
+        let [left, right] = range(0, end.x);
+        let [top, bottom] = range(1, end.y);
+        let mut state = ContainerScrollState::from_bits_truncate(u16::from(scrolled) << 4);
+        state.set(ContainerScrollState::SCROLLABLE_TOP, offset[1] > top);
+        state.set(ContainerScrollState::SCROLLABLE_BOTTOM, offset[1] < bottom);
+        state.set(ContainerScrollState::SCROLLABLE_LEFT, offset[0] > left);
+        state.set(ContainerScrollState::SCROLLABLE_RIGHT, offset[0] < right);
+        state
+    }
+
+    pub fn set_scroll_position(&mut self, element: NodeId, offset: [f32; 2], scrolled: u8) {
+        if self
+            .store
+            .scroll_positions
+            .insert(element, (offset, scrolled))
+            == Some((offset, scrolled))
+        {
+            return;
+        }
+        let document = self.owner_document(element);
+        if !self.layout_fresh(document) {
+            return;
+        }
+        let Some(&old) = self
+            .store
+            .container_scroll_states
+            .get(&document)
+            .and_then(|states| states.get(&element))
+        else {
+            return;
+        };
+        let Some(layout) = self.layouts.get(&document) else {
+            return;
+        };
+        let Some(&index) = layout.principal.get(&element) else {
+            return;
+        };
+        let state = self.scroll_state(layout, document, element, index);
+        if state == old {
+            return;
+        }
+        if let Some(states) = self.store.container_scroll_states.get_mut(&document) {
+            states.insert(element, state);
+        }
+        self.store.bump_attribute_version();
     }
 
     pub fn layout_metrics(&mut self, element: NodeId, pseudo: Option<&str>) -> Option<Metrics> {
@@ -587,8 +713,6 @@ impl Tree {
             let border = item.layout.border;
             let padding = item.layout.padding;
             let margin = item.layout.margin;
-            let own = padding_box(item);
-            let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
             let end = scroll_origin_is_end(item);
             let extent = if pseudo.is_none() && self.document_element(document) == Some(element) {
                 layout.extent
@@ -600,22 +724,7 @@ impl Tree {
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
                 margin: [margin.top, margin.right, margin.bottom, margin.left],
-                scroll: [
-                    if end.x {
-                        own.right - overflow.left
-                    } else {
-                        overflow.right - own.left
-                    }
-                    .max(own.right - own.left)
-                    .max(extent.width),
-                    if end.y {
-                        own.bottom - overflow.top
-                    } else {
-                        overflow.bottom - own.top
-                    }
-                    .max(own.bottom - own.top)
-                    .max(extent.height),
-                ],
+                scroll: scroll_size(layout, index, extent),
                 scroll_from_end: [end.x, end.y],
                 inline: false,
             });
@@ -1434,6 +1543,29 @@ fn margin_box(item: &LayoutBox) -> Rect<f32> {
         top: outer.top - margin.top,
         bottom: outer.bottom + margin.bottom,
     }
+}
+
+fn scroll_size(layout: &DocumentLayout, index: usize, extent: Size<f32>) -> [f32; 2] {
+    let item = &layout.boxes[index];
+    let own = padding_box(item);
+    let overflow = scrollable_overflow(layout, index).map_or(own, |area| area.union(own));
+    let end = scroll_origin_is_end(item);
+    [
+        if end.x {
+            own.right - overflow.left
+        } else {
+            overflow.right - own.left
+        }
+        .max(own.right - own.left)
+        .max(extent.width),
+        if end.y {
+            own.bottom - overflow.top
+        } else {
+            overflow.bottom - own.top
+        }
+        .max(own.bottom - own.top)
+        .max(extent.height),
+    ]
 }
 
 fn scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {

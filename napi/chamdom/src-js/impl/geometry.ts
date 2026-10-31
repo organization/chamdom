@@ -354,6 +354,23 @@ interface ScrollPosition {
 
 const SMOOTH_FRAMES = 10
 const smoothScrolls = new WeakMap<object, { frame: number; to: ScrollPosition }>()
+const scrolledDirections = new WeakMap<object, number>()
+const SCROLLED_TOP = 1
+const SCROLLED_RIGHT = 2
+const SCROLLED_BOTTOM = 4
+const SCROLLED_LEFT = 8
+
+function scrolledDirection(previous: number, from: ScrollPosition, to: ScrollPosition): number {
+  let directions = previous
+  if (to.left !== from.left) {
+    directions =
+      (directions & ~(SCROLLED_LEFT | SCROLLED_RIGHT)) | (to.left > from.left ? SCROLLED_RIGHT : SCROLLED_LEFT)
+  }
+  if (to.top !== from.top) {
+    directions = (directions & ~(SCROLLED_TOP | SCROLLED_BOTTOM)) | (to.top > from.top ? SCROLLED_BOTTOM : SCROLLED_TOP)
+  }
+  return directions
+}
 
 export function performScroll(
   R: Realm,
@@ -363,6 +380,7 @@ export function performScroll(
   behavior: unknown,
   to: ScrollPosition,
   position: ScrollPosition,
+  relative = false,
 ): void {
   const smooth =
     behavior === 'smooth' ||
@@ -376,15 +394,26 @@ export function performScroll(
     cancelFrame(R, pending.frame)
     smoothScrolls.delete(key)
   }
+  const from = { left: position.left, top: position.top }
+  const directions = relative
+    ? scrolledDirection(scrolledDirections.get(key) ?? 0, from, to)
+    : (scrolledDirections.get(key) ?? 0)
+  scrolledDirections.set(key, directions)
+  const sync = (): void => {
+    if (element !== 0) {
+      binding.setScrollPosition(element, position.left, position.top, directions)
+    }
+  }
+  sync()
   const move = (left: number, top: number): void => {
     if (position.left !== left || position.top !== top) {
       position.left = left
       position.top = top
       moved = true
+      sync()
       noteScroll(R, target, false)
     }
   }
-  const from = { left: position.left, top: position.top }
   if (!smooth || (from.left === to.left && from.top === to.top)) {
     move(to.left, to.top)
     if (moved) {
@@ -430,13 +459,23 @@ function scrollElementTo(
   left: number | undefined,
   top: number | undefined,
   behavior?: unknown,
+  relative = false,
 ): void {
   const id = idOfSelf(self)
   if (isViewportElement(id)) {
     const view = hooks.defaultView(ownerDocumentOf(id)) as {
       scroll(options: { left?: number; top?: number; behavior?: unknown }): void
+      scrollBy(options: { left?: number; top?: number; behavior?: unknown }): void
     } | null
-    view?.scroll({ left, top, behavior })
+    if (relative) {
+      view?.scrollBy({
+        left: left === undefined ? undefined : left - scrollValue(self, 'left'),
+        top: top === undefined ? undefined : top - scrollValue(self, 'top'),
+        behavior,
+      })
+    } else {
+      view?.scroll({ left, top, behavior })
+    }
     return
   }
   if (!hasScrollingBox(id)) {
@@ -447,7 +486,7 @@ function scrollElementTo(
     left: left === undefined ? current.left : clampScroll(id, 'left', left),
     top: top === undefined ? current.top : clampScroll(id, 'top', top),
   }
-  performScroll(R, self, wrap(id)!, id, behavior, to, current)
+  performScroll(R, self, wrap(id)!, id, behavior, to, current, relative)
 }
 
 const PAGE_STEP = 0.875
@@ -459,7 +498,14 @@ export function scrollByPage(R: Realm, id: number, x: number, y: number): void {
     !['visible', 'clip'].includes(binding.computedValue(id, axis === 0 ? 'overflow-x' : 'overflow-y') ?? 'visible')
       ? Math.max(1, clientSize(id, axis) * PAGE_STEP)
       : 0
-  scrollElementTo(R, self, scrollValue(self, 'left') + x * step(0), scrollValue(self, 'top') + y * step(1))
+  scrollElementTo(
+    R,
+    self,
+    scrollValue(self, 'left') + x * step(0),
+    scrollValue(self, 'top') + y * step(1),
+    undefined,
+    true,
+  )
 }
 
 const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
@@ -487,6 +533,7 @@ function scrollElement(R: Realm, self: Platform, args: unknown[], relative: bool
     left === undefined ? undefined : (relative ? current.left : 0) + left,
     top === undefined ? undefined : (relative ? current.top : 0) + top,
     behavior,
+    relative,
   )
 }
 

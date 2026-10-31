@@ -1013,7 +1013,7 @@ export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative
       data.scrollY = value
     },
   }
-  performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position)
+  performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position, relative)
 }
 
 interface MediaQueryListState {
