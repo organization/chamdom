@@ -231,8 +231,22 @@ interface Computed {
 const rangeLength = (state: AnimationState | null): number =>
   state === null || !isProgress(state) ? Number.NaN : state.range === null ? 100 : state.range[1] - state.range[0]
 
+function atBoundary(state: AnimationState | null): boolean {
+  if (state === null || !isProgress(state)) {
+    return false
+  }
+  const time = timelineTime(state)
+  return time !== null && (Math.abs(time - 100) < 1e-7 || Math.abs(time) < 1e-7)
+}
+
 function computed(effect: EffectState, local: number | null, rate: number): Computed {
-  const values = binding.effectComputedTiming(effect.rust, local ?? Number.NaN, rate, rangeLength(effect.animation))
+  const values = binding.effectComputedTiming(
+    effect.rust,
+    local ?? Number.NaN,
+    rate,
+    rangeLength(effect.animation),
+    atBoundary(effect.animation),
+  )
   return {
     endTime: values[0],
     activeDuration: values[1],
@@ -1114,8 +1128,7 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
       }
       const object = (item ?? {}) as Record<string, unknown>
       const range = timelineOffset(R, object.offset)
-      const raw = typeof object.offset === 'string' ? parseNumber(object.offset) : object.offset
-      const offset = range === null ? toOffset(R, raw) : null
+      const offset = range === null ? toOffset(R, numericOffset(object.offset)) : null
       const easing = object.easing === undefined ? 'linear' : String(object.easing)
       const composite = toComposite(R, object.composite)
       const properties: [string, string][] = animationProperties(object).map(([key, name]) => [
@@ -1154,19 +1167,32 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
 function timelineOffset(R: Realm, value: unknown): TimelineOffset | null {
   if (typeof value === 'string' && parseNumber(value) === null) {
     const parsed = parseRange(value, false)
-    if (parsed === null || parsed === 'normal' || parsed.name === null || parsed.offset.px !== 0) {
+    if (parsed === null || parsed === 'normal' || parsed.offset.px !== 0 || !value.includes('%')) {
       throw new R.intrinsics.TypeError(`'${value}' is not a valid keyframe offset.`)
     }
-    return { name: parsed.name, pct: parsed.offset.pct }
+    return parsed.name === null ? null : { name: parsed.name, pct: parsed.offset.pct }
   }
   if (value !== null && typeof value === 'object' && numericParts(value) === null) {
     const parsed = rangeFrom(R, value, false)
-    if (parsed === 'normal' || parsed.name === null || parsed.offset.px !== 0) {
+    const unit = numericParts((value as { offset?: unknown }).offset)?.unit
+    if (parsed === 'normal' || parsed.name === null || unit !== 'percent') {
       throw new R.intrinsics.TypeError('A keyframe offset needs a timeline range name and a percentage.')
     }
     return { name: parsed.name, pct: parsed.offset.pct }
   }
   return null
+}
+
+function numericOffset(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    return value
+  }
+  const number = parseNumber(value)
+  if (number !== null) {
+    return number
+  }
+  const parsed = parseRange(value, false)
+  return parsed !== null && parsed !== 'normal' && parsed.name === null ? parsed.offset.pct / 100 : value
 }
 
 const NAMED_RANGES = ['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll']
@@ -1243,7 +1269,9 @@ function propertyIndexed(R: Realm, object: Record<string, unknown>): Keyframe[] 
     throw new R.intrinsics.TypeError('Too many keyframe offsets.')
   }
   offsets.forEach((offset, index) => {
-    keyframes[index].offset = toOffset(R, offset)
+    const range = timelineOffset(R, offset)
+    keyframes[index].range = range
+    keyframes[index].offset = range === null ? toOffset(R, numericOffset(offset)) : null
   })
   let last = Number.NEGATIVE_INFINITY
   for (const keyframe of keyframes) {
