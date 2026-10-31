@@ -101,12 +101,11 @@ pub(crate) fn declaration_set(
     rule_type: CssRuleType,
 ) -> Option<PropertyDeclarationBlock> {
     let id = property(name)?;
-    if rule_type != CssRuleType::Style
-        && !id
-            .non_custom_id()
-            .map_or(rule_type != CssRuleType::PositionTry, |id| {
-                id.allowed_in_rule(CssRuleTypes::from(rule_type))
-            })
+    if !id
+        .non_custom_id()
+        .map_or(rule_type != CssRuleType::PositionTry, |id| {
+            id.allowed_in_rule(CssRuleTypes::from(rule_type))
+        })
     {
         return None;
     }
