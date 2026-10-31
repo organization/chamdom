@@ -31,9 +31,9 @@ use style::stylesheets::{
     StylesheetLoader,
 };
 use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
-use style::values::CssUrl;
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
+use style::values::{CssUrl, KeyframesName};
 use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
@@ -1078,6 +1078,15 @@ impl Tree {
         }
     }
 
+    pub fn set_keyframes_name(&mut self, handle: u32, key: usize, name: &str) {
+        let Some(rule) = self.keyframes(handle, key) else {
+            return;
+        };
+        let lock = self.store.style_lock.clone();
+        rule.write_with(&mut lock.write()).name = KeyframesName::from_ident(name);
+        self.touch_sheets();
+    }
+
     pub fn append_keyframe(&mut self, handle: u32, key: usize, text: &str) {
         let (Some(record), Some(rule)) = (self.sheet(handle), self.keyframes(handle, key)) else {
             return;
@@ -1645,6 +1654,13 @@ impl Tree {
             }
             CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
             CssRule::Margin(rule) => vec![rule.name().to_owned()],
+            CssRule::Namespace(rule) => vec![
+                rule.prefix
+                    .as_ref()
+                    .map(|prefix| prefix.0.to_string())
+                    .unwrap_or_default(),
+                rule.url.to_string(),
+            ],
             CssRule::CustomMedia(rule) => vec![
                 rule.name.to_css_string(),
                 match rule.condition {

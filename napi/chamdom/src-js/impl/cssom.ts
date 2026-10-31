@@ -163,16 +163,24 @@ function insert(R: Realm, sheet: number, parent: number, text: string, index: nu
   return index
 }
 
-function remove(R: Realm, sheet: number, parent: number, index: number): void {
-  const list = entries(sheet, parent)
-  const key = list[index * 2]
-  check(R, binding.deleteRule(sheet, parent, index))
+function detach(sheet: number, key: number | undefined): void {
   const rule = key === undefined ? undefined : rules.get(`${sheet}:${key}`)
   if (rule !== undefined) {
     ruleState(Platform.unwrap(rule)!).detached = true
     rules.delete(`${sheet}:${key}`)
   }
 }
+
+function remove(R: Realm, sheet: number, parent: number, index: number): void {
+  const key = entries(sheet, parent)[index * 2]
+  check(R, binding.deleteRule(sheet, parent, index))
+  detach(sheet, key)
+}
+
+const ownerRuleOf = (state: SheetState): object | null =>
+  state.ownerRule === undefined || ruleState(Platform.unwrap(state.ownerRule)!).detached === true
+    ? null
+    : state.ownerRule
 
 function sheetHref(self: Platform): string | null {
   const state = sheetState(self)
@@ -204,7 +212,8 @@ const StyleSheet = {
     const owner = binding.sheetOwner(sheet)
     return owner !== 0 && binding.sheetForOwner(owner) === sheet ? wrap(owner) : null
   },
-  get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
+  get_parentStyleSheet: (_: Realm, self: Platform) =>
+    ownerRuleOf(sheetState(self)) === null ? null : (sheetState(self).parent ?? null),
   get_title(_: Realm, self: Platform): string | null {
     const owner = binding.sheetOwner(sheetState(self).sheet)
     const title = owner === 0 ? null : getAttributeValue(owner, 'title')
@@ -237,7 +246,7 @@ const CSSStyleSheet = {
     }
     return object
   },
-  get_ownerRule: (_: Realm, self: Platform) => sheetState(self).ownerRule ?? null,
+  get_ownerRule: (_: Realm, self: Platform) => ownerRuleOf(sheetState(self)),
   get_cssRules(R: Realm, self: Platform): object {
     const state = sheetState(self)
     return (state.rules ??= ruleList(R, state.sheet, 0, null, self))
@@ -368,6 +377,10 @@ const importInfo = (self: Platform) => binding.importInfo(ruleState(self).sheet,
 const CSSImportRule = {
   get_href: (_: Realm, self: Platform) => importInfo(self)?.href ?? '',
   get_media(R: Realm, self: Platform): object {
+    const sheet = CSSImportRule.get_styleSheet(R, self)
+    if (sheet !== null) {
+      return StyleSheet.get_media(R, Platform.unwrap(sheet)!)
+    }
     const state = ruleState(self)
     return (state.media ??= mediaList(R, state.sheet, state.key, () => importInfo(self)?.media ?? '', self))
   },
@@ -556,7 +569,10 @@ export const cssomImplementations = {
     get_end: (_: Realm, self: Platform) => binding.ruleScope(ruleState(self).sheet, ruleState(self).key)[1] ?? null,
   },
   CSSImportRule,
-  CSSNamespaceRule: {},
+  CSSNamespaceRule: {
+    get_namespaceURI: (_: Realm, self: Platform) => ruleNames(self)[1] ?? '',
+    get_prefix: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+  },
   CSSPageRule: {
     get_selectorText: CSSStyleRule.get_selectorText,
     set_selectorText: CSSStyleRule.set_selectorText,
@@ -577,6 +593,9 @@ export const cssomImplementations = {
   },
   CSSKeyframesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    set_name(_: Realm, self: Platform, value: string): void {
+      binding.setKeyframesName(ruleState(self).sheet, ruleState(self).key, value)
+    },
     get_cssRules: childRules,
     get_length: (_: Realm, self: Platform) => entries(ruleState(self).sheet, ruleState(self).key).length / 2,
     indexedGetter(R: Realm, self: Platform, index: number): object | undefined {
@@ -590,7 +609,10 @@ export const cssomImplementations = {
       binding.appendKeyframe(ruleState(self).sheet, ruleState(self).key, rule)
     },
     deleteRule(_: Realm, self: Platform, select: string): void {
-      binding.deleteKeyframe(ruleState(self).sheet, ruleState(self).key, select)
+      const state = ruleState(self)
+      const key = binding.findKeyframe(state.sheet, state.key, select)
+      binding.deleteKeyframe(state.sheet, state.key, select)
+      detach(state.sheet, key)
     },
     findRule(R: Realm, self: Platform, select: string): object | null {
       const state = ruleState(self)
