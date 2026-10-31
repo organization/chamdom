@@ -56,6 +56,7 @@ const STATE_ATTRIBUTES = new Set([
   'selected',
   'size',
   'step',
+  'switch',
   'type',
   'value',
 ])

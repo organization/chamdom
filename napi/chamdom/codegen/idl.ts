@@ -197,6 +197,7 @@ export function load(): Model {
         undefined disconnect();
       };
       partial interface HTMLInputElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
+      partial interface HTMLInputElement { [CEReactions, Reflect] attribute boolean switch; };
       partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
     `),
   )

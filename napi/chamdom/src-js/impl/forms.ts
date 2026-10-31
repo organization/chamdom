@@ -2738,7 +2738,7 @@ export function stateBits(id: number): number {
     if ((type === 'checkbox' || type === 'radio') && isChecked(id)) {
       bits += STATE.checked
     }
-    if (type === 'checkbox' && peekState(id)?.indeterminate === true) {
+    if (type === 'checkbox' && peekState(id)?.indeterminate === true && getAttributeValue(id, 'switch') === null) {
       bits += STATE.indeterminate
     }
     if (type === 'radio' && !isChecked(id) && !radioGroup(id).some(isChecked)) {
