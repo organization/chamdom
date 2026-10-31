@@ -1,3 +1,4 @@
+import type { FontOptions } from '../realm.ts'
 import { type WindowOptions, closeChamdomWindow, createWindow, defineLazy } from '../window.ts'
 
 export interface EnvironmentOptions {
@@ -6,6 +7,7 @@ export interface EnvironmentOptions {
   userAgent?: string
   width?: number
   height?: number
+  fonts?: FontOptions
 }
 
 const HOST_GLOBALS = [
@@ -41,6 +43,7 @@ export function createTestWindow(
     userAgent: options.userAgent,
     width: options.width,
     height: options.height,
+    fonts: options.fonts,
     isolated,
     ...extra,
   })

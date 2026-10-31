@@ -20,6 +20,7 @@ pub struct FontSpec {
     pub style: u32,
     pub stretch: f32,
     pub kerning: bool,
+    pub fonts: u32,
 }
 
 impl Default for FontSpec {
@@ -31,6 +32,7 @@ impl Default for FontSpec {
             style: 0,
             stretch: 100.0,
             kerning: true,
+            fonts: 0,
         }
     }
 }
@@ -112,10 +114,8 @@ fn font_baselines(font: &FontData, size: f32) -> (Option<f64>, Option<f64>) {
 pub fn layout(text: &str, font: &FontSpec, spacing: (f32, f32), rtl: bool) -> Layout<u32> {
     let text = normalize(text);
     let source = if text.is_empty() { " " } else { text.as_str() };
-    crate::layout::with_text(|context| {
-        let mut builder = context
-            .layout
-            .ranged_builder(&mut context.fonts, source, 1.0, false);
+    crate::layout::with_text(font.fonts, |fonts, layout| {
+        let mut builder = layout.ranged_builder(fonts, source, 1.0, false);
         builder.set_base_direction(if rtl {
             BaseDirection::Rtl
         } else {
@@ -177,7 +177,7 @@ pub fn shape(
         let baseline = line.metrics().baseline;
         width = line.metrics().advance;
         let mut first = true;
-        for placed in crate::layout::caret::visual_clusters(&layout) {
+        for placed in crate::layout::caret::visual_clusters(&layout, false) {
             let cluster = &placed.cluster;
             if first {
                 ascent = placed.ascent;

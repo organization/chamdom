@@ -1224,6 +1224,28 @@ pub fn register_font(
 }
 
 #[napi(object)]
+pub struct FontOptions {
+    pub system: bool,
+    pub faces: Vec<String>,
+    pub generic: Vec<String>,
+    pub families: Vec<Vec<String>>,
+}
+
+#[napi(catch_unwind)]
+pub fn font_set(options: FontOptions) -> u32 {
+    chamdom::font_set(chamdom::FontSetup {
+        system: options.system,
+        faces: options.faces,
+        generic: options.generic.into_iter().zip(options.families).collect(),
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn set_document_fonts(document: u32, fonts: u32) {
+    with(|tree| tree.set_document_fonts(node(document), fonts));
+}
+
+#[napi(object)]
 pub struct CharacterReference {
     pub length: u32,
     pub value: String,
