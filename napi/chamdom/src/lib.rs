@@ -317,8 +317,20 @@ pub fn parse_fragment(
 }
 
 #[napi(catch_unwind)]
-pub fn open_parser(document: u32, scripting: bool, locations: Option<bool>) {
-    with(|tree| tree.open_parser(node(document), scripting, locations == Some(true)));
+pub fn open_parser(
+    document: u32,
+    scripting: bool,
+    locations: Option<bool>,
+    allow_shadow_roots: Option<bool>,
+) {
+    with(|tree| {
+        tree.open_parser(
+            node(document),
+            scripting,
+            locations == Some(true),
+            allow_shadow_roots != Some(false),
+        );
+    });
 }
 
 #[napi(object)]
