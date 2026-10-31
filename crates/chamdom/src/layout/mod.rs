@@ -29,7 +29,7 @@ use style::values::computed::{ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
-use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
+use style::values::specified::box_::{Contain, Display, DisplayInside, DisplayOutside};
 use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
@@ -37,10 +37,10 @@ use taffy::{
     CoreStyle, DetailedGridInfo, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
     GridItemStyle, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
     LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath,
-    MaybeResolve, OofCandidate, OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode,
-    Size, SizingMode, TraversePartialTree, TraverseTree, compute_block_layout,
-    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
-    compute_leaf_layout, compute_oof_layout, compute_root_layout,
+    MaybeResolve, OofCandidate, OofPositioningArea, Overflow, Point, Rect, RequestedAxis,
+    ResolveOrZero, RunMode, Size, SizingMode, TraversePartialTree, TraverseTree,
+    compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
+    compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
 use self::fonts::TextContext;
@@ -1545,6 +1545,33 @@ fn margin_box(item: &LayoutBox) -> Rect<f32> {
     }
 }
 
+pub(crate) fn takes_size_containment(display: Display) -> bool {
+    let inside = display.inside();
+    let outside = display.outside();
+    !display.is_contents()
+        && !display.is_none()
+        && inside != DisplayInside::Table
+        && outside != DisplayOutside::InternalTable
+        && outside != DisplayOutside::InternalRuby
+        && !(outside == DisplayOutside::Inline && inside == DisplayInside::Flow)
+}
+
+fn size_containment(style: &ComputedValues) -> Size<bool> {
+    let style = style.get_box();
+    if !takes_size_containment(style.display) {
+        return Size {
+            width: false,
+            height: false,
+        };
+    }
+    Size {
+        width: style.container_type.is_size_container_type()
+            || style.contain.contains(Contain::INLINE_SIZE),
+        height: style.container_type.intersects(ContainerType::SIZE)
+            || style.contain.contains(Contain::BLOCK_SIZE),
+    }
+}
+
 fn scroll_size(layout: &DocumentLayout, index: usize, extent: Size<f32>) -> [f32; 2] {
     let item = &layout.boxes[index];
     let own = padding_box(item);
@@ -2242,11 +2269,35 @@ impl Pass<'_> {
     fn dispatch(
         &mut self,
         node: taffy::NodeId,
-        inputs: LayoutInput,
+        mut inputs: LayoutInput,
         block_context: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, node);
+        }
+        let contained = size_containment(&self.boxes[box_index(node)].style);
+        let unknown = Size {
+            width: contained.width && inputs.known_dimensions.width.is_none(),
+            height: contained.height && inputs.known_dimensions.height.is_none(),
+        };
+        if unknown.width || unknown.height {
+            let empty = compute_leaf_layout(
+                LayoutInput {
+                    run_mode: RunMode::ComputeSize,
+                    axis: RequestedAxis::Both,
+                    ..inputs
+                },
+                &self.style(node),
+                resolve_calc,
+                |_, _| Size::ZERO,
+            )
+            .size;
+            if unknown.width {
+                inputs.known_dimensions.width = Some(empty.width);
+            }
+            if unknown.height {
+                inputs.known_dimensions.height = Some(empty.height);
+            }
         }
         let mut output = match self.boxes[box_index(node)].kind {
             Kind::Replaced => {
