@@ -65,7 +65,7 @@ async function fetchResource(
 ): Promise<Fetched | null> {
   const text = override(url)
   if (text !== undefined) {
-    return { body: new TextEncoder().encode(text), contentType: 'text/javascript', urls: [url] }
+    return { body: new TextEncoder().encode(text), contentType: 'text/javascript; charset=utf-8', urls: [url] }
   }
   try {
     const urls = [url]
@@ -92,7 +92,7 @@ async function fetchResource(
 
 const interceptor = requestInterceptor((request) => {
   const text = override(request.url)
-  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript' } })
+  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })
 })
 
 interface Page {
