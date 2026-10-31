@@ -128,9 +128,10 @@ pub(crate) fn declaration_set(
         Importance::Normal
     };
     let mut updates = SourcePropertyDeclarationUpdate::default();
-    if block.prepare_for_update(&declarations, importance, &mut updates) {
-        block.update(declarations.drain(), importance, &mut updates);
+    if !block.prepare_for_update(&declarations, importance, &mut updates) {
+        return None;
     }
+    block.update(declarations.drain(), importance, &mut updates);
     Some(block)
 }
 
