@@ -32,7 +32,7 @@ import { abortSmoothScrolls, metrics, performScroll } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
-import { activeScriptBase, scriptOptions } from '../modules.ts'
+import { type ActiveScript, activeScript, scriptOptions } from '../modules.ts'
 import {
   type SerializedWithTransfer,
   serializableInterfaces,
@@ -73,7 +73,7 @@ const runtime = (state: WindowState): WindowRuntime => state.runtime as WindowRu
 
 const globalOf = (state: WindowState): object => state.global as object
 
-function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[], base?: string): void {
+function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[], active?: ActiveScript): void {
   if (state.closed) {
     return
   }
@@ -82,7 +82,7 @@ function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[
       if (typeof handler === 'function') {
         Reflect.apply(handler, undefined, args)
       } else if (R.context !== undefined) {
-        vm.runInContext(`${handler as string}`, R.context, scriptOptions(R, base))
+        vm.runInContext(`${handler as string}`, R.context, scriptOptions(R, active?.base, 0, active?.options))
       }
     })
   } catch (error) {
@@ -105,7 +105,7 @@ function timerInitialization(
   const timers = runtime(state).timers
   const id = ++runtime(state).nextTimer
   const delay = Math.max(0, timeout | 0)
-  const base = typeof handler === 'function' ? undefined : activeScriptBase()
+  const base = typeof handler === 'function' ? undefined : activeScript()
   const timer: Timer = {
     handle: repeat
       ? setInterval(() => runTimer(R, state, handler, args, base), delay)

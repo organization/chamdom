@@ -12,12 +12,12 @@ import type { Realm } from '../realm.ts'
 import { decode } from '../encoding.ts'
 import { nodeId } from '../wrap.ts'
 import { baseURL, documentState } from './document.ts'
-import { contentTypeOf, decodeDataUrl } from './fetch.ts'
+import { contentTypeOf, decodeDataUrl, httpCookies } from './fetch.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { fire, objectOf } from './events.ts'
 import { formDataEntries } from './forms.ts'
 import { queueTask } from './window.ts'
-import { type CookieAccess, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
+import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 
 const UNSENT = 0
 const OPENED = 1
@@ -133,11 +133,6 @@ function localResponse(R: Realm, url: URL, read: (path: string) => Uint8Array | 
 
 const isNetwork = (R: Realm, url: URL): boolean =>
   R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')
-
-const httpCookies = (R: Realm): CookieAccess | undefined =>
-  R.cookies === undefined
-    ? undefined
-    : { get: (url) => R.cookies!.get(url, true), set: (url, value) => R.cookies!.set(url, value, true) }
 
 function withCookies(R: Realm, request: Request): [string, string][] {
   const cookie = request.credentials ? R.cookies?.get(request.url.href, true) : undefined

@@ -11,7 +11,7 @@ import { decodeDataUrl } from './fetch.ts'
 import { type Metrics, metrics } from './geometry.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
-import { delayLoad } from '../loader.ts'
+import { delayLoad, potentialCORS } from '../loader.ts'
 import { enableMutationLog } from './observers.ts'
 import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
@@ -499,6 +499,8 @@ export function updateImageData(id: number): void {
   clearImage(state)
   state.state = 'unavailable'
   settleDecodes(R, state, false)
+  const cors = getAttributeValue(id, 'crossorigin')
+  const key = `${corsState(cors)} ${url.href}`
   const load = (): void => {
     if (state.generation !== generation) {
       return
@@ -511,7 +513,7 @@ export function updateImageData(id: number): void {
       settleDecodes(R, state, false)
       return
     }
-    const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
+    const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
     if (available !== undefined) {
       decode(available.bytes, available.clean)
       return
@@ -524,11 +526,11 @@ export function updateImageData(id: number): void {
     if (R.fetchResource !== undefined && url.protocol !== 'data:') {
       const release = delayLoad(ownerDocumentOf(id))
       const signal = R.requests.signal
-      void R.fetchResource(url.href, wrap(id), signal)
+      void R.fetchResource(url.href, wrap(id), signal, { headers: {}, ...potentialCORS(cors) })
         .then(
           (result) =>
             signal.aborted ||
-            decode(resourceBody(result), originClean(id, result instanceof Uint8Array ? undefined : result?.urls)),
+            decode(resourceBody(result), result instanceof Uint8Array || result?.tainting !== 'opaque'),
           () => signal.aborted || decode(null, false),
         )
         .finally(release)
@@ -556,7 +558,7 @@ export function updateImageData(id: number): void {
     state.state = 'available'
     state.clean = clean
     binding.drawableSetImage(id, state.handle, clean)
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
+    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(key, { bytes: bytes!, clean })
     const density = state.density
     binding.setImageSize(id, [
       (natural.width ?? Number.NaN) / density,
@@ -574,7 +576,7 @@ export function updateImageData(id: number): void {
       loaded()
     }
   }
-  const available = documentState(ownerDocumentOf(id)).availableImages?.get(url.href)
+  const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
   if (available !== undefined && R.loadSubresources && !usesSourceSet(id)) {
     present(available.bytes, available.clean)
     queueTask(R, loaded, 0)

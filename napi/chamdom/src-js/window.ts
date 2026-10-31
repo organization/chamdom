@@ -1,6 +1,6 @@
 import { Blob as HostBlob, Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
-import { decode, toBytes } from './encoding.ts'
+import { decode, streamingEncoding, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
 import {
   baseURL,
@@ -45,18 +45,28 @@ import { isBeingRendered } from './impl/html.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, type FontOptions, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
+import {
+  type NetworkFetcher,
+  type ResourceBody,
+  type ResourceFetcher,
+  buffered,
+  cancelBody,
+  fetchFollowingRedirects,
+  fetchWithModes,
+  readBody,
+  resourceHeader,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
   delayLoad,
+  documentOrigin,
+  feedParser,
   loadDocument,
   runScript,
   startParser,
   syncResources,
   whenLoaded,
-  withoutPreloads,
-  type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
@@ -177,18 +187,17 @@ function frameAllowsScripts(element: number): boolean {
   )
 }
 
-const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
-  fetchResource === undefined
-    ? undefined
-    : (url, element, signal, request) => {
-        if (!url.startsWith('blob:')) {
-          return fetchResource(url, element, signal, request)
-        }
-        const blob = resolveObjectURL(url)
-        return blob === undefined
-          ? Promise.resolve(null)
-          : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
-      }
+const blobResources =
+  (fetchResource: ResourceFetcher): ResourceFetcher =>
+  (url, element, signal, request) => {
+    if (!url.startsWith('blob:')) {
+      return fetchResource(url, element, signal, request)
+    }
+    const blob = resolveObjectURL(url)
+    return blob === undefined
+      ? Promise.resolve(null)
+      : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
+  }
 
 const paintTimingToken = Symbol('paint timing')
 
@@ -376,7 +385,11 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = consumingPreloads(R, blobResources(withoutPreloads(options.fetchResource)))
+  R.fetcher = options.fetchResource
+  if (options.fetchResource !== undefined) {
+    R.fetchStream = fetchWithModes(blobResources(options.fetchResource), () => documentOrigin(R.document))
+    R.fetchResource = consumingPreloads(R, buffered(R.fetchStream))
+  }
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
@@ -511,16 +524,84 @@ function referrerFor(source: number, target: string): string {
 interface FrameNavigation {
   initiator?: number
   refresh?: string
+  encoding?: string
+}
+
+async function navigateStreaming(
+  R: Realm,
+  url: string,
+  body: AsyncIterable<Uint8Array>,
+  contentType: string,
+  navigation: FrameNavigation,
+): Promise<void> {
+  const host = (R.frame ?? R.auxiliary)!
+  const generation = host.navigation
+  const current = (): boolean => host.navigation === generation && !windowOf(R).closed
+  const iterator = body[Symbol.asyncIterator]()
+  const read = (): Promise<Uint8Array | null> =>
+    iterator.next().then(
+      (step) => (step.done === true ? null : step.value),
+      () => null,
+    )
+  const stop = (): void => void iterator.return?.()?.catch(() => {})
+  const html = contentType.split(';')[0].trim().toLowerCase() === 'text/html'
+  const chunks: Uint8Array[] = []
+  let length = 0
+  let finished = false
+  const gather = async (limit: number): Promise<void> => {
+    while (!finished && length < limit) {
+      const chunk = await read()
+      finished = chunk === null
+      if (chunk !== null) {
+        chunks.push(chunk)
+        length += chunk.length
+      }
+    }
+  }
+  await gather(html ? 1024 : Infinity)
+  if (!current()) {
+    stop()
+    return
+  }
+  const encoding = finished ? undefined : streamingEncoding(Buffer.concat(chunks), contentType)
+  if (encoding === undefined) {
+    await gather(Infinity)
+    if (current()) {
+      navigateFrame(R, url, Buffer.concat(chunks), contentType, navigation)
+    }
+    return
+  }
+  const decoder = new TextDecoder(encoding)
+  navigateFrame(R, url, decoder.decode(Buffer.concat(chunks), { stream: true }), contentType, {
+    ...navigation,
+    encoding,
+  })
+  const document = R.document
+  for (;;) {
+    const chunk = await read()
+    const text = chunk === null ? decoder.decode() : decoder.decode(chunk, { stream: true })
+    if (R.document !== document || !feedParser(R, document, text, chunk === null)) {
+      stop()
+      return
+    }
+    if (chunk === null) {
+      return
+    }
+  }
 }
 
 function navigateFrame(
   R: Realm,
   url: string,
-  body: string | Uint8Array,
+  body: string | ResourceBody,
   contentType = frameContentType(url),
   navigation: FrameNavigation = {},
 ): void {
   if (windowOf(R).closed) {
+    return
+  }
+  if (typeof body !== 'string' && !(body instanceof Uint8Array)) {
+    void navigateStreaming(R, url, body as AsyncIterable<Uint8Array>, contentType, navigation)
     return
   }
   const element = R.frame?.element ?? 0
@@ -534,7 +615,7 @@ function navigateFrame(
   const origin = new URL(url).origin
   const { text: html, encoding } =
     typeof body === 'string'
-      ? { text: body, encoding: 'UTF-8' }
+      ? { text: body, encoding: navigation.encoding ?? 'UTF-8' }
       : decode(
           body,
           contentType,
@@ -608,6 +689,8 @@ function navigateFrame(
             : `<body><video controls autoplay name="media"><source src="${source}" type="${essence}"></video></body>`
           : html,
       scripting,
+      false,
+      navigation.encoding === undefined,
     )
   }
   loadDocument(R)
@@ -721,18 +804,25 @@ function loadFrame(
     return
   }
   const signal = R.requests.signal
-  void R.fetchResource(url.href, element === 0 ? null : wrap(element), signal).then(
+  void R.fetchStream!(url.href, element === 0 ? null : wrap(element), signal, { headers: {}, mode: 'navigate' }).then(
     (result) => {
       if (signal.aborted || !current()) {
+        if (result !== null) {
+          cancelBody(result.body)
+        }
         return
       }
       if (/^[\t ]*attachment/i.test(resourceHeader(result, 'content-disposition') ?? '')) {
+        if (documentState(R.document).sandbox?.includes('allow-downloads') === false) {
+          cancelBody(result!.body)
+        } else {
+          void readBody(result!.body).catch(() => {})
+        }
         frame.release?.()
         return
       }
-      const fetched = result === null || result instanceof Uint8Array ? undefined : result
-      const final = fetched?.urls?.at(-1) ?? url.href
-      navigateFrame(R, final, resourceBody(result) ?? '', fetched?.contentType ?? frameContentType(final), {
+      const final = result?.urls?.at(-1) ?? url.href
+      navigateFrame(R, final, result?.body ?? '', result?.contentType ?? frameContentType(final), {
         initiator,
         refresh: resourceHeader(result, 'refresh'),
       })
@@ -924,7 +1014,7 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
       isolated: true,
       loadResource: R.loadResource,
       loadBinary: R.loadBinary,
-      fetchResource: R.fetchResource,
+      fetchResource: R.fetcher,
       fetchNetwork: R.fetchNetwork,
       loadSubresources: R.loadSubresources,
       storageQuota: R.storageQuota,
@@ -1196,7 +1286,7 @@ function openFrame(parent: Realm, element: number): Realm {
       runScripts: parent.runScripts,
       loadResource: parent.loadResource,
       loadBinary: parent.loadBinary,
-      fetchResource: parent.fetchResource,
+      fetchResource: parent.fetcher,
       fetchNetwork: parent.fetchNetwork,
       loadSubresources: parent.loadSubresources,
       storageQuota: parent.storageQuota,

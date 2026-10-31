@@ -527,8 +527,12 @@ hooks.getCookie = (document) => {
   const store = documentRealms[document]?.cookies
   return store === undefined ? documentState(document).cookie.join('; ') : store.get(documentState(document).url)
 }
+const isCookieControl = (character: string): boolean => {
+  const code = character.charCodeAt(0)
+  return code === 0x7f || (code < 0x20 && code !== 0x09)
+}
 hooks.setCookie = (document, value) => {
-  if (isCookieAverse(document)) {
+  if (isCookieAverse(document) || [...value].some(isCookieControl)) {
     return
   }
   const store = documentRealms[document]?.cookies
@@ -539,11 +543,7 @@ hooks.setCookie = (document, value) => {
   const pair = value.split(';')[0].replace(/^[\t ]+|[\t ]+$/g, '')
   const separator = pair.indexOf('=')
   const name = separator === -1 ? '' : pair.slice(0, separator).replace(/[\t ]+$/, '')
-  const control = (character: string): boolean => {
-    const code = character.charCodeAt(0)
-    return code === 0x7f || (code < 0x20 && code !== 0x09)
-  }
-  if (pair === '' || [...pair].some(control)) {
+  if (pair === '') {
     return
   }
   const state = documentState(document)
