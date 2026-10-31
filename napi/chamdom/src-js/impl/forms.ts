@@ -57,7 +57,7 @@ import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
 import { queueTask, sameOriginWithTop } from './window.ts'
 import { consumeUserActivation, hasTransientActivation } from './popover.ts'
 import { showSelectPicker } from './picker.ts'
-import { isBeingRendered } from './html.ts'
+import { isBeingRendered, isEditingHost } from './html.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -3050,7 +3050,7 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
     }
     return true
   }
-  if (isHTML(id, 'a', 'area')) {
+  if (isHTML(id, 'a', 'area') && !isEditingHost(id)) {
     followHyperlink(R, id)
     return true
   }
