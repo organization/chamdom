@@ -45,6 +45,7 @@ use taffy::{
 
 use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
+use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
@@ -326,6 +327,31 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         local_name!("progress") => Size {
             width: 160.0,
             height: 16.0,
+        },
+        _ => {
+            let label = capability_label(record)?;
+            let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+            Size {
+                width: f32::from(length) * font_size * 0.55,
+                height: line,
+            }
+        }
+    })
+}
+
+fn capability_label(record: &ElementRecord) -> Option<&'static str> {
+    Some(match &*record.name.local {
+        "camera" => "Use camera",
+        "geolocation" => "Use location",
+        "install" => "Install",
+        "microphone" => "Use microphone",
+        "usermedia" => match record
+            .attribute(&ns!(), &local_name!("type"))
+            .map(str::trim)
+        {
+            Some("camera") => "Use camera",
+            Some("microphone") => "Use microphone",
+            _ => "Use camera and microphone",
         },
         _ => return None,
     })

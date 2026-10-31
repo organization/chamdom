@@ -27,16 +27,21 @@ export function isBeingRendered(id: number): boolean {
 const NO_RENDERED_CHILDREN = new Set([
   'audio',
   'br',
+  'camera',
   'canvas',
   'embed',
+  'geolocation',
   'iframe',
   'img',
   'input',
+  'install',
   'meter',
+  'microphone',
   'noscript',
   'object',
   'progress',
   'textarea',
+  'usermedia',
   'video',
 ])
 

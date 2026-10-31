@@ -328,6 +328,14 @@ impl<'a> TElement for ElementRef<'a> {
         self.0.name.ns == ns!(svg)
     }
 
+    fn is_capability_element(&self) -> bool {
+        self.0.name.ns == ns!(html)
+            && matches!(
+                &*self.0.name.local,
+                "camera" | "geolocation" | "install" | "microphone" | "usermedia"
+            )
+    }
+
     fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
         self.0
             .inline_style

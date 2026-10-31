@@ -143,6 +143,12 @@ import {
 } from './popover.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import {
+  capabilityActivation,
+  capabilityImplementations,
+  forgetCapabilities,
+  isCapabilityElement,
+} from './capability.ts'
+import {
   CSS,
   CSSFontFaceDescriptors,
   CSSPageDescriptors,
@@ -497,13 +503,14 @@ hooks.setCookie = (document, value) => {
   }
 }
 hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
-hooks.hasActivationBehavior = hasActivationBehavior
+hooks.hasActivationBehavior = (id) => hasActivationBehavior(id) || isCapabilityElement(id)
 hooks.disabledFormControl = isDisabledFormControl
 hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
 hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
 hooks.activationBehavior = (R, id, event, target) => {
   const handled = activationBehavior(R, id, event)
   invokerActivation(R, id, nodeIdOf(target))
+  capabilityActivation(R, id, event)
   return handled
 }
 setWrapperLookup(peekWrapper)
@@ -820,6 +827,7 @@ for (const group of [
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  capabilityImplementations,
   fullscreenImplementations,
   elementInternalsImplementations,
   ariaImplementations,
@@ -968,6 +976,7 @@ function releaseDocuments(documents: number[]): void {
   forgetNonces(released)
   forgetSubmissionValues(released)
   forgetPopovers(released)
+  forgetCapabilities(released)
   forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
@@ -985,6 +994,7 @@ onNodesReleased((ids) => {
   forgetSubmissionValues(ids)
   forgetNodes(ids)
   forgetPopovers(ids)
+  forgetCapabilities(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)

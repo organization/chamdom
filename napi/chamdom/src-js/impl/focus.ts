@@ -10,7 +10,15 @@ import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
-import { flatParent, handleInterestChange, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
+import { isCapabilityElement } from './capability.ts'
+import {
+  flatParent,
+  handleInterestChange,
+  hasTransientActivation,
+  inTopLayer,
+  popoverTrigger,
+  showingPopovers,
+} from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -50,6 +58,11 @@ export function isFocusable(id: number): boolean {
       case 'video':
         return getAttributeValue(id, 'controls') !== null
       case 'dialog':
+      case 'camera':
+      case 'geolocation':
+      case 'install':
+      case 'microphone':
+      case 'usermedia':
         return true
       default:
         break
@@ -305,7 +318,7 @@ export function noteKeyboardInput(document: number): void {
 
 export function focus(R: Realm, id: number, options: unknown): void {
   const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0
-  if (target === 0) {
+  if (target === 0 || (isCapabilityElement(target) && !hasTransientActivation(realmOfNode(target)))) {
     return
   }
   const document = ownerDocumentOf(id)
