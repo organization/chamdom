@@ -898,6 +898,7 @@ impl Tree {
             self.release_layouts(document);
             self.sheet_lists.remove(&document);
             if let Some(owner) = self.document(document).template_owner
+                && self.document(owner).template_source == Some(document)
                 && !all.contains(&owner)
             {
                 all.push(owner);
