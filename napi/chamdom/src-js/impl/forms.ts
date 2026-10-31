@@ -2726,7 +2726,8 @@ export function stateBits(id: number): number {
     isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
     isFormAssociatedCustomElement(id)
   ) {
-    bits += isDisabled(id) ? STATE.disabled : STATE.enabled
+    const select = isHTML(id, 'option', 'optgroup') ? selectOf(id) : 0
+    bits += isDisabled(id) || (select !== 0 && isDisabled(select)) ? STATE.disabled : STATE.enabled
   }
   let mutable = false
   if (isHTML(id, 'input')) {
