@@ -294,6 +294,7 @@ pub fn css_property_names() -> Vec<&'static str> {
     longhands
         .chain(shorthands)
         .chain(aliases)
+        .filter(|id| id.allowed_in_rule(CssRuleType::Style.into()))
         .map(NonCustomPropertyId::name)
         .filter(|name| PropertyId::parse_enabled_for_all_content(name).is_ok())
         .collect()
