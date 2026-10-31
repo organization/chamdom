@@ -229,6 +229,9 @@ export function syncStates(context: number): void {
   const chain = new Set<number>()
   for (let node = focused; node !== 0; node = flatParent(node)) {
     chain.add(node)
+    if (inTopLayer(node)) {
+      break
+    }
   }
   const targets = stateTargets(root, designMode)
   const isEditingHost = editability()
