@@ -64,7 +64,19 @@ export function createObjectURL(R: Realm, origin: string, object: object): strin
   }
   const url = `blob:${origin}/${randomUUID()}`
   blobURLStore.set(url, hostBlobOf(object))
+  const urls = realmURLs.get(R) ?? []
+  urls.push(url)
+  realmURLs.set(R, urls)
   return url
+}
+
+const realmURLs = new WeakMap<Realm, string[]>()
+
+export function revokeRealmURLs(R: Realm): void {
+  for (const url of realmURLs.get(R) ?? []) {
+    blobURLStore.delete(url)
+  }
+  realmURLs.delete(R)
 }
 
 export function revokeObjectURL(url: string): void {
