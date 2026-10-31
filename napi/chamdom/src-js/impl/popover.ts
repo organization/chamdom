@@ -47,7 +47,13 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
 import { consumeUserActivation as consumeFormsActivation, notifyActivation } from './window.ts'
 import { noteStateChange, setPointedElement } from './states.ts'
-import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
+import {
+  fullscreenElementOf,
+  fullscreenImplementations,
+  fullyExitFullscreen,
+  isFullscreen,
+  topLevelDocument,
+} from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
@@ -809,6 +815,7 @@ const DIALOG_COMMANDS = ['close', 'request-close', 'show-modal']
 const DETAILS_COMMANDS = ['toggle', 'open', 'close']
 const STEP_COMMANDS = ['step-up', 'step-down']
 const MEDIA_COMMANDS = ['play-pause', 'play', 'pause', 'toggle-muted']
+const FULLSCREEN_COMMANDS = ['toggle-fullscreen', 'request-fullscreen', 'exit-fullscreen']
 const SCROLL_COMMANDS = [
   'page-up',
   'page-down',
@@ -825,6 +832,7 @@ const COMMANDS = [
   ...DETAILS_COMMANDS,
   ...STEP_COMMANDS,
   ...MEDIA_COMMANDS,
+  ...FULLSCREEN_COMMANDS,
   ...SCROLL_COMMANDS,
 ]
 
@@ -848,6 +856,7 @@ function isValidCommand(command: string, target: number): boolean {
   return (
     POPOVER_COMMANDS.includes(command) ||
     SCROLL_COMMANDS.includes(command) ||
+    FULLSCREEN_COMMANDS.includes(command) ||
     (name === 'dialog' && DIALOG_COMMANDS.includes(command)) ||
     (name === 'details' && DETAILS_COMMANDS.includes(command)) ||
     ((name === 'audio' || name === 'video') && MEDIA_COMMANDS.includes(command)) ||
@@ -883,6 +892,17 @@ function mediaCommand(R: Realm, target: number, command: string): void {
   }
 }
 
+function fullscreenCommand(R: Realm, target: number, command: string): void {
+  const document = ownerDocumentOf(target)
+  if (fullscreenElementOf(document) === target) {
+    if (command !== 'request-fullscreen') {
+      fullscreenImplementations.Document.exitFullscreen(R, platformOf(document)).catch(() => {})
+    }
+  } else if (command !== 'exit-fullscreen') {
+    fullscreenImplementations.Element.requestFullscreen(R, platformOf(target)).catch(() => {})
+  }
+}
+
 const platformOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
 
 function runCommand(R: Realm, id: number, target: number): void {
@@ -909,6 +929,8 @@ function runCommand(R: Realm, id: number, target: number): void {
     scrollCommand(R, target, command)
   } else if (MEDIA_COMMANDS.includes(command)) {
     mediaCommand(R, target, command)
+  } else if (FULLSCREEN_COMMANDS.includes(command)) {
+    fullscreenCommand(R, target, command)
   } else if (STEP_COMMANDS.includes(command)) {
     stepControl(R, target, command === 'step-up')
   } else if (elementLocalName(target) === 'details') {
