@@ -177,7 +177,7 @@ pub fn shape(
         let baseline = line.metrics().baseline;
         width = line.metrics().advance;
         let mut first = true;
-        for placed in crate::layout::caret::visual_clusters(&layout) {
+        for placed in crate::layout::caret::visual_clusters(&layout, false) {
             let cluster = &placed.cluster;
             if first {
                 ascent = placed.ascent;

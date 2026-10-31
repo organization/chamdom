@@ -1559,13 +1559,13 @@ impl Tree {
                         if !inside(run.style().brush) {
                             continue;
                         }
-                        let metrics = run.run().font_metrics();
+                        let (ascent, descent) = caret::content_area(run.run().font_metrics());
                         let rect = text_rect(
                             item,
                             run.offset(),
-                            run.baseline() - metrics.ascent,
+                            run.baseline() - ascent,
                             run.advance(),
-                            metrics.ascent + metrics.descent,
+                            ascent + descent,
                         );
                         runs = Some(unite(runs, physical_rect(rect)));
                     }
@@ -1741,13 +1741,13 @@ impl Tree {
         let brush = text.lines().find_map(|line| {
             line.items().find_map(|entry| match entry {
                 PositionedLayoutItem::GlyphRun(run) => {
-                    let metrics = run.run().font_metrics();
+                    let (ascent, descent) = caret::content_area(run.run().font_metrics());
                     let [left, top, width, height] = text_rect(
                         item,
                         run.offset(),
-                        run.baseline() - metrics.ascent,
+                        run.baseline() - ascent,
                         run.advance(),
-                        metrics.ascent + metrics.descent,
+                        ascent + descent,
                     );
                     (x >= left && y >= top && x < left + width && y < top + height)
                         .then(|| run.style().brush)
