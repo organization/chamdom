@@ -309,8 +309,14 @@ function addTransientObservers(node: number, parent: number): void {
           registrations.set(node, list)
           observedTargets++
         }
-        list.push({ observer: registered.observer, options: registered.options, source: registered })
+        list.push({
+          observer: registered.observer,
+          options: registered.options,
+          source: registered.source ?? registered,
+        })
         observerState(registered.observer).nodes.add(node)
+        pending.add(registered.observer)
+        queueObserverMicrotask()
       }
     }
   }
