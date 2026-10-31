@@ -14,7 +14,7 @@ use style::values::computed::{BorderStyle, Image as StyloImage};
 use taffy::{CoreStyle, Overflow};
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{
-    Affine, BezPath, PathEl, Point, Rect, RoundedRect, RoundedRectRadii, Shape,
+    self, Affine, BezPath, PathEl, Point, Rect, RoundedRect, RoundedRectRadii, Shape,
 };
 use vello_cpu::peniko::{Extend, Fill, FontData, ImageQuality, ImageSampler};
 use vello_cpu::{
@@ -454,6 +454,18 @@ fn radii(style: &ComputedValues, area: Rect) -> RoundedRectRadii {
     radii
 }
 
+pub(super) fn outside_border_radius(item: &LayoutBox, x: f32, y: f32) -> bool {
+    let area = Rect::new(
+        f64::from(item.origin.x),
+        f64::from(item.origin.y),
+        f64::from(item.origin.x + item.layout.size.width),
+        f64::from(item.origin.y + item.layout.size.height),
+    );
+    let radii = radii(&item.style, area);
+    is_rounded(&radii)
+        && !RoundedRect::from_rect(area, radii).contains(Point::new(f64::from(x), f64::from(y)))
+}
+
 fn is_rounded(radii: &RoundedRectRadii) -> bool {
     radii.top_left > 0.0
         || radii.top_right > 0.0
@@ -550,20 +562,73 @@ struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
+    fn scroll_offset(&self, index: usize) -> (f64, f64) {
+        let item = &self.layout.boxes[index];
+        let document = self.tree.owner_document(item.element);
+        if !self.tree.is_element_scroller(self.layout, document, index) {
+            return (0.0, 0.0);
+        }
+        self.tree
+            .store
+            .scroll_positions
+            .get(&item.element)
+            .map_or((0.0, 0.0), |&([x, y], _)| (f64::from(x), f64::from(y)))
+    }
+
+    fn children(&self, index: usize, transform: Affine) -> Vec<(usize, Affine)> {
+        let layout = self.layout;
+        let item = &layout.boxes[index];
+        let document = self.tree.owner_document(item.element);
+        let (x, y) = self.scroll_offset(index);
+        let (x, y) = if item.parent.is_none() {
+            self.tree
+                .document_element(document)
+                .and_then(|html| self.tree.store.scroll_positions.get(&html))
+                .map_or((0.0, 0.0), |&([x, y], _)| (f64::from(x), f64::from(y)))
+        } else {
+            (x, y)
+        };
+        let fixed_root = item.parent.is_none()
+            && !stylo_taffy::TaffyStyloStyle::new(&*item.style, item.flags)
+                .is_containing_block()
+                .fixed;
+        paint_children(layout, index)
+            .map(|child| {
+                let stuck = self.tree.sticky_offset(layout, document, child);
+                let fixed = fixed_root
+                    && layout.boxes[child].style.get_box().position
+                        == style::computed_values::position::T::Fixed;
+                let (x, y) = if fixed { (0.0, 0.0) } else { (x, y) };
+                (
+                    child,
+                    transform * Affine::translate((f64::from(stuck.x) - x, f64::from(stuck.y) - y)),
+                )
+            })
+            .collect()
+    }
+
     fn clip_of(&self, index: usize, context: usize) -> Option<Rect> {
         let boxes = &self.layout.boxes;
-        let mut clip: Option<Rect> = None;
+        let mut chain = Vec::new();
         let mut current = boxes[index].parent;
         while let Some(ancestor) = current {
-            let item = &boxes[ancestor];
-            if clips_overflow(item) {
-                let area = rect(padding_box(item));
-                clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
-            }
+            chain.push(ancestor);
             if ancestor == context || ancestor == self.root {
                 break;
             }
-            current = item.parent;
+            current = boxes[ancestor].parent;
+        }
+        let mut clip: Option<Rect> = None;
+        let (mut x, mut y) = (0.0, 0.0);
+        for &ancestor in chain.iter().rev() {
+            let item = &boxes[ancestor];
+            if clips_overflow(item) {
+                let area = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+                clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
+            }
+            let (left, top) = self.scroll_offset(ancestor);
+            x += left;
+            y += top;
         }
         clip
     }
@@ -614,12 +679,13 @@ impl<'a> Painter<'a> {
         let mut flow = Vec::new();
         let mut positioned = Vec::new();
         let mut positive = Vec::new();
-        let mut stack: Vec<usize> = paint_children(layout, index).rev().collect();
-        while let Some(child) = stack.pop() {
+        let mut stack: Vec<(usize, Affine)> = self.children(index, transform);
+        stack.reverse();
+        while let Some((child, moved)) = stack.pop() {
             let child_box = &layout.boxes[child];
             if child_box.drawable.is_root() {
                 self.items.push(Item::Nested {
-                    transform,
+                    transform: moved,
                     origin: Point::new(
                         f64::from(child_box.origin.x),
                         f64::from(child_box.origin.y),
@@ -635,42 +701,44 @@ impl<'a> Painter<'a> {
             {
                 let z = z_index(style).unwrap_or(0);
                 match z.cmp(&0) {
-                    std::cmp::Ordering::Less => negative.push((z, child)),
-                    std::cmp::Ordering::Equal => positioned.push(child),
-                    std::cmp::Ordering::Greater => positive.push((z, child)),
+                    std::cmp::Ordering::Less => negative.push((z, (child, moved))),
+                    std::cmp::Ordering::Equal => positioned.push((child, moved)),
+                    std::cmp::Ordering::Greater => positive.push((z, (child, moved))),
                 }
                 continue;
             }
             if style.get_box().position != style::computed_values::position::T::Static {
-                positioned.push(child);
+                positioned.push((child, moved));
                 continue;
             }
-            flow.push(child);
-            stack.extend(paint_children(layout, child).rev());
+            flow.push((child, moved));
+            let mut nested = self.children(child, moved);
+            nested.reverse();
+            stack.extend(nested);
         }
         negative.sort_by_key(|&(z, _)| z);
         positive.sort_by_key(|&(z, _)| z);
         self.decorations(index, transform);
-        for &(_, child) in &negative {
+        for &(_, (child, moved)) in &negative {
             self.clipped(child, index, transform, |painter| {
-                painter.context(child, transform);
+                painter.context(child, moved);
             });
         }
         self.content(index, transform);
-        for &child in &flow {
+        for &(child, moved) in &flow {
             self.clipped(child, index, transform, |painter| {
-                painter.decorations(child, transform);
-                painter.content(child, transform);
+                painter.decorations(child, moved);
+                painter.content(child, moved);
             });
         }
-        for &child in &positioned {
+        for &(child, moved) in &positioned {
             self.clipped(child, index, transform, |painter| {
-                painter.context(child, transform);
+                painter.context(child, moved);
             });
         }
-        for &(_, child) in &positive {
+        for &(_, (child, moved)) in &positive {
             self.clipped(child, index, transform, |painter| {
-                painter.context(child, transform);
+                painter.context(child, moved);
             });
         }
         if masked {

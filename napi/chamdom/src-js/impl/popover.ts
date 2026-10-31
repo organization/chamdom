@@ -25,13 +25,15 @@ import {
   showModalDialog,
 } from './dialog.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { dispatch, dropCancelableIfPassive, eventState, fire } from './events.ts'
+import { createEvent, dispatch, dropCancelableIfPassive, eventState, fire } from './events.ts'
 import {
   autofocusDelegate,
   autofocusDone,
   focus,
   focusedElement,
+  frameOf,
   isKeyboardActivated,
+  keyboardFocus,
   navigateSequentially,
   noteKeyboardInput,
   notePointerFocus,
@@ -52,7 +54,8 @@ import {
   stepControl,
   stepSelect,
 } from './forms.ts'
-import { keyboardScroll, metrics, scrollByPage, viewportRect } from './geometry.ts'
+import { keyboardScroll, metrics, paddingOrigin, scrollByPage, viewportRect } from './geometry.ts'
+import { enableMutationLog } from './observers.ts'
 import { pointerSelection } from './selection.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
@@ -1098,11 +1101,184 @@ interface Pointer {
   pressed: boolean
   pending: number
   override: number
+  over: number[]
 }
 
-const pointers = new Map<number, Pointer>()
+interface Input {
+  pointers: Map<number, Pointer>
+  mouseOver: number[]
+}
 
-const HOVER_TYPES = new Set(['pointerover', 'pointermove', 'mouseover', 'mousemove'])
+const inputs = new WeakMap<Realm, Input>()
+
+function inputOf(R: Realm): Input {
+  let top = R
+  while (top.frame !== undefined) {
+    top = top.frame.parent
+  }
+  let input = inputs.get(top)
+  if (input === undefined) {
+    input = { pointers: new Map(), mouseOver: [] }
+    inputs.set(top, input)
+  }
+  return input
+}
+
+const BOUNDARY_TRIGGERS = new Set(['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup'])
+
+function framePath(node: number): number[] {
+  const path = [node]
+  for (
+    let frame = frameOf(ownerDocumentOf(node));
+    frame !== undefined;
+    frame = frameOf(ownerDocumentOf(frame.element))
+  ) {
+    path.unshift(frame.element)
+  }
+  return path
+}
+
+function documentOrigin(document: number): [number, number] {
+  let [x, y] = [0, 0]
+  for (let frame = frameOf(document); frame !== undefined; frame = frameOf(ownerDocumentOf(frame.element))) {
+    const origin = paddingOrigin(frame.element)
+    const box = metrics(frame.element)
+    if (origin !== null && box !== null) {
+      x += origin[0] + box.padding[3]
+      y += origin[1] + box.padding[0]
+    }
+  }
+  return [x, y]
+}
+
+function flatChain(node: number): number[] {
+  const chain: number[] = []
+  for (let current = node; current !== 0; current = flatParent(current)) {
+    if (kindOf(current) === ELEMENT_NODE) {
+      chain.push(current)
+    }
+  }
+  return chain
+}
+
+function boundaryEvents(
+  kind: 'pointer' | 'mouse',
+  old: number[],
+  next: number[],
+  base: number,
+  init: Record<string, unknown>,
+): void {
+  let common = 0
+  while (common < old.length && common < next.length && old[common] === next[common]) {
+    common++
+  }
+  if (common === old.length && common === next.length) {
+    return
+  }
+  if (kind === 'mouse' || init.pointerType !== 'touch') {
+    for (const id of old.slice(common)) {
+      setPointedElement('hover', ownerDocumentOf(id), 0)
+    }
+    for (const id of next.slice(common)) {
+      setPointedElement('hover', ownerDocumentOf(id), id)
+    }
+  }
+  const [baseX, baseY] = documentOrigin(base)
+  const send = (target: number, type: string, related: number): void => {
+    const document = ownerDocumentOf(target)
+    const [x, y] = documentOrigin(document)
+    const boundary = !type.endsWith('enter') && !type.endsWith('leave')
+    const event = createEvent(
+      realmOfNode(target),
+      kind === 'pointer' ? IFACE.PointerEvent : IFACE.MouseEvent,
+      type,
+      {
+        ...init,
+        bubbles: boundary,
+        cancelable: boundary,
+        composed: boundary,
+        view: document === base ? init.view : hooks.defaultView(document),
+        clientX: Number(init.clientX ?? 0) + baseX - x,
+        clientY: Number(init.clientY ?? 0) + baseY - y,
+        button: kind === 'pointer' ? -1 : 0,
+        detail: 0,
+        relatedTarget: related === 0 ? null : wrap(related),
+      },
+      undefined,
+      true,
+    )
+    dispatchTrustedEvent(wrap(target)!, event)
+  }
+  for (let level = old.length - 1; level >= common; level--) {
+    const target = old[level]
+    const related = level === common ? (next[level] ?? 0) : 0
+    send(target, `${kind}out`, related)
+    const keep = new Set(related === 0 ? [] : flatChain(related))
+    for (const id of flatChain(target)) {
+      if (keep.has(id)) {
+        break
+      }
+      send(id, `${kind}leave`, related)
+    }
+  }
+  for (let level = common; level < next.length; level++) {
+    const target = next[level]
+    const related = level === common ? (old[level] ?? 0) : 0
+    send(target, `${kind}over`, related)
+    const keep = new Set(related === 0 ? [] : flatChain(related))
+    const entered = flatChain(target).filter((id) => !keep.has(id))
+    for (const id of entered.reverse()) {
+      send(id, `${kind}enter`, related)
+    }
+  }
+}
+
+function updateBoundary(
+  kind: 'pointer' | 'mouse',
+  input: Input,
+  pointer: Pointer | undefined,
+  node: number,
+  init: object,
+): void {
+  const old = pointer === undefined ? input.mouseOver : pointer.over
+  const next = node === 0 ? [] : framePath(node)
+  if (pointer === undefined) {
+    input.mouseOver = next
+  } else {
+    pointer.over = next
+  }
+  enableMutationLog()
+  boundaryEvents(kind, old, next, node === 0 ? ownerDocumentOf(old[old.length - 1] ?? 0) : ownerDocumentOf(node), {
+    ...(init as Record<string, unknown>),
+  })
+}
+
+export function pointerRemoved(node: number, parent: number): void {
+  const removed = (id: number): boolean => {
+    for (
+      let current = id;
+      current !== 0;
+      current = isShadowRootId(current) ? hooks.shadowHost(current) : parentOf(current)
+    ) {
+      if (current === node) {
+        return true
+      }
+    }
+    return false
+  }
+  const replace = (path: number[]): number[] => {
+    const index = path.findIndex(removed)
+    return index === -1 ? path : [...path.slice(0, index), ...(kindOf(parent) === ELEMENT_NODE ? [parent] : [])]
+  }
+  const input = inputOf(realmOfNode(parent))
+  input.mouseOver = replace(input.mouseOver)
+  for (const pointer of input.pointers.values()) {
+    pointer.over = replace(pointer.over)
+    if (pointer.pending !== 0 && removed(pointer.pending)) {
+      pointer.pending = 0
+    }
+  }
+}
 
 const POINTER_TYPES = new Set([
   'pointerover',
@@ -1115,17 +1291,18 @@ const POINTER_TYPES = new Set([
   'pointerleave',
 ])
 
-function pointerOf(id: number): Pointer {
+function pointerOf(R: Realm, id: number): Pointer {
+  const { pointers } = inputOf(R)
   let pointer = pointers.get(id)
   if (pointer === undefined) {
-    pointer = { pressed: false, pending: 0, override: 0 }
+    pointer = { pressed: false, pending: 0, override: 0, over: [] }
     pointers.set(id, pointer)
   }
   return pointer
 }
 
 function processPendingCapture(R: Realm, pointerId: number, init: Record<string, unknown>): void {
-  const pointer = pointerOf(pointerId)
+  const pointer = pointerOf(R, pointerId)
   const event = { bubbles: true, composed: true, pointerId, pointerType: init.pointerType, isPrimary: init.isPrimary }
   if (pointer.override !== 0 && pointer.override !== pointer.pending && connected(pointer.override)) {
     fire(R, wrap(pointer.override)!, 'lostpointercapture', event, IFACE.PointerEvent)
@@ -1137,7 +1314,7 @@ function processPendingCapture(R: Realm, pointerId: number, init: Record<string,
 }
 
 function activePointer(R: Realm, pointerId: number): Pointer {
-  const pointer = pointers.get(pointerId) ?? (pointerId === 1 ? pointerOf(1) : undefined)
+  const pointer = inputOf(R).pointers.get(pointerId) ?? (pointerId === 1 ? pointerOf(R, 1) : undefined)
   if (pointer === undefined) {
     throw domException(R, 'NotFoundError', 'There is no active pointer with the given id.')
   }
@@ -1152,6 +1329,7 @@ const POINTER_CAPTURE = {
       throw domException(R, 'InvalidStateError', 'The element is not connected.')
     }
     if (pointer.pressed) {
+      enableMutationLog()
       pointer.pending = id
     }
   },
@@ -1161,8 +1339,8 @@ const POINTER_CAPTURE = {
       pointer.pending = 0
     }
   },
-  hasPointerCapture: (_: Realm, self: Platform, pointerId: number) =>
-    pointers.get(pointerId)?.pending === idOfSelf(self),
+  hasPointerCapture: (R: Realm, self: Platform, pointerId: number) =>
+    inputOf(R).pointers.get(pointerId)?.pending === idOfSelf(self),
 }
 
 function accessKeyElement(document: number, key: string): number {
@@ -1193,23 +1371,35 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     }
   }
   const pointerId = POINTER_TYPES.has(state.type) && typeof init.pointerId === 'number' ? init.pointerId : undefined
+  const hit = nodeId(target)
   if (pointerId !== undefined) {
-    const pointer = pointerOf(pointerId)
+    const pointer = pointerOf(R, pointerId)
     if (state.type === 'pointerdown') {
       pointer.pressed = true
     }
     processPendingCapture(R, pointerId, init)
-    if (pointer.override !== 0 && connected(pointer.override)) {
+    if (
+      pointer.override !== 0 &&
+      connected(pointer.override) &&
+      (BOUNDARY_TRIGGERS.has(state.type) || state.type === 'pointercancel')
+    ) {
       target = wrap(pointer.override)!
     }
   }
   const node = nodeId(target)
+  if (node !== 0 && BOUNDARY_TRIGGERS.has(state.type)) {
+    updateBoundary(
+      state.type.startsWith('pointer') ? 'pointer' : 'mouse',
+      inputOf(R),
+      pointerId === undefined ? undefined : pointerOf(R, pointerId),
+      node,
+      init,
+    )
+  }
   if (node !== 0 && state.type === 'pointerover' && init.pointerType !== 'touch') {
     noteDesignatedElement(realmOfNode(node), ownerDocumentOf(node), node)
   }
-  if (node !== 0 && HOVER_TYPES.has(state.type)) {
-    setPointedElement('hover', ownerDocumentOf(node), node)
-  } else if (node !== 0 && state.type === 'pointerdown' && (init.button ?? 0) === 0) {
+  if (node !== 0 && state.type === 'pointerdown' && (init.button ?? 0) === 0) {
     setPointedElement('active', ownerDocumentOf(node), node)
   } else if (node !== 0 && (state.type === 'pointerup' || state.type === 'pointercancel')) {
     setPointedElement('active', ownerDocumentOf(node), 0)
@@ -1243,10 +1433,12 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   dropCancelableIfPassive(impl, target)
   const notCanceled = dispatch(R, impl, target)
   if (pointerId !== undefined && (state.type === 'pointerup' || state.type === 'pointercancel')) {
-    const pointer = pointerOf(pointerId)
+    const pointer = pointerOf(R, pointerId)
     pointer.pressed = false
     pointer.pending = 0
     processPendingCapture(R, pointerId, init)
+    const hover = init.pointerType !== 'touch' && state.type === 'pointerup'
+    updateBoundary('pointer', inputOf(R), pointer, hover && connected(hit) ? hit : 0, init)
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled && windowFullyActive(global)) {
     if (!loseAllInterest(global, node === 0 ? R.document : ownerDocumentOf(node))) {
@@ -1277,10 +1469,10 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     if (accessKey !== 0 && optionAccessKey(global, accessKey)) {
       return notCanceled
     } else if (accessKey !== 0) {
-      focus(global, accessKey, { focusVisible: true })
+      keyboardFocus(global, accessKey, { focusVisible: true })
       hooks.click(global, accessKey)
     } else if (radio !== 0) {
-      focus(global, radio, {})
+      keyboardFocus(global, radio, {})
       checkRadio(global, radio)
     } else if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
       stepSelect(global, node, init.key === 'ArrowDown')

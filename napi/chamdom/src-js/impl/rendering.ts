@@ -8,7 +8,7 @@ import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import { metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import { clampScrollers, metrics, rect, svgRect, viewportRect } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -132,6 +132,14 @@ export function noteScroll(R: Realm, target: object, ended: boolean): void {
   scheduleRendering(R)
 }
 
+export function forgetScrollEnd(R: Realm, target: object): void {
+  const pending = renderingOf(R).scrollEnded
+  const index = pending.indexOf(target)
+  if (index !== -1) {
+    pending.splice(index, 1)
+  }
+}
+
 export function cancelFrame(R: Realm, id: number): void {
   renderingOf(R).frames.delete(id)
 }
@@ -221,6 +229,7 @@ function updateRendering(R: Realm): void {
     blur(R, focused)
   }
   resnapViewport(document)
+  clampScrollers(R, document)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
