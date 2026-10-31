@@ -55,7 +55,7 @@ import {
   topLevelDocument,
 } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
-import { isSelectPicker, selectDefaultAction, selectPickerHidden, selectPickerOf } from './picker.ts'
+import { isSelectPicker, optionAccessKey, selectDefaultAction, selectPickerHidden, selectPickerOf } from './picker.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
 type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
@@ -1228,7 +1228,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
       state.type === 'keydown' && init.altKey && !init.ctrlKey && !init.metaKey
         ? accessKeyElement(ownerDocumentOf(node), String(init.key))
         : 0
-    if (accessKey !== 0) {
+    if (accessKey !== 0 && optionAccessKey(global, accessKey)) {
+      return notCanceled
+    } else if (accessKey !== 0) {
       focus(global, accessKey, { focusVisible: true })
       hooks.click(global, accessKey)
     } else if (radio !== 0) {

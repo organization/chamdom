@@ -757,7 +757,7 @@ function selectOf(option: number, optgroups = 0): number {
 
 export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
 
-const displaySize = (select: number): number => {
+export const displaySize = (select: number): number => {
   const size = getAttributeValue(select, 'size')
   const parsed = size === null ? Number.NaN : Number.parseInt(size, 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
