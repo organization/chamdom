@@ -110,7 +110,7 @@ export type NetworkFetcher = (
   cookies: CookieAccess | undefined,
 ) => Promise<NetworkResponse>
 
-const MAX_REDIRECTS = 20
+export const MAX_REDIRECTS = 20
 
 export async function fetchFollowingRedirects(
   url: string,

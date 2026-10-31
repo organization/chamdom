@@ -1,7 +1,7 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
 import { readFile, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads'
 
 import { domException } from '../errors.ts'
 import { IFACE } from '../generated/ids.ts'
@@ -17,7 +17,7 @@ import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { fire, objectOf } from './events.ts'
 import { formDataEntries } from './forms.ts'
 import { queueTask } from './window.ts'
-import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
+import { MAX_REDIRECTS, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 
 const UNSENT = 0
 const OPENED = 1
@@ -181,7 +181,94 @@ async function load(R: Realm, request: Request, signal: AbortSignal): Promise<Ra
   }
 }
 
-const syncWorker = fileURLToPath(new URL('../xhr-sync.js', import.meta.url))
+const SYNC_FETCH = `
+const { workerData } = require('node:worker_threads')
+const { resolve } = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { request, port, flag } = workerData
+const split = (text) => {
+  const tokens = []
+  let token = ''
+  let started = false
+  let quoted = false
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index]
+    if (quoted && character === '\\\\' && index + 1 < text.length) {
+      token += text[++index]
+    } else if (character === '"') {
+      quoted = !quoted
+      started = true
+    } else if (!quoted && /\\s/.test(character)) {
+      if (started) {
+        tokens.push(token)
+      }
+      token = ''
+      started = false
+    } else {
+      token += character
+      started = true
+    }
+  }
+  if (started) {
+    tokens.push(token)
+  }
+  return tokens
+}
+const preload = async () => {
+  const args = [...split(process.env.NODE_OPTIONS ?? ''), ...process.execArgv]
+  for (let index = 0; index < args.length; index++) {
+    const [flag, inline] = args[index].split(/=(.*)/s)
+    if (flag !== '--import' && flag !== '--require' && flag !== '-r') {
+      continue
+    }
+    const specifier = inline ?? args[++index]
+    const local = /^(\\.{1,2}[\\\\/]|[\\\\/]|[a-zA-Z]:)/.test(specifier ?? '')
+    try {
+      if (flag === '--import') {
+        await import(local ? pathToFileURL(resolve(specifier)).href : specifier)
+      } else {
+        require(local ? resolve(specifier) : specifier)
+      }
+    } catch {}
+  }
+}
+const run = async () => {
+  await preload()
+  const cookies = []
+  let current = request.url
+  let method = request.method
+  let body = request.body ?? undefined
+  const signal = request.timeout > 0 ? AbortSignal.timeout(request.timeout) : undefined
+  for (let hop = 0; hop <= ${MAX_REDIRECTS}; hop++) {
+    const response = await fetch(current, { method, headers: request.headers, body, signal, redirect: 'manual' })
+    for (const value of response.headers.getSetCookie()) {
+      cookies.push([current, value])
+    }
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status >= 400 || location === null) {
+      const data = new Uint8Array(await response.arrayBuffer())
+      const headers = [...response.headers]
+      return { status: response.status, statusText: response.statusText, url: response.url || current, headers, cookies, body: data }
+    }
+    await response.body?.cancel()
+    current = new URL(location, current).href
+    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
+      method = 'GET'
+      body = undefined
+    }
+  }
+  throw new TypeError('Too many redirects')
+}
+run()
+  .then(
+    (result) => port.postMessage(result, [result.body.buffer]),
+    (error) => port.postMessage({ error: error?.name === 'TimeoutError' ? 'timeout' : 'network' }),
+  )
+  .finally(() => {
+    Atomics.store(flag, 0, 1)
+    Atomics.notify(flag, 0)
+  })
+`
 
 function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
   const { url } = request
@@ -194,21 +281,32 @@ function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
       }
     })
   }
-  const result = spawnSync(process.execPath, [syncWorker], {
-    input: JSON.stringify({
-      url: url.href,
-      method: request.method,
-      headers: withCookies(R, request),
-      body: request.body === null ? null : Buffer.from(request.body).toString('base64'),
-      timeout: request.timeout,
-    }),
-    maxBuffer: Infinity,
+  const flag = new Int32Array(new SharedArrayBuffer(4))
+  const { port1, port2 } = new MessageChannel()
+  const worker = new Worker(SYNC_FETCH, {
+    eval: true,
+    workerData: {
+      request: {
+        url: url.href,
+        method: request.method,
+        headers: withCookies(R, request),
+        body: request.body,
+        timeout: request.timeout,
+      },
+      port: port2,
+      flag,
+    },
+    transferList: [port2],
   })
-  let parsed: (Omit<RawResponse, 'body'> & { body: string; cookies: [string, string][] }) | { error: string }
-  try {
-    parsed = JSON.parse(result.stdout.toString('utf8'))
-  } catch {
-    return null
+  const waited = Atomics.wait(flag, 0, 0, request.timeout > 0 ? request.timeout + 1000 : undefined)
+  const parsed = receiveMessageOnPort(port1)?.message as
+    | (RawResponse & { cookies: [string, string][] })
+    | { error: string }
+    | undefined
+  port1.close()
+  void worker.terminate()
+  if (parsed === undefined) {
+    return waited === 'timed-out' ? 'timeout' : null
   }
   if ('error' in parsed) {
     return parsed.error === 'timeout' ? 'timeout' : null
@@ -218,7 +316,13 @@ function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
       R.cookies.set(url, cookie, true)
     }
   }
-  return { ...parsed, body: Buffer.from(parsed.body, 'base64') }
+  return {
+    status: parsed.status,
+    statusText: parsed.statusText,
+    url: parsed.url,
+    headers: parsed.headers,
+    body: parsed.body,
+  }
 }
 
 function progress(R: Realm, target: object, type: string, loaded: number, total: number): void {
