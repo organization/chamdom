@@ -10,11 +10,12 @@ import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
-import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
+import { flatParent, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
+import { enableMutationLog } from './observers.ts'
 
 export function isFocusable(id: number): boolean {
   if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
@@ -154,7 +155,13 @@ export function activeElements(): Set<number> {
         if (kindOf(ancestor) === ELEMENT_NODE) {
           active.add(ancestor)
         }
+        if (inTopLayer(ancestor)) {
+          break
+        }
       }
+    }
+    if (inTopLayer(node)) {
+      break
     }
   }
   return active
@@ -202,7 +209,12 @@ function setFocus(R: Realm, document: number, target: number): void {
       return
     }
   }
+  if (target !== 0 && (read(target, KIND) & CONNECTED) === 0) {
+    withFocus.delete(document)
+    return
+  }
   if (target !== 0) {
+    enableMutationLog()
     state.activeElement = target
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
@@ -305,6 +317,18 @@ export function blur(R: Realm, id: number): void {
   const focused = focusedElement(document)
   if (focused === id || (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(id, focused))) {
     setFocus(R, document, 0)
+  }
+}
+
+export function focusRemoved(node: number, parent: number): void {
+  const document = ownerDocumentOf(parent)
+  const state = documentState(document)
+  const focused = state.activeElement
+  if (focused !== 0 && isShadowIncludingInclusiveAncestor(node, focused)) {
+    focusFixup(document, focused)
+    state.navigationStart = parent
+  } else if (state.navigationStart && isShadowIncludingInclusiveAncestor(node, state.navigationStart)) {
+    state.navigationStart = parent
   }
 }
 
@@ -546,6 +570,7 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
 }
 
 export function setNavigationStart(node: number): void {
+  enableMutationLog()
   documentState(ownerDocumentOf(node)).navigationStart = node
 }
 

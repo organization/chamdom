@@ -350,8 +350,13 @@ impl<'a> TElement for ElementRef<'a> {
             ElementState::DEFINED,
             self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
         );
-        state.remove(ElementState::LTR | ElementState::RTL | ElementState::HEADING_LEVEL_BITS);
-        state.insert(self.direction_state() | self.heading_state());
+        state.remove(
+            ElementState::LTR
+                | ElementState::RTL
+                | ElementState::HEADING_LEVEL_BITS
+                | ElementState::HAS_SLOTTED,
+        );
+        state.insert(self.direction_state() | self.heading_state() | self.has_slotted_state());
         if self.0.name.ns != ns!(html)
             || !matches!(
                 self.0.name.local,
@@ -747,6 +752,9 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.light-dark.images.enabled", true);
         style_config::set_pref!("layout.css.has-selector.enabled", true);
         style_config::set_pref!("layout.css.nth-child-of.enabled", true);
+        style_config::set_pref!("layout.css.class-prefix-selector.enabled", true);
+        style_config::set_pref!("layout.css.has-slotted-argument.enabled", true);
+        style_config::set_pref!("layout.css.host-context.enabled", true);
         style_config::set_pref!("layout.css.at-scope.enabled", true);
         style_config::set_pref!("layout.css.starting-style-at-rules.enabled", true);
         style_config::set_pref!("layout.css.properties-and-values.enabled", true);
