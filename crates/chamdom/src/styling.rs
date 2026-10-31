@@ -1625,16 +1625,33 @@ impl Tree {
         matches
     }
 
+    fn style_of(&mut self, element: NodeId, pseudo: Option<&str>) -> Option<Arc<ComputedValues>> {
+        match pseudo {
+            None => self.computed_style(element),
+            Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?),
+        }
+    }
+
+    pub fn physical_property(
+        &mut self,
+        element: NodeId,
+        property: &str,
+        pseudo: Option<&str>,
+    ) -> Option<&'static str> {
+        let style = self.style_of(element, pseudo)?;
+        let longhand = PropertyId::parse_enabled_for_all_content(property)
+            .ok()?
+            .longhand_id()?;
+        Some(longhand.to_physical(style.writing_mode).name())
+    }
+
     pub fn computed_value(
         &mut self,
         element: NodeId,
         property: &str,
         pseudo: Option<&str>,
     ) -> Option<String> {
-        let style = match pseudo {
-            None => self.computed_style(element)?,
-            Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?)?,
-        };
+        let style = self.style_of(element, pseudo)?;
         let id = PropertyId::parse_enabled_for_all_content(property).ok()?;
         match &id {
             PropertyId::NonCustom(property) => {

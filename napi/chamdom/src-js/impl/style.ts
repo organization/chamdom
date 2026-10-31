@@ -554,6 +554,18 @@ const USED_SIZES = new Set([
   ...SIDES.map((side) => `margin-${side}`),
 ])
 
+const LOGICAL = /(^|-)(block|inline)-/
+
+function sides([top, right, bottom, left]: string[]): string {
+  if (left !== right) {
+    return `${top} ${right} ${bottom} ${left}`
+  }
+  if (bottom !== top) {
+    return `${top} ${right} ${bottom}`
+  }
+  return right === top ? top : `${top} ${right}`
+}
+
 function hasStyle(id: number): boolean {
   const frame = documentRealms[ownerDocumentOf(id)]?.frame
   return binding.inFlatTree(id) && (frame === undefined || binding.isBeingRendered(frame.element))
@@ -646,20 +658,24 @@ class ComputedValues {
     if (name === 'overlay') {
       return this.#pseudo === undefined && inTopLayer(this.#id) ? 'auto' : 'none'
     }
-    if (USED_SIZES.has(name)) {
-      const used = usedSize(this.#id, name, this.#pseudo)
+    if (name === 'padding' || name === 'margin') {
+      return sides(SIDES.map((side) => this.#compute(`${name}-${side}`) ?? ''))
+    }
+    const physical = LOGICAL.test(name) ? (binding.physicalProperty(this.#id, name, this.#pseudo) ?? name) : name
+    if (USED_SIZES.has(physical)) {
+      const used = usedSize(this.#id, physical, this.#pseudo)
       if (used !== null) {
         return used
       }
     }
-    if (this.#pseudo === undefined && LAYOUT_RESOLVED.has(name)) {
-      const resolved = binding.resolvedValue(this.#id, name)
+    if (this.#pseudo === undefined && LAYOUT_RESOLVED.has(physical)) {
+      const resolved = binding.resolvedValue(this.#id, physical)
       if (resolved !== null) {
         return resolved
       }
     }
-    if (this.#pseudo === undefined && (name === 'min-width' || name === 'min-height')) {
-      return minSize(this.#id, name)
+    if (this.#pseudo === undefined && (physical === 'min-width' || physical === 'min-height')) {
+      return minSize(this.#id, physical)
     }
     return binding.computedValue(this.#id, name, this.#pseudo) ?? ''
   }
