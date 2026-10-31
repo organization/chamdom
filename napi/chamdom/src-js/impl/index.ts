@@ -527,7 +527,7 @@ setLabelClick((R, control, event) => {
     return false
   }
   if (isFocusable(control)) {
-    focus(R, control, {})
+    focus(R, control, eventState(Platform.unwrap(event)!).trusted ? { focusVisible: false } : {})
   }
   hooks.click(R, control)
   return true
