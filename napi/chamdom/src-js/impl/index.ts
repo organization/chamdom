@@ -173,6 +173,7 @@ import {
   legacyPreActivation,
   selectedContentInserted,
   radiosInserted,
+  forgetPastNames,
   selectedContentMoved,
   selectedContentRemoved,
   setLabelClick,
@@ -968,6 +969,7 @@ function releaseDocuments(documents: number[]): void {
   forgetSubmissionValues(released)
   forgetPopovers(released)
   forgetPickers(released)
+  forgetPastNames(released)
   forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
@@ -986,6 +988,7 @@ onNodesReleased((ids) => {
   forgetNodes(ids)
   forgetPopovers(ids)
   forgetPickers(ids)
+  forgetPastNames(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)

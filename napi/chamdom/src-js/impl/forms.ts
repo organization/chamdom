@@ -2270,6 +2270,30 @@ export function resetForm(R: Realm, form: number): void {
   }
 }
 
+const pastNames = new Map<number, Map<string, number>>()
+
+function pastNamesOf(form: number): Map<string, number> {
+  let names = pastNames.get(form)
+  if (names === undefined) {
+    names = new Map()
+    pastNames.set(form, names)
+  }
+  for (const [name, element] of names) {
+    if (formOwner(element) !== form) {
+      names.delete(name)
+    }
+  }
+  return names
+}
+
+export function forgetPastNames(ids: Iterable<number>): void {
+  if (pastNames.size !== 0) {
+    for (const id of ids) {
+      pastNames.delete(id)
+    }
+  }
+}
+
 const HTMLFormElement = {
   get_elements(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
@@ -2284,10 +2308,22 @@ const HTMLFormElement = {
     )
     return index < ids.length ? wrap(ids[index]) : null
   },
-  namedGetter: (R: Realm, self: Platform, name: string): object | null =>
-    HTMLFormControlsCollection.namedItem(R, Platform.unwrap(HTMLFormElement.get_elements(R, self))!, name),
+  namedGetter(R: Realm, self: Platform, name: string): object | null {
+    const form = idOfSelf(self)
+    const found = HTMLFormControlsCollection.namedItem(R, Platform.unwrap(HTMLFormElement.get_elements(R, self))!, name)
+    const past = pastNamesOf(form)
+    if (found === null) {
+      const element = past.get(name) ?? 0
+      return element !== 0 ? wrap(element) : null
+    }
+    const element = nodeId(found)
+    if (element !== 0) {
+      past.set(name, element)
+    }
+    return found
+  },
   supportedPropertyNames(R: Realm, self: Platform): string[] {
-    const names: string[] = []
+    const names: string[] = [...pastNamesOf(idOfSelf(self)).keys()]
     const ids = collectionIds(
       StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
     )
