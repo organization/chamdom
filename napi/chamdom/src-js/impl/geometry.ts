@@ -457,6 +457,10 @@ export function performScroll(
       done(true)
     }
   }
+  if (element !== 0) {
+    const [left, top] = binding.layoutSnapDestination(element, to.left, to.top)
+    to = { left, top }
+  }
   const from = { left: position.left, top: position.top }
   const directions = relative
     ? scrolledDirection(scrolledDirections.get(key) ?? 0, from, to)

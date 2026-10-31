@@ -196,6 +196,7 @@ function updateRendering(R: Realm): void {
   if (focused !== 0 && ownerDocumentOf(focused) === document && !isBeingRendered(focused)) {
     blur(R, focused)
   }
+  resnapViewport(document)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
@@ -209,6 +210,25 @@ function updateRendering(R: Realm): void {
     return
   }
   loadVisibleImages(R)
+}
+
+function resnapViewport(document: number): void {
+  const root = documentElementOf(document)
+  if (root === 0 || (binding.computedValue(root, 'scroll-snap-type') ?? 'none') === 'none') {
+    return
+  }
+  const view = hooks.defaultView(document) as {
+    scrollX: number
+    scrollY: number
+    scroll(options: { left: number; top: number; behavior: string }): unknown
+  } | null
+  if (view === null) {
+    return
+  }
+  const [left, top] = binding.layoutSnapDestination(root, view.scrollX, view.scrollY)
+  if (left !== view.scrollX || top !== view.scrollY) {
+    view.scroll({ left, top, behavior: 'instant' })
+  }
 }
 
 const flatParent = (id: number): number => {
