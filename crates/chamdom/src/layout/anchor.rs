@@ -137,7 +137,9 @@ fn uses_anchors(style: &ComputedValues) -> bool {
         || position.align_self.0.value() == AlignFlags::ANCHOR_CENTER
         || matches!(
             position.position_anchor.value,
-            PositionAnchorKeyword::Auto | PositionAnchorKeyword::Ident(_)
+            PositionAnchorKeyword::Auto
+                | PositionAnchorKeyword::Ident(_)
+                | PositionAnchorKeyword::MatchParent
         )
 }
 
@@ -580,6 +582,21 @@ impl Tree {
             }
             PositionAnchorKeyword::Ident(name) => {
                 self.named_anchor(layout, context, &name.0, anchor.scope, positioned)
+            }
+            PositionAnchorKeyword::MatchParent => {
+                let element = layout.boxes[positioned].element;
+                let parent = if layout.principal.get(&element) == Some(&positioned) {
+                    self.layout_parent(element)
+                        .and_then(|parent| layout.principal.get(&parent))
+                } else {
+                    layout.principal.get(&element)
+                };
+                let &parent = parent?;
+                let anchor =
+                    self.default_anchor(layout, context, parent, &layout.boxes[parent].style)?;
+                context
+                    .acceptable(layout, anchor, positioned)
+                    .then_some(anchor)
             }
         }
     }
