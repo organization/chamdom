@@ -182,13 +182,11 @@ impl Tree {
         let Some(layout) = self.layouts.get(&document) else {
             return Vec::new();
         };
-        let Some(item) = layout
-            .inline_roots
-            .get(&node)
-            .map(|&index| &layout.boxes[index])
-        else {
+        let Some(&root) = layout.inline_roots.get(&node) else {
             return Vec::new();
         };
+        let item = &layout.boxes[root];
+        let shift = self.sticky_shift(layout, document, root);
         let Some(text) = item.text.as_deref() else {
             return Vec::new();
         };
@@ -200,7 +198,10 @@ impl Tree {
             base + utf16_to_byte(data, start as usize)..base + utf16_to_byte(data, end as usize);
         range_rects(text, range, Some(node.get()))
             .into_iter()
-            .map(|[x, y, width, height]| text_rect(item, x, y, width, height))
+            .map(|[x, y, width, height]| {
+                let [x, y, width, height] = text_rect(item, x, y, width, height);
+                [x + shift.x, y + shift.y, width, height]
+            })
             .collect()
     }
 }
