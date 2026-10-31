@@ -24,8 +24,8 @@ use taffy::{
 };
 
 use super::{
-    DocumentLayout, Kind, LayoutBox, Pass, border_box, containing_area, margin_box, place,
-    taffy_id, to_physical,
+    DocumentLayout, LayoutBox, Pass, border_box, containing_area, margin_box, place, taffy_id,
+    to_physical,
 };
 use crate::select::ElementRef;
 use crate::tree::{NodeId, Tree};
@@ -222,9 +222,7 @@ impl Context {
         }
         for (container, item) in containers.iter_mut().zip(&layout.boxes) {
             if !item.out_of_flow {
-                *container =
-                    std::iter::successors(item.parent, |&parent| layout.boxes[parent].parent)
-                        .find(|&ancestor| layout.boxes[ancestor].kind != Kind::Inline);
+                *container = item.parent;
             }
         }
         let mut entries: Vec<(usize, &LayoutBox)> = layout
