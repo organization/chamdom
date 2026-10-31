@@ -2190,7 +2190,7 @@ function planNavigation(R: Realm, form: number, target: string, url: string, req
         return
       }
       plannedNavigations.delete(form)
-      hooks.navigateForm(ownerDocumentOf(form), target, url, request)
+      hooks.navigateForm(ownerDocumentOf(form), target, url, request, elementNoopener(form, target))
     },
     0,
   )
@@ -3043,6 +3043,15 @@ export const setLabelClick = (handler: (R: Realm, control: number, event: Platfo
   clickControl = handler
 }
 
+function elementNoopener(id: number, target: string): boolean {
+  const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
+  return (
+    rel.includes('noopener') ||
+    rel.includes('noreferrer') ||
+    (!rel.includes('opener') && asciiLowercase(target) === '_blank')
+  )
+}
+
 function followHyperlink(R: Realm, id: number): void {
   const href = getAttributeValue(id, 'href')
   const document = ownerDocumentOf(id)
@@ -3054,12 +3063,7 @@ function followHyperlink(R: Realm, id: number): void {
     hooks.downloadHyperlink(document, url.href)
   } else if (url !== null) {
     const target = getAttributeValue(id, 'target') ?? baseTarget(document)
-    const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
-    const noopener =
-      rel.includes('noopener') ||
-      rel.includes('noreferrer') ||
-      (!rel.includes('opener') && asciiLowercase(target) === '_blank')
-    hooks.followHyperlink(document, target, url.href, noopener)
+    hooks.followHyperlink(document, target, url.href, elementNoopener(id, target))
     sendPings(R, id, document, url.href)
   }
 }
