@@ -920,6 +920,9 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
       prepareScript(step, session)
     }
     session.nesting--
+    for (const script of session.async.splice(0)) {
+      scheduleScript(R, document, script, false)
+    }
   }
 }
 
@@ -967,9 +970,6 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
       R,
       () => {
         fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
-        for (const script of session.async) {
-          scheduleScript(R, document, script, false)
-        }
         hooks.setTimeout(R, release, 0)
       },
       0,
