@@ -603,11 +603,14 @@ const topRuntime = (R: Realm): WindowRuntime => {
   return runtime(windowState(top.window!))
 }
 
+const screenSize = (R: Realm, self: Platform, axis: 'innerWidth' | 'innerHeight'): number =>
+  windowState(StateImpl.state(self as ScreenImpl).window).closed ? 0 : topRuntime(R)[axis]
+
 const Screen = {
-  get_availWidth: (R: Realm) => topRuntime(R).innerWidth,
-  get_availHeight: (R: Realm) => topRuntime(R).innerHeight,
-  get_width: (R: Realm) => topRuntime(R).innerWidth,
-  get_height: (R: Realm) => topRuntime(R).innerHeight,
+  get_availWidth: (R: Realm, self: Platform) => screenSize(R, self, 'innerWidth'),
+  get_availHeight: (R: Realm, self: Platform) => screenSize(R, self, 'innerHeight'),
+  get_width: (R: Realm, self: Platform) => screenSize(R, self, 'innerWidth'),
+  get_height: (R: Realm, self: Platform) => screenSize(R, self, 'innerHeight'),
   get_colorDepth: () => 24,
   get_pixelDepth: () => 24,
 }
