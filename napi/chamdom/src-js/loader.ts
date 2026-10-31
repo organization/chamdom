@@ -73,9 +73,9 @@ import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import type { SanitizerConfig } from './impl/sanitizer.ts'
 import {
+  type BufferedFetcher,
+  type FetchRequest,
   type FetchedResource,
-  corsAllowed,
-  crossOriginHop,
   referrerFor,
   referrerPolicy,
   resourceBody,
@@ -83,15 +83,6 @@ import {
 import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
-export interface ResourceRequest {
-  headers: Record<string, string>
-}
-export type ResourceFetcher = (
-  url: string,
-  element: object | null,
-  signal: AbortSignal,
-  request?: ResourceRequest,
-) => Promise<Uint8Array | FetchedResource | null>
 
 export const CANCELED = Symbol('canceled')
 
@@ -109,14 +100,27 @@ export function documentOrigin(document: number): string {
   }
 }
 
+export const moduleCORS = (attribute: string | null): Pick<FetchRequest, 'mode' | 'credentials'> => ({
+  mode: 'cors',
+  credentials: attribute !== null && asciiLowercase(attribute) === 'use-credentials' ? 'include' : 'same-origin',
+})
+
+export function potentialCORS(
+  attribute: string | null,
+  sameOriginFallback = false,
+): Pick<FetchRequest, 'mode' | 'credentials'> {
+  const credentials = attribute !== null && asciiLowercase(attribute) !== 'use-credentials' ? 'same-origin' : 'include'
+  return { mode: attribute !== null ? 'cors' : sameOriginFallback ? 'same-origin' : 'no-cors', credentials }
+}
+
 export function resourceRequest(
   document: number,
   url: string,
   policy: string,
   referrer = documentState(document).url,
   accept?: string,
-  cors = false,
-): ResourceRequest {
+  cors: Pick<FetchRequest, 'mode' | 'credentials'> = {},
+): FetchRequest {
   const headers: Record<string, string> = {}
   if (accept !== undefined) {
     headers.accept = accept
@@ -125,21 +129,17 @@ export function resourceRequest(
   if (value !== '') {
     headers.referer = value
   }
-  const origin = documentOrigin(document)
-  if (cors && /^https?:/.test(url) && new URL(url).origin !== origin) {
-    headers.origin = origin
-  }
-  return { headers }
+  return { headers, ...cors, origin: documentOrigin(document) }
 }
 
-const classicRequest = (document: number, element: number, url: string): ResourceRequest =>
+const classicRequest = (document: number, element: number, url: string): FetchRequest =>
   resourceRequest(
     document,
     url,
     referrerPolicy(getAttributeValue(element, 'referrerpolicy')),
     undefined,
     undefined,
-    getAttributeValue(element, 'crossorigin') !== null,
+    potentialCORS(getAttributeValue(element, 'crossorigin')),
   )
 
 function fetchText(
@@ -149,18 +149,13 @@ function fetchText(
 ): Promise<Fetched> {
   const signal = R.requests.signal
   const document = ownerDocumentOf(element)
-  const cors = getAttributeValue(element, 'crossorigin')
-  const origin = documentOrigin(document)
   return R.fetchResource!(job.url, wrap(element), signal, classicRequest(document, element, job.url)).then(
     (result) => {
       const bytes = resourceBody(result)
       if (signal.aborted || bytes === null) {
         return signal.aborted ? CANCELED : null
       }
-      if (cors !== null && !corsAllowed(result!, job.url, origin, asciiLowercase(cors) === 'use-credentials')) {
-        return null
-      }
-      job.muted = cors === null && crossOriginHop(result!, job.url, origin)
+      job.muted = (result as FetchedResource).tainting === 'opaque'
       job.url = (result as FetchedResource).urls?.at(-1) ?? job.url
       const contentType = result instanceof Uint8Array ? undefined : result!.contentType
       return decodeSubresource(bytes, contentType, job.encoding ?? documentState(document).encoding)
@@ -356,17 +351,8 @@ export function linkDisabledRemoved(id: number): void {
   enabledLinks.add(id)
 }
 
-function responseOriginClean(document: number, id: number, result: Uint8Array | FetchedResource | null): boolean {
-  if (result === null || result instanceof Uint8Array) {
-    return true
-  }
-  const origin = new URL(originOf(document)).origin
-  if (getAttributeValue(id, 'crossorigin') !== null) {
-    const allowed = [...(result.headers ?? [])].find(([name]) => name.toLowerCase() === 'access-control-allow-origin')
-    return allowed !== undefined && (allowed[1] === '*' || allowed[1] === origin)
-  }
-  return (result.urls ?? []).every((url) => url.startsWith('data:') || new URL(url).origin === origin)
-}
+const responseOriginClean = (result: Uint8Array | FetchedResource | null): boolean =>
+  result === null || result instanceof Uint8Array || result.tainting !== 'opaque'
 const requestedLinks = new Map<number, string>()
 const preloadedLinks = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
@@ -727,9 +713,12 @@ export function scriptSourceSet(script: number): void {
   }
 }
 
-const preloads = new WeakMap<Realm, Map<string, ReturnType<ResourceFetcher>>>()
+const preloads = new WeakMap<Realm, Map<string, ReturnType<BufferedFetcher>>>()
 
-function preloadsOf(R: Realm): Map<string, ReturnType<ResourceFetcher>> {
+const preloadKey = (url: string, request: FetchRequest | undefined): string =>
+  `${request?.mode ?? 'no-cors'} ${request?.credentials ?? 'include'} ${url}`
+
+function preloadsOf(R: Realm): Map<string, ReturnType<BufferedFetcher>> {
   let entries = preloads.get(R)
   if (entries === undefined) {
     entries = new Map()
@@ -739,27 +728,18 @@ function preloadsOf(R: Realm): Map<string, ReturnType<ResourceFetcher>> {
 }
 const speculativeURLs = new WeakMap<DocumentState, Set<string>>()
 
-const unconsumed = new WeakMap<ResourceFetcher, ResourceFetcher>()
-
-export const withoutPreloads = (fetcher: ResourceFetcher | undefined): ResourceFetcher | undefined =>
-  fetcher === undefined ? undefined : (unconsumed.get(fetcher) ?? fetcher)
-
-export function consumingPreloads(R: Realm, fetcher: ResourceFetcher | undefined): ResourceFetcher | undefined {
-  if (fetcher === undefined) {
-    return undefined
-  }
-  const consuming: ResourceFetcher = (url, element, signal, request) => {
+export const consumingPreloads =
+  (R: Realm, fetcher: BufferedFetcher): BufferedFetcher =>
+  (url, element, signal, request) => {
     const entries = preloads.get(R)
-    const preloaded = entries?.get(url)
+    const key = preloadKey(url, request)
+    const preloaded = entries?.get(key)
     if (preloaded === undefined) {
       return fetcher(url, element, signal, request)
     }
-    entries!.delete(url)
+    entries!.delete(key)
     return preloaded
   }
-  unconsumed.set(consuming, fetcher)
-  return consuming
-}
 
 function eachSpeculativeElement(parent: number, shadow: boolean, visit: (id: number, shadow: boolean) => void): void {
   for (let child = firstChildOf(parent); child !== 0; child = nextSiblingOf(child)) {
@@ -876,12 +856,12 @@ function speculate(R: Realm, document: number, script: number): void {
               referrerPolicy(getAttributeValue(id, 'referrerpolicy')),
               undefined,
               undefined,
-              true,
+              moduleCORS(getAttributeValue(id, 'crossorigin')),
             )
           : classicRequest(document, id, url)
       const fetched = R.fetchResource!(url, null, R.requests.signal, request)
       fetched.catch(() => {})
-      entries.set(url, fetched)
+      entries.set(preloadKey(url, request), fetched)
     })
   } finally {
     binding.releaseDocuments([scratch])
@@ -1392,10 +1372,13 @@ export function loadLink(id: number, changed = false): void {
       }
     }
     const signal = R.requests.signal
-    void R.fetchResource(url.href, wrap(id), signal)
+    void R.fetchResource(url.href, wrap(id), signal, {
+      headers: {},
+      ...potentialCORS(getAttributeValue(id, 'crossorigin')),
+    })
       .then(
         (result) => {
-          clean = responseOriginClean(document, id, result)
+          clean = responseOriginClean(result)
           return signal.aborted ? CANCELED : styleSheetText(document, url.href, result)
         },
         () => (signal.aborted ? CANCELED : null),
@@ -1455,8 +1438,16 @@ function preloadLink(R: Realm, document: number, id: number, href: string | null
   }
   preloadedLinks.set(id, url.href)
   const release = delayLoad(document)
-  const fetched = R.fetchResource!(url.href, wrap(id), R.requests.signal)
-  preloadsOf(R).set(url.href, fetched)
+  const request = resourceRequest(
+    document,
+    url.href,
+    referrerPolicy(getAttributeValue(id, 'referrerpolicy')),
+    undefined,
+    undefined,
+    potentialCORS(getAttributeValue(id, 'crossorigin')),
+  )
+  const fetched = R.fetchResource!(url.href, wrap(id), R.requests.signal, request)
+  preloadsOf(R).set(preloadKey(url.href, request), fetched)
   void fetched
     .then(
       (result) => resourceBody(result) !== null,

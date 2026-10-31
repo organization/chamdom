@@ -1,19 +1,94 @@
+export type ResourceBody = Uint8Array | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
+
+export type Tainting = 'basic' | 'cors' | 'opaque'
+
 export interface FetchedResource {
   body: Uint8Array
   contentType?: string
   urls?: string[]
   headers?: Iterable<[string, string]>
   status?: number
+  tainting?: Tainting
 }
+
+export interface StreamedResource extends Omit<FetchedResource, 'body'> {
+  body: ResourceBody
+}
+
+export interface ResourceRequest {
+  headers: Record<string, string>
+  credentials: 'include' | 'omit'
+  redirect: 'manual'
+}
+
+export type ResourceFetcher = (
+  url: string,
+  element: object | null,
+  signal: AbortSignal,
+  request: ResourceRequest,
+) => Promise<Uint8Array | StreamedResource | null>
+
+export interface FetchRequest {
+  headers: Record<string, string>
+  mode?: 'navigate' | 'same-origin' | 'no-cors' | 'cors'
+  credentials?: 'omit' | 'same-origin' | 'include'
+  origin?: string
+}
+
+export type StreamFetcher = (
+  url: string,
+  element: object | null,
+  signal: AbortSignal,
+  request?: FetchRequest,
+) => Promise<StreamedResource | null>
+
+export type BufferedFetcher = (
+  url: string,
+  element: object | null,
+  signal: AbortSignal,
+  request?: FetchRequest,
+) => Promise<Uint8Array | FetchedResource | null>
 
 export const resourceBody = (result: Uint8Array | FetchedResource | null): Uint8Array | null =>
   result === null || result instanceof Uint8Array ? result : result.body
 
-export function resourceHeader(result: Uint8Array | FetchedResource | null, name: string): string | undefined {
+export function resourceHeader(
+  result: Uint8Array | { headers?: Iterable<[string, string]> } | null,
+  name: string,
+): string | undefined {
   if (result === null || result instanceof Uint8Array) {
     return undefined
   }
   return [...(result.headers ?? [])].find(([header]) => header.toLowerCase() === name)?.[1]
+}
+
+export async function readBody(body: ResourceBody): Promise<Uint8Array> {
+  if (body instanceof Uint8Array) {
+    return body
+  }
+  const chunks: Uint8Array[] = []
+  let length = 0
+  for await (const chunk of body as AsyncIterable<Uint8Array>) {
+    chunks.push(chunk)
+    length += chunk.length
+  }
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  return bytes
+}
+
+export function cancelBody(body: ResourceBody): void {
+  if (body instanceof ReadableStream) {
+    void body.cancel().catch(() => {})
+  } else if (!(body instanceof Uint8Array)) {
+    void body[Symbol.asyncIterator]()
+      .return?.()
+      ?.catch(() => {})
+  }
 }
 
 export interface CookieAccess {
@@ -146,35 +221,103 @@ export function referrerFor(source: string, target: string, policy: string): str
 }
 
 const httpOrigin = (url: string): string | null => {
-  const parsed = new URL(url)
-  return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null
+  const parsed = URL.parse(url)
+  return parsed !== null && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.origin : null
 }
 
-export function crossOriginHop(result: Uint8Array | FetchedResource, url: string, origin: string): boolean {
-  const urls = result instanceof Uint8Array ? [url] : (result.urls ?? [url])
-  return urls.some((hop) => {
-    const hopOrigin = httpOrigin(hop)
-    return hopOrigin !== null && hopOrigin !== origin
-  })
+function responseTainting(mode: FetchRequest['mode'], urls: string[], origin: string): Tainting | null {
+  let tainting: Tainting = 'basic'
+  for (const url of urls) {
+    const hop = httpOrigin(url)
+    if (mode === 'navigate' || hop === null || (tainting === 'basic' && hop === origin)) {
+      continue
+    }
+    if (mode === 'same-origin') {
+      return null
+    }
+    tainting = mode === 'cors' ? 'cors' : 'opaque'
+  }
+  return tainting
 }
 
-export function corsAllowed(
-  result: Uint8Array | FetchedResource,
-  url: string,
-  origin: string,
-  credentials: boolean,
-): boolean {
-  if (result instanceof Uint8Array || result.headers === undefined || !crossOriginHop(result, url, origin)) {
+const serializedOrigin = (urls: string[], origin: string): string =>
+  urls.some(
+    (url, index) =>
+      index > 0 && httpOrigin(url) !== httpOrigin(urls[index - 1]) && httpOrigin(urls[index - 1]) !== origin,
+  )
+    ? 'null'
+    : origin
+
+function corsCheck(result: StreamedResource, origin: string, include: boolean): boolean {
+  const allowed = resourceHeader(result, 'access-control-allow-origin')?.trim()
+  if (allowed === undefined) {
+    return false
+  }
+  if (!include && allowed === '*') {
     return true
   }
-  const urls = result.urls ?? [url]
-  const tainted = urls.slice(0, -1).some((hop) => httpOrigin(hop) !== origin)
-  const allowed = resourceHeader(result, 'access-control-allow-origin')?.trim()
-  if (allowed === '*') {
-    return !credentials
-  }
   return (
-    allowed === (tainted ? 'null' : origin) &&
-    (!credentials || resourceHeader(result, 'access-control-allow-credentials')?.trim() === 'true')
+    allowed === origin && (!include || resourceHeader(result, 'access-control-allow-credentials')?.trim() === 'true')
   )
 }
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+export function fetchWithModes(fetcher: ResourceFetcher, documentOrigin: () => string): StreamFetcher {
+  return async (url, element, signal, request = { headers: {} }) => {
+    const mode = request.mode ?? 'no-cors'
+    const credentials = request.credentials ?? 'include'
+    const origin = request.origin ?? documentOrigin()
+    const urls = [url]
+    for (;;) {
+      const tainting = responseTainting(mode, urls, origin)
+      if (tainting === null) {
+        return null
+      }
+      const headers = { ...request.headers }
+      if (tainting === 'cors') {
+        headers.origin = serializedOrigin(urls, origin)
+      }
+      const include = credentials === 'include' || (credentials === 'same-origin' && tainting === 'basic')
+      const current = urls.at(-1)!
+      const fetched = await fetcher(current, element, signal, {
+        headers,
+        credentials: include ? 'include' : 'omit',
+        redirect: 'manual',
+      })
+      if (fetched === null) {
+        return null
+      }
+      const result: StreamedResource = fetched instanceof Uint8Array ? { body: fetched } : { ...fetched }
+      urls.push(...(result.urls ?? [current]).slice(1))
+      const final = responseTainting(mode, urls, origin)
+      if (
+        final === null ||
+        (final === 'cors' &&
+          result.headers !== undefined &&
+          !corsCheck(result, serializedOrigin(urls, origin), credentials === 'include'))
+      ) {
+        cancelBody(result.body)
+        return null
+      }
+      const location = resourceHeader(result, 'location')
+      if (result.status !== undefined && REDIRECT_STATUSES.has(result.status) && location !== undefined) {
+        cancelBody(result.body)
+        const next = URL.parse(location, urls.at(-1))
+        if (next === null || urls.length > MAX_REDIRECTS) {
+          return null
+        }
+        urls.push(next.href)
+        continue
+      }
+      return { ...result, urls, tainting: final }
+    }
+  }
+}
+
+export const buffered =
+  (fetcher: StreamFetcher): BufferedFetcher =>
+  (url, element, signal, request) =>
+    fetcher(url, element, signal, request).then(async (result) =>
+      result === null ? null : { ...result, body: await readBody(result.body) },
+    )
