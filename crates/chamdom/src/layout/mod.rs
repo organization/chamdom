@@ -58,6 +58,8 @@ pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool
 // elements nested deeper than this keep their ancestor's text style.
 const MAX_INLINE_DEPTH: usize = 256;
 
+const CONTAINER_PASSES: usize = 64;
+
 pub(crate) static FONT_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn with_text<R>(f: impl FnOnce(&mut TextContext) -> R) -> R {
@@ -449,7 +451,8 @@ impl Tree {
     fn document_layout(&mut self, document: NodeId) -> Option<&DocumentLayout> {
         if !self.layout_fresh(document) {
             let root = self.document_element(document)?;
-            for _ in 0..4 {
+            let mut before_last = None;
+            for _ in 0..CONTAINER_PASSES {
                 let (layout, sizes, scroll_states) = self.build_layout(document, root);
                 self.layouts.insert(document, Box::new(layout));
                 if self
@@ -465,10 +468,20 @@ impl Tree {
                 {
                     break;
                 }
-                self.store.container_sizes.insert(document, sizes);
-                self.store
-                    .container_scroll_states
-                    .insert(document, scroll_states);
+                let current = (sizes, scroll_states);
+                if before_last.as_ref() == Some(&current) {
+                    break;
+                }
+                before_last = Some((
+                    self.store
+                        .container_sizes
+                        .insert(document, current.0)
+                        .unwrap_or_default(),
+                    self.store
+                        .container_scroll_states
+                        .insert(document, current.1)
+                        .unwrap_or_default(),
+                ));
                 if let Some(style) = self.styles.get_mut(&document) {
                     style.invalidate();
                 }
