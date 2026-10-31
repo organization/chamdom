@@ -1789,6 +1789,11 @@ pub fn animation_set_timeline(
 }
 
 #[napi(catch_unwind)]
+pub fn animation_css_index(id: u32) -> i32 {
+    with(|tree| tree.animation_css_index(id))
+}
+
+#[napi(catch_unwind)]
 pub fn animation_set_named_ranges(id: u32, values: Vec<f64>) {
     with(|tree| tree.animation_set_named_ranges(id, &values));
 }
