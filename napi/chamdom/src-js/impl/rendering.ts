@@ -588,14 +588,23 @@ function computeIntersection(
     if (clipped === null) {
       return null
     }
-    const origin = viewportRect(
+    const left = found.x + found.border[3] + found.padding[3]
+    const top = found.y + found.border[0] + found.padding[0]
+    const origin = viewportRect(frame.element, left, top, 0, 0)
+    const mapped = viewportRect(
       frame.element,
-      found.x + found.border[3] + found.padding[3],
-      found.y + found.border[0] + found.padding[0],
-      0,
-      0,
+      left + clipped.left,
+      top + clipped.top,
+      clipped.right - clipped.left,
+      clipped.bottom - clipped.top,
     )
-    clipped = shift(clipped, origin.x, origin.y)
+    if (
+      (mapped.width < 1e-3 && clipped.right > clipped.left) ||
+      (mapped.height < 1e-3 && clipped.bottom > clipped.top)
+    ) {
+      return null
+    }
+    clipped = { left: mapped.x, top: mapped.y, right: mapped.x + mapped.width, bottom: mapped.y + mapped.height }
     x += origin.x
     y += origin.y
     node = frame.element
