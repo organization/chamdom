@@ -807,6 +807,7 @@ export function setEventHandler(R: Realm, target: EventTargetImpl, type: string,
   addEventListener(R, owner, type, callback, false)
   handler.listener = EventTargetImpl.listeners(owner).get(type)!.at(-1)!
   handlers.set(type, handler)
+  hooks.eventHandlerSet(owner, type)
 }
 
 function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: unknown): unknown {
