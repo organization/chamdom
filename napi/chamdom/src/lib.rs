@@ -715,6 +715,11 @@ pub fn doctype(target: u32) -> Vec<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn template_source(document: u32) -> u32 {
+    with(|tree| found(tree.document(node(document)).template_source))
+}
+
+#[napi(catch_unwind)]
 pub fn element_by_id(root: u32, id: String) -> u32 {
     with(|tree| found(tree.element_by_id(node(root), &id)))
 }

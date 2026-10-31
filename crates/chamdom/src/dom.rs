@@ -149,6 +149,7 @@ impl Tree {
         }
         let owner = self.create_document(self.is_xml_document(document));
         self.store.document_mut(owner).template_owner = Some(owner);
+        self.store.document_mut(owner).template_source = Some(document);
         self.store.document_mut(document).template_owner = Some(owner);
         owner
     }
