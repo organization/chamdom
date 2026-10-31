@@ -3033,6 +3033,16 @@ impl Pass<'_> {
         item.context.is_vertical() != item.style.writing_mode.is_vertical()
     }
 
+    fn reverses_block(&self, node: taffy::NodeId, mut output: LayoutOutput) -> LayoutOutput {
+        let item = &self.boxes[box_index(node)];
+        if item.context.block_start_physical_side()
+            != item.style.writing_mode.block_start_physical_side()
+        {
+            std::mem::swap(&mut output.top_margin, &mut output.bottom_margin);
+        }
+        output
+    }
+
     fn orthogonal_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
         let inputs = LayoutInput {
             axis: inputs.axis.transpose(),
@@ -3438,11 +3448,12 @@ impl LayoutPartialTree for Pass<'_> {
         if self.is_orthogonal(node) {
             return self.orthogonal_layout(node, inputs);
         }
-        ensure_sufficient_stack(|| {
+        let output = ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, None)
             })
-        })
+        });
+        self.reverses_block(node, output)
     }
 }
 
@@ -3513,11 +3524,12 @@ impl LayoutBlockContainer for Pass<'_> {
         if self.is_orthogonal(node) {
             return self.orthogonal_layout(node, inputs);
         }
-        ensure_sufficient_stack(|| {
+        let output = ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, block_context)
             })
-        })
+        });
+        self.reverses_block(node, output)
     }
 }
 
