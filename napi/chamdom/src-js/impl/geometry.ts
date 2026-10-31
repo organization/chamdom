@@ -27,7 +27,7 @@ import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
-import { following, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, comparePoints, nodeLength } from './range.ts'
 
 export interface RectState {
@@ -1082,19 +1082,37 @@ const CaretPosition = {
   },
 }
 
-function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
+function caretPositionFromPoint(
+  R: Realm,
+  self: Platform,
+  x: number,
+  y: number,
+  options: { shadowRoots?: object[] } | undefined,
+): object | null {
   const document = docId(self)
   const view = viewport(document)
   if (hooks.defaultView(document) === null || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
     return null
   }
   syncStates(document)
-  const [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
-  if (node !== undefined) {
-    return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
+  let [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
+  if (node === undefined) {
+    ;[node] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    offset = 0
+    if (node === undefined) {
+      return null
+    }
   }
-  const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
-  return element === undefined ? null : create(R, IFACE.CaretPosition, CaretImpl, [{ node: element, offset: 0 }])
+  const exposed = new Set((options?.shadowRoots ?? []).map(nodeId))
+  for (let root = rootOf(node); isShadowRootId(root) && !exposed.has(root); root = rootOf(node)) {
+    const host = hooks.shadowHost(root)
+    node = parentOf(host)
+    offset = indexOf(host)
+    if (node === 0) {
+      return null
+    }
+  }
+  return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
 }
 
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
