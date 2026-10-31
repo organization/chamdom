@@ -6,6 +6,7 @@ import { fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
 import {
   controlState,
+  displaySize,
   isDisabled,
   isHTML,
   isMultiple,
@@ -20,7 +21,7 @@ import {
   setUserValidity,
   updateSelectedContents,
 } from './forms.ts'
-import { clientBox, scrollIntoView } from './geometry.ts'
+import { clientBox, metrics, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'
 import { childrenOf, firstElementChildOf, following, followingSkippingChildren, kindOf, parentOf } from './tree.ts'
@@ -298,11 +299,10 @@ function stepKey(select: number, key: string): number {
 
 let typed = { select: 0, text: '', time: 0 }
 
-function typeahead(select: number, from: number, key: string): number {
+function typeahead(select: number, from: number, key: string, options = focusableOptions(select)): number {
   const now = performance.now()
   const text = typed.select === select && now - typed.time < 1000 ? typed.text + key.toLowerCase() : key.toLowerCase()
   typed = { select, text, time: now }
-  const options = focusableOptions(select)
   const start = options.indexOf(from)
   for (let offset = text.length > 1 ? 0 : 1; offset <= options.length; offset++) {
     const option = options[(start + offset) % options.length]
@@ -423,8 +423,79 @@ function listBoxAction(
   return key !== 'Tab' && moveFocus(R, select, option, init) ? 'handled' : 'none'
 }
 
+export function optionAccessKey(R: Realm, option: number): boolean {
+  const select = isHTML(option, 'option') ? selectOf(option) : 0
+  if (select === 0) {
+    return false
+  }
+  if (!isDisabled(select) && !isDisabled(option)) {
+    focus(R, select, {})
+    toggleOption(R, select, option, isMultiple(select))
+  }
+  return true
+}
+
+function rowsOf(select: number): number[] {
+  const rows: number[] = []
+  for (let node = following(select, select); node !== 0;) {
+    if (isHTML(node, 'option', 'optgroup')) {
+      rows.push(node)
+    }
+    node = isHTML(node, 'optgroup') ? following(node, select) : followingSkippingChildren(node, select)
+  }
+  return rows
+}
+
+function nativeAction(R: Realm, select: number, type: string, init: Record<string, unknown>): SelectAction {
+  if (isDisabled(select)) {
+    return 'none'
+  }
+  if (type === 'mousedown' && !rendersAsDropDown(select) && (init.button ?? 0) === 0) {
+    const box = clientBox(select)
+    const found = metrics(select)
+    if (box === null || found === null) {
+      return 'none'
+    }
+    const inner = found.height - found.border[0] - found.border[2]
+    const row = Math.floor((Number(init.clientY ?? 0) - box.y - found.border[0]) / (inner / displaySize(select)))
+    const option = rowsOf(select)[row] ?? 0
+    if (option !== 0 && isHTML(option, 'option') && !isDisabled(option)) {
+      selectOption(select, option)
+      sendSelectUpdateNotifications(R, select)
+    }
+    return 'none'
+  }
+  const key = String(init.key)
+  if (
+    type === 'keydown' &&
+    rendersAsDropDown(select) &&
+    [...key].length === 1 &&
+    key !== ' ' &&
+    init.ctrlKey !== true &&
+    init.altKey !== true &&
+    init.metaKey !== true
+  ) {
+    const selected = selectedOptionOf(select)
+    const option = typeahead(
+      select,
+      selected,
+      key,
+      optionsOf(select).filter((id) => !isDisabled(id)),
+    )
+    if (option !== 0 && option !== selected) {
+      selectOption(select, option)
+      sendSelectUpdateNotifications(R, select)
+    }
+    return 'handled'
+  }
+  return 'none'
+}
+
 export function selectDefaultAction(R: Realm, node: number, type: string, init: Record<string, unknown>): SelectAction {
   const select = owningSelect(node)
+  if (select !== 0 && !parts.has(select) && !usesBaseAppearance(select)) {
+    return nativeAction(R, select, type, init)
+  }
   if (select !== 0 && isListBoxBase(select)) {
     return listBoxAction(R, select, node, type, init)
   }
