@@ -2525,6 +2525,19 @@ function wrappedTextareaValue(id: number): string {
     .join('\n')
 }
 
+const DIRNAME_TYPES = new Set([
+  'hidden',
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'submit',
+  'reset',
+  'button',
+])
+
 function constructEntryList(R: Realm, form: number, submitter: number, encoding = 'UTF-8'): Entry[] | null {
   if (constructing.has(form)) {
     return null
@@ -2597,8 +2610,8 @@ function constructEntryList(R: Realm, form: number, submitter: number, encoding 
       entries.push([name, inputValue(field)])
     }
     const dirname = getAttributeValue(field, 'dirname')
-    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || type === 'text' || type === 'search')) {
-      entries.push([dirname, 'ltr'])
+    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || DIRNAME_TYPES.has(type))) {
+      entries.push([dirname, binding.matches(field, ':dir(rtl)') === 1 ? 'rtl' : 'ltr'])
     }
   }
   for (const entry of entries) {
