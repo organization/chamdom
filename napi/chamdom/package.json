@@ -34,7 +34,8 @@
       "types": "./dist/compat/linkedom.d.ts",
       "default": "./dist/compat/linkedom.js"
     },
-    "./binding.js": "./binding.js"
+    "./binding.js": "./binding.js",
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "napi build --platform --release --esm --js binding.js --dts binding.d.ts && pnpm build:js",
