@@ -2624,7 +2624,7 @@ impl Builder<'_> {
                 Item::Generated(..) => self.item_is_block(item),
             };
             if block {
-                self.anonymous(index, &run);
+                self.flush_run(index, &run);
                 run.clear();
                 let child_box = match item {
                     Item::Element(child) => self.element_box(child),
@@ -2638,7 +2638,30 @@ impl Builder<'_> {
                 run.push(item);
             }
         }
-        self.anonymous(index, &run);
+        self.flush_run(index, &run);
+    }
+
+    fn flush_run(&mut self, parent: usize, run: &[Item]) {
+        let floats = run.iter().any(|item| match *item {
+            Item::Element(child) => is_floating(&self.styles[&child]),
+            _ => false,
+        });
+        let blank = run.iter().all(|item| match *item {
+            Item::Text(text) => self.is_collapsible(text),
+            Item::Element(child) => is_floating(&self.styles[&child]),
+            Item::Generated(..) => false,
+        });
+        if !(floats && blank) {
+            self.anonymous(parent, run);
+            return;
+        }
+        for item in run {
+            if let Item::Element(child) = *item
+                && let Some(child_box) = self.element_box(child)
+            {
+                self.boxes[parent].children.push(child_box);
+            }
+        }
     }
 
     fn build_items(&mut self, index: usize, element: NodeId) {
