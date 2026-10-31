@@ -776,12 +776,12 @@ implementations.Document.get_rootElement = (_: Realm, self: Platform) => {
   const root = documentElementOf(NodeImpl.id(self as NodeImpl))
   return root !== 0 && namespaceOf(root) === NS_SVG && elementLocalName(root) === 'svg' ? wrap(root) : null
 }
-implementations.Document.get_adoptedStyleSheets = (_: Realm, self: Platform) => adoptedSheets(self)
+implementations.Document.get_adoptedStyleSheets = adoptedSheets
 implementations.Document.set_adoptedStyleSheets = setAdoptedSheets
 implementations.ShadowRoot = {
   ...implementations.ShadowRoot,
   get_styleSheets: styleSheets,
-  get_adoptedStyleSheets: (_: Realm, self: Platform) => adoptedSheets(self),
+  get_adoptedStyleSheets: adoptedSheets,
   set_adoptedStyleSheets: setAdoptedSheets,
 }
 implementations.HTMLStyleElement = {
