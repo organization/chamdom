@@ -1345,6 +1345,7 @@ impl Tree {
             Some(CssRule::Style(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::NestedDeclarations(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::Page(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::Margin(rule)) => Some(rule.block.clone()),
             Some(CssRule::PositionTry(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(_) => None,
             None => self
@@ -1643,6 +1644,7 @@ impl Tree {
                 ]
             }
             CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
+            CssRule::Margin(rule) => vec![rule.name().to_owned()],
             CssRule::CustomMedia(rule) => vec![
                 rule.name.to_css_string(),
                 match rule.condition {

@@ -607,7 +607,10 @@ export const cssomImplementations = {
     },
     get_style: CSSStyleRule.get_style,
   },
-  CSSMarginRule: {},
+  CSSMarginRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_style: CSSStyleRule.get_style,
+  },
   CSSPropertyRule: {},
   CSSFontPaletteValuesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
