@@ -223,6 +223,12 @@ export function refreshSlots(): void {
   }
 }
 
+export function slotChildrenChanged(parent: number): void {
+  if (shadowRoots.size > 0 && isSlot(parent) && isShadowRoot(rootOf(parent)) && findSlottables(parent).length === 0) {
+    signal(parent)
+  }
+}
+
 export const assignedSlot = (id: number): number => (shadowRoots.size === 0 ? 0 : (assignedSlots.get(id) ?? 0))
 
 export const takeSignalSlots = (): number[] => signalSlots.splice(0)

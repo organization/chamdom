@@ -75,6 +75,7 @@ import {
   focusedDocuments,
   forgetAutofocus,
   inertFixup,
+  isFocusable,
 } from './focus.ts'
 import { ObservableEventTarget, observableImplementations } from './observable.ts'
 import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
@@ -115,7 +116,7 @@ import { Sanitizer } from './sanitizer.ts'
 import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
-import { geometryImplementations } from './geometry.ts'
+import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
@@ -216,6 +217,7 @@ import {
   assignedSlot,
   fireSlotChanges,
   takeSignalSlots,
+  slotChildrenChanged,
   forgetShadowNodes,
   hasShadowRoots,
   refreshSlots,
@@ -374,6 +376,13 @@ hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
+hooks.slotChildrenChanged = slotChildrenChanged
+hooks.paddingOrigin = paddingOrigin
+hooks.scrollToFragment = scrollToFragment
+hooks.borderBox = (id) => {
+  const box = clientBox(id)
+  return box === null ? null : [box.x, box.y, box.width, box.height]
+}
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
@@ -555,8 +564,8 @@ setLabelClick((R, control, event) => {
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
     return false
   }
-  if (eventState(event).trusted) {
-    focus(R, control, { focusVisible: false })
+  if (isFocusable(control)) {
+    focus(R, control, eventState(Platform.unwrap(event)!).trusted ? { focusVisible: false } : {})
   }
   hooks.click(R, control)
   return true

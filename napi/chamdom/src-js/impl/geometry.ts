@@ -1,4 +1,4 @@
-import { IFACE } from '../generated/ids.ts'
+import { END, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import {
   DOCUMENT_NODE,
@@ -16,6 +16,7 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
 import { bodyOf } from './document.ts'
+import { getAttributeValue } from './element.ts'
 import { isInert } from './focus.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
@@ -27,8 +28,9 @@ import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
-import { following, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, comparePoints, nodeLength } from './range.ts'
+import { isOpaqueRange, opaqueRangeText, textEntryValue } from './opaque-range.ts'
 
 export interface RectState {
   x: number
@@ -250,6 +252,15 @@ function nearViewport(id: number): boolean {
   )
 }
 
+export function paddingOrigin(id: number): [number, number] | null {
+  const found = metrics(id)
+  if (found === null) {
+    return null
+  }
+  const shift = scrollShift(id)
+  return [found.x + found.border[3] - shift.x, found.y + found.border[0] - shift.y]
+}
+
 export function clientBox(id: number): RectState | null {
   const found = metrics(id)
   return found === null ? null : viewportRect(id, found.x, found.y, found.width, found.height)
@@ -282,14 +293,35 @@ function offsetParent(id: number): number {
     return 0
   }
   const own = position(id)
-  if (own === 'fixed') {
+  const viewportFixed = (element: number): boolean =>
+    position(element) === 'fixed' && binding.containingBlock(element) === 0
+  if (viewportFixed(id)) {
     return 0
   }
+  const hidden = (ancestor: number): boolean => {
+    const root = rootOf(ancestor)
+    if (!isShadowRootId(root)) {
+      return false
+    }
+    for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
+      if (node === root) {
+        return false
+      }
+    }
+    return true
+  }
+  const flatTreeParent = (node: number): number => hooks.assignedSlot(node) || flatParent(node)
   for (
-    let ancestor = flatParent(id);
+    let ancestor = flatTreeParent(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-    ancestor = flatParent(ancestor)
+    ancestor = flatTreeParent(ancestor)
   ) {
+    if (hidden(ancestor)) {
+      if (viewportFixed(ancestor)) {
+        return 0
+      }
+      continue
+    }
     if (
       position(ancestor) !== 'static' ||
       ancestor === bodyOf(document) ||
@@ -659,6 +691,37 @@ function scrollEdges(id: number, property: string, basis: [number, number]): num
   })
 }
 
+function indicatedElement(document: number, fragment: string): number {
+  const byId = fragment === '' ? 0 : binding.elementById(document, fragment)
+  if (byId !== 0) {
+    return byId
+  }
+  for (let id = following(document, document); id !== 0; id = following(id, document)) {
+    if (isHTML(id, 'a') && getAttributeValue(id, 'name') === fragment) {
+      return id
+    }
+  }
+  return 0
+}
+
+export function scrollToFragment(R: Realm, document: number, fragment: string): void {
+  let target = indicatedElement(document, fragment)
+  if (target === 0) {
+    let decoded = fragment
+    try {
+      decoded = decodeURIComponent(fragment)
+    } catch {}
+    target = decoded === fragment ? 0 : indicatedElement(document, decoded)
+    if (target === 0 && (fragment === '' || decoded.toLowerCase() === 'top')) {
+      ;(hooks.defaultView(document) as { scrollTo(x: number, y: number): void } | null)?.scrollTo(0, 0)
+      return
+    }
+  }
+  if (target !== 0) {
+    scrollIntoView(R, target, { block: 'start', inline: 'nearest' })
+  }
+}
+
 export function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   const options =
     typeof arg === 'object' && arg !== null
@@ -998,7 +1061,21 @@ function textRects(id: number, start: number, end: number): RectState[] {
   return rects
 }
 
+function controlRects(element: number, value: string, start: number, end: number): RectState[] {
+  syncStates(element)
+  const values = binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea'))
+  const rects: RectState[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(viewportRect(element, values[index], values[index + 1], values[index + 2], values[index + 3]))
+  }
+  return rects
+}
+
 function rangeRects(self: Platform): RectState[] {
+  if (isOpaqueRange(self)) {
+    const text = opaqueRangeText(self)
+    return text === null ? [] : controlRects(text.element, text.value, text.start, text.end)
+  }
   const { start, startOffset, end, endOffset } = StateImpl.state(self as RangeImpl)
   if (!isConnected(start)) {
     return []
@@ -1039,7 +1116,12 @@ const Range = {
   },
   getClientRects: (R: Realm, self: Platform) =>
     create(R, IFACE.DOMRectList, RectListImpl, [
-      { rects: rangeRects(self).map((box) => rect(R, box.x, box.y, box.width, box.height)) },
+      {
+        rects: (isOpaqueRange(self) && opaqueRangeText(self)?.start === opaqueRangeText(self)?.end
+          ? []
+          : rangeRects(self)
+        ).map((box) => rect(R, box.x, box.y, box.width, box.height)),
+      },
     ]),
 }
 
@@ -1057,19 +1139,153 @@ const CaretPosition = {
   },
 }
 
-function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
+function caretPositionFromPoint(
+  R: Realm,
+  self: Platform,
+  x: number,
+  y: number,
+  options: { shadowRoots?: object[] } | undefined,
+): object | null {
   const document = docId(self)
   const view = viewport(document)
   if (hooks.defaultView(document) === null || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
     return null
   }
   syncStates(document)
-  const [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
-  if (node !== undefined) {
-    return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
+  let [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
+  if (node === undefined) {
+    ;[node] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    offset = 0
+    if (node === undefined) {
+      return null
+    }
+    const value = kindOf(node) === ELEMENT_NODE && namespaceOf(node) === NS_HTML ? textEntryValue(node) : null
+    if (value !== null) {
+      const shift = scrollShift(node)
+      offset = binding.controlIndexAt(node, value, x + shift.x, y + shift.y, isHTML(node, 'textarea'))
+    }
   }
-  const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
-  return element === undefined ? null : create(R, IFACE.CaretPosition, CaretImpl, [{ node: element, offset: 0 }])
+  const exposed = new Set((options?.shadowRoots ?? []).map(nodeId))
+  for (let root = rootOf(node); isShadowRootId(root) && !exposed.has(root); root = rootOf(node)) {
+    const host = hooks.shadowHost(root)
+    node = parentOf(host)
+    offset = indexOf(host)
+    if (node === 0) {
+      return null
+    }
+  }
+  return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
+}
+
+class HighlightImpl extends StateImpl<{ ranges: Set<object>; priority: number; type: string }> {}
+class HighlightRegistryImpl extends StateImpl<{ map: Map<string, object>; realm: Realm }> {}
+
+const highlightState = (self: Platform) => StateImpl.state(self as HighlightImpl)
+const registryState = (self: Platform) => StateImpl.state(self as HighlightRegistryImpl)
+const isAbstractRange = (value: unknown): boolean => {
+  const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+  return impl !== null && Platform.iface(impl) >= IFACE.AbstractRange && Platform.iface(impl) < END[IFACE.AbstractRange]
+}
+
+const Highlight = {
+  construct(R: Realm, newTarget: Function, ...ranges: object[]): object {
+    return create(
+      R,
+      IFACE.Highlight,
+      HighlightImpl,
+      [{ ranges: new Set(ranges), priority: 0, type: 'highlight' }],
+      newTarget,
+    )
+  },
+  backingSet: (_: Realm, self: Platform) => highlightState(self).ranges,
+  values: (_: Realm, self: Platform) => [...highlightState(self).ranges],
+  add(R: Realm, self: Platform, value: unknown): Platform {
+    if (!isAbstractRange(value)) {
+      throw new R.intrinsics.TypeError(
+        "Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.",
+      )
+    }
+    highlightState(self).ranges.add(value as object)
+    return self
+  },
+  delete: (_: Realm, self: Platform, value: object) => highlightState(self).ranges.delete(value),
+  clear: (_: Realm, self: Platform) => highlightState(self).ranges.clear(),
+  get_priority: (_: Realm, self: Platform) => highlightState(self).priority,
+  set_priority: (_: Realm, self: Platform, value: number) => void (highlightState(self).priority = value),
+  get_type: (_: Realm, self: Platform) => highlightState(self).type,
+  set_type: (_: Realm, self: Platform, value: string) => void (highlightState(self).type = value),
+}
+
+const registries = new WeakMap<Realm, object>()
+
+export function highlightRegistry(R: Realm): object {
+  let registry = registries.get(R)
+  if (registry === undefined) {
+    registry = create(R, IFACE.HighlightRegistry, HighlightRegistryImpl, [{ map: new Map(), realm: R }])
+    registries.set(R, registry)
+  }
+  return registry
+}
+
+function pointInRange(range: object, x: number, y: number): boolean {
+  return rangeRects(Platform.unwrap(range)!).some(
+    (box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height,
+  )
+}
+
+const HighlightRegistry = {
+  pairs: (_: Realm, self: Platform) => [...registryState(self).map],
+  set(R: Realm, self: Platform, key: string, value: unknown): Platform {
+    const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+    if (impl === null || Platform.iface(impl) !== IFACE.Highlight) {
+      throw new R.intrinsics.TypeError(
+        "Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.",
+      )
+    }
+    const map = registryState(self).map
+    map.delete(key)
+    map.set(key, value as object)
+    return self
+  },
+  delete: (_: Realm, self: Platform, key: string) => registryState(self).map.delete(key),
+  clear: (_: Realm, self: Platform) => registryState(self).map.clear(),
+  highlightsFromPoint(
+    R: Realm,
+    self: Platform,
+    x: number,
+    y: number,
+    options: { shadowRoots?: object[] } | undefined,
+  ): object[] {
+    const document = registryState(self).realm.document
+    const view = viewport(document)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+      return []
+    }
+    syncStates(document)
+    const exposed = new Set((options?.shadowRoots ?? []).map(nodeId))
+    const [hit] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    for (let root = hit === undefined ? 0 : rootOf(hit); isShadowRootId(root); root = rootOf(hooks.shadowHost(root))) {
+      if (!exposed.has(root)) {
+        return []
+      }
+    }
+    const results: { highlight: object; ranges: object[]; priority: number }[] = []
+    for (const highlight of registryState(self).map.values()) {
+      const state = highlightState(Platform.unwrap(highlight)!)
+      const ranges = [...state.ranges].filter((range) => pointInRange(range, x, y))
+      if (ranges.length > 0) {
+        results.unshift({ highlight, ranges, priority: state.priority })
+      }
+    }
+    return results
+      .sort((a, b) => b.priority - a.priority)
+      .map(({ highlight, ranges }) => {
+        const result = new R.intrinsics.Object() as Record<string, unknown>
+        result.highlight = highlight
+        result.ranges = R.intrinsics.Array.from(ranges)
+        return result
+      })
+  },
 }
 
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
@@ -1085,4 +1301,6 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   Range,
   CaretPosition,
   OpaqueRange: Range,
+  Highlight,
+  HighlightRegistry,
 }

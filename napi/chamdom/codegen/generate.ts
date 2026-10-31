@@ -1208,7 +1208,7 @@ function emitMaplike(iface: Interface, member: W.DeclarationMemberType): string[
   if (!member.readonly) {
     for (const name of ['set', 'delete', 'clear'].filter((name) => !own(name))) {
       lines.push(
-        `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(...args) { ${check}\n      return ${impl}[${json(name)}](R, self, ...args) } }[${json(name)}])`,
+        `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(key, value) { ${check}\n      return ${impl}[${json(name)}](R, self, \`\${key}\`, value) } }[${json(name)}])`,
       )
     }
   }

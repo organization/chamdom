@@ -39,7 +39,12 @@ export const documentInterfaces: (number | undefined)[] = []
 export const elementInterfaces: (number | undefined)[] = []
 
 export const realmOf = (document: number): Realm => {
-  const realm = documentRealms[document]
+  let realm = documentRealms[document]
+  for (let source = realm === undefined ? binding.templateSource(document) : 0; source !== 0 && realm === undefined;) {
+    realm = documentRealms[source]
+    documentRealms[document] = realm
+    source = realm === undefined ? binding.templateSource(source) : 0
+  }
   if (realm === undefined) {
     throw new Error(`chamdom: document ${document} has no realm`)
   }

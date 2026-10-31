@@ -565,6 +565,14 @@ function targetInInactiveWindow(target: object): boolean {
   return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm)
 }
 
+function listenerRealm(callback: object, fallback: Realm): Realm {
+  try {
+    return callbackRealm(callback) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 function innerInvoke(
   state: EventState,
   event: Platform,
@@ -589,7 +597,7 @@ function innerInvoke(
     if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
       continue
     }
-    const window = state.realm.window
+    const window = listenerRealm(listener.callback, state.realm).window
     const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window)
     const currentEvent = windowState?.currentEvent
     if (windowState !== undefined && !invocationTargetInShadowTree) {
@@ -1179,6 +1187,18 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
   result.MouseEvent.get_pageY = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
   result.MouseEvent.get_x = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0
   result.MouseEvent.get_y = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
+  const offset = (axis: 0 | 1) => (_: Realm, self: Platform) => {
+    const state = eventState(self)
+    const client = (state.init[axis === 0 ? 'clientX' : 'clientY'] as number) ?? 0
+    const target = state.target as object | null
+    if ((state.flags & DISPATCH) === 0 || target === null || !isNodeObject(target)) {
+      return client
+    }
+    const origin = hooks.paddingOrigin(nodeIdOfObject(target))
+    return origin === null ? client : client - origin[axis]
+  }
+  result.MouseEvent.get_offsetX = offset(0)
+  result.MouseEvent.get_offsetY = offset(1)
   result.MouseEvent.get_movementX = (_: Realm, self: Platform) => (eventState(self).init.movementX as number) ?? 0
   result.MouseEvent.get_movementY = (_: Realm, self: Platform) => (eventState(self).init.movementY as number) ?? 0
   result.KeyboardEvent.get_charCode = (_: Realm, self: Platform) => (eventState(self).init.charCode as number) ?? 0
@@ -1187,7 +1207,89 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
   result.PointerEvent.getCoalescedEvents = () => []
   result.PointerEvent.getPredictedEvents = () => []
   result.DragEvent.get_dataTransfer = eventGetter('dataTransfer')
+  for (const name of ['touches', 'targetTouches', 'changedTouches']) {
+    result.TouchEvent[`get_${name}`] = (R: Realm, self: Platform) => touchList(R, self, name)
+  }
   return result
+}
+
+class TouchImpl extends StateImpl<Record<string, unknown>> {}
+class TouchListImpl extends StateImpl<{ touches: object[] }> {}
+
+const touchLists = new WeakMap<Platform, Map<string, object>>()
+const touchEvents = new WeakMap<object, Platform>()
+
+function touchList(R: Realm, event: Platform, name: string): object {
+  let lists = touchLists.get(event)
+  if (lists === undefined) {
+    lists = new Map()
+    touchLists.set(event, lists)
+  }
+  let list = lists.get(name)
+  if (list === undefined) {
+    const touches = [...((eventState(event).init[name] as object[] | undefined) ?? [])]
+    for (const touch of touches) {
+      touchEvents.set(Platform.unwrap(touch) ?? touch, event)
+    }
+    list = create(R, IFACE.TouchList, TouchListImpl, [{ touches }])
+    lists.set(name, list)
+  }
+  return list
+}
+
+const touchState = (self: Platform): Record<string, unknown> => StateImpl.state(self as TouchImpl)
+const touchListState = (self: Platform) => StateImpl.state(self as TouchListImpl)
+
+const TOUCH_ATTRIBUTES = [
+  'identifier',
+  'screenX',
+  'screenY',
+  'clientX',
+  'clientY',
+  'pageX',
+  'pageY',
+  'radiusX',
+  'radiusY',
+  'rotationAngle',
+  'force',
+  'altitudeAngle',
+  'azimuthAngle',
+  'touchType',
+]
+
+const Touch: Record<string, unknown> = {
+  construct: (R: Realm, newTarget: Function, init: Record<string, unknown>) =>
+    create(R, IFACE.Touch, TouchImpl, [{ ...init }], newTarget),
+  get_target(_: Realm, self: Platform): object {
+    const target = touchState(self).target as object
+    const event = touchEvents.get(self)
+    const current = event === undefined ? null : (eventState(event).currentTarget as object | null)
+    return current === null ? target : (retarget(target, current) ?? target)
+  },
+  ...Object.fromEntries(TOUCH_ATTRIBUTES.map((name) => [`get_${name}`, (_: Realm, self: Platform) => touchState(self)[name]])),
+}
+
+const TouchList = {
+  get_length: (_: Realm, self: Platform) => touchListState(self).touches.length,
+  item: (_: Realm, self: Platform, index: number) => touchListState(self).touches[index] ?? null,
+  indexedGetter: (_: Realm, self: Platform, index: number) => touchListState(self).touches[index] ?? null,
+}
+
+const NON_BLOCKING_TYPES = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel'])
+
+export function dropCancelableIfPassive(event: Platform, target: object): void {
+  const state = eventState(event)
+  if (!NON_BLOCKING_TYPES.has(state.type) || !state.init.cancelable) {
+    return
+  }
+  for (let current: object | null = target; current !== null; current = parentOf(current, state)) {
+    const impl = targetOf(current)
+    const listeners = impl === null ? undefined : EventTargetImpl.peekListeners(impl)?.get(state.type)
+    if (listeners?.some((listener) => !listener.passive && !listener.removed)) {
+      return
+    }
+  }
+  state.init.cancelable = false
 }
 
 export interface AbortState {
@@ -1341,6 +1443,8 @@ const EventTarget = {
 
 export const eventImplementations = (): Record<string, Record<string, unknown>> => ({
   ...eventInterfaces(),
+  Touch,
+  TouchList,
   EventTarget,
   AbortSignal,
   AbortController,

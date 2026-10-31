@@ -106,6 +106,23 @@ const rangeState = (self: Platform): OpaqueRangeState => {
 
 export const isOpaqueRange = (self: Platform): boolean => self instanceof OpaqueRangeImpl
 
+export function textEntryValue(id: number): string | null {
+  const type = typeOf(id)
+  if (type !== 'textarea' && !OPAQUE_RANGE_TYPES.has(type)) {
+    return null
+  }
+  const value = controlValue(id)
+  return type === 'password' ? '\u2022'.repeat(value.length) : value
+}
+
+export function opaqueRangeText(self: Platform): { element: number; value: string; start: number; end: number } | null {
+  const state = rangeState(self)
+  if (state.element === 0 || !state.connected) {
+    return null
+  }
+  return { element: state.element, value: textEntryValue(state.element) ?? '', start: state.start, end: state.end }
+}
+
 export const opaqueRangeAccessors = {
   get_startOffset: (_: Realm, self: Platform) => rangeState(self).start,
   get_endOffset: (_: Realm, self: Platform) => rangeState(self).end,

@@ -509,7 +509,7 @@ export function disconnected(node: number): void {
 }
 
 export function moved(node: number): void {
-  if (!anyDefinitions) {
+  if (!anyDefinitions || !isConnected(node)) {
     return
   }
   for (const id of shadowIncludingInclusiveDescendants(node)) {

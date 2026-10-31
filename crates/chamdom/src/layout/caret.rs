@@ -1,8 +1,9 @@
 use std::ops::Range;
 
-use parley::{Cluster, Cursor, Layout as TextLayout, PositionedLayoutItem};
+use parley::{Cluster, Cursor, Layout as TextLayout, OverflowWrap, PositionedLayoutItem};
 
-use super::{padding_box, text_rect};
+use super::text_style::{line_height, text_style};
+use super::{LayoutBox, base_direction, padding_box, text_rect, with_text};
 use crate::tree::{NodeId, NodeType, Tree};
 
 pub(crate) fn utf16_to_byte(text: &str, offset: usize) -> usize {
@@ -107,7 +108,10 @@ pub(crate) fn range_rects(
             continue;
         }
         match rects.last_mut() {
-            Some(last) if previous == Some(rtl) => last[2] = placed.x + advance - last[0],
+            #[allow(clippy::float_cmp)]
+            Some(last) if previous == Some(rtl) && last[1] == top => {
+                last[2] = placed.x + advance - last[0];
+            }
             _ => rects.push([placed.x, top, advance, height]),
         }
         previous = Some(rtl);
@@ -139,7 +143,144 @@ fn brush_at(layout: &TextLayout<u32>, index: usize) -> Option<u32> {
         .map(|cluster| cluster.style().brush)
 }
 
+struct ControlText<'a> {
+    item: &'a LayoutBox,
+    text: TextLayout<u32>,
+    shift: [f32; 2],
+}
+
+fn control_text<'a>(
+    item: &'a LayoutBox,
+    value: &str,
+    wrap: bool,
+    scroll: [f32; 2],
+) -> ControlText<'a> {
+    let layout = &item.layout;
+    let content = [
+        layout.size.width
+            - layout.border.left
+            - layout.border.right
+            - layout.padding.left
+            - layout.padding.right,
+        layout.size.height
+            - layout.border.top
+            - layout.border.bottom
+            - layout.padding.top
+            - layout.padding.bottom,
+    ];
+    let mut style = text_style(item.element.get(), &item.style);
+    if wrap && style.overflow_wrap == OverflowWrap::Normal {
+        style.overflow_wrap = OverflowWrap::BreakWord;
+    }
+    let text = with_text(|context| {
+        let mut builder = context
+            .layout
+            .tree_builder(&mut context.fonts, 1.0, true, &style);
+        builder.set_base_direction(base_direction(&item.style));
+        builder.push_text(value);
+        let mut text = TextLayout::new();
+        builder.build_into(&mut text);
+        text.break_all_lines(wrap.then_some(content[0].max(0.0)));
+        text
+    });
+    let height = if value.is_empty() {
+        line_height(&item.style)
+    } else {
+        text.height()
+    };
+    let center = if wrap {
+        0.0
+    } else {
+        ((content[1] - height) / 2.0).max(0.0)
+    };
+    ControlText {
+        item,
+        text,
+        shift: [-scroll[0], center - scroll[1]],
+    }
+}
+
 impl Tree {
+    pub fn control_text_rects(
+        &mut self,
+        element: NodeId,
+        value: &str,
+        start: u32,
+        end: u32,
+        wrap: bool,
+    ) -> Vec<[f32; 4]> {
+        let document = self.owner_document(element);
+        if !self.is_connected(element) || self.document_layout(document).is_none() {
+            return Vec::new();
+        }
+        let scroll = self
+            .store
+            .scroll_positions
+            .get(&element)
+            .map_or([0.0, 0.0], |entry| entry.0);
+        let Some(layout) = self.layouts.get(&document) else {
+            return Vec::new();
+        };
+        let Some(item) = layout
+            .principal
+            .get(&element)
+            .map(|&index| &layout.boxes[index])
+        else {
+            return Vec::new();
+        };
+        let control = control_text(item, value, wrap, scroll);
+        let range = utf16_to_byte(value, start as usize)..utf16_to_byte(value, end as usize);
+        let mut rects = range_rects(&control.text, range.clone(), None);
+        if rects.is_empty() && range.is_empty() {
+            rects.push([0.0, 0.0, 0.0, line_height(&item.style)]);
+        }
+        rects
+            .into_iter()
+            .map(|[x, y, width, height]| {
+                text_rect(
+                    control.item,
+                    x + control.shift[0],
+                    y + control.shift[1],
+                    width,
+                    height,
+                )
+            })
+            .collect()
+    }
+
+    pub fn control_index_at(
+        &mut self,
+        element: NodeId,
+        value: &str,
+        x: f32,
+        y: f32,
+        wrap: bool,
+    ) -> u32 {
+        let document = self.owner_document(element);
+        if self.document_layout(document).is_none() {
+            return 0;
+        }
+        let scroll = self
+            .store
+            .scroll_positions
+            .get(&element)
+            .map_or([0.0, 0.0], |entry| entry.0);
+        let Some(layout) = self.layouts.get(&document) else {
+            return 0;
+        };
+        let Some(item) = layout
+            .principal
+            .get(&element)
+            .map(|&index| &layout.boxes[index])
+        else {
+            return 0;
+        };
+        let control = control_text(item, value, wrap, scroll);
+        let [left, top, _, _] = text_rect(item, control.shift[0], control.shift[1], 0.0, 0.0);
+        let byte = index_at(&control.text, x - left, y - top);
+        u32::try_from(byte_to_utf16(value, byte)).unwrap_or(u32::MAX)
+    }
+
     pub fn caret_position_from_point(
         &mut self,
         document: NodeId,

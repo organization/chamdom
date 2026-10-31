@@ -1241,7 +1241,7 @@ impl Tree {
     }
 
     pub fn parse_html_document(&mut self, html: &str, scripting: bool) -> NodeId {
-        self.parse_html_document_with(html, scripting, None)
+        self.parse_html_document_with(html, scripting, None, true)
     }
 
     pub fn parse_html_document_with(
@@ -1249,10 +1249,12 @@ impl Tree {
         html: &str,
         scripting: bool,
         sanitizer: Option<Sanitizer>,
+        allow_shadow_roots: bool,
     ) -> NodeId {
         let log = self.suspend_mutation_log();
         let document = self.create_document(false);
-        let mut sink = Sink::new(self, document, true);
+        self.store.document_mut(document).declarative_shadow_roots = allow_shadow_roots;
+        let mut sink = Sink::new(self, document, allow_shadow_roots);
         sink.sanitizer = sanitizer;
         let options = options(scripting);
         run_parser(
