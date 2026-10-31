@@ -767,11 +767,17 @@ function align(position: string, start: number, size: number, current: number, c
       return start + size - client
     case 'center':
       return start + (size - client) / 2
-    case 'nearest':
-      if (start < current) {
+    case 'nearest': {
+      const before = start < current
+      const after = start + size > current + client
+      if (before && after) {
+        return current
+      }
+      if ((before && size <= client) || (after && size > client)) {
         return start
       }
-      return start + size > current + client ? start + size - client : current
+      return before || after ? start + size - client : current
+    }
     default:
       return start
   }
@@ -807,7 +813,9 @@ function scrollEdges(id: number, property: string, basis: [number, number]): num
 
 function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unknown> | undefined {
   const options =
-    typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
+    typeof arg === 'object' && arg !== null
+      ? (arg as { block?: string; inline?: string; behavior?: unknown; container?: string })
+      : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
   const inline = options.inline ?? 'nearest'
   const svg = metrics(id) === null ? svgRect(id) : null
@@ -830,9 +838,9 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unknown> | 
   let fixed = position(id) === 'fixed'
   const offset = { x: 0, y: 0 }
   for (
-    let ancestor = flatParent(id);
+    let ancestor = binding.containingBlock(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-    ancestor = flatParent(ancestor)
+    ancestor = binding.containingBlock(ancestor)
   ) {
     if (isViewportElement(ancestor)) {
       break
@@ -877,6 +885,10 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unknown> | 
     scrolls.push(scrollElementTo(R, wrapper, left, top, options.behavior))
     offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
     offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
+    if (options.container === 'nearest') {
+      fixed = true
+      break
+    }
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as
     | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): Promise<unknown> })
