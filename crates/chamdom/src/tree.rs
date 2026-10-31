@@ -158,6 +158,7 @@ pub struct DocumentRecord {
     pub preferences: Preferences,
     pub default_language: Option<String>,
     pub allow_declarative_shadow_roots: bool,
+    pub template_source: Option<NodeId>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
