@@ -1225,6 +1225,11 @@ pub fn css_property_names() -> Vec<&'static str> {
 }
 
 #[napi(catch_unwind)]
+pub fn pseudo_element_name(text: String) -> Option<String> {
+    chamdom::pseudo_element_name(&text)
+}
+
+#[napi(catch_unwind)]
 pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
 }
