@@ -3066,7 +3066,7 @@ function followHyperlink(R: Realm, id: number): void {
       return
     }
     const current = new URL(location.href)
-    if (url.href.split('#')[0] === current.href.split('#')[0] && url.hash !== '') {
+    if (url.href.includes('#') && url.href.split('#')[0] === current.href.split('#')[0]) {
       location.href = url.href
       return
     }
