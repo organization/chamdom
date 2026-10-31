@@ -112,6 +112,11 @@ dialog:popover-open {
   cursor: help;
 }
 
+camera::permission-icon, geolocation::permission-icon, microphone::permission-icon,
+usermedia::permission-icon {
+  fill: currentColor;
+}
+
 camera, geolocation, install, microphone, usermedia {
   display: inline-block;
   cursor: pointer;
