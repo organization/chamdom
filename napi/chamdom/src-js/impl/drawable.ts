@@ -545,6 +545,16 @@ function registerFrames(R: Realm, root: number, depth = 0): void {
   })
 }
 
+export function noteDrawableChange(R: Realm): void {
+  if (drawableCanvases.size === 0) {
+    return
+  }
+  const top = topRealm(R)
+  if (hasDrawableCanvases(R) || [...drawableCanvases.keys()].some((realm) => topRealm(realm) === top)) {
+    scheduleRendering(top)
+  }
+}
+
 export const hasDrawableCanvases = (R: Realm): boolean => (drawableCanvases.get(R)?.size ?? 0) > 0
 
 interface PaintEvent {

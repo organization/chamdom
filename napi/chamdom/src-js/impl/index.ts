@@ -107,7 +107,7 @@ import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
-import { drawableImplementations, forgetDrawables } from './drawable.ts'
+import { drawableImplementations, forgetDrawables, noteDrawableChange } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -407,6 +407,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
+  noteDrawableChange(R)
   imageAttributeChanged(id, localName, oldValue, value)
   if (namespace === null) {
     mediaAttributeChanged(R, id, localName, value)
