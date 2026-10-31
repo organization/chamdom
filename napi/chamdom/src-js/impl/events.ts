@@ -842,8 +842,9 @@ function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: un
 
 const eventGetter = (name: string) => (R: Realm, self: Platform) => {
   void R
-  const value = eventState(self).init[name]
-  return value === undefined ? null : value
+  const state = eventState(self)
+  const value = state.init[name]
+  return value === undefined && !(state.trusted && Object.hasOwn(state.init, name)) ? null : value
 }
 
 const EVENT_INTERFACES = [

@@ -358,6 +358,13 @@ class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
 export const originOf = (document: number): string => documentState(document).origin ?? documentState(document).url
 
+export function checkSandboxedOrigin(R: Realm, document: number): void {
+  const sandbox = documentState(document).sandbox
+  if (sandbox !== undefined && !sandbox.includes('allow-same-origin')) {
+    throw domException(R, 'SecurityError', 'The document has an opaque origin.')
+  }
+}
+
 export function sameOriginDomain(first: number, second: number): boolean {
   if (first === second) {
     return true
@@ -587,8 +594,14 @@ export const Document = {
     state.domain = host
   },
   get_referrer: (_: Realm, self: Platform) => documentState(docOf(self)).referrer,
-  get_cookie: (_: Realm, self: Platform) => hooks.getCookie(docOf(self)),
-  set_cookie: (_: Realm, self: Platform, value: string) => hooks.setCookie(docOf(self), value),
+  get_cookie(R: Realm, self: Platform): string {
+    checkSandboxedOrigin(R, docOf(self))
+    return hooks.getCookie(docOf(self))
+  },
+  set_cookie(R: Realm, self: Platform, value: string): void {
+    checkSandboxedOrigin(R, docOf(self))
+    hooks.setCookie(docOf(self), value)
+  },
   get_lastModified(_: Realm, self: Platform): string {
     const date = documentState(docOf(self)).lastModified ?? new Date()
     const pad = (value: number): string => `${value}`.padStart(2, '0')

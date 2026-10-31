@@ -12,6 +12,7 @@ import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { appendParserError } from './impl/parsing.ts'
+import { consumeUserActivation } from './impl/popover.ts'
 import {
   closeWindow,
   hasTransientActivation,
@@ -242,7 +243,7 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   return window
 }
 
-function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typeof globalThis {
+function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = true): Window & typeof globalThis {
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
@@ -377,6 +378,9 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     loadDocument(R)
   } else if (frame === undefined) {
     syncResources()
+    if (!fireLoad) {
+      return window
+    }
     const load = (): void => {
       if (isActive(R, document)) {
         fire(R, R.global, 'load', {}, undefined, true)
@@ -431,13 +435,13 @@ function navigateFrame(
   if (windowOf(R).closed) {
     return
   }
-  const element = R.frame!.element
-  const source = ownerDocumentOf(element)
+  const element = R.frame?.element ?? 0
+  const source = element === 0 ? R.auxiliary!.creator : ownerDocumentOf(element)
   const parent = documentState(source)
-  const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  const sandbox = element !== 0 && elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
   const own = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
-  const sandboxFlags =
-    parent.sandbox === undefined ? own : (own?.filter((token) => parent.sandbox!.includes(token)) ?? parent.sandbox)
+  const inherited = element === 0 ? R.auxiliary!.sandbox : parent.sandbox
+  const sandboxFlags = inherited === undefined ? own : (own?.filter((token) => inherited.includes(token)) ?? inherited)
   const inherits = url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url)
   const origin = new URL(url).origin
   const { text: html, encoding } =
@@ -477,9 +481,14 @@ function navigateFrame(
     xml ? IFACE.XMLDocument : undefined,
   )
   R.document = document
-  R.runScripts = R.frame!.parent.runScripts && (sandboxFlags === undefined || sandboxFlags.includes('allow-scripts'))
+  R.runScripts =
+    (R.frame?.parent.runScripts ?? R.auxiliary!.runScripts) &&
+    (sandboxFlags === undefined || sandboxFlags.includes('allow-scripts'))
   windowOf(R).document = document
-  if (isEmbedding(element)) {
+  if (element === 0) {
+    const runtime = windowOf(R).runtime as { innerWidth: number; innerHeight: number }
+    binding.setViewport(document, runtime.innerWidth, runtime.innerHeight, ...screenSize(R))
+  } else if (isEmbedding(element)) {
     const natural = essence === 'image/svg+xml' && typeof body !== 'string' ? svgNatural(body) : null
     binding.setImageSize(element, [
       natural?.width ?? Number.NaN,
@@ -487,7 +496,9 @@ function navigateFrame(
       natural?.ratio ?? Number.NaN,
     ])
   }
-  resizeFrame(R)
+  if (element !== 0) {
+    resizeFrame(R)
+  }
   if (typeof parsed === 'string') {
     appendParserError(R, document, parsed)
   }
@@ -551,8 +562,13 @@ function resizeFrame(R: Realm, notify = false): void {
 }
 
 function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiator?: number): void {
-  const frame = R.frame!
-  const element = frame.element
+  const frame = (R.frame ?? R.auxiliary)!
+  const element = R.frame?.element ?? 0
+  const failed = (): void => {
+    if (R.frame !== undefined) {
+      fire(R.frame.parent, wrap(element)!, 'error')
+    }
+  }
   const navigation = (frame.navigation = (frame.navigation ?? 0) + 1)
   const current = (): boolean => frame.navigation === navigation
   if (url.protocol === 'data:') {
@@ -561,7 +577,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     return
   }
   if (request !== undefined) {
-    const fetcher = frame.parent.fetchNetwork ?? fetchFollowingRedirects
+    const fetcher = (R.frame?.parent ?? R).fetchNetwork ?? fetchFollowingRedirects
     const headers = { 'content-type': request.contentType }
     void fetcher(url.href, { method: 'POST', headers, body: Buffer.from(request.body) }, undefined).then(
       async (response) => {
@@ -572,7 +588,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
           navigateFrame(R, response.url === '' ? url.href : response.url, body, type, { initiator })
         }
       },
-      () => fire(frame.parent, wrap(element)!, 'error'),
+      failed,
     )
     return
   }
@@ -581,7 +597,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     return
   }
   const signal = R.requests.signal
-  void R.fetchResource(url.href, wrap(element), signal).then(
+  void R.fetchResource(url.href, element === 0 ? null : wrap(element), signal).then(
     (result) => {
       if (signal.aborted || !current()) {
         return
@@ -599,7 +615,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     },
     () => {
       if (!signal.aborted) {
-        fire(frame.parent, wrap(element)!, 'error')
+        failed()
       }
       frame.release?.()
     },
@@ -723,7 +739,7 @@ hooks.allowedToNavigate = (source, target) => {
       (flags.includes('allow-top-navigation-by-user-activation') && hasTransientActivation(source))
     )
   }
-  return false
+  return target.auxiliary?.navigator === source
 }
 
 function topRealm(R: Realm): Realm {
@@ -754,25 +770,92 @@ function chooseNavigable(R: Realm, target: string): Realm | null {
       return child
     }
   }
+  for (const popup of auxiliaries) {
+    if (windowOf(popup).closed) {
+      auxiliaries.delete(popup)
+    } else if (windowOf(popup).name === target) {
+      return popup
+    }
+  }
   return null
 }
 
+const auxiliaries = new Set<Realm>()
+
+function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | null {
+  const flags = documentState(R.document).sandbox
+  if (flags !== undefined && !flags.includes('allow-popups')) {
+    return null
+  }
+  if (hasTransientActivation(R)) {
+    consumeUserActivation(R)
+  }
+  const top = topRealm(R)
+  const runtime = windowOf(top).runtime as { innerWidth: number; innerHeight: number; userAgent: string }
+  const runScripts = top.auxiliary?.runScripts ?? top.runScripts
+  const window = openWindow(
+    {
+      width: runtime.innerWidth,
+      height: runtime.innerHeight,
+      isolated: true,
+      loadResource: R.loadResource,
+      loadBinary: R.loadBinary,
+      fetchResource: R.fetchResource,
+      fetchNetwork: R.fetchNetwork,
+      loadSubresources: R.loadSubresources,
+      storageQuota: R.storageQuota,
+      cookies: R.cookies,
+      onError: R.onError,
+      onCSSError: R.onCSSError,
+      visual: R.visual,
+      userAgent: runtime.userAgent,
+      onNotImplemented: R.notImplemented,
+      console: Reflect.get(R.global, 'console') as Console,
+    },
+    undefined,
+    false,
+  )
+  const popup = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
+  popup.runScripts = runScripts
+  const sandbox = flags?.includes('allow-popups-to-escape-sandbox') === false ? flags : undefined
+  popup.auxiliary = { creator: R.document, navigator: R, runScripts, sandbox }
+  const state = windowOf(popup)
+  state.name = target.toLowerCase() === '_blank' ? '' : target
+  state.opener = noopener ? null : R.global
+  Object.assign(documentState(popup.document), {
+    referrer: documentState(R.document).url,
+    aboutBaseURL: baseURL(R.document),
+    origin: sandbox !== undefined && !sandbox.includes('allow-same-origin') ? 'about:blank' : originOf(R.document),
+    sandbox,
+  })
+  syncDocumentBase(popup.document)
+  top.children.push(popup)
+  auxiliaries.add(popup)
+  return popup
+}
+
 function navigateRealm(R: Realm, navigable: Realm, url: string, request?: FormRequest): void {
-  if (navigable.frame === undefined) {
+  const host = navigable.frame ?? navigable.auxiliary
+  if (host === undefined) {
     R.notImplemented?.('navigating a top-level window')
     return
   }
+  const parent = navigable.frame?.parent ?? navigable
   if (url.startsWith('javascript:')) {
-    const navigation = navigable.frame.navigation
-    hooks.setTimeout(
-      navigable.frame.parent,
-      () => navigateToJavaScriptURL(navigable, new URL(url), false, navigation),
-      0,
-    )
-  } else if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
-    navigable.frame.release?.()
+    const navigation = host.navigation
+    hooks.setTimeout(parent, () => navigateToJavaScriptURL(navigable, new URL(url), false, navigation), 0)
+  } else if (parent.loadSubresources || url.startsWith('data:')) {
+    host.release?.()
     loadFrame(navigable, new URL(url), request)
   }
+}
+
+function navigateNew(R: Realm, target: string, url: string, noopener: boolean, request?: FormRequest): Realm | null {
+  const popup = openAuxiliary(R, target, noopener)
+  if (popup !== null && url !== '' && !/^about:blank(?:[?#]|$)/.test(url)) {
+    navigateRealm(R, popup, url, request)
+  }
+  return popup
 }
 
 hooks.navigateForm = (document, target, url, request) => {
@@ -782,10 +865,8 @@ hooks.navigateForm = (document, target, url, request) => {
   }
   const navigable = chooseNavigable(R, target)
   if (navigable === null) {
-    R.notImplemented?.('opening a new window')
-    return
-  }
-  if (hooks.allowedToNavigate(R, navigable)) {
+    navigateNew(R, target, url, false, request)
+  } else if (hooks.allowedToNavigate(R, navigable)) {
     navigateRealm(R, navigable, url, request)
   }
 }
@@ -797,20 +878,48 @@ hooks.navigateDocument = (document, url) => {
   }
 }
 
-hooks.followHyperlink = (document, target, url) => {
+hooks.followHyperlink = (document, target, url, noopener) => {
   const R = documentRealms[document]
   if (!isActive(R, document)) {
     return
   }
   const navigable = chooseNavigable(R, target)
   if (navigable === null) {
-    R.notImplemented?.('opening a new window')
-    return
+    navigateNew(R, target, url, noopener)
+  } else if (hooks.allowedToNavigate(R, navigable)) {
+    Reflect.set(Reflect.get(windowObject(navigable.window!), 'location') as object, 'href', url)
   }
-  if (!hooks.allowedToNavigate(R, navigable)) {
-    return
+}
+
+function booleanFeature(value: string | undefined): boolean {
+  if (value === undefined) {
+    return false
   }
-  Reflect.set(Reflect.get(windowObject(navigable.window!), 'location') as object, 'href', url)
+  if (value === '' || value === 'yes' || value === 'true') {
+    return true
+  }
+  const number = Number.parseInt(value, 10)
+  return Number.isFinite(number) && number !== 0
+}
+
+hooks.openWindow = (R, url, target, features) => {
+  const tokens = new Map<string, string>()
+  for (const token of features.split(/[\t\n\f\r ,]+/)) {
+    const [name, ...value] = token.split('=')
+    if (name !== '') {
+      tokens.set(asciiLowercase(name), value.join('=').trim().toLowerCase())
+    }
+  }
+  const noopener = booleanFeature(tokens.get('noopener')) || booleanFeature(tokens.get('noreferrer'))
+  const existing = chooseNavigable(R, target)
+  if (existing !== null) {
+    if (url !== '' && hooks.allowedToNavigate(R, existing)) {
+      navigateRealm(R, existing, url)
+    }
+    return noopener ? null : existing.global
+  }
+  const popup = navigateNew(R, target, url, noopener)
+  return popup === null || noopener ? null : popup.global
 }
 
 hooks.downloadHyperlink = (document, url) => {
@@ -910,17 +1019,18 @@ function navigateToJavaScriptURL(
   navigation: number | undefined,
   release?: () => void,
 ): void {
+  const host = (R.frame ?? R.auxiliary)!
   try {
-    if (windowOf(R).closed || R.frame!.navigation !== navigation) {
+    if (windowOf(R).closed || host.navigation !== navigation) {
       return
     }
     const result =
       R.context === undefined || !R.runScripts
         ? undefined
         : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
-    if (typeof result === 'string' && !windowOf(R).closed && R.frame!.navigation === navigation) {
+    if (typeof result === 'string' && !windowOf(R).closed && host.navigation === navigation) {
       navigateFrame(R, documentState(R.document).url, result, 'text/html')
-    } else if (initial && !windowOf(R).closed) {
+    } else if (initial && !windowOf(R).closed && R.frame !== undefined) {
       fire(R.frame!.parent, wrap(R.frame!.element)!, 'load')
     }
   } finally {

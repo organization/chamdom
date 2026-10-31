@@ -3052,7 +3052,13 @@ function followHyperlink(R: Realm, id: number): void {
   if (url !== null && getAttributeValue(id, 'download') !== null) {
     hooks.downloadHyperlink(document, url.href)
   } else if (url !== null) {
-    hooks.followHyperlink(document, getAttributeValue(id, 'target') ?? baseTarget(document), url.href)
+    const target = getAttributeValue(id, 'target') ?? baseTarget(document)
+    const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
+    const noopener =
+      rel.includes('noopener') ||
+      rel.includes('noreferrer') ||
+      (!rel.includes('opener') && asciiLowercase(target) === '_blank')
+    hooks.followHyperlink(document, target, url.href, noopener)
   }
 }
 
