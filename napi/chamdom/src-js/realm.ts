@@ -13,6 +13,12 @@ import { realmsByPrototype } from './platform.ts'
 import type { ResourceFetcher } from './loader.ts'
 import type { NetworkFetcher } from './redirects.ts'
 
+export interface FontOptions {
+  system?: boolean
+  faces?: string[]
+  generic?: Record<string, string[]>
+}
+
 export type CSSError = { sheetText: string; cause: SyntaxError } | { url: string; base: string; cause: TypeError }
 
 export interface Realm {
@@ -54,6 +60,7 @@ export interface Realm {
   onCSSError: ((error: CSSError) => void) | undefined
   top: { value: unknown } | undefined
   urlOnlyNavigation: boolean
+  fonts: FontOptions | undefined
   evaluate: (code: string) => unknown
   intrinsics: Pick<typeof globalThis, (typeof INTRINSICS)[number]>
 }
@@ -165,6 +172,7 @@ export function createRealm(isolated: boolean): Realm {
     onCSSError: undefined,
     top: undefined,
     urlOnlyNavigation: false,
+    fonts: undefined,
     evaluate:
       context === undefined
         ? (code) => vm.runInThisContext(code)

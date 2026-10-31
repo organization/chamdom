@@ -17,7 +17,7 @@ import { callUserObject, callbackRealm, reportException } from './events.ts'
 import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
-import { documentState } from './document.ts'
+import { documentState, fontSet } from './document.ts'
 import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
@@ -1760,6 +1760,7 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
       spacing(text.letterSpacing, font.size),
       spacing(text.wordSpacing, font.size),
       text.fontKerning === 'none' ? 1 : 0,
+      fontSet(R.fonts),
     ]),
   }
 }
@@ -1906,12 +1907,12 @@ function drawCluster(
   stroke: boolean,
 ): void {
   const state = clusterState(Platform.unwrap(cluster)!)
-  const settings = new Float64Array(12)
-  settings.set(state.metrics.settings.subarray(0, 10))
+  const settings = new Float64Array(13)
+  settings.set(state.metrics.settings.subarray(0, 11))
   settings[4] = ALIGN.indexOf(options.align ?? state.align)
   settings[5] = BASELINE.indexOf(options.baseline ?? state.baseline)
-  settings[10] = state.start
-  settings[11] = state.end
+  settings[11] = state.start
+  settings[12] = state.end
   const position = new Float64Array([x + (options.x ?? state.x), y + (options.y ?? state.y), Number.NaN])
   binding.canvasFillText(
     contextState(self).handle,

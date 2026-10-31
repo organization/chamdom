@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { closeWindow, createWindow } from 'chamdom'
 import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
+import liberation from '../packages/fonts-liberation/index.js'
 import { computedLabel, computedRole } from '../napi/chamdom/dist/impl/accessibility.js'
 import { dispatchTrustedEvent } from '../napi/chamdom/dist/impl/popover.js'
 import { userScrollGesture } from '../napi/chamdom/dist/impl/geometry.js'
@@ -140,6 +141,7 @@ function openWindow(page: Page, report: (window: object) => void): { close(): vo
     fetchResource,
     width: 800,
     height: 600,
+    fonts: { ...liberation, system: false },
     console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
     beforeLoad: report,
   })

@@ -23,7 +23,7 @@ use vello_cpu::{
 };
 
 use super::{
-    DocumentLayout, Kind, LayoutBox, border_box, box_transform, content_box,
+    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box,
     creates_stacking_context, padding_box, paint_children, text_rect, z_index,
 };
 use crate::canvas::Bitmap;
@@ -935,13 +935,13 @@ impl<'a> Painter<'a> {
                     .items()
                     .filter_map(|entry| match entry {
                         PositionedLayoutItem::GlyphRun(run) => {
-                            let metrics = run.run().font_metrics();
+                            let (ascent, descent) = caret::content_area(run.run().font_metrics());
                             let [x, y, width, height] = text_rect(
                                 item,
                                 run.offset(),
-                                run.baseline() - metrics.ascent,
+                                run.baseline() - ascent,
                                 run.advance(),
-                                metrics.ascent + metrics.descent,
+                                ascent + descent,
                             );
                             Some(Rect::new(
                                 f64::from(x),
@@ -991,13 +991,13 @@ impl<'a> Painter<'a> {
                         .positioned_glyphs()
                         .next()
                         .map_or(0.0, |glyph| glyph.advance);
-                    let metrics = font_run.font_metrics();
+                    let (ascent, descent) = caret::content_area(font_run.font_metrics());
                     let [x, y, width, height] = text_rect(
                         item,
                         letter.x - left,
-                        run.baseline() - metrics.ascent,
+                        run.baseline() - ascent,
                         advance,
-                        metrics.ascent + metrics.descent,
+                        ascent + descent,
                     );
                     let background =
                         srgb(&style.resolve_color(&style.get_background().background_color));

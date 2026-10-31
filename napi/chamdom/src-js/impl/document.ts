@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { IFACE } from '../generated/ids.ts'
 import { check, domException } from '../errors.ts'
 import {
@@ -12,7 +15,7 @@ import {
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
+import type { FontOptions, Realm } from '../realm.ts'
 import {
   documentInterfaces,
   documentRealms,
@@ -112,8 +115,36 @@ export function syncDocumentBase(document: number): void {
   binding.setDocumentBase(document, fallbackBaseURL(document), documentState(document).baseURLOverride)
 }
 
+const fontSets = new WeakMap<FontOptions, number>()
+
+export function fontSet(options: FontOptions | undefined): number {
+  if (options === undefined) {
+    return 0
+  }
+  let id = fontSets.get(options)
+  if (id === undefined) {
+    const faces = (options.faces ?? []).map((face) => resolve(String(face)))
+    const missing = faces.find((face) => !existsSync(face))
+    if (missing !== undefined) {
+      throw new TypeError(`The font file ${missing} does not exist.`)
+    }
+    const generic = Object.entries(options.generic ?? {})
+    id = binding.fontSet({
+      system: options.system !== false,
+      faces,
+      generic: generic.map(([name]) => name),
+      families: generic.map(([, families]) => Array.from(families, String)),
+    })
+    fontSets.set(options, id)
+  }
+  return id
+}
+
 export function registerDocument(R: Realm, document: number, state: Partial<DocumentState> = {}, iface?: number): void {
   documentRealms[document] = R
+  if (R.fonts !== undefined) {
+    binding.setDocumentFonts(document, fontSet(R.fonts))
+  }
   Object.assign(documentState(document), state)
   syncDocumentBase(document)
   if (state.browsingContext === true) {

@@ -2,7 +2,15 @@ import { Blob as HostBlob, Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
-import { baseURL, documentState, originOf, parseURL, registerDocument, syncDocumentBase } from './impl/document.ts'
+import {
+  baseURL,
+  documentState,
+  fontSet,
+  originOf,
+  parseURL,
+  registerDocument,
+  syncDocumentBase,
+} from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { fire, trackRejections } from './impl/events.ts'
@@ -36,7 +44,7 @@ import { forEachDescendant, kindOf, parentOf } from './impl/tree.ts'
 import { isBeingRendered } from './impl/html.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
-import { type CSSError, createRealm, type Realm } from './realm.ts'
+import { type CSSError, type FontOptions, createRealm, type Realm } from './realm.ts'
 import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
@@ -79,6 +87,7 @@ export interface WindowOptions {
   locations?: boolean
   urlOnlyNavigation?: boolean
   beforeLoad?: (window: Window & typeof globalThis) => void
+  fonts?: FontOptions
 }
 
 export interface CookieStore {
@@ -316,6 +325,8 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
+  R.fonts = frame === undefined ? options.fonts : frame.parent.fonts
+  fontSet(R.fonts)
   const runScripts = options.runScripts === true
   const locations = options.locations === true && frame === undefined
   const streaming = (runScripts || locations) && frame === undefined
@@ -924,6 +935,7 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
       userAgent: runtime.userAgent,
       onNotImplemented: R.notImplemented,
       console: Reflect.get(R.global, 'console') as Console,
+      fonts: R.fonts,
     },
     undefined,
     false,
