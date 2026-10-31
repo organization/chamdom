@@ -13,6 +13,7 @@ import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './ma
 import { rect } from './geometry.ts'
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
+import { callUserObject, callbackRealm, reportException } from './events.ts'
 import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
@@ -415,7 +416,11 @@ const HTMLCanvasElement = {
       R,
       () => {
         const blob = bytes === null ? null : createBlob(R, new HostBlob([Buffer.from(bytes)], { type: 'image/png' }))
-        Reflect.apply(callback, undefined, [blob])
+        try {
+          callUserObject(R, callback, 'handleEvent', undefined, [blob])
+        } catch (error) {
+          reportException(callbackRealm(callback) ?? R, error)
+        }
       },
       0,
     )
