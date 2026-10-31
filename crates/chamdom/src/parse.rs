@@ -36,6 +36,7 @@ struct Sink {
     redirects: RefCell<HashMap<NodeId, (NodeId, Option<NodeId>)>>,
     patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
+    ending: Cell<bool>,
     instruction: RefCell<Option<(String, String)>>,
     created: Cell<Option<NodeId>>,
 }
@@ -371,7 +372,11 @@ impl Recorder {
                 }
             }
             Token::CommentToken(text) if sink.question.replace(false) => {
-                *sink.instruction.borrow_mut() = processing_instruction(text);
+                let instruction = processing_instruction(text);
+                if sink.ending.get() && (instruction.is_some() || &**text == "?") {
+                    return TokenSinkResult::Continue;
+                }
+                *sink.instruction.borrow_mut() = instruction;
                 let result = self.record(token, line_number);
                 sink.instruction.borrow_mut().take();
                 return result;
@@ -445,6 +450,7 @@ impl Sink {
             redirects: RefCell::default(),
             patches: RefCell::default(),
             question: Cell::new(false),
+            ending: Cell::new(false),
             instruction: RefCell::default(),
             created: Cell::new(None),
         }
@@ -1148,6 +1154,7 @@ impl DocumentParser {
         if let Some(locator) = &self.sink().locator {
             locator.tracking.set(true);
         }
+        self.sink().ending.set(true);
         self.tokenizer.end();
         self.attach(None);
     }
@@ -1195,6 +1202,7 @@ fn run_parser(builder: TreeBuilder<NodeId, Sink>, options: TokenizerOpts, html: 
     while !input.is_empty() {
         let _ = tokenizer.feed(&input);
     }
+    tokenizer.sink.builder.sink.ending.set(true);
     tokenizer.end();
 }
 
