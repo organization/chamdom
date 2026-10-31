@@ -724,15 +724,18 @@ impl Tree {
             .remove(&box_key(layout, index))
             .filter(|memory| memory.matches(&base, self.sheets_version, options.len()));
         let current = previous.as_ref().and_then(|memory| memory.successful);
-        let prepared: Vec<Prepared> = options
+        let single = options.len() == 1;
+        let remembered = |position: usize| {
+            previous
+                .as_ref()
+                .filter(|memory| memory.option == position && (single || current == Some(position)))
+                .map(|memory| memory.offsets.clone())
+                .unwrap_or_default()
+        };
+        let mut prepared: Vec<Prepared> = options
             .iter()
             .enumerate()
             .map(|(position, (option, _))| {
-                let remembered = previous
-                    .as_ref()
-                    .filter(|memory| memory.option == position)
-                    .map(|memory| memory.offsets.clone())
-                    .unwrap_or_default();
                 self.prepare(
                     layout,
                     context,
@@ -740,12 +743,11 @@ impl Tree {
                     index,
                     option,
                     (cb, cb_mode),
-                    remembered,
+                    remembered(position),
                 )
             })
             .collect();
         let order = try_order(&prepared, base.get_position().position_try_order, cb_mode);
-        let single = prepared.len() == 1;
         let mut attempt = |position: usize| {
             let option = &prepared[position];
             lay_out_anchored(layout, container, index, candidate, option);
@@ -755,20 +757,27 @@ impl Tree {
                 .map_or(Point::ZERO, |scroll| self.scroll_shift(scroll));
             single || fits(layout, index, option.imcb, shift)
         };
-        let chosen = if let Some(position) = current.filter(|&position| attempt(position)) {
-            position
-        } else if let Some(position) = order
-            .iter()
-            .copied()
-            .filter(|&position| Some(position) != current)
-            .find(|&position| attempt(position))
-        {
-            position
-        } else {
-            let keep = current.unwrap_or(order[0]);
-            attempt(keep);
-            keep
-        };
+        let kept = current.filter(|&position| attempt(position));
+        let found = kept.or_else(|| {
+            order
+                .iter()
+                .copied()
+                .filter(|&position| Some(position) != current)
+                .find(|&position| attempt(position))
+        });
+        let chosen = found.unwrap_or_else(|| current.unwrap_or(order[0]));
+        if found.is_none() {
+            prepared[chosen] = self.prepare(
+                layout,
+                context,
+                document,
+                index,
+                &options[chosen].0,
+                (cb, cb_mode),
+                HashMap::new(),
+            );
+            lay_out_anchored(layout, container, index, candidate, &prepared[chosen]);
+        }
         let option = &prepared[chosen];
         layout.anchored.insert(
             index,
