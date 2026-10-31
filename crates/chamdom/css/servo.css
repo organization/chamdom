@@ -4,6 +4,8 @@
  *
  * Copied from Servo's components/layout/stylesheets. */
 
+@namespace svg url(http://www.w3.org/2000/svg);
+
 html {
   color: CanvasText;
 }
@@ -408,6 +410,10 @@ details {
   display: block;
 }
 
+svg|svg:not(:root), svg|symbol, svg|image, svg|marker, svg|pattern, svg|foreignObject {
+  overflow: hidden;
+}
+
 details::details-content {
 
   display: none;
@@ -415,10 +421,6 @@ details::details-content {
 
 details[open]::details-content {
   display: block;
-}
-
-svg > * {
-  display: none;
 }
 
 *|*::-servo-anonymous-box {

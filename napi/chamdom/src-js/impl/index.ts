@@ -389,6 +389,9 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   if (namespace === null && localName === 'style') {
     noteStyleAttribute(id, value)
   }
+  if (R.window !== undefined && renderingWanted(R)) {
+    scheduleRendering(R)
+  }
   if (
     namespace === null &&
     (localName === 'open' || localName === 'name') &&

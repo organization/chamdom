@@ -626,11 +626,14 @@ const topRuntime = (R: Realm): WindowRuntime => {
   return runtime(windowState(top.window!))
 }
 
+const screenSize = (R: Realm, self: Platform, axis: 'innerWidth' | 'innerHeight'): number =>
+  windowState(StateImpl.state(self as ScreenImpl).window).closed ? 0 : topRuntime(R)[axis]
+
 const Screen = {
-  get_availWidth: (R: Realm) => topRuntime(R).innerWidth,
-  get_availHeight: (R: Realm) => topRuntime(R).innerHeight,
-  get_width: (R: Realm) => topRuntime(R).innerWidth,
-  get_height: (R: Realm) => topRuntime(R).innerHeight,
+  get_availWidth: (R: Realm, self: Platform) => screenSize(R, self, 'innerWidth'),
+  get_availHeight: (R: Realm, self: Platform) => screenSize(R, self, 'innerHeight'),
+  get_width: (R: Realm, self: Platform) => screenSize(R, self, 'innerWidth'),
+  get_height: (R: Realm, self: Platform) => screenSize(R, self, 'innerHeight'),
   get_colorDepth: () => 24,
   get_pixelDepth: () => 24,
 }
@@ -1009,13 +1012,16 @@ const Window = {
   },
 }
 
-export function scrolled(R: Realm, _: void): Promise<unknown> {
+export function scrolled(R: Realm, promise: Promise<unknown> | undefined): Promise<unknown> {
+  if (promise !== undefined) {
+    return promise
+  }
   const result = new R.intrinsics.Object() as { interrupted: boolean }
   result.interrupted = false
   return R.intrinsics.Promise.resolve(result)
 }
 
-export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
+export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> {
   const data = runtime(windowState(self))
   let x: number | undefined
   let y: number | undefined
@@ -1050,7 +1056,7 @@ export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative
       data.scrollY = value
     },
   }
-  performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position, relative)
+  return performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position, relative)
 }
 
 interface MediaQueryListState {

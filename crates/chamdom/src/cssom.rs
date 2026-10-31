@@ -92,6 +92,38 @@ pub(crate) fn block_important(block: &PropertyDeclarationBlock, name: &str) -> b
     property(name).is_some_and(|id| block.property_priority(&id).important())
 }
 
+pub(crate) fn push_hint(
+    block: &mut PropertyDeclarationBlock,
+    name: &str,
+    value: &str,
+    unitless: bool,
+) {
+    let Some(id) = property(name) else {
+        return;
+    };
+    let mut declarations = SourcePropertyDeclaration::default();
+    let mode = if unitless {
+        ParsingMode::ALLOW_UNITLESS_LENGTH
+    } else {
+        ParsingMode::DEFAULT
+    };
+    if parse_one_declaration_into(
+        &mut declarations,
+        id,
+        value,
+        Origin::Author,
+        &URL_DATA,
+        None,
+        mode,
+        QuirksMode::NoQuirks,
+        CssRuleType::Style,
+    )
+    .is_ok()
+    {
+        block.extend(declarations.drain(), Importance::Normal);
+    }
+}
+
 pub(crate) fn declaration_set(
     mut block: PropertyDeclarationBlock,
     name: &str,

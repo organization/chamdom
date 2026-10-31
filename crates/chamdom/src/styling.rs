@@ -72,6 +72,7 @@ use style_dom::ElementState;
 use style_traits::ParsingMode;
 
 use crate::animation::{Animations, Cx, recascade};
+use crate::cssom::push_hint;
 use crate::layout::takes_size_containment;
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
@@ -599,22 +600,51 @@ impl<'a> TElement for ElementRef<'a> {
         _: VisitedHandlingMode,
         hints: &mut V,
     ) {
-        if self.0.name.ns != ns!(html) || self.0.name.local != local_name!("font") {
+        let record = self.0;
+        let mut block = PropertyDeclarationBlock::new();
+        if record.name.ns == ns!(html) {
+            if record.name.local == local_name!("font")
+                && let Some(size) = record
+                    .attribute(&ns!(), &local_name!("size"))
+                    .and_then(legacy_font_size)
+            {
+                block.push(
+                    PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
+                    Importance::Normal,
+                );
+            }
+            let dimensions = match record.name.local {
+                local_name!("img")
+                | local_name!("iframe")
+                | local_name!("embed")
+                | local_name!("object")
+                | local_name!("video") => true,
+                local_name!("input") => record
+                    .attribute(&ns!(), &local_name!("type"))
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("image")),
+                _ => false,
+            };
+            if dimensions {
+                for name in [local_name!("width"), local_name!("height")] {
+                    if let Some(value) = record.attribute(&ns!(), &name).and_then(dimension_value) {
+                        push_hint(&mut block, &name, &value, false);
+                    }
+                }
+            }
+        } else if record.name.ns == ns!(svg) {
+            for attribute in &record.attributes {
+                if attribute.name.ns == ns!()
+                    && svg_presentation(&record.name.local, &attribute.name.local)
+                {
+                    push_hint(&mut block, &attribute.name.local, &attribute.value, true);
+                }
+            }
+        }
+        if block.declarations().is_empty() {
             return;
         }
-        let Some(size) = self
-            .0
-            .attribute(&ns!(), &local_name!("size"))
-            .and_then(legacy_font_size)
-        else {
-            return;
-        };
-        let block = PropertyDeclarationBlock::with_one(
-            PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
-            Importance::Normal,
-        );
         hints.push(ApplicableDeclarationBlock::from_declarations(
-            Arc::new(self.0.store().style_lock.wrap(block)),
+            Arc::new(record.store().style_lock.wrap(block)),
             CascadeLevel::new(CascadeOrigin::PresHints),
             LayerOrder::root(),
         ));
@@ -679,6 +709,112 @@ impl<'a> TElement for ElementRef<'a> {
 }
 
 /// <https://html.spec.whatwg.org/multipage/#rules-for-parsing-a-legacy-font-size>
+const SVG_PRESENTATION: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "clip-path",
+    "clip-rule",
+    "color",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "cursor",
+    "direction",
+    "display",
+    "dominant-baseline",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "font-family",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "image-rendering",
+    "letter-spacing",
+    "lighting-color",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "mask-type",
+    "opacity",
+    "overflow",
+    "paint-order",
+    "pointer-events",
+    "shape-rendering",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "text-overflow",
+    "text-rendering",
+    "transform-origin",
+    "unicode-bidi",
+    "vector-effect",
+    "visibility",
+    "white-space",
+    "word-spacing",
+    "writing-mode",
+];
+
+fn svg_presentation(element: &LocalName, attribute: &LocalName) -> bool {
+    let positioned = matches!(
+        &**element,
+        "rect"
+            | "image"
+            | "foreignObject"
+            | "svg"
+            | "use"
+            | "symbol"
+            | "pattern"
+            | "mask"
+            | "filter"
+    );
+    match &**attribute {
+        "x" | "y" | "width" | "height" => positioned,
+        "cx" | "cy" => matches!(&**element, "circle" | "ellipse"),
+        "r" => &**element == "circle",
+        "rx" | "ry" => matches!(&**element, "rect" | "ellipse"),
+        "d" => &**element == "path",
+        name => SVG_PRESENTATION.contains(&name),
+    }
+}
+
+fn dimension_value(value: &str) -> Option<String> {
+    let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
+    let digits =
+        |text: &str| text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let mut end = digits(value);
+    if end == 0 {
+        return None;
+    }
+    if let Some(fraction) = value[end..].strip_prefix('.') {
+        let length = digits(fraction);
+        if length > 0 {
+            end += 1 + length;
+        }
+    }
+    let number = &value[..end];
+    Some(if value[end..].starts_with('%') {
+        format!("{number}%")
+    } else {
+        format!("{number}px")
+    })
+}
+
 fn legacy_font_size(value: &str) -> Option<u8> {
     let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
     let (sign, digits) = match value.as_bytes().first()? {
