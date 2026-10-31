@@ -747,6 +747,15 @@ const frameElement = {
 }
 implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement }
 implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement }
+implementations.MathMLElement = {
+  ...implementations.MathMLElement,
+  get_dataset: HTMLElement.get_dataset,
+  get_tabIndex: HTMLElement.get_tabIndex,
+  get_autofocus: HTMLElement.get_autofocus,
+  focus: HTMLElement.focus,
+  blur: HTMLElement.blur,
+  get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
+}
 implementations.SVGElement = {
   get_dataset: HTMLElement.get_dataset,
   get_tabIndex: HTMLElement.get_tabIndex,
