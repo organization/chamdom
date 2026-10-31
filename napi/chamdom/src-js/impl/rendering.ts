@@ -245,6 +245,19 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   }
   resnapViewport(document)
   clampScrollers(R, document)
+  binding.recordPositionOptions(document)
+  documentRealms.forEach((realm, id) => {
+    for (
+      let parent = realm?.frame?.parent;
+      realm?.document === id && parent !== undefined;
+      parent = parent.frame?.parent
+    ) {
+      if (parent === R) {
+        binding.recordPositionOptions(id)
+        break
+      }
+    }
+  })
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }

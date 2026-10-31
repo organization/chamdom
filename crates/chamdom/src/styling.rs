@@ -34,6 +34,7 @@ use style::driver::traverse_dom;
 use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::logical_geometry::WritingMode;
 use style::media_queries::{MediaList, MediaType};
 use style::parser::{Parse, ParserContext};
 use style::properties::StyleBuilder;
@@ -67,6 +68,7 @@ use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::FontSize;
 use style::values::specified::color::{ColorScheme, ColorSchemeFlags};
+use style::values::specified::position::PositionTryFallbacksItem;
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 use style_traits::ParsingMode;
@@ -701,6 +703,17 @@ impl<'a> TElement for ElementRef<'a> {
             size.map(|size| Au::from_f32_px(size[0])),
             size.map(|size| Au::from_f32_px(size[1])),
         )
+    }
+
+    fn query_anchored_fallback(&self) -> (WritingMode, Option<PositionTryFallbacksItem>) {
+        let store = self.0.store();
+        let node = self.0.node();
+        store
+            .container_fallbacks
+            .get(&store.owner_document(node))
+            .and_then(|fallbacks| fallbacks.get(&node))
+            .cloned()
+            .unwrap_or((WritingMode::empty(), None))
     }
 
     fn query_scroll_state(&self) -> ContainerScrollState {
@@ -2073,6 +2086,46 @@ impl Tree {
         builder.build()
     }
 
+    pub(crate) fn scope_root(&self, element: NodeId, scope: CascadeLevel) -> Option<NodeId> {
+        let element = ElementRef::new(&self.store, element)?;
+        scope
+            .get_shadow_root_for_scoped(element)
+            .map(|root| root.id)
+    }
+
+    pub(crate) fn position_try_styles(
+        &self,
+        document: NodeId,
+        element: NodeId,
+        base: &ComputedValues,
+    ) -> Vec<(Arc<ComputedValues>, PositionTryFallbacksItem)> {
+        let Some(target) = ElementRef::new(&self.store, element) else {
+            return Vec::new();
+        };
+        let style = &self.styles[&document];
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let guards = StylesheetGuards {
+            author: &author,
+            ua_or_user: &ua,
+        };
+        let fallbacks = &base.get_position().position_try_fallbacks;
+        thread_state::enter(ThreadState::LAYOUT);
+        let styles = fallbacks
+            .value
+            .0
+            .iter()
+            .filter_map(|item| {
+                style
+                    .stylist
+                    .resolve_position_try(base, &guards, fallbacks.scope, target, item)
+                    .map(|resolved| (resolved, item.clone()))
+            })
+            .collect();
+        thread_state::exit(ThreadState::LAYOUT);
+        styles
+    }
+
     pub(crate) fn anonymous_style(
         &self,
         document: NodeId,
@@ -2288,6 +2341,9 @@ impl Tree {
         pseudo: Option<&str>,
     ) -> Option<String> {
         let style = self.style_of(element, pseudo)?;
+        let style = self
+            .anchored_style(element, pseudo, &style)
+            .unwrap_or(style);
         let id = match PropertyId::parse_enabled_for_all_content(property).ok()? {
             PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
             custom @ PropertyId::Custom(_) => custom,

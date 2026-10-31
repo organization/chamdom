@@ -20,7 +20,7 @@ import { bodyOf, sameOriginDomain } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { frameOf, isInert } from './focus.ts'
 import { isEditingHost } from './html.ts'
-import { topLayerPosition } from './popover.ts'
+import { inTopLayer, topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
 import { imageMapAreaAt } from './image.ts'
 import { eventState, retarget } from './events.ts'
@@ -343,6 +343,9 @@ function offsetParent(id: number): number {
     position(element) === 'fixed' && binding.containingBlock(element) === 0
   if (viewportFixed(id)) {
     return 0
+  }
+  if (inTopLayer(id)) {
+    return bodyOf(document)
   }
   const hidden = (ancestor: number): boolean => {
     const root = rootOf(ancestor)

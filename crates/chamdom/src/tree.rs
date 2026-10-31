@@ -11,10 +11,12 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use style::Atom;
+use style::logical_geometry::WritingMode;
 use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::stylesheets::container_rule::ContainerScrollState;
+use style::values::specified::position::PositionTryFallbacksItem;
 
 use crate::element::{Attribute, ElementRecord};
 use crate::layout::DocumentLayout;
@@ -213,6 +215,8 @@ pub struct Store {
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
     pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
+    pub(crate) container_fallbacks:
+        HashMap<NodeId, HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)>>,
     pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
     pub(crate) named: HashMap<Atom, Vec<NodeId>>,
     named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
@@ -238,6 +242,8 @@ pub struct Tree {
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
+    pub(crate) implicit_anchors: HashMap<NodeId, NodeId>,
+    pub(crate) anchor_memory: HashMap<crate::layout::BoxKey, crate::layout::AnchorMemory>,
     pub(crate) is_values: HashMap<NodeId, String>,
     pub(crate) animations: Box<crate::animation::Animations>,
     pub(crate) animated_sheets: (u32, HashSet<NodeId>),
@@ -280,6 +286,7 @@ impl Default for Tree {
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             container_scroll_states: HashMap::new(),
+            container_fallbacks: HashMap::new(),
             scroll_positions: HashMap::new(),
             named: HashMap::new(),
             named_keys: HashMap::new(),
@@ -306,6 +313,8 @@ impl Default for Tree {
             pending_imports: Vec::new(),
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
+            implicit_anchors: HashMap::new(),
+            anchor_memory: HashMap::new(),
             is_values: HashMap::new(),
             animations: Box::default(),
             animated_sheets: (u32::MAX, HashSet::new()),
@@ -822,6 +831,7 @@ impl Store {
                 self.free_documents.push(data);
                 self.container_sizes.remove(&node);
                 self.container_scroll_states.remove(&node);
+                self.container_fallbacks.remove(&node);
             }
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();
@@ -920,6 +930,11 @@ impl Tree {
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.anchor_memory
+            .retain(|&(node, _), _| store.get(node, Field::Kind) != 0);
+        self.implicit_anchors.retain(|&node, &mut anchor| {
+            store.get(node, Field::Kind) != 0 && store.get(anchor, Field::Kind) != 0
+        });
         self.drawables
             .retain(|node| store.get(node, Field::Kind) != 0);
         self.is_values
@@ -947,6 +962,16 @@ impl Tree {
             None => self.image_sizes.remove(&element),
         };
         self.store.bump_attribute_version();
+    }
+
+    pub fn set_implicit_anchor(&mut self, element: NodeId, anchor: Option<NodeId>) {
+        let changed = match anchor {
+            Some(anchor) => self.implicit_anchors.insert(element, anchor) != Some(anchor),
+            None => self.implicit_anchors.remove(&element).is_some(),
+        };
+        if changed {
+            self.store.bump_attribute_version();
+        }
     }
 
     pub fn header(&self) -> &Page {

@@ -679,8 +679,8 @@ class ComputedValues {
         return used
       }
     }
-    if (this.#pseudo === undefined && LAYOUT_RESOLVED.has(physical)) {
-      const resolved = binding.resolvedValue(this.#id, physical)
+    if (LAYOUT_RESOLVED.has(physical)) {
+      const resolved = binding.resolvedValue(this.#id, physical, this.#pseudo ?? undefined)
       if (resolved !== null) {
         return resolved
       }

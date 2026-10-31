@@ -590,7 +590,7 @@ pub fn item_alignment(input: stylo::AlignFlags, is_horiz_rtl: bool) -> Option<ta
         stylo::AlignFlags::LEFT => taffy::AlignItems::START,
         stylo::AlignFlags::RIGHT if is_horiz_rtl => taffy::AlignItems::START,
         stylo::AlignFlags::RIGHT => taffy::AlignItems::END,
-        stylo::AlignFlags::CENTER => taffy::AlignItems::CENTER,
+        stylo::AlignFlags::CENTER | stylo::AlignFlags::ANCHOR_CENTER => taffy::AlignItems::CENTER,
         stylo::AlignFlags::BASELINE => taffy::AlignItems::BASELINE,
         // Taffy does not support last-baseline alignment, so map it to its
         // fallback alignment of `self-end` (https://www.w3.org/TR/css-align-3/#baseline-values)

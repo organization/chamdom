@@ -144,6 +144,12 @@ struct OofAxis {
     reversed: bool,
     /// Whether the containing block is a scroll container which scrolls in this axis
     is_scroll_axis: bool,
+    /// The center of the box's default anchor box for `anchor-center` alignment (relative to the
+    /// start of the containing block's inset-resolution area)
+    anchor_center: Option<f32>,
+    /// The containing block the box may shift into when it overflows its IMCB, if it is not the
+    /// area passed to the positioning pass (relative to the start of that area)
+    overflow_limit: Option<Line<f32>>,
 }
 
 impl OofAxis {
@@ -288,23 +294,39 @@ impl OofAxis {
                 let margin_box_size = size + margin.start + margin.end;
                 let imcb_size = imcb.end - imcb.start;
                 let edge = self.alignment.physical_edge(self.reversed);
+                let aligned = match self.anchor_center {
+                    Some(center) if margin_box_size <= imcb_size => {
+                        (center - margin_box_size / 2.0).clamp(imcb.start, imcb.end - margin_box_size)
+                    }
+                    Some(center) => center - margin_box_size / 2.0,
+                    None => align_in_line(imcb, margin_box_size, edge),
+                };
                 let margin_box_start = match self.safety {
-                    AlignmentSafety::Unsafe => align_in_line(imcb, margin_box_size, edge),
+                    AlignmentSafety::Unsafe => aligned,
                     AlignmentSafety::Safe => {
-                        let edge = if margin_box_size > imcb_size { self.start_edge() } else { edge };
-                        align_in_line(imcb, margin_box_size, edge)
+                        if margin_box_size > imcb_size {
+                            align_in_line(imcb, margin_box_size, self.start_edge())
+                        } else {
+                            aligned
+                        }
                     }
                     // Default overflow alignment for absolutely positioned boxes:
                     // <https://www.w3.org/TR/css-align-3/#auto-safety-position>
                     AlignmentSafety::Default => {
-                        if margin_box_size <= imcb_size || self.alignment == OofAlignment::Normal {
+                        if margin_box_size <= imcb_size
+                            || (self.alignment == OofAlignment::Normal && self.anchor_center.is_none())
+                        {
                             // 1. Fits within the IMCB: align as specified
-                            align_in_line(imcb, margin_box_size, edge)
+                            aligned
                         } else {
                             // The overflow limit rect is the bounding rect of the IMCB and the
                             // containing block, extended to infinity in the scrollable direction
                             // of a scroll container
-                            let mut limit = Line { start: imcb.start.min(0.0), end: f32_max(imcb.end, self.cb_size) };
+                            let containing = self.overflow_limit.unwrap_or(Line { start: 0.0, end: self.cb_size });
+                            let mut limit = Line {
+                                start: imcb.start.min(containing.start),
+                                end: f32_max(imcb.end, containing.end),
+                            };
                             if self.is_scroll_axis {
                                 if self.reversed {
                                     limit.start = f32::NEG_INFINITY;
@@ -315,8 +337,7 @@ impl OofAxis {
                             if margin_box_size <= limit.end - limit.start {
                                 // 2. Fits within the overflow limit rect: cover the IMCB and align
                                 // as specified as far as possible without overflowing the limit
-                                let start = align_in_line(imcb, margin_box_size, edge);
-                                f32_max(start.min(limit.end - margin_box_size), limit.start)
+                                f32_max(aligned.min(limit.end - margin_box_size), limit.start)
                             } else {
                                 // 3. Start-align within the overflow limit rect
                                 align_in_line(limit, margin_box_size, self.start_edge())
@@ -452,6 +473,8 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     #[cfg(feature = "grid")] grid_owner: Option<NodeId>,
     before_layout: impl FnOnce(&mut Tree, &LayoutInput),
 ) -> OofBoxLayout {
+    let anchor_center = tree.get_oof_anchor_center(candidate.node);
+    let overflow_limit = tree.get_oof_overflow_limit(candidate.node);
     let child_style = tree.get_oof_item_style(candidate.node);
 
     // If the current node is a grid container then the box is positioned relative to the
@@ -557,6 +580,9 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         is_inline: true,
         reversed: direction.is_rtl(),
         is_scroll_axis: container_overflow.x.is_scroll_container(),
+        anchor_center: anchor_center.x.map(|center| center - area_offset.x),
+        overflow_limit: overflow_limit
+            .map(|limit| Line { start: limit.left - area_offset.x, end: limit.right - area_offset.x }),
     };
     let vertical = OofAxis {
         cb_size: area_height,
@@ -568,6 +594,9 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         is_inline: false,
         reversed: false,
         is_scroll_axis: container_overflow.y.is_scroll_container(),
+        anchor_center: anchor_center.y.map(|center| center - area_offset.y),
+        overflow_limit: overflow_limit
+            .map(|limit| Line { start: limit.top - area_offset.y, end: limit.bottom - area_offset.y }),
     };
     let stretch_fit_size = Size { width: horizontal.stretch_fit_size(), height: vertical.stretch_fit_size() };
     // The space available to the box's border box is its stretch-fit size (the IMCB minus its
