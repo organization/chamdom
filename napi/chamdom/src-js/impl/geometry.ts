@@ -20,11 +20,11 @@ import { isInert } from './focus.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
 import { imageMapAreaAt } from './image.ts'
-import { retarget } from './events.ts'
+import { eventState, retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { type SvgLayout, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
+import { type SvgLayout, outerSvg, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
@@ -1193,7 +1193,48 @@ function caretRangeFromPoint(R: Realm, self: Platform, x = 0, y = 0): object | n
   return caret === null ? null : collapsedRange(R, caret.node, kindOf(caret.node) === ELEMENT_NODE ? 0 : caret.offset)
 }
 
+function eventOrigin(target: object | null, axis: 0 | 1): number | null {
+  const node = target === null ? null : Platform.unwrap(target)
+  if (node === null || !NodeImpl.isNode(node)) {
+    return null
+  }
+  let id = NodeImpl.id(node as NodeImpl)
+  if (kindOf(id) !== ELEMENT_NODE) {
+    id = flatParent(id)
+  }
+  const outer = metrics(id) === null ? outerSvg(id) : 0
+  const found = metrics(outer === 0 ? id : outer)
+  if (found === null) {
+    return null
+  }
+  const shift = scrollShift(outer === 0 ? id : outer)
+  return axis === 0 ? found.x + found.border[3] - shift.x : found.y + found.border[0] - shift.y
+}
+
+function pageCoordinate(self: Platform, axis: 0 | 1): number {
+  const state = eventState(self)
+  const client = Number(state.init[axis === 0 ? 'clientX' : 'clientY'] ?? 0)
+  const view = viewport(state.realm.document)
+  return client + (axis === 0 ? view.scrollX : view.scrollY)
+}
+
+function offsetCoordinate(self: Platform, axis: 0 | 1): number {
+  const state = eventState(self)
+  const origin = state.phase === 0 ? null : eventOrigin(state.target, axis)
+  return origin === null
+    ? pageCoordinate(self, axis)
+    : Number(state.init[axis === 0 ? 'clientX' : 'clientY'] ?? 0) - origin
+}
+
+const MouseEvent = {
+  get_pageX: (_: Realm, self: Platform) => pageCoordinate(self, 0),
+  get_pageY: (_: Realm, self: Platform) => pageCoordinate(self, 1),
+  get_offsetX: (_: Realm, self: Platform) => offsetCoordinate(self, 0),
+  get_offsetY: (_: Realm, self: Platform) => offsetCoordinate(self, 1),
+}
+
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
+  MouseEvent,
   DOMRectReadOnly: rectReadOnly(IFACE.DOMRectReadOnly),
   DOMRect,
   DOMRectList,
