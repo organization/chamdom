@@ -1414,6 +1414,7 @@ impl Tree {
         };
         let (builder, scratch, options) = self.fragment_builder(context, true, fragment);
         run_parser(builder, options, &html);
+        self.store.forget_resources_of(scratch);
         self.resume_mutation_log(log);
         Some(scratch)
     }

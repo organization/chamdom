@@ -661,6 +661,15 @@ impl Store {
         self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
     }
 
+    pub(crate) fn forget_resources_of(&mut self, document: NodeId) {
+        let mut resources = std::mem::take(&mut self.resources);
+        resources.retain(|&id| {
+            NodeId::new(id).is_some_and(|node| self.owner_document(node) != document)
+        });
+        self.resources = resources;
+        self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
+    }
+
     pub(crate) fn take_resources(&mut self) -> Vec<u32> {
         self.header[Header::ResourceCount as usize].store(0, Relaxed);
         std::mem::take(&mut self.resources)
