@@ -1321,10 +1321,15 @@ impl Tree {
         let quirks_mode = self.document(owner).quirks_mode;
         self.store.document_mut(scratch).quirks_mode = quirks_mode;
         let options = options(scripting);
+        let form = self.inclusive_ancestors(context).find(|&node| {
+            self.element(node).is_some_and(|element| {
+                element.name.ns == ns!(html) && element.name.local == local_name!("form")
+            })
+        });
         let mut builder = TreeBuilder::new_for_fragment(
             Sink::new(self, scratch, fragment.allow_shadow_roots),
             context,
-            None,
+            form,
             options.tree_builder,
         );
         builder.sink.run_scripts = fragment.run_scripts;
