@@ -15,9 +15,9 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
-import { bodyOf } from './document.ts'
+import { bodyOf, sameOriginDomain } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import { isInert } from './focus.ts'
+import { frameOf, isInert } from './focus.ts'
 import { isEditingHost } from './html.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
@@ -922,6 +922,23 @@ export function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unkn
     width: found.width + margin[1] + margin[3],
     height: found.height + margin[0] + margin[2],
   }
+  scrollRectIntoView(R, id, target, block, inline, options, scrolls)
+  return R.intrinsics.Promise.all(scrolls).then((results) => {
+    const result = new R.intrinsics.Object() as { interrupted: boolean }
+    result.interrupted = results.some((value) => (value as { interrupted?: boolean } | undefined)?.interrupted === true)
+    return result
+  })
+}
+
+function scrollRectIntoView(
+  R: Realm,
+  id: number,
+  target: { x: number; y: number; width: number; height: number },
+  block: string,
+  inline: string,
+  options: { behavior?: unknown; container?: string },
+  scrolls: (Promise<unknown> | undefined)[],
+): void {
   let fixed = position(id) === 'fixed'
   const offset = { x: 0, y: 0 }
   for (
@@ -973,27 +990,45 @@ export function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unkn
     offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
     offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
     if (options.container === 'nearest') {
-      fixed = true
-      break
+      return
     }
   }
-  const view = hooks.defaultView(ownerDocumentOf(id)) as
+  const document = ownerDocumentOf(id)
+  const view = hooks.defaultView(document) as
     | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): Promise<unknown> })
     | null
-  if (view !== null && !fixed) {
-    scrolls.push(
-      view.scroll({
-        left: Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth)),
-        top: Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight)),
-        behavior: options.behavior,
-      }),
-    )
+  if (view === null) {
+    return
   }
-  return R.intrinsics.Promise.all(scrolls).then((results) => {
-    const result = new R.intrinsics.Object() as { interrupted: boolean }
-    result.interrupted = results.some((value) => (value as { interrupted?: boolean } | undefined)?.interrupted === true)
-    return result
-  })
+  const scrolled = { x: 0, y: 0 }
+  if (!fixed) {
+    const left = Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth))
+    const top = Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight))
+    scrolls.push(view.scroll({ left, top, behavior: options.behavior }))
+    const root = documentElementOf(document)
+    const extent = root === 0 ? null : metrics(root)
+    scrolled.x = Math.min(left, Math.max(0, (extent?.scrollWidth ?? 0) - view.innerWidth))
+    scrolled.y = Math.min(top, Math.max(0, (extent?.scrollHeight ?? 0) - view.innerHeight))
+  }
+  const frame = frameOf(document)
+  const box = frame === undefined ? null : metrics(frame.element)
+  const origin = frame === undefined ? null : paddingOrigin(frame.element)
+  if (
+    frame === undefined ||
+    box === null ||
+    origin === null ||
+    !sameOriginDomain(ownerDocumentOf(frame.element), document)
+  ) {
+    return
+  }
+  const shift = scrollShift(frame.element)
+  const outer = {
+    x: origin[0] + box.padding[3] + shift.x + target.x - offset.x - scrolled.x,
+    y: origin[1] + box.padding[0] + shift.y + target.y - offset.y - scrolled.y,
+    width: target.width,
+    height: target.height,
+  }
+  scrollRectIntoView(R, frame.element, outer, block, inline, options, scrolls)
 }
 
 function closedShadowHidden(a: number, b: number): boolean {
