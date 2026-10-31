@@ -6,7 +6,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { parseURL } from './document.ts'
+import { originOf, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { decodeDataUrl } from './fetch.ts'
@@ -307,7 +307,16 @@ async function fetchText(R: Realm, element: number, url: string): Promise<string
   } else if (R.loadBinary !== undefined) {
     bytes = R.loadBinary(url)
   } else if (R.fetchResource !== undefined && R.loadSubresources && /^https?:/.test(url)) {
-    bytes = await R.fetchResource(url, wrap(element), R.requests.signal).then(resourceBody, () => null)
+    const origin = URL.parse(originOf(ownerDocumentOf(element)))?.origin
+    const sameOrigin = (href: string): boolean => URL.parse(href)?.origin === origin
+    const parent = parentOf(element)
+    const fallback = parent === 0 || getAttributeValue(parent, 'crossorigin') === null
+    if (fallback && !sameOrigin(url)) {
+      return null
+    }
+    const result = await R.fetchResource(url, wrap(element), R.requests.signal).catch(() => null)
+    const urls = result === null || result instanceof Uint8Array ? [] : (result.urls ?? [])
+    bytes = fallback && !urls.every(sameOrigin) ? null : resourceBody(result)
   }
   return bytes === null ? null : new TextDecoder().decode(bytes)
 }
