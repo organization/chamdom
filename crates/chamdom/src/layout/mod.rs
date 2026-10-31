@@ -2227,20 +2227,17 @@ fn creates_stacking_context(style: &ComputedValues) -> bool {
 
 #[allow(clippy::cast_possible_truncation)]
 fn untransform(matrix: &Transform3D<f64>, x: f32, y: f32) -> Option<(f32, f32)> {
-    let (x, y) = (f64::from(x), f64::from(y));
-    let a = matrix.m11 - x * matrix.m14;
-    let b = matrix.m21 - x * matrix.m24;
-    let c = matrix.m12 - y * matrix.m14;
-    let d = matrix.m22 - y * matrix.m24;
-    let e = x * matrix.m44 - matrix.m41;
-    let f = y * matrix.m44 - matrix.m42;
-    let det = a * d - b * c;
+    let (px, py) = (f64::from(x), f64::from(y));
+    let row_x = (matrix.m11 - px * matrix.m14, matrix.m21 - px * matrix.m24);
+    let row_y = (matrix.m12 - py * matrix.m14, matrix.m22 - py * matrix.m24);
+    let target = (px * matrix.m44 - matrix.m41, py * matrix.m44 - matrix.m42);
+    let det = row_x.0 * row_y.1 - row_x.1 * row_y.0;
     if det.abs() < 1e-9 {
         return None;
     }
     Some((
-        ((e * d - b * f) / det) as f32,
-        ((a * f - e * c) / det) as f32,
+        ((target.0 * row_y.1 - row_x.1 * target.1) / det) as f32,
+        ((row_x.0 * target.1 - target.0 * row_y.0) / det) as f32,
     ))
 }
 
