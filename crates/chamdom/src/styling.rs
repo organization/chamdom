@@ -35,10 +35,11 @@ use style::media_queries::{MediaList, MediaType};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
-    ComputedValues, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
-    parse_style_attribute,
+    ComputedValues, Importance, PropertyDeclaration, PropertyDeclarationBlock,
+    PropertyDeclarationId, PropertyId, parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
+use style::rule_tree::{CascadeLevel, CascadeOrigin};
 use style::selector_parser::{
     AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap, extended_filtering,
 };
@@ -46,6 +47,7 @@ use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
+use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::{
     AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
     Stylesheet,
@@ -56,8 +58,9 @@ use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
+use style::values::specified::FontSize;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
-use style::values::{AtomIdent, GenericAtomIdent};
+use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
@@ -566,8 +569,27 @@ impl<'a> TElement for ElementRef<'a> {
     >(
         &self,
         _: VisitedHandlingMode,
-        _: &mut V,
+        hints: &mut V,
     ) {
+        if self.0.name.ns != ns!(html) || self.0.name.local != local_name!("font") {
+            return;
+        }
+        let Some(size) = self
+            .0
+            .attribute(&ns!(), &local_name!("size"))
+            .and_then(legacy_font_size)
+        else {
+            return;
+        };
+        let block = PropertyDeclarationBlock::with_one(
+            PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
+            Importance::Normal,
+        );
+        hints.push(ApplicableDeclarationBlock::from_declarations(
+            Arc::new(self.0.store().style_lock.wrap(block)),
+            CascadeLevel::new(CascadeOrigin::PresHints),
+            LayerOrder::root(),
+        ));
     }
 
     fn local_name(&self) -> &LocalName {
@@ -617,6 +639,29 @@ impl<'a> TElement for ElementRef<'a> {
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
         self.0.attribute(&namespace.0, &name.0).map(str::to_owned)
     }
+}
+
+/// <https://html.spec.whatwg.org/multipage/#rules-for-parsing-a-legacy-font-size>
+fn legacy_font_size(value: &str) -> Option<u8> {
+    let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (sign, digits) = match value.as_bytes().first()? {
+        b'+' => (1, &value[1..]),
+        b'-' => (-1, &value[1..]),
+        _ => (0, value),
+    };
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let number = digits[..end].parse::<i64>().unwrap_or(i64::MAX);
+    let size = match sign {
+        1 => 3i64.saturating_add(number),
+        -1 => 3i64.saturating_sub(number),
+        _ => number,
+    };
+    u8::try_from(size.clamp(1, 7)).ok()
 }
 
 #[derive(Debug)]
@@ -785,6 +830,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.image-orientation.enabled", true);
         style_config::set_pref!("layout.css.margin-trim.enabled", true);
         style_config::set_pref!("layout.css.field-sizing.enabled", true);
+        style_config::set_pref!("layout.css.webkit-box-orient.enabled", true);
         style_config::set_pref!("layout.css.webkit-text-stroke.enabled", true);
         style_config::set_pref!("layout.css.gap-decorations.enabled", true);
     });
@@ -819,6 +865,7 @@ pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
         "backdrop" if !legacy => PseudoElement::Backdrop,
         "selection" if !legacy => PseudoElement::Selection,
         "file-selector-button" if !legacy => PseudoElement::FileSelectorButton,
+        "column" if !legacy => PseudoElement::Column,
         _ => return None,
     };
     Some(pseudo)
@@ -1626,17 +1673,37 @@ impl Tree {
         matches
     }
 
+    fn style_of(&mut self, element: NodeId, pseudo: Option<&str>) -> Option<Arc<ComputedValues>> {
+        match pseudo {
+            None => self.computed_style(element),
+            Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?),
+        }
+    }
+
+    pub fn physical_property(
+        &mut self,
+        element: NodeId,
+        property: &str,
+        pseudo: Option<&str>,
+    ) -> Option<&'static str> {
+        let style = self.style_of(element, pseudo)?;
+        let longhand = PropertyId::parse_enabled_for_all_content(property)
+            .ok()?
+            .longhand_id()?;
+        Some(longhand.to_physical(style.writing_mode).name())
+    }
+
     pub fn computed_value(
         &mut self,
         element: NodeId,
         property: &str,
         pseudo: Option<&str>,
     ) -> Option<String> {
-        let style = match pseudo {
-            None => self.computed_style(element)?,
-            Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?)?,
+        let style = self.style_of(element, pseudo)?;
+        let id = match PropertyId::parse_enabled_for_all_content(property).ok()? {
+            PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
+            custom @ PropertyId::Custom(_) => custom,
         };
-        let id = PropertyId::parse_enabled_for_all_content(property).ok()?;
         match &id {
             PropertyId::NonCustom(property) => {
                 if let Some(longhand) = property.as_longhand() {
@@ -1645,26 +1712,21 @@ impl Tree {
                     );
                 }
                 let shorthand = property.as_shorthand()?;
-                let mut css = String::new();
+                let mut context = resolved::Context {
+                    style: &style,
+                    for_property: id.clone(),
+                    current_longhand: None,
+                };
+                let mut block = PropertyDeclarationBlock::new();
                 for longhand in shorthand.longhands() {
-                    let value =
-                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand));
-                    css.push_str(longhand.name());
-                    css.push(':');
-                    css.push_str(&value);
-                    css.push(';');
+                    block.push(
+                        style.computed_or_resolved_declaration(longhand, Some(&mut context)),
+                        Importance::Normal,
+                    );
                 }
-                let quirks = self.document(self.owner_document(element)).quirks_mode;
-                let block = parse_style_attribute(
-                    &css,
-                    &URL_DATA,
-                    None,
-                    selector_quirks_mode(quirks),
-                    CssRuleType::Style,
-                );
                 let mut value = String::new();
                 block
-                    .property_value_to_css(&id, &mut value)
+                    .shorthand_to_css(shorthand, &mut value)
                     .expect("writing to a String does not fail");
                 Some(value)
             }
