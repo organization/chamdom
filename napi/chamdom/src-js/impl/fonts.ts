@@ -238,7 +238,7 @@ function parseRule(
     descriptors: {
       style: values['font-style'] ?? 'normal',
       weight: values['font-weight'] ?? 'normal',
-      stretch: values['font-stretch'] ?? 'normal',
+      stretch: values['font-width'] ?? values['font-stretch'] ?? 'normal',
     },
   }
 }
