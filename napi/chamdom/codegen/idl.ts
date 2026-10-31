@@ -25,6 +25,7 @@ export const SPECS = [
   'encoding',
   'SVG',
   'svg-paths',
+  'mathml-core',
   'css-animations',
   'css-transitions',
   'css-animations-2',
@@ -239,6 +240,7 @@ export function load(): Model {
         undefined disconnect();
       };
       partial interface HTMLInputElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
+      partial interface HTMLInputElement { [CEReactions, Reflect] attribute boolean switch; };
       partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
       partial interface HTMLMediaElement { [SameObject, PutForwards=value] readonly attribute DOMTokenList controlsList; };
     `),

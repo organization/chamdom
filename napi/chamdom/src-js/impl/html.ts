@@ -14,7 +14,8 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { parseInteger } from './reflect.ts'
 import { syncStates } from './states.ts'
 import { assignedSlot } from './shadow.ts'
-import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { selectPickerOf } from './picker.ts'
+import { firstChildOf, kindOf, nextSiblingOf, parentOf, previousSiblingOf } from './tree.ts'
 
 const isHTMLName = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -164,6 +165,14 @@ function transformText(text: string, transform: string, element: number): string
   }
 }
 
+function mergeWithNextText(R: Realm, node: number): void {
+  const next = nextSiblingOf(node)
+  if (next !== 0 && kindOf(next) === TEXT_NODE) {
+    mutations.replaceData(R, node, binding.data(node).length, 0, binding.data(next))
+    mutations.remove(R, next)
+  }
+}
+
 function innerText(id: number): string {
   let select = false
   let option = false
@@ -175,7 +184,10 @@ function innerText(id: number): string {
     if (parent === 0 || kindOf(parent) !== ELEMENT_NODE) {
       break
     }
-    if (!childRendered(parent, child)) {
+    if (
+      !childRendered(parent, child) ||
+      (isHTMLName(parent, 'select') && !isHTMLName(child, 'option', 'optgroup', 'hr') && selectPickerOf(parent) === 0)
+    ) {
       return binding.textContent(id) ?? ''
     }
   }
@@ -555,7 +567,15 @@ export const HTMLElement = {
     if (firstChildOf(wrapper) === 0) {
       mutations.append(R, binding.createText(document, ''), wrapper)
     }
+    const next = nextSiblingOf(id)
+    const previous = previousSiblingOf(id)
     mutations.replace(R, id, wrapper, parent)
+    if (next !== 0 && kindOf(previousSiblingOf(next)) === TEXT_NODE) {
+      mergeWithNextText(R, previousSiblingOf(next))
+    }
+    if (previous !== 0 && kindOf(previous) === TEXT_NODE) {
+      mergeWithNextText(R, previous)
+    }
   },
   click(R: Realm, self: Platform): void {
     hooks.click(R, idOfSelf(self))

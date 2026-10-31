@@ -43,6 +43,7 @@ import {
   checkRadio,
   formOwner,
   inputType,
+  implicitSubmission,
   isDisabled,
   isSteppable,
   isSubmitButton,
@@ -52,13 +53,21 @@ import {
   stepSelect,
 } from './forms.ts'
 import { metrics, scrollByPage, viewportRect } from './geometry.ts'
+import { pointerSelection } from './selection.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
 import { consumeUserActivation as consumeFormsActivation, notifyActivation } from './window.ts'
 import { noteStateChange, setPointedElement, syncStates } from './states.ts'
-import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
+import {
+  fullscreenElementOf,
+  fullscreenImplementations,
+  fullyExitFullscreen,
+  isFullscreen,
+  topLevelDocument,
+} from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isSelectPicker, optionAccessKey, selectDefaultAction, selectPickerHidden, selectPickerOf } from './picker.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
 type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
@@ -167,6 +176,9 @@ export function popoverType(id: number): PopoverType | null {
 function attributeType(id: number): PopoverType | null {
   if (!isHTMLElement(id)) {
     return null
+  }
+  if (isSelectPicker(id)) {
+    return 'auto'
   }
   const value = getAttributeValue(id, 'popover')
   if (value === null) {
@@ -687,6 +699,9 @@ export function hidePopover(
     if (fireEvents) {
       queueToggle(R, id, 'open', 'closed', source)
     }
+    if (isSelectPicker(id)) {
+      selectPickerHidden(R, id, focusPreviousElement)
+    }
     const previous = state.previous
     if (previous !== 0) {
       state.previous = 0
@@ -840,6 +855,7 @@ const DIALOG_COMMANDS = ['close', 'request-close', 'show-modal']
 const DETAILS_COMMANDS = ['toggle', 'open', 'close']
 const STEP_COMMANDS = ['step-up', 'step-down']
 const MEDIA_COMMANDS = ['play-pause', 'play', 'pause', 'toggle-muted']
+const FULLSCREEN_COMMANDS = ['toggle-fullscreen', 'request-fullscreen', 'exit-fullscreen']
 const SCROLL_COMMANDS = [
   'page-up',
   'page-down',
@@ -856,6 +872,7 @@ const COMMANDS = [
   ...DETAILS_COMMANDS,
   ...STEP_COMMANDS,
   ...MEDIA_COMMANDS,
+  ...FULLSCREEN_COMMANDS,
   ...SCROLL_COMMANDS,
 ]
 
@@ -879,6 +896,7 @@ function isValidCommand(command: string, target: number): boolean {
   return (
     POPOVER_COMMANDS.includes(command) ||
     SCROLL_COMMANDS.includes(command) ||
+    FULLSCREEN_COMMANDS.includes(command) ||
     (name === 'dialog' && DIALOG_COMMANDS.includes(command)) ||
     (name === 'details' && DETAILS_COMMANDS.includes(command)) ||
     ((name === 'audio' || name === 'video') && MEDIA_COMMANDS.includes(command)) ||
@@ -914,6 +932,17 @@ function mediaCommand(R: Realm, target: number, command: string): void {
   }
 }
 
+function fullscreenCommand(R: Realm, target: number, command: string): void {
+  const document = ownerDocumentOf(target)
+  if (fullscreenElementOf(document) === target) {
+    if (command !== 'request-fullscreen') {
+      fullscreenImplementations.Document.exitFullscreen(R, platformOf(document)).catch(() => {})
+    }
+  } else if (command !== 'exit-fullscreen') {
+    fullscreenImplementations.Element.requestFullscreen(R, platformOf(target)).catch(() => {})
+  }
+}
+
 const platformOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
 
 function runCommand(R: Realm, id: number, target: number): void {
@@ -940,6 +969,8 @@ function runCommand(R: Realm, id: number, target: number): void {
     scrollCommand(R, target, command)
   } else if (MEDIA_COMMANDS.includes(command)) {
     mediaCommand(R, target, command)
+  } else if (FULLSCREEN_COMMANDS.includes(command)) {
+    fullscreenCommand(R, target, command)
   } else if (STEP_COMMANDS.includes(command)) {
     stepControl(R, target, command === 'step-up')
   } else if (elementLocalName(target) === 'details') {
@@ -983,6 +1014,9 @@ export function invokerActivation(R: Realm, id: number, eventTarget: number): vo
 }
 
 function targetPopover(id: number): number {
+  if (isHTMLElement(id) && elementLocalName(id) === 'select') {
+    return selectPickerOf(id)
+  }
   if (!isHTMLElement(id) || elementLocalName(id) !== 'button') {
     return popoverTargetElement(id)
   }
@@ -1056,6 +1090,7 @@ function keyboardActivatable(id: number, space: boolean): boolean {
   )
 }
 
+const MOUSE_TYPES = new Set(['mousedown', 'mousemove', 'mouseup'])
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
 const ARROW_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'])
 
@@ -1224,6 +1259,13 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (state.type === 'click' && notCanceled && node !== 0) {
     interestButtonActivation(global, node, init)
   }
+  if (node !== 0 && (notCanceled || state.type === 'mouseup') && MOUSE_TYPES.has(state.type)) {
+    pointerSelection(global, state.type, init, ownerDocumentOf(node))
+  }
+  const selectAction = notCanceled && node !== 0 ? selectDefaultAction(global, node, state.type, init) : 'none'
+  if (selectAction !== 'none') {
+    return selectAction === 'handled'
+  }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
     const radio = arrow ? nextRadio(node, init.key === 'ArrowDown' || init.key === 'ArrowRight') : 0
@@ -1231,7 +1273,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
       state.type === 'keydown' && init.altKey && !init.ctrlKey && !init.metaKey
         ? accessKeyElement(ownerDocumentOf(node), String(init.key))
         : 0
-    if (accessKey !== 0) {
+    if (accessKey !== 0 && optionAccessKey(global, accessKey)) {
+      return notCanceled
+    } else if (accessKey !== 0) {
       focus(global, accessKey, { focusVisible: true })
       hooks.click(global, accessKey)
     } else if (radio !== 0) {
@@ -1241,9 +1285,12 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
       stepSelect(global, node, init.key === 'ArrowDown')
     } else if (state.type === 'keydown' && init.key === 'Tab') {
       setActivated(0, false)
+      setPointedElement('active', ownerDocumentOf(node), 0)
       navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
     } else if (state.type === 'keydown' && init.key === ' ' && keyboardActivatable(node, true) && !isDisabled(node)) {
       setActivated(node, true)
+    } else if (state.type === 'keydown' && init.key === 'Enter' && implicitSubmission(global, node)) {
+      return notCanceled
     } else if (
       (state.type === 'keydown' && init.key === 'Enter' && keyboardActivatable(node, false)) ||
       (state.type === 'keyup' && init.key === ' ' && isKeyboardActivated(node))

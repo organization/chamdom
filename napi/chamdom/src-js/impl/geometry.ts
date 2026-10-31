@@ -659,9 +659,11 @@ function scrollEdges(id: number, property: string, basis: [number, number]): num
   })
 }
 
-function scrollIntoView(R: Realm, id: number, arg: unknown): void {
+export function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   const options =
-    typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
+    typeof arg === 'object' && arg !== null
+      ? (arg as { block?: string; inline?: string; behavior?: unknown; container?: string })
+      : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
   const inline = options.inline ?? 'nearest'
   const found = metrics(id)
@@ -723,6 +725,9 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
         )
       : undefined
     scrollElementTo(R, wrapper, left, top, options.behavior)
+    if (options.container === 'nearest') {
+      return
+    }
     offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
     offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
   }

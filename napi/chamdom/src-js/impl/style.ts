@@ -15,6 +15,7 @@ import { inTopLayer } from './popover.ts'
 import { baseURL, originOf, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 import { rendersAsDropDown } from './forms.ts'
+import { selectPickerOf } from './picker.ts'
 
 interface StyleState {
   element: number
@@ -707,13 +708,17 @@ export function computedStyle(R: Realm, element: object, pseudo?: string | null)
   const id = nodeId(element)
   const name = pseudoElement(pseudo)
   const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id)
+  if (name === '::picker(select)' && !missing) {
+    syncStates(id)
+  }
+  const picker = name === '::picker(select)' && !missing ? selectPickerOf(id) : 0
   return createStyle(R, [
     {
       element: 0,
       readonly: true,
       text: '',
       names: null,
-      computed: new ComputedValues(id, missing ? null : name),
+      computed: picker === 0 ? new ComputedValues(id, missing ? null : name) : new ComputedValues(picker, undefined),
       context: nodeId(element),
       rule: null,
     },

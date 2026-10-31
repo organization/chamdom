@@ -155,6 +155,7 @@ import {
   invokerActivation,
   popoverImplementations,
 } from './popover.ts'
+import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { animationImplementations, noteStyleAttribute } from './animations.ts'
 import {
@@ -193,6 +194,8 @@ import {
   legacyCanceledActivation,
   legacyPreActivation,
   selectedContentInserted,
+  radiosInserted,
+  forgetPastNames,
   selectedContentMoved,
   selectedContentRemoved,
   setLabelClick,
@@ -776,6 +779,15 @@ const frameElement = {
 }
 implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement }
 implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement }
+implementations.MathMLElement = {
+  ...implementations.MathMLElement,
+  get_dataset: HTMLElement.get_dataset,
+  get_tabIndex: HTMLElement.get_tabIndex,
+  get_autofocus: HTMLElement.get_autofocus,
+  focus: HTMLElement.focus,
+  blur: HTMLElement.blur,
+  get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
+}
 implementations.SVGElement = {
   get_dataset: HTMLElement.get_dataset,
   get_tabIndex: HTMLElement.get_tabIndex,
@@ -889,6 +901,7 @@ hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
   selectedContentInserted(node)
+  radiosInserted(node)
   noteInsertedNode(node)
   pictureChildInserted(node)
   mediaChildInserted(node)
@@ -1003,6 +1016,8 @@ function releaseDocuments(documents: number[]): void {
   forgetSubmissionValues(released)
   forgetPopovers(released)
   forgetCapabilities(released)
+  forgetPickers(released)
+  forgetPastNames(released)
   forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
@@ -1021,6 +1036,8 @@ onNodesReleased((ids) => {
   forgetNodes(ids)
   forgetPopovers(ids)
   forgetCapabilities(ids)
+  forgetPickers(ids)
+  forgetPastNames(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)

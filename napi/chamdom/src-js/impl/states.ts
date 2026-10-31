@@ -20,6 +20,7 @@ import {
   showingPopovers,
 } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
 const HOVER = 4
@@ -30,6 +31,7 @@ const READ_ONLY = 8388608
 const URL_TARGET = 256
 const MODAL = 2 ** 40
 const POPOVER_OPEN = 2 ** 47
+const OPEN = 2 ** 49
 const FULLSCREEN = 2 ** 9
 const PAUSED = 2n ** 52n
 const SEEKING = 2n ** 53n
@@ -68,6 +70,7 @@ const STATE_ATTRIBUTES = new Set([
   'selected',
   'size',
   'step',
+  'switch',
   'type',
   'value',
 ])
@@ -235,6 +238,7 @@ export function syncStates(context: number): void {
   if (current(previous)) {
     return
   }
+  syncSelectPickers(root)
   const document = ownerDocumentOf(root)
   const designMode = hooks.designMode(document)
   const url = documentState(document).url
@@ -319,6 +323,9 @@ export function syncStates(context: number): void {
     if (isPopoverOpen(id)) {
       bits += POPOVER_OPEN
     }
+    if (isPickerOpen(id)) {
+      bits += OPEN
+    }
     if (isFullscreen(id)) {
       bits += FULLSCREEN
     }
@@ -333,7 +340,10 @@ export function syncStates(context: number): void {
     }
     if (
       id === focused &&
-      (documentState(document).focusVisible || readWrite || isEditingHost(id) || elementLocalName(id) === 'select')
+      (documentState(document).focusVisible ||
+        readWrite ||
+        isEditingHost(id) ||
+        (elementLocalName(id) === 'select' && selectPickerOf(id) === 0))
     ) {
       bits += FOCUS_RING
     }

@@ -317,6 +317,10 @@ impl<'a> TElement for ElementRef<'a> {
         self.traversal_parent()
     }
 
+    fn implemented_pseudo_element(&self) -> Option<PseudoElement> {
+        self.is_select_picker().then_some(PseudoElement::Picker)
+    }
+
     fn is_html_element(&self) -> bool {
         self.0.name.ns == ns!(html)
     }
