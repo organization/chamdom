@@ -609,6 +609,7 @@ class ComputedValues {
   readonly #id: number
   readonly #pseudo: string | null | undefined
   readonly #key: string
+  #names: { tree: number; attributes: number; list: string[] } | null = null
 
   constructor(id: number, pseudo: string | null | undefined) {
     this.#id = id
@@ -668,7 +669,18 @@ class ComputedValues {
   }
 
   keys(): string[] {
-    return this.#pseudo === null || !hasStyle(this.#id) ? [] : longhands()
+    if (this.#pseudo === null || !hasStyle(this.#id)) {
+      return []
+    }
+    syncStates(this.#id)
+    loadImports(this.#id)
+    const tree = treeVersion()
+    const attributes = attributeVersion()
+    if (this.#names?.tree !== tree || this.#names.attributes !== attributes) {
+      const custom = binding.computedCustomPropertyNames(this.#id, this.#pseudo ?? undefined)
+      this.#names = { tree, attributes, list: [...longhands(), ...custom] }
+    }
+    return this.#names.list
   }
 
   get size(): number {

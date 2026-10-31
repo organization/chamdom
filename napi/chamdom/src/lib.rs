@@ -1230,6 +1230,11 @@ pub fn pseudo_element_name(text: String) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn computed_custom_property_names(element: u32, pseudo: Option<String>) -> Vec<String> {
+    with(|tree| tree.computed_custom_property_names(node(element), pseudo.as_deref()))
+}
+
+#[napi(catch_unwind)]
 pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
 }
