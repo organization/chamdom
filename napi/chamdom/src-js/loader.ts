@@ -584,7 +584,7 @@ function queueError(R: Realm, script: number): void {
   hooks.setTimeout(R, () => fire(R, wrap(script)!, 'error'), 0)
 }
 
-function prepareScript(script: number, session?: ParserSession): void {
+function prepareScript(script: number, session?: ParserSession, parser = 0): void {
   if ((read(script, KIND) & SCRIPT_STARTED) !== 0) {
     return
   }
@@ -602,6 +602,9 @@ function prepareScript(script: number, session?: ParserSession): void {
   }
   write(script, KIND, read(script, KIND) | SCRIPT_STARTED)
   const document = ownerDocumentOf(script)
+  if (parser !== 0 && parser !== document) {
+    return
+  }
   const R = documentRealms[document]
   if (
     !isActive(R, document) ||
@@ -930,7 +933,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
     session.nesting++
     if (isScript(step)) {
       write(step, KIND, read(step, KIND) & ~SCRIPT_STARTED)
-      prepareScript(step, session)
+      prepareScript(step, session, document)
     }
     session.nesting--
     for (const script of session.async.splice(0)) {
