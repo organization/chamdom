@@ -1764,6 +1764,13 @@ impl Tree {
             ua_or_user: &ua,
         };
         let target = ElementRef::new(&self.store, element)?;
+        let writing_mode = primary.writing_mode;
+        let same_pseudo = |candidate: &PseudoElement| match (*candidate, pseudo) {
+            (PseudoElement::ScrollButton(rule), PseudoElement::ScrollButton(wanted)) => rule
+                .physical_side(writing_mode)
+                .is_none_or(|side| Some(side) == wanted.physical_side(writing_mode)),
+            _ => *candidate == pseudo,
+        };
         thread_state::enter(ThreadState::LAYOUT);
         let result = style.stylist.lazily_compute_pseudo_element_style(
             &guards,
@@ -1772,7 +1779,7 @@ impl Tree {
             RuleInclusion::All,
             primary,
             false,
-            Some(&|candidate: &PseudoElement| *candidate == pseudo),
+            Some(&same_pseudo),
         );
         thread_state::exit(ThreadState::LAYOUT);
         result
