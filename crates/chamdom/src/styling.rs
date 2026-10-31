@@ -1169,6 +1169,17 @@ impl Tree {
         ]
     }
 
+    pub(crate) fn author_font_faces(&mut self, document: NodeId) -> Vec<*const std::ffi::c_void> {
+        self.prepare_styles(document);
+        self.styles[&document]
+            .stylist
+            .iter_extra_data_origins()
+            .filter(|(_, origin)| *origin == Origin::Author)
+            .flat_map(|(data, _)| data.font_faces.iter())
+            .map(|(rule, _)| rule.heap_ptr())
+            .collect()
+    }
+
     pub(crate) fn prepare_styles(&mut self, document: NodeId) {
         if self
             .styles
