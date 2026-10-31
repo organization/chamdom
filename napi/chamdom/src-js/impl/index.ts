@@ -570,10 +570,11 @@ setLabelClick((R, control, event) => {
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
     return false
   }
+  const source = eventState(Platform.unwrap(event)!)
   if (isFocusable(control)) {
-    focus(R, control, eventState(Platform.unwrap(event)!).trusted ? { focusVisible: false } : {})
+    focus(R, control, source.trusted ? { focusVisible: false } : {})
   }
-  hooks.click(R, control)
+  hooks.click(R, control, source.trusted ? source.init : undefined)
   return true
 })
 hooks.afterClone = (R, source, copy, deep, fallback) => {
@@ -596,28 +597,37 @@ hooks.afterClone = (R, source, copy, deep, fallback) => {
   }
 }
 const clicking = new Set<number>()
-hooks.click = (R, id) => {
+hooks.click = (R, id, source) => {
   if (isDisabledFormControl(id) || clicking.has(id)) {
     return
   }
   clicking.add(id)
   try {
-    clickElement(R, id)
+    clickElement(R, id, source)
   } finally {
     clicking.delete(id)
   }
 }
-const clickElement = (R: Realm, id: number): void => {
+const clickElement = (R: Realm, id: number, source?: Record<string, unknown>): void => {
   const element = wrap(id)!
-  const event = createEvent(R, IFACE.PointerEvent ?? IFACE.MouseEvent, 'click', {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    view: R.window === undefined ? null : windowObject(R.window),
-    detail: 1,
-    pointerId: -1,
-    pointerType: '',
-  })
+  const event = createEvent(
+    R,
+    IFACE.PointerEvent ?? IFACE.MouseEvent,
+    'click',
+    {
+      detail: 1,
+      pointerId: -1,
+      pointerType: '',
+      ...source,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      relatedTarget: null,
+      view: R.window === undefined ? null : windowObject(R.window),
+    },
+    undefined,
+    source !== undefined,
+  )
   dispatch(R, Platform.unwrap(event)!, element)
 }
 
