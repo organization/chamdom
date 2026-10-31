@@ -1013,7 +1013,7 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   const url = source === null || source === '' ? null : parseURL(ownerDocumentOf(element), source)
   const withoutFragment = (href: string): string => href.split('#')[0]
   for (
-    let ancestor: Realm | undefined = parent;
+    let ancestor: Realm | undefined = url?.protocol === 'about:' ? undefined : parent;
     url !== null && ancestor !== undefined;
     ancestor = ancestor.frame?.parent
   ) {
