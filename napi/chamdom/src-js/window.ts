@@ -20,12 +20,14 @@ import { type CSSError, createRealm, type Realm } from './realm.ts'
 import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
+  consumingPreloads,
   delayLoad,
   loadDocument,
   runScript,
   startParser,
   syncResources,
   whenLoaded,
+  withoutPreloads,
   type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
@@ -274,7 +276,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = blobResources(options.fetchResource)
+  R.fetchResource = consumingPreloads(R, blobResources(withoutPreloads(options.fetchResource)))
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
