@@ -1,4 +1,4 @@
-import { IFACE } from '../generated/ids.ts'
+import { END, IFACE } from '../generated/ids.ts'
 import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName, isConnected } from '../native.ts'
@@ -451,23 +451,184 @@ export function ownerSheet(R: Realm, self: Platform): object | null {
   return sheet === 0 ? null : sheetObject(R, sheet, ownerDocumentOf(id))
 }
 
-export function adoptedSheets(self: Platform): object[] {
-  return (NodeImpl.extra(self as NodeImpl).adopted as object[] | undefined) ?? []
+const isArrayIndex = (key: string | symbol): key is string =>
+  typeof key === 'string' && /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) < 2 ** 32 - 1
+
+function toPropertyDescriptor(R: Realm, value: unknown): PropertyDescriptor {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
+    throw new R.intrinsics.TypeError('A property descriptor must be an object.')
+  }
+  const source = value as Record<string, unknown>
+  const descriptor: PropertyDescriptor = {}
+  if ('enumerable' in source) {
+    descriptor.enumerable = Boolean(source.enumerable)
+  }
+  if ('configurable' in source) {
+    descriptor.configurable = Boolean(source.configurable)
+  }
+  if ('value' in source) {
+    descriptor.value = source.value
+  }
+  if ('writable' in source) {
+    descriptor.writable = Boolean(source.writable)
+  }
+  for (const name of ['get', 'set'] as const) {
+    if (name in source) {
+      const accessor = source[name]
+      if (accessor !== undefined && typeof accessor !== 'function') {
+        throw new R.intrinsics.TypeError(`The ${name} of a property descriptor must be a function.`)
+      }
+      descriptor[name] = accessor as () => unknown
+    }
+  }
+  if (('get' in descriptor || 'set' in descriptor) && ('value' in descriptor || 'writable' in descriptor)) {
+    throw new R.intrinsics.TypeError('A property descriptor cannot be both an accessor and a data descriptor.')
+  }
+  return descriptor
+}
+
+function observableArray(
+  R: Realm,
+  backing: unknown[],
+  convert: (value: unknown) => unknown,
+  changed: () => void,
+): object {
+  const setLength = (value: unknown): boolean => {
+    const length = Number(value) >>> 0
+    if (length !== Number(value)) {
+      throw new R.intrinsics.RangeError('Invalid array length.')
+    }
+    if (length > backing.length) {
+      return false
+    }
+    if (length < backing.length) {
+      backing.length = length
+      changed()
+    }
+    return true
+  }
+  const setIndex = (key: string, value: unknown): boolean => {
+    const index = Number(key)
+    if (index > backing.length) {
+      return false
+    }
+    backing[index] = convert(value)
+    changed()
+    return true
+  }
+  const isAccessor = (descriptor: PropertyDescriptor): boolean => 'get' in descriptor || 'set' in descriptor
+  return new Proxy(new R.intrinsics.Array(), {
+    defineProperty(target, key, descriptorObject) {
+      const descriptor = toPropertyDescriptor(R, descriptorObject)
+      if (key === 'length') {
+        if (
+          isAccessor(descriptor) ||
+          descriptor.configurable === true ||
+          descriptor.enumerable === true ||
+          descriptor.writable === false
+        ) {
+          return false
+        }
+        return 'value' in descriptor ? setLength(descriptor.value) : true
+      }
+      if (isArrayIndex(key)) {
+        if (
+          isAccessor(descriptor) ||
+          descriptor.configurable === false ||
+          descriptor.enumerable === false ||
+          descriptor.writable === false
+        ) {
+          return false
+        }
+        return 'value' in descriptor ? setIndex(key, descriptor.value) : true
+      }
+      return Reflect.defineProperty(target, key, descriptor)
+    },
+    deleteProperty(target, key) {
+      if (key === 'length') {
+        return false
+      }
+      if (isArrayIndex(key)) {
+        if (Number(key) !== backing.length - 1) {
+          return false
+        }
+        backing.length--
+        changed()
+        return true
+      }
+      return Reflect.deleteProperty(target, key)
+    },
+    get(target, key, receiver) {
+      if (key === 'length') {
+        return backing.length
+      }
+      return isArrayIndex(key) ? backing[Number(key)] : Reflect.get(target, key, receiver)
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        return { value: backing.length, writable: true, enumerable: false, configurable: false }
+      }
+      if (isArrayIndex(key)) {
+        const index = Number(key)
+        return index < backing.length
+          ? { value: backing[index], writable: true, enumerable: true, configurable: true }
+          : undefined
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key)
+    },
+    has(target, key) {
+      if (key === 'length') {
+        return true
+      }
+      return isArrayIndex(key) ? Number(key) < backing.length : Reflect.has(target, key)
+    },
+    ownKeys: (target) => [...backing.map((_, index) => `${index}`), ...Reflect.ownKeys(target)],
+    preventExtensions: () => false,
+    set(target, key, value, receiver) {
+      if (key === 'length') {
+        return setLength(value)
+      }
+      return isArrayIndex(key) ? setIndex(key, value) : Reflect.set(target, key, value, receiver)
+    },
+  })
+}
+
+function adoptableSheet(R: Realm, self: Platform, value: unknown): object {
+  const target = Platform.target(value, IFACE.CSSStyleSheet, END[IFACE.CSSStyleSheet])
+  if (target === null) {
+    throw new R.intrinsics.TypeError('The value is not a CSSStyleSheet.')
+  }
+  const state = sheetState(target)
+  if (!state.constructed || state.document !== ownerDocumentOf(idOfSelf(self))) {
+    throw domException(R, 'NotAllowedError', 'Only stylesheets constructed for this document can be adopted.')
+  }
+  return value as object
+}
+
+const adoptedBacking = (self: Platform): object[] =>
+  ((NodeImpl.extra(self as NodeImpl).adopted as object[] | undefined) ??= [])
+
+function commitAdopted(self: Platform): void {
+  const handles = adoptedBacking(self).map((value) => sheetState(Platform.unwrap(value)!).sheet)
+  binding.setAdoptedSheets(idOfSelf(self), handles)
+}
+
+export function adoptedSheets(R: Realm, self: Platform): object {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  return (extra.adoptedArray ??= observableArray(
+    R,
+    adoptedBacking(self),
+    (value) => adoptableSheet(R, self, value),
+    () => commitAdopted(self),
+  )) as object
 }
 
 export function setAdoptedSheets(R: Realm, self: Platform, values: object[]): void {
-  const document = idOfSelf(self)
-  const handles: number[] = []
-  for (const value of values) {
-    const target = Platform.unwrap(value)!
-    const state = sheetState(target)
-    if (!state.constructed || state.document !== ownerDocumentOf(document)) {
-      throw domException(R, 'NotAllowedError', 'Only stylesheets constructed for this document can be adopted.')
-    }
-    handles.push(state.sheet)
-  }
-  NodeImpl.extra(self as NodeImpl).adopted = [...values]
-  binding.setAdoptedSheets(document, handles)
+  const sheets = values.map((value) => adoptableSheet(R, self, value))
+  const backing = adoptedBacking(self)
+  backing.length = 0
+  backing.push(...sheets)
+  commitAdopted(self)
 }
 
 interface ContainerQueryListState {
