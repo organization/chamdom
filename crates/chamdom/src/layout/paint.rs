@@ -17,13 +17,13 @@ use vello_cpu::kurbo::{
 };
 use vello_cpu::peniko::{Extend, Fill, FontData, ImageQuality, ImageSampler};
 use vello_cpu::{
-    Glyph, Image, ImageSource, PaintType, Pixmap, RasterizerSettings, RenderContext, RenderMode,
-    Resources, TargetInit,
+    Glyph, Image, ImageSource, Mask, PaintType, Pixmap, RasterizerSettings, RenderContext,
+    RenderMode, Resources, TargetInit,
 };
 
 use super::{
     DocumentLayout, Kind, LayoutBox, border_box, box_transform, content_box,
-    creates_stacking_context, padding_box, paint_children, z_index,
+    creates_stacking_context, padding_box, paint_children, text_rect, z_index,
 };
 use crate::canvas::Bitmap;
 use crate::tree::{NodeId, NodeType, Tree};
@@ -69,6 +69,12 @@ enum Item {
         transform: Affine,
         clip: Option<BezPath>,
         alpha: f32,
+    },
+    PushMask {
+        transform: Affine,
+        area: Rect,
+        tile: Rect,
+        image: Option<StdArc<Pixmap>>,
     },
     Pop,
     Nested {
@@ -198,6 +204,17 @@ impl Snapshot {
                     alpha.to_bits().hash(&mut hasher);
                 }
                 Item::Pop => 5u8.hash(&mut hasher),
+                Item::PushMask {
+                    transform,
+                    area,
+                    tile,
+                    image,
+                } => {
+                    7u8.hash(&mut hasher);
+                    rect(&mut hasher, transform, area);
+                    rect(&mut hasher, transform, tile);
+                    image.as_ref().map(StdArc::as_ptr).hash(&mut hasher);
+                }
                 Item::Nested {
                     transform,
                     origin,
@@ -222,6 +239,7 @@ pub(crate) struct Drawables {
     images: HashMap<NodeId, (u32, bool)>,
     contexts: HashMap<NodeId, (u32, bool)>,
     frames: HashMap<NodeId, (NodeId, bool)>,
+    sources: HashMap<NodeId, String>,
     css_images: HashMap<String, Option<(StdArc<Pixmap>, bool)>>,
     scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
@@ -239,6 +257,7 @@ impl Drawables {
         self.contexts.retain(|&node, _| live(node));
         self.frames
             .retain(|&node, &mut (document, _)| live(node) && live(document));
+        self.sources.retain(|&node, _| live(node));
     }
 
     fn insert(&mut self, snapshot: StdArc<Snapshot>) -> u32 {
@@ -368,6 +387,35 @@ fn inset_radii(
     )
 }
 
+fn svg_attributes(tree: &Tree, element: NodeId) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    if let Some(record) = tree.element(element) {
+        for attribute in &record.attributes {
+            if attribute.name.ns == ns!() {
+                map.insert(attribute.name.local.to_string(), attribute.value.clone());
+            }
+        }
+    }
+    map
+}
+
+fn fill_rule(svg: &style::properties::style_structs::InheritedSVG) -> Fill {
+    if svg.fill_rule == style::values::generics::basic_shape::FillRule::Evenodd {
+        Fill::EvenOdd
+    } else {
+        Fill::NonZero
+    }
+}
+
+fn has_mask(style: &ComputedValues) -> bool {
+    style
+        .get_svg()
+        .mask_image
+        .0
+        .iter()
+        .any(|image| !matches!(image, StyloImage::None))
+}
+
 fn clips_overflow(item: &LayoutBox) -> bool {
     let overflow = stylo_taffy::TaffyStyloStyle::new(&*item.style, item.flags).overflow();
     overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
@@ -443,6 +491,7 @@ impl<'a> Painter<'a> {
                 alpha: opacity,
             });
         }
+        let masked = self.push_mask(index, transform);
         let mut negative = Vec::new();
         let mut flow = Vec::new();
         let mut positioned = Vec::new();
@@ -462,7 +511,10 @@ impl<'a> Painter<'a> {
                 continue;
             }
             let style = &child_box.style;
-            if creates_stacking_context(style) || box_transform(child_box).is_some() {
+            if creates_stacking_context(style)
+                || box_transform(child_box).is_some()
+                || has_mask(style)
+            {
                 let z = z_index(style).unwrap_or(0);
                 match z.cmp(&0) {
                     std::cmp::Ordering::Less => negative.push((z, child)),
@@ -503,9 +555,56 @@ impl<'a> Painter<'a> {
                 painter.context(child, transform);
             });
         }
+        if masked {
+            self.items.push(Item::Pop);
+        }
         if layered {
             self.items.push(Item::Pop);
         }
+    }
+
+    fn push_mask(&mut self, index: usize, transform: Affine) -> bool {
+        let item = &self.layout.boxes[index];
+        let Some(url) = item
+            .style
+            .get_svg()
+            .mask_image
+            .0
+            .iter()
+            .find_map(|image| match image {
+                StyloImage::Url(url) => Some(url.url().map(|url| url.as_str().to_owned())),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        let image = match url
+            .as_ref()
+            .map(|url| (url, self.tree.drawables.css_images.get(url)))
+        {
+            Some((_, Some(Some((image, true))))) => Some(image.clone()),
+            Some((url, None)) => {
+                self.missing.push(url.clone());
+                None
+            }
+            _ => None,
+        };
+        let area = rect(border_box(item));
+        let tile = image.as_ref().map_or(area, |image| {
+            Rect::new(
+                area.x0,
+                area.y0,
+                area.x0 + f64::from(image.width()),
+                area.y0 + f64::from(image.height()),
+            )
+        });
+        self.items.push(Item::PushMask {
+            transform,
+            area,
+            tile,
+            image,
+        });
+        true
     }
 
     fn fill(&mut self, transform: Affine, path: BezPath, rule: Fill, color: AlphaColor<Srgb>) {
@@ -705,16 +804,54 @@ impl<'a> Painter<'a> {
         }
         let area = content_box(item);
         let (left, top) = (area.left, area.top);
-        for line in text.lines() {
+        let first_line = self.first_line_style(index);
+        for (number, line) in text.lines().enumerate() {
+            let line_style = first_line.as_ref().filter(|_| number == 0);
+            if let Some(style) = line_style {
+                let background =
+                    srgb(&style.resolve_color(&style.get_background().background_color));
+                let extent = line
+                    .items()
+                    .filter_map(|entry| match entry {
+                        PositionedLayoutItem::GlyphRun(run) => {
+                            let metrics = run.run().font_metrics();
+                            let [x, y, width, height] = text_rect(
+                                item,
+                                run.offset(),
+                                run.baseline() - metrics.ascent,
+                                run.advance(),
+                                metrics.ascent + metrics.descent,
+                            );
+                            Some(Rect::new(
+                                f64::from(x),
+                                f64::from(y),
+                                f64::from(x + width),
+                                f64::from(y + height),
+                            ))
+                        }
+                        PositionedLayoutItem::InlineBox(_) => None,
+                    })
+                    .reduce(|a, b| a.union(b));
+                if let Some(extent) = extent {
+                    self.fill(transform, extent.to_path(0.1), Fill::NonZero, background);
+                }
+            }
             for entry in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = entry else {
                     continue;
                 };
-                let Some((color, visible)) = self.text_color(run.style().brush, item) else {
+                let Some((mut color, visible)) = self.text_color(run.style().brush, item) else {
                     continue;
                 };
                 if !visible {
                     continue;
+                }
+                if let Some(style) = line_style
+                    && NodeId::new(run.style().brush)
+                        .and_then(|node| self.tree.parent(node))
+                        .is_some_and(|parent| parent == item.element)
+                {
+                    color = srgb(&style.get_inherited_text().color);
                 }
                 let glyphs: Vec<Glyph> = run
                     .positioned_glyphs()
@@ -742,6 +879,198 @@ impl<'a> Painter<'a> {
                 });
             }
         }
+    }
+
+    fn svg(&mut self, root: NodeId, area: Rect, transform: Affine) {
+        let attributes = svg_attributes(self.tree, root);
+        let view_box = attributes
+            .get("viewBox")
+            .map(|text| crate::canvas::svg::numbers(text))
+            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+        let (base, viewport) = match view_box {
+            Some(values) => {
+                let scale = (area.width() / values[2]).min(area.height() / values[3]);
+                let x = area.x0 + (area.width() - values[2] * scale) / 2.0 - values[0] * scale;
+                let y = area.y0 + (area.height() - values[3] * scale) / 2.0 - values[1] * scale;
+                (
+                    Affine::new([scale, 0.0, 0.0, scale, x, y]),
+                    (values[2], values[3]),
+                )
+            }
+            None => (
+                Affine::translate((area.x0, area.y0)),
+                (area.width(), area.height()),
+            ),
+        };
+        self.items.push(Item::Push {
+            transform,
+            clip: Some(area.to_path(0.1)),
+            alpha: 1.0,
+        });
+        self.svg_children(root, transform * base, viewport, 0);
+        self.items.push(Item::Pop);
+    }
+
+    fn svg_children(
+        &mut self,
+        parent: NodeId,
+        transform: Affine,
+        viewport: (f64, f64),
+        depth: usize,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        let tree = self.tree;
+        let children: Vec<NodeId> = tree.children(parent).collect();
+        for child in children {
+            let Some(record) = tree.element(child) else {
+                continue;
+            };
+            if record.name.ns != ns!(svg) {
+                continue;
+            }
+            let Some(style) = self.layout.styles.get(&child).cloned() else {
+                continue;
+            };
+            if style.get_box().display.is_none() {
+                continue;
+            }
+            let name = record.name.local.to_string();
+            if crate::canvas::svg::HIDDEN.contains(&name.as_str()) {
+                continue;
+            }
+            let attributes = svg_attributes(tree, child);
+            let local = transform
+                * attributes
+                    .get("transform")
+                    .map_or(Affine::IDENTITY, |text| crate::canvas::svg::transform(text));
+            let opacity = style.get_effects().opacity;
+            if opacity <= 0.0 {
+                continue;
+            }
+            if opacity < 1.0 {
+                self.items.push(Item::Push {
+                    transform: local,
+                    clip: None,
+                    alpha: opacity,
+                });
+            }
+            match name.as_str() {
+                "g" | "a" | "switch" => self.svg_children(child, local, viewport, depth + 1),
+                "svg" => {
+                    let x =
+                        crate::canvas::svg::length(attributes.get("x"), viewport.0).unwrap_or(0.0);
+                    let y =
+                        crate::canvas::svg::length(attributes.get("y"), viewport.1).unwrap_or(0.0);
+                    self.svg_children(
+                        child,
+                        local * Affine::translate((x, y)),
+                        viewport,
+                        depth + 1,
+                    );
+                }
+                "image" => {
+                    let value = |key: &str, basis: f64| {
+                        crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
+                    };
+                    if style.get_inherited_box().visibility == Visibility::Visible
+                        && let Some(&(handle, true)) = tree.drawables.images.get(&child)
+                        && let Some(bitmap) = tree.canvases.shared.image(handle)
+                    {
+                        let x = value("x", viewport.0);
+                        let y = value("y", viewport.1);
+                        let width = attributes
+                            .get("width")
+                            .map_or(f64::from(bitmap.pixmap.width()), |_| {
+                                value("width", viewport.0)
+                            });
+                        let height = attributes
+                            .get("height")
+                            .map_or(f64::from(bitmap.pixmap.height()), |_| {
+                                value("height", viewport.1)
+                            });
+                        self.items.push(Item::Image {
+                            transform: local,
+                            rect: Rect::new(x, y, x + width, y + height),
+                            image: bitmap.pixmap_in(&crate::canvas::Profile::srgb()),
+                            extend: None,
+                        });
+                    }
+                }
+                _ => {
+                    if style.get_inherited_box().visibility == Visibility::Visible
+                        && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
+                    {
+                        self.svg_shape(&style, &path, local, viewport);
+                    }
+                }
+            }
+            if opacity < 1.0 {
+                self.items.push(Item::Pop);
+            }
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn svg_shape(
+        &mut self,
+        style: &ComputedValues,
+        path: &BezPath,
+        transform: Affine,
+        viewport: (f64, f64),
+    ) {
+        use style::values::generics::svg::{SVGLength, SVGOpacity, SVGPaintKind};
+        let svg = style.get_inherited_svg();
+        let opacity = |value: &style::values::computed::SVGOpacity| match value {
+            SVGOpacity::Opacity(value) => value.clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        if let SVGPaintKind::Color(color) = &svg.fill.kind {
+            let mut color = srgb(&style.resolve_color(color));
+            color = color.multiply_alpha(opacity(&svg.fill_opacity));
+            self.fill(transform, path.clone(), fill_rule(svg), color);
+        }
+        if let SVGPaintKind::Color(color) = &svg.stroke.kind {
+            let width = match &svg.stroke_width {
+                SVGLength::LengthPercentage(length) => f64::from(
+                    length
+                        .0
+                        .resolve(style::values::computed::Length::new(
+                            (viewport.0.hypot(viewport.1) / std::f64::consts::SQRT_2) as f32,
+                        ))
+                        .px(),
+                ),
+                SVGLength::ContextValue => 1.0,
+            };
+            if width > 0.0 {
+                let color =
+                    srgb(&style.resolve_color(color)).multiply_alpha(opacity(&svg.stroke_opacity));
+                let outline = vello_cpu::kurbo::stroke(
+                    path.iter(),
+                    &vello_cpu::kurbo::Stroke::new(width),
+                    &vello_cpu::kurbo::StrokeOpts::default(),
+                    0.1,
+                );
+                self.fill(transform, outline, Fill::NonZero, color);
+            }
+        }
+    }
+
+    fn first_line_style(&self, index: usize) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        let layout = self.layout;
+        let item = &layout.boxes[index];
+        let element = item.element;
+        let &principal = layout.principal.get(&element)?;
+        if principal != index && layout.boxes[principal].children.first() != Some(&index) {
+            return None;
+        }
+        let primary = layout.styles.get(&element)?;
+        self.tree.pseudo_style(
+            element,
+            style::selector_parser::PseudoElement::FirstLine,
+            primary,
+        )
     }
 
     fn frame(
@@ -814,6 +1143,21 @@ impl<'a> Painter<'a> {
                     extend: None,
                 });
             }
+        } else if let Some(url) = tree.drawables.sources.get(&element) {
+            match tree.drawables.css_images.get(url) {
+                Some(Some((image, true))) => self.items.push(Item::Image {
+                    transform,
+                    rect: area,
+                    image: image.clone(),
+                    extend: None,
+                }),
+                Some(_) => {}
+                None => self.missing.push(url.clone()),
+            }
+        } else if tree.element(element).is_some_and(|record| {
+            record.name.ns == ns!(svg) && record.name.local == local_name!("svg")
+        }) {
+            self.svg(element, area, transform);
         } else if tree.is_html_element(element, &local_name!("iframe")) {
             if let Some(&(document, true)) = tree.drawables.frames.get(&element)
                 && let Some(layout) = tree.layouts.get(&document)
@@ -956,6 +1300,38 @@ impl Snapshot {
                     render.push_layer(clip.as_ref(), None, Some(*alpha), None, None);
                 }
                 Item::Pop => render.pop_layer(),
+                Item::PushMask {
+                    transform,
+                    area,
+                    tile,
+                    image,
+                } => {
+                    let mut layer = RenderContext::new(width, height);
+                    if let Some(image) = image {
+                        let mapping = Affine::translate((tile.x0, tile.y0))
+                            * Affine::scale_non_uniform(
+                                tile.width() / f64::from(image.width().max(1)),
+                                tile.height() / f64::from(image.height().max(1)),
+                            );
+                        layer.set_transform(scale * *transform);
+                        layer.set_paint_transform(mapping);
+                        layer.set_paint(image_paint(image.clone(), true));
+                        layer.fill_rect(area);
+                    }
+                    let mut alpha = Pixmap::new(width, height);
+                    layer.flush();
+                    layer.render_with(
+                        &mut alpha,
+                        &mut Resources::new(),
+                        RasterizerSettings {
+                            render_mode: RenderMode::OptimizeQuality,
+                            target_init: TargetInit::Clear(AlphaColor::TRANSPARENT),
+                            ..RasterizerSettings::default()
+                        },
+                    );
+                    render.set_transform(Affine::IDENTITY);
+                    render.push_layer(None, None, None, Some(Mask::new_alpha(&alpha)), None);
+                }
                 Item::Nested { .. } => {}
             }
         }
@@ -1410,6 +1786,13 @@ impl Tree {
         match context {
             Some(context) => self.drawables.contexts.insert(element, context),
             None => self.drawables.contexts.remove(&element),
+        };
+    }
+
+    pub fn set_drawable_source(&mut self, element: NodeId, url: Option<String>) {
+        match url {
+            Some(url) => self.drawables.sources.insert(element, url),
+            None => self.drawables.sources.remove(&element),
         };
     }
 

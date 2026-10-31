@@ -7,7 +7,7 @@ import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { type FetchedResource, resourceBody } from '../redirects.ts'
 import { canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
-import { originOf } from './document.ts'
+import { baseURL, originOf } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { createEvent, eventState, fire } from './events.ts'
 import { decodeDataUrl } from './fetch.ts'
@@ -507,7 +507,23 @@ function registerFrames(R: Realm, root: number, depth = 0): void {
     return
   }
   forEachDescendant(root, (id) => {
-    if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML || elementLocalName(id) !== 'iframe') {
+    if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML) {
+      return
+    }
+    const name = elementLocalName(id)
+    const source = name === 'embed' ? 'src' : name === 'object' ? 'data' : null
+    if (source !== null) {
+      const value = getAttributeValue(id, source)
+      let url: string | null = null
+      try {
+        url = value === null || value === '' ? null : new URL(value, baseURL(ownerDocumentOf(id))).href
+      } catch {
+        url = null
+      }
+      binding.drawableSetSource(id, url)
+      return
+    }
+    if (name !== 'iframe') {
       return
     }
     const view = hooks.contentWindow(id)

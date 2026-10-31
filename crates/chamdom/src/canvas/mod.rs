@@ -2,7 +2,7 @@ pub mod color;
 pub mod image;
 pub mod path;
 pub mod profile;
-mod svg;
+pub(crate) mod svg;
 pub mod text;
 
 use std::sync::{Arc, OnceLock};
