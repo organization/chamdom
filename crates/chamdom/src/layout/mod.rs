@@ -2535,7 +2535,7 @@ impl Pass<'_> {
                     width: (inline_box.width - margin.left - margin.right).max(0.0),
                     height: (inline_box.height - margin.top - margin.bottom).max(0.0),
                 };
-                let child_output = self.compute_child_layout(
+                let mut child_output = self.compute_child_layout(
                     node,
                     LayoutInput {
                         known_dimensions: known.map(Some),
@@ -2543,14 +2543,19 @@ impl Pass<'_> {
                         ..child_inputs
                     },
                 );
+                let location = Point {
+                    x: inset.left + inline_box.x + margin.left,
+                    y: inset.top + inline_box.y + margin.top,
+                };
+                child_output.oof_candidates.translate(location);
+                output
+                    .oof_candidates
+                    .append(&mut child_output.oof_candidates);
                 self.set_unrounded_layout(
                     node,
                     &Layout {
                         order,
-                        location: Point {
-                            x: inset.left + inline_box.x + margin.left,
-                            y: inset.top + inline_box.y + margin.top,
-                        },
+                        location,
                         size: child_output.size,
                         scrollable_overflow_rect: child_output.scrollable_overflow_rect,
                         scrollbar_size: Size::ZERO,
