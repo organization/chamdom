@@ -516,10 +516,11 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn is_drawable_element(&self) -> bool {
-        if self
+        if !self
             .0
-            .attribute(&ns!(), &html5ever::LocalName::from("drawable"))
-            .is_none()
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "drawable")
         {
             return false;
         }
@@ -1164,7 +1165,6 @@ const SVG_PRESENTATION_ATTRIBUTES: [&str; 20] = [
     "visibility",
 ];
 
-/// <https://svgwg.org/svg2-draft/styling.html#PresentationAttributes>
 fn svg_presentation_hints(attributes: &[crate::Attribute]) -> Option<PropertyDeclarationBlock> {
     let mut block = PropertyDeclarationBlock::new();
     for attribute in attributes {
