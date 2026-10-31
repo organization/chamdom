@@ -1051,7 +1051,7 @@ export function loadLink(id: number, changed = false): void {
   }
   const current = (): boolean => (read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href
   const apply = (text: string | null): void => {
-    binding.setLinkSource(id, alternate ? null : text)
+    binding.setLinkSource(id, alternate ? null : text, url?.href)
     if (url === null) {
       linkURLs.delete(id)
     } else {

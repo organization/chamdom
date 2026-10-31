@@ -181,6 +181,11 @@ pub fn set_content_type(document: u32, content_type: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_document_base(document: u32, fallback: String, base: Option<String>) {
+    with(|tree| tree.set_document_base(node(document), &fallback, base.as_deref()));
+}
+
+#[napi(catch_unwind)]
 pub fn set_default_language(document: u32, language: String) {
     with(|tree| tree.set_default_language(node(document), &language));
 }
@@ -1329,8 +1334,8 @@ pub fn take_resources() -> Uint32Array {
 }
 
 #[napi(catch_unwind)]
-pub fn set_link_source(element: u32, source: Option<String>) {
-    with(|tree| tree.set_link_source(node(element), source));
+pub fn set_link_source(element: u32, source: Option<String>, url: Option<String>) {
+    with(|tree| tree.set_link_source(node(element), source, url.as_deref()));
 }
 
 #[napi(catch_unwind)]
@@ -1344,8 +1349,8 @@ pub fn document_sheets(document: u32) -> Uint32Array {
 }
 
 #[napi(catch_unwind)]
-pub fn create_sheet(document: u32, media: Option<String>) -> u32 {
-    with(|tree| tree.create_sheet(node(document), media.as_deref()))
+pub fn create_sheet(document: u32, media: Option<String>, base: Option<String>) -> u32 {
+    with(|tree| tree.create_sheet(node(document), media.as_deref(), base.as_deref()))
 }
 
 #[napi(catch_unwind)]

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::iter;
 use std::num::NonZeroU32;
@@ -10,6 +11,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
+use style::stylesheets::UrlExtraData;
 use style::stylesheets::container_rule::ContainerScrollState;
 
 use crate::element::{Attribute, ElementRecord};
@@ -155,6 +157,9 @@ pub struct DocumentRecord {
     pub screen: Option<(f32, f32)>,
     pub preferences: Preferences,
     pub default_language: Option<String>,
+    pub fallback_base: Option<UrlExtraData>,
+    pub base_override: Option<UrlExtraData>,
+    pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -213,7 +218,7 @@ pub struct Tree {
     pub(crate) free_sheets: Vec<u32>,
     pub(crate) sheets_version: u32,
     pub(crate) owner_sheets: HashMap<NodeId, u32>,
-    pub(crate) link_sources: HashMap<NodeId, String>,
+    pub(crate) link_sources: HashMap<NodeId, (String, Option<UrlExtraData>)>,
     pub(crate) script_lines: HashMap<NodeId, u32>,
     pub(crate) locations: HashMap<NodeId, crate::parse::NodeLocation>,
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
