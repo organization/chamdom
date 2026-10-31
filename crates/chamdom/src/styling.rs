@@ -933,7 +933,9 @@ pub fn parse_pseudo(text: &str) -> Option<PseudoElement> {
             _ => return None,
         }
     }
-    pseudo.filter(PseudoElement::names_one_element)
+    pseudo.filter(|pseudo| {
+        pseudo.names_one_element() && !matches!(pseudo, PseudoElement::UnknownWebkit(..))
+    })
 }
 
 pub fn pseudo_element_name(text: &str) -> Option<String> {
