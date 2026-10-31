@@ -649,6 +649,13 @@ impl Element for ElementRef<'_> {
             .any(|class| case_sensitivity.eq_atom(class, name))
     }
 
+    fn has_class_prefix(&self, prefix: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
+        self.0
+            .classes()
+            .iter()
+            .any(|class| case_sensitivity.class_has_prefix(class, prefix))
+    }
+
     fn has_custom_state(&self, name: &AtomIdent) -> bool {
         self.0.custom_states.contains(&name.0)
     }

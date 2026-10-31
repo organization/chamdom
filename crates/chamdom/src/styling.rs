@@ -702,6 +702,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.light-dark.images.enabled", true);
         style_config::set_pref!("layout.css.has-selector.enabled", true);
         style_config::set_pref!("layout.css.nth-child-of.enabled", true);
+        style_config::set_pref!("layout.css.class-prefix-selector.enabled", true);
         style_config::set_pref!("layout.css.at-scope.enabled", true);
         style_config::set_pref!("layout.css.starting-style-at-rules.enabled", true);
         style_config::set_pref!("layout.css.properties-and-values.enabled", true);
