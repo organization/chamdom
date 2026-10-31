@@ -17,10 +17,12 @@ struct Style {
     stroke: Option<Color>,
     stroke_width: f64,
     fill_rule: Fill,
+    fill_opacity: f32,
+    stroke_opacity: f32,
     hidden: bool,
 }
 
-const HIDDEN: [&str; 10] = [
+pub(crate) const HIDDEN: [&str; 10] = [
     "defs",
     "clipPath",
     "mask",
@@ -61,13 +63,13 @@ fn number(value: Option<&String>) -> Option<f64> {
         .filter(|value: &f64| value.is_finite())
 }
 
-fn numbers(text: &str) -> Vec<f64> {
+pub(crate) fn numbers(text: &str) -> Vec<f64> {
     text.split(|character: char| character == ',' || character.is_whitespace())
         .filter_map(|part| part.parse().ok())
         .collect()
 }
 
-fn transform(text: &str) -> Affine {
+pub(crate) fn transform(text: &str) -> Affine {
     let mut affine = Affine::IDENTITY;
     for item in text.split_inclusive(')') {
         let Some((name, arguments)) = item.split_once('(') else {
@@ -105,8 +107,33 @@ fn paint(value: Option<&String>, inherited: Option<Color>) -> Option<Color> {
     }
 }
 
-fn shape(name: &str, attributes: &HashMap<String, String>) -> Option<BezPath> {
-    let value = |key: &str| number(attributes.get(key)).unwrap_or(0.0);
+pub(crate) fn length(value: Option<&String>, basis: f64) -> Option<f64> {
+    let text = value?.trim();
+    match text.strip_suffix('%') {
+        Some(percent) => percent
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(|percent| percent / 100.0 * basis),
+        None => number(value),
+    }
+}
+
+pub(crate) fn shape(
+    name: &str,
+    attributes: &HashMap<String, String>,
+    (width, height): (f64, f64),
+) -> Option<BezPath> {
+    let diagonal = width.hypot(height) / std::f64::consts::SQRT_2;
+    let value = |key: &str| {
+        let basis = match key {
+            "x" | "width" | "cx" | "rx" | "x1" | "x2" => width,
+            "y" | "height" | "cy" | "ry" | "y1" | "y2" => height,
+            _ => diagonal,
+        };
+        length(attributes.get(key), basis).unwrap_or(0.0)
+    };
     let path = match name {
         "rect" => Rect::new(
             value("x"),
@@ -143,12 +170,15 @@ fn shape(name: &str, attributes: &HashMap<String, String>) -> Option<BezPath> {
 
 fn draw(context: &mut Context2D, shared: &Shared, path: &BezPath, style: &Style) {
     if let Some(fill) = style.fill {
-        context.set_paint(false, Paint::Color(fill));
+        context.set_paint(false, Paint::Color(fill.multiply_alpha(style.fill_opacity)));
         context.fill_path(shared, &(style.transform * path.clone()), style.fill_rule);
     }
     if let Some(stroke) = style.stroke {
         context.set_transform(style.transform);
-        context.set_paint(true, Paint::Color(stroke));
+        context.set_paint(
+            true,
+            Paint::Color(stroke.multiply_alpha(style.stroke_opacity)),
+        );
         context.set_number(NumberProperty::LineWidth, style.stroke_width);
         context.stroke_path(shared, &(style.transform * path.clone()));
         context.set_transform(Affine::IDENTITY);
@@ -174,7 +204,29 @@ fn styled(style: &Style, name: &str, attributes: &HashMap<String, String>) -> St
             Some("nonzero") => Fill::NonZero,
             _ => style.fill_rule,
         },
+        fill_opacity: opacity(attributes.get("fill-opacity"), style.fill_opacity)
+            * opacity(attributes.get("opacity"), 1.0),
+        stroke_opacity: opacity(attributes.get("stroke-opacity"), style.stroke_opacity)
+            * opacity(attributes.get("opacity"), 1.0),
     }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn opacity(value: Option<&String>, inherited: f32) -> f32 {
+    let Some(text) = value.map(|value| value.trim()) else {
+        return inherited;
+    };
+    let parsed = match text.strip_suffix('%') {
+        Some(percent) => percent
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|value| value / 100.0),
+        None => text.parse::<f64>().ok(),
+    };
+    parsed
+        .filter(|value| value.is_finite())
+        .map_or(inherited, |value| value.clamp(0.0, 1.0) as f32)
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -183,6 +235,7 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Style> = Vec::new();
     let mut context: Option<Context2D> = None;
+    let mut viewport = (0.0, 0.0);
     let shared = Shared::default();
     loop {
         let (start, empty) = match reader.read_event().ok()? {
@@ -215,6 +268,9 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
                 (width, height, None) => (width.unwrap_or(300.0), height.unwrap_or(150.0)),
             };
             let (width, height) = (width.clamp(0.0, MAX_SIDE), height.clamp(0.0, MAX_SIDE));
+            viewport = view_box
+                .as_ref()
+                .map_or((width, height), |values| (values[2], values[3]));
             let transform = view_box
                 .filter(|values| values[2] > 0.0 && values[3] > 0.0)
                 .map_or(Affine::IDENTITY, |values| {
@@ -233,6 +289,8 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
                 stroke: None,
                 stroke_width: 1.0,
                 fill_rule: Fill::NonZero,
+                fill_opacity: 1.0,
+                stroke_opacity: 1.0,
                 hidden: false,
             };
             stack.push(styled(&Style { transform, ..root }, "svg", &attributes));
@@ -242,7 +300,7 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
         if let (false, Some(context), Some(path)) = (
             style.hidden,
             context.as_mut(),
-            shape(name.as_ref(), &attributes),
+            shape(name.as_ref(), &attributes, viewport),
         ) {
             draw(context, &shared, &path, &style);
         }

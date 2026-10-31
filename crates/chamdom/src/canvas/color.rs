@@ -34,6 +34,13 @@ impl Color {
         AlphaColor::new(components)
     }
 
+    #[must_use]
+    pub fn multiply_alpha(self, factor: f32) -> Self {
+        let mut color = self.0;
+        color.alpha *= factor.clamp(0.0, 1.0);
+        Self(color)
+    }
+
     pub fn is_transparent(self) -> bool {
         self.0.is_transparent()
     }
