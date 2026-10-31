@@ -1341,6 +1341,30 @@ impl Tree {
         }
     }
 
+    pub fn speculative_parse(&mut self, document: NodeId, context: NodeId) -> Option<NodeId> {
+        let parser = self.parsers.get(&document)?;
+        let mut html = String::new();
+        for queue in [&parser.written, &parser.input] {
+            let mut chunks = Vec::new();
+            while let Some(chunk) = queue.pop_front() {
+                html.push_str(&chunk);
+                chunks.push(chunk);
+            }
+            for chunk in chunks {
+                queue.push_back(chunk);
+            }
+        }
+        let log = self.suspend_mutation_log();
+        let fragment = FragmentOptions {
+            allow_shadow_roots: true,
+            ..FragmentOptions::default()
+        };
+        let (builder, scratch, options) = self.fragment_builder(context, true, fragment);
+        run_parser(builder, options, &html);
+        self.resume_mutation_log(log);
+        Some(scratch)
+    }
+
     pub fn node_location(&self, node: NodeId) -> Option<&NodeLocation> {
         self.locations.get(&node)
     }

@@ -438,6 +438,14 @@ pub fn parser_step(document: u32, written_only: bool) -> i32 {
 }
 
 #[napi(catch_unwind)]
+pub fn speculative_parse(document: u32, context: u32) -> u32 {
+    with(|tree| {
+        tree.speculative_parse(node(document), node(context))
+            .map_or(0, NodeId::get)
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn set_inner_html(element: u32, html: String) {
     with(|tree| tree.set_inner_html(node(element), &html));
 }

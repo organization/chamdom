@@ -1,18 +1,18 @@
 import vm from 'node:vm'
 
 import { domException } from './errors.ts'
-import { type DocumentState, baseURL, bodyOf, documentState, parseURL } from './impl/document.ts'
+import { type DocumentState, baseURL, bodyOf, documentState, fallbackBaseURL, parseURL } from './impl/document.ts'
 import { cePop, cePush, inheritParsedRegistry, throwsOnDynamicMarkupInsertion } from './impl/custom-elements.ts'
 import { noteMarkup } from './impl/dialog.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { eraseEventListeners, fire, reportException, withIncumbent } from './impl/events.ts'
 import { hooks } from './impl/hooks.ts'
 import { mutations } from './impl/mutations.ts'
-import { asciiLowercase } from './impl/node.ts'
+import { asciiLowercase, documentElementOf } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
-import { imageInserted, isImage } from './impl/image.ts'
+import { imageInserted, isImage, lazyAttribute, selectSource } from './impl/image.ts'
 import { mediaConnected } from './impl/embedded.ts'
 import {
   type ModuleScript,
@@ -25,7 +25,17 @@ import {
   runModuleScript,
   scriptOptions,
 } from './modules.ts'
-import { firstChildOf, following, isShadowRootId, kindOf, nextSiblingOf, rootOf } from './impl/tree.ts'
+import {
+  firstChildOf,
+  forEachDescendant,
+  following,
+  isElementId,
+  isShadowRootId,
+  kindOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './impl/tree.ts'
 import { loadImports, styleBlockFailed, styleSheetText, updateStyleBlock, whenImportsLoaded } from './impl/style.ts'
 import {
   CDATA_SECTION_NODE,
@@ -593,6 +603,155 @@ export function scriptSourceSet(script: number): void {
   }
 }
 
+const preloads = new WeakMap<Realm, Map<string, ReturnType<ResourceFetcher>>>()
+
+function preloadsOf(R: Realm): Map<string, ReturnType<ResourceFetcher>> {
+  let entries = preloads.get(R)
+  if (entries === undefined) {
+    entries = new Map()
+    preloads.set(R, entries)
+  }
+  return entries
+}
+const speculativeURLs = new WeakMap<DocumentState, Set<string>>()
+
+const unconsumed = new WeakMap<ResourceFetcher, ResourceFetcher>()
+
+export const withoutPreloads = (fetcher: ResourceFetcher | undefined): ResourceFetcher | undefined =>
+  fetcher === undefined ? undefined : (unconsumed.get(fetcher) ?? fetcher)
+
+export function consumingPreloads(R: Realm, fetcher: ResourceFetcher | undefined): ResourceFetcher | undefined {
+  if (fetcher === undefined) {
+    return undefined
+  }
+  const consuming: ResourceFetcher = (url, element, signal) => {
+    const entries = preloads.get(R)
+    const preloaded = entries?.get(url)
+    if (preloaded === undefined) {
+      return fetcher(url, element, signal)
+    }
+    entries!.delete(url)
+    return preloaded
+  }
+  unconsumed.set(consuming, fetcher)
+  return consuming
+}
+
+function eachSpeculativeElement(parent: number, shadow: boolean, visit: (id: number, shadow: boolean) => void): void {
+  for (let child = firstChildOf(parent); child !== 0; child = nextSiblingOf(child)) {
+    if (kindOf(child) !== ELEMENT_NODE) {
+      continue
+    }
+    visit(child, shadow)
+    const root = binding.shadowRoot(child)
+    if (root !== 0) {
+      eachSpeculativeElement(root, true, visit)
+    }
+    eachSpeculativeElement(child, shadow, visit)
+  }
+}
+
+function hasBaseElement(document: number): boolean {
+  let found = false
+  forEachDescendant(document, (id) => {
+    found =
+      kindOf(id) === ELEMENT_NODE &&
+      namespaceOf(id) === NS_HTML &&
+      elementLocalName(id) === 'base' &&
+      getAttributeValue(id, 'href') !== null
+    return found
+  })
+  return found
+}
+
+const PRELOAD_DESTINATIONS = new Set(['fetch', 'font', 'image', 'script', 'style', 'track'])
+
+function speculativeSource(document: number, id: number): string | null {
+  if (isScript(id)) {
+    const type = scriptType(id)
+    return type === null ||
+      type === 'importmap' ||
+      (type === 'classic' && (getAttributeValue(id, 'nomodule') !== null || !runsForWindowLoad(id)))
+      ? null
+      : scriptSource(id)
+  }
+  if (isImage(id)) {
+    return lazyAttribute(id) ? null : (selectSource(id)?.url ?? null)
+  }
+  if (namespaceOf(id) !== NS_HTML) {
+    return null
+  }
+  switch (elementLocalName(id)) {
+    case 'link': {
+      const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
+      const type = getAttributeValue(id, 'type')
+      const media = getAttributeValue(id, 'media')
+      const stylesheet =
+        rel.includes('stylesheet') &&
+        getAttributeValue(id, 'disabled') === null &&
+        (type === null || type === '' || asciiLowercase(stripWhitespace(type)) === 'text/css') &&
+        !(rel.includes('alternate') && (getAttributeValue(id, 'title') ?? '') === '') &&
+        (media === null || binding.matchMedia(document, media))
+      const preload =
+        (rel.includes('preload') && PRELOAD_DESTINATIONS.has(asciiLowercase(getAttributeValue(id, 'as') ?? ''))) ||
+        (rel.includes('modulepreload') && modulesSupported)
+      return stylesheet || preload ? getAttributeValue(id, 'href') : null
+    }
+    case 'video':
+      return getAttributeValue(id, 'poster')
+    default:
+      return null
+  }
+}
+
+function speculate(R: Realm, document: number, script: number): void {
+  const parent = parentOf(script)
+  const context = isElementId(parent) ? parent : documentElementOf(document)
+  // ponytail: reparses all remaining input at every blocking script, O(input × scripts); keep one speculative parser running if that gets slow
+  const scratch = context === 0 || R.fetchResource === undefined ? 0 : binding.speculativeParse(document, context)
+  if (scratch === 0) {
+    return
+  }
+  const state = documentState(document)
+  const urls = speculativeURLs.get(state) ?? new Set<string>()
+  speculativeURLs.set(state, urls)
+  const entries = preloadsOf(R)
+  const fixedBase = hasBaseElement(document)
+  let base = baseURL(document)
+  let baseSet = fixedBase
+  try {
+    eachSpeculativeElement(documentElementOf(scratch), false, (id, shadow) => {
+      if (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'base') {
+        const href = getAttributeValue(id, 'href')
+        if (!shadow && !baseSet && href !== null) {
+          baseSet = true
+          try {
+            const url = new URL(href, fallbackBaseURL(document))
+            base = url.protocol === 'data:' || url.protocol === 'javascript:' ? base : url.href
+          } catch {}
+        }
+        return
+      }
+      const source = speculativeSource(document, id)
+      let url: string
+      try {
+        url = new URL(source ?? '', base).href
+      } catch {
+        return
+      }
+      if (source === null || source === '' || urls.has(url)) {
+        return
+      }
+      urls.add(url)
+      const fetched = R.fetchResource!(url, null, R.requests.signal)
+      fetched.catch(() => {})
+      entries.set(url, fetched)
+    })
+  } finally {
+    binding.releaseDocuments([scratch])
+  }
+}
+
 function flushWrites(document: number, session: ParserSession): void {
   if (session.writes !== '') {
     noteMarkup(session.writes)
@@ -620,6 +779,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
             session.fetching = false
             resumeParser(R, document, session)
           })
+          speculate(R, document, script)
         }
         return 0
       }
@@ -1027,6 +1187,9 @@ export function loadLink(id: number, changed = false): void {
   if (rel.includes('modulepreload') && modulesSupported) {
     preloadModule(R, document, id, href, changed)
   }
+  if (rel.includes('preload') && R.fetchResource !== undefined && R.loadSubresources) {
+    preloadLink(R, document, id, href, changed)
+  }
   const type = getAttributeValue(id, 'type')
   if (
     !rel.includes('stylesheet') ||
@@ -1122,6 +1285,38 @@ export function loadLink(id: number, changed = false): void {
     blockingSheets.set(document, blocking)
   }
   hooks.setTimeout(R, finish, 0)
+}
+
+function preloadLink(R: Realm, document: number, id: number, href: string | null, changed: boolean): void {
+  const url = href === null || href === '' ? null : parseURL(document, href)
+  if (
+    url === null ||
+    !PRELOAD_DESTINATIONS.has(asciiLowercase(getAttributeValue(id, 'as') ?? '')) ||
+    (changed && preloadedLinks.get(id) === url.href)
+  ) {
+    return
+  }
+  preloadedLinks.set(id, url.href)
+  const release = delayLoad(document)
+  const fetched = R.fetchResource!(url.href, wrap(id), R.requests.signal)
+  preloadsOf(R).set(url.href, fetched)
+  void fetched
+    .then(
+      (result) => resourceBody(result) !== null,
+      () => false,
+    )
+    .then((loaded) =>
+      hooks.setTimeout(
+        R,
+        () => {
+          if ((read(id, KIND) & CONNECTED) !== 0 && !R.requests.signal.aborted) {
+            fire(R, wrap(id)!, loaded ? 'load' : 'error')
+          }
+          release()
+        },
+        0,
+      ),
+    )
 }
 
 function preloadModule(R: Realm, document: number, id: number, href: string | null, changed: boolean): void {
