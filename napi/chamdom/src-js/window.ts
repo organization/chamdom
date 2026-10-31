@@ -349,6 +349,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     ReadableStream,
     WritableStream,
     TransformStream,
+    crypto: globalThis.crypto,
     ...fetchGlobals(R),
   }
   if (R.context === undefined) {
