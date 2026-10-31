@@ -1,7 +1,7 @@
 import { IFACE } from '../generated/ids.ts'
 import { typeError } from '../errors.ts'
 import { ELEMENT_NODE, binding } from '../native.ts'
-import { StateImpl } from '../objects.ts'
+import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
@@ -9,7 +9,7 @@ import { isScrollContainer, metrics, scrollPort, scrollingElementOf } from './ge
 import { hooks } from './hooks.ts'
 import { documentElementOf } from './node.ts'
 import { TimelineImpl, type TimelineState, timelineState } from './rendering.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { numericParts, unitValue } from './typed-om.ts'
 
 export interface Length {
@@ -158,6 +158,12 @@ function evaluate(tokens: Token[]): Linear | null {
   }
   const value = expression()
   return value !== null && position === tokens.length ? value : null
+}
+
+export function parseNumber(text: string): number | null {
+  const tokens = tokenize(text.trim())
+  const value = tokens === null || tokens.length === 0 ? null : evaluate(tokens)
+  return value !== null && value.scalar ? value.px : null
 }
 
 export function parseLength(text: string): Length | null {
@@ -329,7 +335,21 @@ function resolveInset(inset: Inset, source: number, side: string, client: number
   return (inset.pct / 100) * client + inset.px
 }
 
+const detached = (state: ProgressState): boolean => {
+  const R = state.realm
+  return (
+    (R.window !== undefined && EventTargetStateImpl.state(R.window).closed) ||
+    [state.owner, state.subject, state.declared, state.source].some(
+      (node) => node !== 0 && (kindOf(node) !== ELEMENT_NODE || ownerDocumentOf(node) !== R.document),
+    )
+  )
+}
+
 function takeSnapshot(state: ProgressState): Snapshot | null {
+  if (detached(state)) {
+    state.resolved = 0
+    return null
+  }
   const source = sourceOf(state)
   state.resolved = source
   if (source === 0 || kindOf(source) !== ELEMENT_NODE || !binding.isBeingRendered(source)) {
@@ -408,7 +428,7 @@ export function progressTime(timeline: TimelineState): number | null {
   return snapshot === null ? null : ((snapshot.offset - snapshot.start) / (snapshot.end - snapshot.start)) * 100
 }
 
-export function resolveRange(timeline: TimelineState, range: RangeSpec, end: boolean): number | null {
+export function resolveRange(timeline: TimelineState, range: RangeSpec, end: boolean, strict = false): number | null {
   if (range === 'normal') {
     return end ? 100 : 0
   }
@@ -416,10 +436,11 @@ export function resolveRange(timeline: TimelineState, range: RangeSpec, end: boo
   if (snapshot === null) {
     return null
   }
-  const [from, to] =
-    range.name === null
-      ? [snapshot.start, snapshot.end]
-      : (snapshot.ranges.get(range.name) ?? [snapshot.start, snapshot.end])
+  const named = range.name === null ? undefined : snapshot.ranges.get(range.name)
+  if (named === undefined && range.name !== null && strict) {
+    return null
+  }
+  const [from, to] = named ?? [snapshot.start, snapshot.end]
   const offset = from + (range.offset.pct / 100) * (to - from) + range.offset.px
   return ((offset - snapshot.start) / (snapshot.end - snapshot.start)) * 100
 }
@@ -499,41 +520,54 @@ function scopes(element: number, name: string): boolean {
   return value === 'all' || (value !== 'none' && value.split(/,\s*/).includes(name))
 }
 
-function namedTimeline(R: Realm, owner: number, name: string): object | null {
-  for (let node = owner; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
-    let found: [number, 'scroll' | 'view'] | null = null
-    const own = declares(node, name)
-    if (own !== null) {
-      found = [node, own]
-    } else if (scopes(node, name)) {
-      const matches: [number, 'scroll' | 'view'][] = []
-      forEachDescendant(node, (id) => {
-        if (id !== node && kindOf(id) === ELEMENT_NODE) {
-          const kind = declares(id, name)
-          if (kind !== null) {
-            matches.push([id, kind])
-          }
-        }
-        return false
-      })
-      if (matches.length !== 1) {
-        return cached(wrap(node)!, `inactive:${name}`, () => newProgressTimeline(R, IFACE.ScrollTimeline, { ...BLANK }))
+function lastDeclaring(root: number, name: string): [number, 'scroll' | 'view'] | null {
+  let found: [number, 'scroll' | 'view'] | null = null
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (kindOf(node) === ELEMENT_NODE) {
+      if (node !== root && scopes(node, name)) {
+        continue
       }
-      found = matches[0]
+      const kind = declares(node, name)
+      if (kind !== null) {
+        found = [node, kind]
+      }
     }
-    if (found !== null) {
-      const [element, kind] = found
-      return cached(wrap(element)!, `${kind}:${name}`, () =>
-        newProgressTimeline(R, kind === 'view' ? IFACE.ViewTimeline : IFACE.ScrollTimeline, {
-          ...BLANK,
-          view: kind === 'view',
-          declared: element,
-          name,
-        }),
-      )
+    const children: number[] = []
+    for (let child = firstChildOf(node); child !== 0; child = nextSiblingOf(child)) {
+      children.push(child)
+    }
+    stack.push(...children.reverse())
+  }
+  return found
+}
+
+export function unresolvedTimeline(R: Realm): object {
+  return cached(wrap(R.document)!, 'unresolved', () => newProgressTimeline(R, IFACE.ScrollTimeline, { ...BLANK }))
+}
+
+function namedTimeline(R: Realm, owner: number, name: string): object {
+  let scope = 0
+  for (let node = owner; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+    if (scopes(node, name)) {
+      scope = node
+      break
     }
   }
-  return null
+  const found = lastDeclaring(scope === 0 ? ownerDocumentOf(owner) : scope, name)
+  if (found === null) {
+    return unresolvedTimeline(R)
+  }
+  const [element, kind] = found
+  return cached(wrap(element)!, `${kind}:${name}`, () =>
+    newProgressTimeline(R, kind === 'view' ? IFACE.ViewTimeline : IFACE.ScrollTimeline, {
+      ...BLANK,
+      view: kind === 'view',
+      declared: element,
+      name,
+    }),
+  )
 }
 
 export function cssTimeline(R: Realm, owner: number, spec: string): object | null | undefined {
@@ -618,12 +652,15 @@ const ScrollTimeline = {
   },
   get_source(_: Realm, self: Platform): object | null {
     const state = progressOf(self)
+    if (detached(state)) {
+      return null
+    }
     const source = state.view || state.owner !== 0 || state.declared !== 0 ? sourceOf(state) : state.source
     return source === 0 ? null : wrap(source)
   },
   get_axis(_: Realm, self: Platform): string {
     const state = progressOf(self)
-    if (state.declared !== 0) {
+    if (state.declared !== 0 && !detached(state)) {
       refreshDeclared(state)
     }
     return state.axis
@@ -648,6 +685,9 @@ const ViewTimeline = {
   },
   get_subject(_: Realm, self: Platform): object | null {
     const state = progressOf(self)
+    if (detached(state)) {
+      return null
+    }
     if (state.declared !== 0) {
       refreshDeclared(state)
     }

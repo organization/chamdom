@@ -1728,6 +1728,8 @@ pub fn serialize_xml_children(target: u32, require_well_formed: bool) -> Either<
 #[napi(object)]
 pub struct KeyframeData {
     pub offset: f64,
+    pub range: String,
+    pub range_offset: f64,
     pub easing: String,
     pub composite: u32,
     pub properties: Vec<String>,
@@ -1784,6 +1786,11 @@ pub fn animation_set_timeline(
             [range_start, range_end],
         );
     });
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_named_ranges(id: u32, values: Vec<f64>) {
+    with(|tree| tree.animation_set_named_ranges(id, &values));
 }
 
 #[napi(catch_unwind)]
@@ -1875,6 +1882,8 @@ pub fn effect_set_keyframes(id: u32, keyframes: Vec<KeyframeData>) {
         .into_iter()
         .map(|keyframe| chamdom::KeyframeInput {
             offset: keyframe.offset,
+            range: keyframe.range,
+            range_offset: keyframe.range_offset,
             easing: keyframe.easing,
             composite: keyframe.composite,
             properties: keyframe.properties,
@@ -1890,6 +1899,8 @@ pub fn effect_keyframes(id: u32) -> Vec<KeyframeData> {
         .into_iter()
         .map(|keyframe| KeyframeData {
             offset: keyframe.offset,
+            range: keyframe.range,
+            range_offset: keyframe.range_offset,
             easing: keyframe.easing,
             composite: keyframe.composite,
             properties: keyframe.properties,

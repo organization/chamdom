@@ -15,11 +15,13 @@ import {
   type RangeSpec,
   cssTimeline,
   isProgressTimeline,
+  parseNumber,
   parseRange,
   progressTime,
   rangeFrom,
   rangeValue,
   resolveRange,
+  unresolvedTimeline,
   updateProgressTimelines,
 } from './scroll-timelines.ts'
 import { numericParts, unitValue } from './typed-om.ts'
@@ -44,8 +46,14 @@ interface Deferred {
   settled: boolean
 }
 
+interface TimelineOffset {
+  name: string
+  pct: number
+}
+
 interface Keyframe {
   offset: number | null
+  range?: TimelineOffset | null
   computedOffset: number
   easing: string
   composite: string
@@ -99,6 +107,7 @@ interface AnimationState {
   timelineSpec: string[] | null
   timelineOverride: boolean
   rangeOverride: boolean
+  named: number[]
 }
 
 class AnimationImpl extends EventTargetStateImpl<AnimationState> {}
@@ -348,6 +357,7 @@ function updateRange(state: AnimationState): void {
     state.range = range
     pushTimeline(state)
   }
+  updateNamedRanges(state)
 }
 
 function autoAlignStart(state: AnimationState): void {
@@ -734,8 +744,13 @@ function setTimeline(state: AnimationState, timeline: object | null): void {
     } else if (previousState === 'paused' && progress !== null) {
       state.holdTime = progress * effectEnd(state)
     }
-  } else if (fromFinite && progress !== null) {
-    setCurrentTime(state, progress * effectEnd(state))
+  } else {
+    state.autoAlign = false
+    if (fromFinite && progress !== null) {
+      setCurrentTime(state, progress * effectEnd(state))
+    } else if (state.pendingPlay && state.startTime === null && state.holdTime === null) {
+      state.holdTime = 0
+    }
   }
   if (state.startTime !== null) {
     state.holdTime = null
@@ -798,6 +813,7 @@ function newAnimation(R: Realm, rust: number, kind: number, newTarget?: Function
     timelineSpec: null,
     timelineOverride: false,
     rangeOverride: false,
+    named: [],
   } as unknown as AnimationState
   const self = create(R, iface, AnimationImpl, [state], newTarget)
   state.self = self
@@ -1094,14 +1110,16 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
         throw new R.intrinsics.TypeError('Each keyframe must be an object.')
       }
       const object = (item ?? {}) as Record<string, unknown>
-      const offset = toOffset(R, object.offset)
+      const range = timelineOffset(R, object.offset)
+      const raw = typeof object.offset === 'string' ? parseNumber(object.offset) : object.offset
+      const offset = range === null ? toOffset(R, raw) : null
       const easing = object.easing === undefined ? 'linear' : String(object.easing)
       const composite = toComposite(R, object.composite)
       const properties: [string, string][] = animationProperties(object).map(([key, name]) => [
         name,
         String(object[key]),
       ])
-      return { offset, computedOffset: 0, easing, composite, properties }
+      return { offset, range, computedOffset: 0, easing, composite, properties }
     })
     let last = Number.NEGATIVE_INFINITY
     for (const keyframe of keyframes) {
@@ -1126,8 +1144,57 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
     }
     keyframe.easing = parsed
   }
-  computeOffsets(keyframes)
+  computeOffsets(keyframes.filter((keyframe) => (keyframe.range ?? null) === null))
   return keyframes
+}
+
+function timelineOffset(R: Realm, value: unknown): TimelineOffset | null {
+  if (typeof value === 'string' && parseNumber(value) === null) {
+    const parsed = parseRange(value, false)
+    if (parsed === null || parsed === 'normal' || parsed.name === null || parsed.offset.px !== 0) {
+      throw new R.intrinsics.TypeError(`'${value}' is not a valid keyframe offset.`)
+    }
+    return { name: parsed.name, pct: parsed.offset.pct }
+  }
+  if (value !== null && typeof value === 'object' && numericParts(value) === null) {
+    const parsed = rangeFrom(R, value, false)
+    if (parsed === 'normal' || parsed.name === null || parsed.offset.px !== 0) {
+      throw new R.intrinsics.TypeError('A keyframe offset needs a timeline range name and a percentage.')
+    }
+    return { name: parsed.name, pct: parsed.offset.pct }
+  }
+  return null
+}
+
+const NAMED_RANGES = ['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll']
+
+function updateNamedRanges(state: AnimationState): void {
+  let named: number[] = []
+  if (state.timeline !== null && isProgress(state) && state.range !== null) {
+    const timeline = timelineState(state.timeline)
+    const [start, end] = state.range
+    named = NAMED_RANGES.flatMap((name) => {
+      const from = resolveRange(timeline, { name, offset: { pct: 0, px: 0 } }, false, true)
+      const to = resolveRange(timeline, { name, offset: { pct: 100, px: 0 } }, true, true)
+      return from === null || to === null || end === start
+        ? [Number.NaN, Number.NaN]
+        : [(from - start) / (end - start), (to - start) / (end - start)]
+    })
+  }
+  if (named.length !== state.named.length || named.some((value, index) => !Object.is(value, state.named[index]))) {
+    state.named = named
+    binding.animationSetNamedRanges(state.rust, named)
+  }
+}
+
+function computedTimelineOffset(effect: EffectState, range: TimelineOffset): number | null {
+  const named = effect.animation?.named ?? []
+  const index = NAMED_RANGES.indexOf(range.name)
+  if (named.length === 0 || index === -1) {
+    return null
+  }
+  const [from, to] = [named[index * 2], named[index * 2 + 1]]
+  return from + (range.pct / 100) * (to - from)
 }
 
 function listOf(value: unknown): unknown[] | null {
@@ -1220,6 +1287,8 @@ function pushKeyframes(effect: EffectState): void {
     effect.rust,
     effect.keyframes.map((keyframe) => ({
       offset: keyframe.computedOffset,
+      range: keyframe.range?.name ?? '',
+      rangeOffset: keyframe.range?.pct ?? Number.NaN,
       easing: keyframe.easing,
       composite: COMPOSITES.indexOf(keyframe.composite),
       properties: keyframe.properties.map(([name]) => name),
@@ -1359,6 +1428,9 @@ function relevant(state: AnimationState): boolean {
     return false
   }
   const current = currentTime(state)
+  if (current === null && isProgress(state)) {
+    return playState(state) !== 'idle'
+  }
   const result = computed(effect, current, state.playbackRate)
   if (result.activeTime !== null) {
     return true
@@ -1470,7 +1542,10 @@ const Animation = {
     sync()
     setEffect(animationOf(self), effect)
   },
-  get_timeline: (_: Realm, self: Platform) => animationOf(self).timeline,
+  get_timeline(_: Realm, self: Platform): object | null {
+    const state = animationOf(self)
+    return state.timeline !== null && state.timeline === unresolvedTimeline(state.realm) ? null : state.timeline
+  },
   set_timeline(_: Realm, self: Platform, timeline: object | null): void {
     sync()
     const state = animationOf(self)
@@ -1483,8 +1558,15 @@ const Animation = {
     const state = animationOf(self)
     state.pendingPlaybackRate = null
     const previous = currentTime(state)
+    const previousRate = state.playbackRate
     state.playbackRate = rate
-    if (previous !== null) {
+    if (isProgress(state) && state.startTime !== null) {
+      if (previousRate < 0 !== rate < 0) {
+        const [start, end] = state.range ?? [0, 100]
+        state.startTime = start + end - state.startTime
+      }
+      updateFinished(state, true, false)
+    } else if (previous !== null) {
       setCurrentTime(state, previous)
     } else {
       push(state)
@@ -1498,10 +1580,7 @@ const Animation = {
     const state = flushed(animationOf(self))
     return state.pendingPlay || state.pendingPause
   },
-  get_ready(_: Realm, self: Platform): Promise<unknown> {
-    sync()
-    return animationOf(self).ready.promise
-  },
+  get_ready: (_: Realm, self: Platform): Promise<unknown> => flushed(animationOf(self)).ready.promise,
   get_finished(_: Realm, self: Platform): Promise<unknown> {
     sync()
     return animationOf(self).finished.promise
@@ -1750,9 +1829,18 @@ const KeyframeEffect = {
     const effect = effectOf(self)
     const keyframes = effect.css ? cssKeyframes(effect) : effect.keyframes
     return keyframes.map((keyframe) => {
+      const range = keyframe.range ?? null
       const result = Object.assign(new R.intrinsics.Object(), {
-        offset: keyframe.offset,
-        computedOffset: keyframe.computedOffset,
+        offset:
+          range === null ? keyframe.offset : rangeValue(R, { name: range.name, offset: { pct: range.pct, px: 0 } }),
+        computedOffset:
+          range === null
+            ? keyframe.computedOffset
+            : effect.css
+              ? effect.animation !== null && effect.animation.named.length > 0
+                ? keyframe.computedOffset
+                : null
+              : computedTimelineOffset(effect, range),
         easing: keyframe.easing,
         composite: keyframe.composite,
       }) as unknown as Record<string, unknown>
@@ -1774,6 +1862,7 @@ const KeyframeEffect = {
 function cssKeyframes(effect: EffectState): Keyframe[] {
   return binding.effectKeyframes(effect.rust).map((keyframe) => ({
     offset: keyframe.offset,
+    range: keyframe.range === '' ? null : { name: keyframe.range, pct: keyframe.rangeOffset },
     computedOffset: keyframe.offset,
     easing: keyframe.easing,
     composite: COMPOSITES[keyframe.composite] ?? 'auto',
