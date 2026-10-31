@@ -310,6 +310,17 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
                     width: 50.0,
                     height: 27.0,
                 },
+                Some("image")
+                    if tree.image_sizes.contains_key(&element)
+                        || number_attribute(tree, element, &local_name!("width")).is_some()
+                        || number_attribute(tree, element, &local_name!("height")).is_some() =>
+                {
+                    concrete_size(
+                        natural_size(tree, element),
+                        number_attribute(tree, element, &local_name!("width")),
+                        number_attribute(tree, element, &local_name!("height")),
+                    )
+                }
                 Some("image") => {
                     let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
                     let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);

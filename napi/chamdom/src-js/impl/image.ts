@@ -54,8 +54,13 @@ const XLINK = 'http://www.w3.org/1999/xlink'
 
 const isSVGImage = (id: number): boolean => namespaceOf(id) === NS_SVG && elementLocalName(id) === 'image'
 
+const isImageInput = (id: number): boolean =>
+  namespaceOf(id) === NS_HTML &&
+  elementLocalName(id) === 'input' &&
+  asciiLowercase(getAttributeValue(id, 'type') ?? '') === 'image'
+
 export const isImage = (id: number): boolean =>
-  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img') || isSVGImage(id)
+  (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img') || isSVGImage(id) || isImageInput(id)
 
 function imageState(id: number): ImageState {
   let state = images.get(id)
@@ -409,8 +414,10 @@ function sourceSet(id: number): { url: string; density: number }[] {
 }
 
 function selectSource(id: number): { url: string; density: number } | null {
-  if (isSVGImage(id)) {
-    const url = getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
+  if (isSVGImage(id) || isImageInput(id)) {
+    const url = isImageInput(id)
+      ? getAttributeValue(id, 'src')
+      : (getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href'))
     return url === null ? null : { url, density: 1 }
   }
   let selected: { url: string; density: number } | null = null
@@ -428,7 +435,16 @@ function selectSource(id: number): { url: string; density: number } | null {
 }
 
 export function updateImageData(id: number): void {
-  if (!isImage(id) || documentRealms[ownerDocumentOf(id)] === undefined) {
+  if (!isImage(id)) {
+    const state = images.get(id)
+    if (state !== undefined && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'input') {
+      state.generation++
+      clearImage(state)
+      state.state = 'unavailable'
+    }
+    return
+  }
+  if (documentRealms[ownerDocumentOf(id)] === undefined) {
     return
   }
   enableMutationLog()
@@ -697,6 +713,7 @@ export function imageAttributeChanged(
 ): void {
   if (
     localName === 'src' ||
+    (localName === 'type' && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'input') ||
     localName === 'srcset' ||
     localName === 'sizes' ||
     (localName === 'crossorigin' && corsState(oldValue) !== corsState(value)) ||
@@ -882,8 +899,9 @@ function naturalDimension(id: number, name: 'width' | 'height'): number {
   return state?.state === 'available' ? Math.trunc(naturalDimensions(state)[name === 'width' ? 0 : 1]) : 0
 }
 
-function dimension(self: Platform, name: 'width' | 'height'): number {
-  const id = idOfSelf(self)
+const dimension = (self: Platform, name: 'width' | 'height'): number => imageDimension(idOfSelf(self), name)
+
+export function imageDimension(id: number, name: 'width' | 'height'): number {
   const box = metrics(id)
   if (box !== null) {
     return Math.max(0, Math.round(contentSize(box, name)))

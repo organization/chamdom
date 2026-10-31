@@ -58,6 +58,7 @@ import { queueTask, sameOriginWithTop } from './window.ts'
 import { consumeUserActivation, hasTransientActivation } from './popover.ts'
 import { showSelectPicker } from './picker.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
+import { imageDimension } from './image.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -1444,8 +1445,8 @@ const submitterAttributes = {
     setAttributeValue(R, idOfSelf(self), 'formmethod', value),
 }
 
-const imageDimension = (self: Platform, name: string): number =>
-  inputType(idOfSelf(self)) === 'image' ? reflect.unsignedLong(self, name, 0, false, undefined) : 0
+const inputImageDimension = (self: Platform, name: 'width' | 'height'): number =>
+  inputType(idOfSelf(self)) === 'image' ? imageDimension(idOfSelf(self), name) : 0
 
 export const validityStateOf = (R: Realm, id: number, owner: object): object =>
   tie(create(R, IFACE.ValidityState, ValidityStateImpl, [{ element: id }]), owner)
@@ -1732,8 +1733,8 @@ const HTMLInputElement = {
     return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(retarget(candidate, id)) : null
   },
   showPicker: (R: Realm, self: Platform) => showPicker(R, idOfSelf(self)),
-  get_width: (_: Realm, self: Platform) => imageDimension(self, 'width'),
-  get_height: (_: Realm, self: Platform) => imageDimension(self, 'height'),
+  get_width: (_: Realm, self: Platform) => inputImageDimension(self, 'width'),
+  get_height: (_: Realm, self: Platform) => inputImageDimension(self, 'height'),
   get_size: (_: Realm, self: Platform) => reflect.unsignedLong(self, 'size', 20, true, undefined),
   set_size: (R: Realm, self: Platform, value: number) =>
     reflect.setUnsignedLong(R, self, 'size', value, 20, true, false),
