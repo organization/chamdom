@@ -810,6 +810,16 @@ pub fn set_scroll_position(element: u32, left: f64, top: f64, scrolled: u32) {
 }
 
 #[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn layout_snap_destination(element: u32, left: f64, top: f64) -> Vec<f64> {
+    with(|tree| {
+        tree.snap_destination(node(element), [left as f32, top as f32])
+            .map(f64::from)
+            .to_vec()
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn set_assigned_nodes(slot: u32, nodes: Vec<u32>) {
     with(|tree| tree.set_assigned_nodes(node(slot), nodes.into_iter().map(node).collect()));
 }

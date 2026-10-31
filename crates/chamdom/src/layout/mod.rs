@@ -27,6 +27,7 @@ use style::values::computed::position::Inset;
 use style::values::computed::transform::{Matrix3D, TransformOperation};
 use style::values::computed::{ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
+use style::values::generics::length::GenericLengthPercentageOrAuto;
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Contain, Display, DisplayInside, DisplayOutside};
@@ -804,6 +805,232 @@ impl Tree {
         )
     }
 
+    fn snap_container<'a>(
+        &self,
+        layout: &'a DocumentLayout,
+        document: NodeId,
+        scroller: usize,
+    ) -> Option<&'a LayoutBox> {
+        if scroller == usize::MAX {
+            let html = self.document_element(document)?;
+            return layout
+                .principal
+                .get(&html)
+                .map(|&index| &layout.boxes[index]);
+        }
+        layout.boxes.get(scroller)
+    }
+
+    fn snapport(&self, layout: &DocumentLayout, document: NodeId, scroller: usize) -> Rect<f32> {
+        let port = if scroller == usize::MAX {
+            let (width, height) = layout.key.viewport;
+            Rect {
+                left: 0.0,
+                right: width,
+                top: 0.0,
+                bottom: height,
+            }
+        } else {
+            padding_box(&layout.boxes[scroller])
+        };
+        let Some(item) = self.snap_container(layout, document, scroller) else {
+            return port;
+        };
+        let width = port.right - port.left;
+        let height = port.bottom - port.top;
+        Rect {
+            left: port.left + scroll_padding(&item.style, PhysicalSide::Left, width),
+            right: port.right - scroll_padding(&item.style, PhysicalSide::Right, width),
+            top: port.top + scroll_padding(&item.style, PhysicalSide::Top, height),
+            bottom: port.bottom - scroll_padding(&item.style, PhysicalSide::Bottom, height),
+        }
+    }
+
+    fn snap_positions(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        scroller: usize,
+        target: usize,
+    ) -> Point<Option<f32>> {
+        let Some(container) = self.snap_container(layout, document, scroller) else {
+            return Point { x: None, y: None };
+        };
+        let item = &layout.boxes[target];
+        let align = item.style.get_box().scroll_snap_align.to_css_string();
+        let mut words = align.split_whitespace();
+        let block = words.next().unwrap_or("none").to_owned();
+        let inline = words.next().map_or_else(|| block.clone(), str::to_owned);
+        let (x, y) = if container.style.writing_mode.is_vertical() {
+            (block, inline)
+        } else {
+            (inline, block)
+        };
+        let port = self.snapport(layout, document, scroller);
+        let outer = border_box(item);
+        let area = Rect {
+            left: outer.left - scroll_margin(&item.style, PhysicalSide::Left),
+            right: outer.right + scroll_margin(&item.style, PhysicalSide::Right),
+            top: outer.top - scroll_margin(&item.style, PhysicalSide::Top),
+            bottom: outer.bottom + scroll_margin(&item.style, PhysicalSide::Bottom),
+        };
+        let position = |keyword: &str, start: f32, end: f32, from: f32, to: f32| match keyword {
+            "start" => Some(start - from),
+            "end" => Some(end - to),
+            "center" => Some((start + end - from - to) / 2.0),
+            _ => None,
+        };
+        Point {
+            x: position(&x, area.left, area.right, port.left, port.right),
+            y: position(&y, area.top, area.bottom, port.top, port.bottom),
+        }
+    }
+
+    fn snap_axes(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        scroller: usize,
+    ) -> (Point<bool>, bool) {
+        let Some(item) = self.snap_container(layout, document, scroller) else {
+            return (Point { x: false, y: false }, false);
+        };
+        let value = item.style.get_box().scroll_snap_type.to_css_string();
+        let vertical = item.style.writing_mode.is_vertical();
+        let axes = match value.split_whitespace().next().unwrap_or("none") {
+            "x" => Point { x: true, y: false },
+            "y" => Point { x: false, y: true },
+            "block" => Point {
+                x: vertical,
+                y: !vertical,
+            },
+            "inline" => Point {
+                x: !vertical,
+                y: vertical,
+            },
+            "both" => Point { x: true, y: true },
+            _ => Point { x: false, y: false },
+        };
+        (axes, value.contains("mandatory"))
+    }
+
+    fn scroll_limits(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        scroller: usize,
+    ) -> [f32; 2] {
+        if scroller == usize::MAX {
+            let Some(&index) = self
+                .document_element(document)
+                .and_then(|html| layout.principal.get(&html))
+            else {
+                return [0.0; 2];
+            };
+            let scroll = scroll_size(layout, index, layout.extent);
+            let (width, height) = layout.key.viewport;
+            return [(scroll[0] - width).max(0.0), (scroll[1] - height).max(0.0)];
+        }
+        let own = padding_box(&layout.boxes[scroller]);
+        let scroll = scroll_size(layout, scroller, Size::ZERO);
+        [
+            (scroll[0] - (own.right - own.left)).max(0.0),
+            (scroll[1] - (own.bottom - own.top)).max(0.0),
+        ]
+    }
+
+    pub fn snap_destination(&mut self, element: NodeId, offset: [f32; 2]) -> [f32; 2] {
+        let document = self.owner_document(element);
+        if self.document_layout(document).is_none() {
+            return offset;
+        }
+        let Some(layout) = self.layouts.get(&document) else {
+            return offset;
+        };
+        let scroller = if self.document_element(document) == Some(element) {
+            usize::MAX
+        } else if let Some(&index) = layout.principal.get(&element) {
+            index
+        } else {
+            return offset;
+        };
+        let (axes, mandatory) = self.snap_axes(layout, document, scroller);
+        if !axes.x && !axes.y {
+            return offset;
+        }
+        let port = self.snapport(layout, document, scroller);
+        let limits = self.scroll_limits(layout, document, scroller);
+        let enabled = [axes.x, axes.y];
+        let mut best: [Option<f32>; 2] = [None, None];
+        for target in 0..layout.boxes.len() {
+            if layout.boxes[target]
+                .style
+                .get_box()
+                .scroll_snap_align
+                .to_css_string()
+                == "none"
+                || self.scrollport(layout, document, target).0 != scroller
+            {
+                continue;
+            }
+            let positions = self.snap_positions(layout, document, scroller, target);
+            for (axis, position) in [positions.x, positions.y].into_iter().enumerate() {
+                let Some(position) = position.filter(|_| enabled[axis]) else {
+                    continue;
+                };
+                let position = position.clamp(0.0, limits[axis]);
+                if best[axis].is_none_or(|current| {
+                    (position - offset[axis]).abs() < (current - offset[axis]).abs()
+                }) {
+                    best[axis] = Some(position);
+                }
+            }
+        }
+        let size = [port.right - port.left, port.bottom - port.top];
+        let mut result = offset;
+        for axis in 0..2 {
+            if let Some(position) = best[axis]
+                && (mandatory || (position - offset[axis]).abs() <= size[axis] / 2.0)
+            {
+                result[axis] = position;
+            }
+        }
+        result
+    }
+
+    fn snapped(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> Point<bool> {
+        if layout.boxes[index]
+            .style
+            .get_box()
+            .scroll_snap_align
+            .to_css_string()
+            == "none"
+        {
+            return Point { x: false, y: false };
+        }
+        let (scroller, _) = self.scrollport(layout, document, index);
+        let (axes, _) = self.snap_axes(layout, document, scroller);
+        let element = if scroller == usize::MAX {
+            self.document_element(document)
+        } else {
+            Some(layout.boxes[scroller].element)
+        };
+        let offset = element
+            .and_then(|element| self.store.scroll_positions.get(&element))
+            .map_or([0.0; 2], |&(offset, _)| offset);
+        let limits = self.scroll_limits(layout, document, scroller);
+        let positions = self.snap_positions(layout, document, scroller, index);
+        let matches = |position: Option<f32>, axis: usize| {
+            position.is_some_and(|position| {
+                (position.clamp(0.0, limits[axis]) - offset[axis]).abs() < 0.5
+            })
+        };
+        Point {
+            x: axes.x && matches(positions.x, 0),
+            y: axes.y && matches(positions.y, 1),
+        }
+    }
+
     fn scroll_state(
         &self,
         layout: &DocumentLayout,
@@ -818,6 +1045,9 @@ impl Tree {
         state.set(ContainerScrollState::STUCK_BOTTOM, stuck.y < 0.0);
         state.set(ContainerScrollState::STUCK_LEFT, stuck.x > 0.0);
         state.set(ContainerScrollState::STUCK_RIGHT, stuck.x < 0.0);
+        let snapped = self.snapped(layout, document, index);
+        state.set(ContainerScrollState::SNAPPED_X, snapped.x);
+        state.set(ContainerScrollState::SNAPPED_Y, snapped.y);
         let html = self.document_element(document);
         let propagated = self.body(document) == Some(element)
             && html
@@ -1802,6 +2032,32 @@ fn box_transform(item: &LayoutBox) -> Option<Transform3D<f64>> {
             .then(&matrix)
             .then(&Transform3D::translation(x, y, z)),
     )
+}
+
+fn scroll_padding(style: &ComputedValues, side: PhysicalSide, basis: f32) -> f32 {
+    let padding = style.get_padding();
+    let value = match side {
+        PhysicalSide::Top => &padding.scroll_padding_top,
+        PhysicalSide::Right => &padding.scroll_padding_right,
+        PhysicalSide::Bottom => &padding.scroll_padding_bottom,
+        PhysicalSide::Left => &padding.scroll_padding_left,
+    };
+    match value {
+        GenericLengthPercentageOrAuto::LengthPercentage(value) => {
+            value.0.resolve(CSSPixelLength::new(basis)).px()
+        }
+        GenericLengthPercentageOrAuto::Auto => 0.0,
+    }
+}
+
+fn scroll_margin(style: &ComputedValues, side: PhysicalSide) -> f32 {
+    let margin = style.get_margin();
+    match side {
+        PhysicalSide::Top => margin.scroll_margin_top.px(),
+        PhysicalSide::Right => margin.scroll_margin_right.px(),
+        PhysicalSide::Bottom => margin.scroll_margin_bottom.px(),
+        PhysicalSide::Left => margin.scroll_margin_left.px(),
+    }
 }
 
 fn has_area(rect: Rect<f32>) -> bool {
