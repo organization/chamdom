@@ -30,6 +30,7 @@ use style::device::Device;
 use style::device::servo::{FontMetricsProvider, MediaData};
 use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::driver::traverse_dom;
+use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::media_queries::{MediaList, MediaType};
@@ -45,10 +46,11 @@ use style::selector_parser::{
     AttrValue, Lang, NonTSPseudoClass, PseudoElement, SelectorParser, SnapshotMap,
     extended_filtering,
 };
-use style::servo::media_features::PointerCapabilities;
+use style::servo::media_features::{PointerCapabilities, PrefersContrast};
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
+use style::stylesheets::container_rule::ContainerScrollState;
 use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{
@@ -62,13 +64,13 @@ use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::FontSize;
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 
+use crate::layout::takes_size_containment;
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
-    DocumentRecord, Field, Flags, Header, NodeId, NodeType, QuirksMode, Store, Tree,
+    DocumentRecord, Field, Flags, Header, NodeId, NodeType, Preferences, QuirksMode, Store, Tree,
 };
 
 #[derive(Default)]
@@ -615,15 +617,7 @@ impl<'a> TElement for ElementRef<'a> {
     ) -> euclid::default::Size2D<Option<Au>> {
         let store = self.0.store();
         let node = self.0.node();
-        let inside = display.inside();
-        let outside = display.outside();
-        let contained = !display.is_contents()
-            && !display.is_none()
-            && inside != DisplayInside::Table
-            && outside != DisplayOutside::InternalTable
-            && outside != DisplayOutside::InternalRuby
-            && !(outside == DisplayOutside::Inline && inside == DisplayInside::Flow);
-        let size = contained
+        let size = takes_size_containment(*display)
             .then(|| {
                 store
                     .container_sizes
@@ -637,6 +631,17 @@ impl<'a> TElement for ElementRef<'a> {
         )
     }
 
+    fn query_scroll_state(&self) -> ContainerScrollState {
+        let store = self.0.store();
+        let node = self.0.node();
+        store
+            .container_scroll_states
+            .get(&store.owner_document(node))
+            .and_then(|states| states.get(&node))
+            .copied()
+            .unwrap_or_default()
+    }
+
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
         self.0.selector_flags.load(Relaxed) & flags.bits() == flags.bits()
     }
@@ -646,6 +651,12 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
+        if namespace.0.is_empty() && self.is_html_element_in_html_document() {
+            return self
+                .0
+                .attribute(&namespace.0, &name.0.to_ascii_lowercase())
+                .map(str::to_owned);
+        }
         self.0.attribute(&namespace.0, &name.0).map(str::to_owned)
     }
 }
@@ -676,15 +687,20 @@ fn legacy_font_size(value: &str) -> Option<u8> {
 #[derive(Debug)]
 struct DefaultFontMetrics;
 
+const AHEM_ASCENT: f32 = 0.8;
+
 impl FontMetricsProvider for DefaultFontMetrics {
     fn query_font_metrics(
         &self,
         _: bool,
         _: &Font,
-        _: CSSPixelLength,
+        size: CSSPixelLength,
         _: QueryFontMetricsFlags,
     ) -> FontMetrics {
-        FontMetrics::default()
+        FontMetrics {
+            ascent: size * AHEM_ASCENT,
+            ..FontMetrics::default()
+        }
     }
 
     fn base_size_for_generic(&self, generic: GenericFontFamily) -> Length {
@@ -750,12 +766,27 @@ static USER_AGENT: LazyLock<UserAgentSheets> = LazyLock::new(|| {
 
 static PREFERENCES: Once = Once::new();
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn enable_preferences() {
     PREFERENCES.call_once(|| {
         style_config::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
         style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
         style_config::set_pref!("layout.css.font-palette.enabled", true);
         style_config::set_pref!("layout.css.font-tech.enabled", true);
+        style_config::set_pref!(
+            "layout.css.supported-font-formats",
+            [
+                FontFaceSourceFormatKeyword::Collection,
+                FontFaceSourceFormatKeyword::Opentype,
+                FontFaceSourceFormatKeyword::Truetype,
+            ]
+            .into_iter()
+            .fold(0, |formats, format| formats | 1 << format as u8)
+        );
+        style_config::set_pref!(
+            "layout.css.supported-font-techs",
+            i32::from(FontFaceSourceTechFlags::FEATURES_OPENTYPE.bits())
+        );
         style_config::set_pref!("layout.css.light-dark.images.enabled", true);
         style_config::set_pref!("layout.css.has-selector.enabled", true);
         style_config::set_pref!("layout.css.nth-child-of.enabled", true);
@@ -914,14 +945,14 @@ pub(crate) struct ShadowStyle {
     version: u32,
 }
 
-type DeviceInputs = ((f32, f32), (f32, f32), bool);
+type DeviceInputs = ((f32, f32), (f32, f32), Preferences);
 
 fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
     let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
     (
         viewport,
         record.screen.unwrap_or(viewport),
-        record.prefers_dark,
+        record.preferences,
     )
 }
 
@@ -947,7 +978,7 @@ impl DocumentStyle {
 }
 
 pub(crate) fn make_device(record: &DocumentRecord) -> Device {
-    let (viewport, screen, dark) = device_inputs(record);
+    let (viewport, screen, preferences) = device_inputs(record);
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DefaultFontMetrics),
@@ -957,13 +988,17 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
             device_size: Size2D::new(screen.0, screen.1),
             device_pixel_ratio: Scale::new(1.0),
             quirks_mode: selector_quirks_mode(record.quirks_mode),
-            prefers_color_scheme: if dark {
+            prefers_color_scheme: if preferences.dark {
                 PrefersColorScheme::Dark
             } else {
                 PrefersColorScheme::Light
             },
             primary_pointer_capabilities: PointerCapabilities::default(),
             all_pointer_capabilities: PointerCapabilities::default(),
+            prefers_contrast: preferences.contrast,
+            prefers_reduced_motion: preferences.reduced_motion,
+            prefers_reduced_transparency: preferences.reduced_transparency,
+            prefers_reduced_data: preferences.reduced_data,
         },
     )
 }
@@ -1356,8 +1391,22 @@ impl Tree {
         self.update_device(document);
     }
 
-    pub fn set_prefers_dark(&mut self, document: NodeId, dark: bool) {
-        self.store.document_mut(document).prefers_dark = dark;
+    pub fn set_preference(&mut self, document: NodeId, name: &str, value: &str) {
+        let preferences = &mut self.store.document_mut(document).preferences;
+        match name {
+            "colorScheme" => preferences.dark = value == "dark",
+            "contrast" => {
+                preferences.contrast = match value {
+                    "more" => PrefersContrast::More,
+                    "less" => PrefersContrast::Less,
+                    _ => PrefersContrast::NoPreference,
+                }
+            }
+            "reducedMotion" => preferences.reduced_motion = value == "reduce",
+            "reducedTransparency" => preferences.reduced_transparency = value == "reduce",
+            "reducedData" => preferences.reduced_data = value == "reduce",
+            _ => return,
+        }
         self.update_device(document);
     }
 
@@ -1397,10 +1446,10 @@ impl Tree {
 
     pub fn computed_style(&mut self, element: NodeId) -> Option<Arc<ComputedValues>> {
         let style = self.resolve(element, true)?;
-        if style
-            .flags
-            .contains(ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE)
-            && self.settle_containers(self.owner_document(element))
+        if style.flags.intersects(
+            ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE
+                | ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SCROLL_STATE_CONTAINER_TYPE,
+        ) && self.settle_containers(self.owner_document(element))
         {
             return self.resolve(element, true);
         }
@@ -1599,9 +1648,12 @@ impl Tree {
         let mut current = Some(element);
         while let Some(node) = current {
             if self.node_type(node) == NodeType::Element
-                && self
-                    .resolve(node, node == element)
-                    .is_none_or(|style| style.get_box().display.is_none())
+                && if node == element {
+                    self.computed_style(node)
+                } else {
+                    self.resolve(node, false)
+                }
+                .is_none_or(|style| style.get_box().display.is_none())
             {
                 return false;
             }
@@ -1799,15 +1851,16 @@ impl Tree {
         }
         match &id {
             PropertyId::NonCustom(property) => {
-                let longhands: Vec<LonghandId> = match property.as_longhand() {
-                    Some(LonghandId::Size) => vec![LonghandId::Width, LonghandId::Height],
-                    Some(longhand) => {
-                        return Some(
-                            style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)),
-                        );
-                    }
-                    None => property.as_shorthand()?.longhands().collect(),
-                };
+                let longhands: Vec<LonghandId> =
+                    match property.as_longhand() {
+                        Some(LonghandId::Size) => vec![LonghandId::Width, LonghandId::Height],
+                        Some(longhand) => {
+                            return Some(style.computed_value_to_string(
+                                PropertyDeclarationId::Longhand(longhand),
+                            ));
+                        }
+                        None => property.as_shorthand()?.longhands().collect(),
+                    };
                 let mut context = resolved::Context {
                     style: &style,
                     for_property: id.clone(),

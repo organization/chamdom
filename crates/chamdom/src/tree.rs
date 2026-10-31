@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
+use style::stylesheets::container_rule::ContainerScrollState;
 
 use crate::element::{Attribute, ElementRecord};
 use crate::layout::DocumentLayout;
@@ -151,8 +153,18 @@ pub struct DocumentRecord {
     pub template_owner: Option<NodeId>,
     pub viewport: Option<(f32, f32)>,
     pub screen: Option<(f32, f32)>,
-    pub prefers_dark: bool,
+    pub preferences: Preferences,
     pub default_language: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Preferences {
+    pub dark: bool,
+    pub contrast: PrefersContrast,
+    pub reduced_motion: bool,
+    pub reduced_transparency: bool,
+    pub reduced_data: bool,
 }
 
 pub struct Doctype {
@@ -187,6 +199,8 @@ pub struct Store {
     pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
+    pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
+    pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
 }
 
 pub struct Tree {
@@ -246,6 +260,8 @@ impl Default for Tree {
             assigned_nodes: HashMap::new(),
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
+            container_scroll_states: HashMap::new(),
+            scroll_positions: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
@@ -701,11 +717,13 @@ impl Store {
                 self.free_elements.push(data);
                 self.control_values.remove(&node);
                 self.assigned_nodes.remove(&node);
+                self.scroll_positions.remove(&node);
             }
             NodeType::Document => {
                 self.documents[data as usize] = DocumentRecord::default();
                 self.free_documents.push(data);
                 self.container_sizes.remove(&node);
+                self.container_scroll_states.remove(&node);
             }
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();

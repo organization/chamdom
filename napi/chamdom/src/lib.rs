@@ -804,6 +804,12 @@ pub fn set_control_value(element: u32, value: String) {
 }
 
 #[napi(catch_unwind)]
+#[allow(clippy::cast_possible_truncation)]
+pub fn set_scroll_position(element: u32, left: f64, top: f64, scrolled: u32) {
+    with(|tree| tree.set_scroll_position(node(element), [left as f32, top as f32], scrolled as u8));
+}
+
+#[napi(catch_unwind)]
 pub fn set_assigned_nodes(slot: u32, nodes: Vec<u32>) {
     with(|tree| tree.set_assigned_nodes(node(slot), nodes.into_iter().map(node).collect()));
 }
@@ -1281,8 +1287,8 @@ pub fn source_size(document: u32, sizes: String) -> Vec<f64> {
 }
 
 #[napi(catch_unwind)]
-pub fn set_prefers_dark(document: u32, dark: bool) {
-    with(|tree| tree.set_prefers_dark(node(document), dark));
+pub fn set_preference(document: u32, name: String, value: String) {
+    with(|tree| tree.set_preference(node(document), &name, &value));
 }
 
 #[napi(catch_unwind)]
