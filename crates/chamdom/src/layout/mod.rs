@@ -293,7 +293,11 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
                     width: 50.0,
                     height: 27.0,
                 },
-                Some("image") => attributes(0.0, 0.0),
+                Some("image") => {
+                    let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
+                    let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+                    attributes(f32::from(length) * font_size * 0.55, line)
+                }
                 _ => Size {
                     width: number_attribute(tree, element, &local_name!("size")).unwrap_or(20.0)
                         * font_size
