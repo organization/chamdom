@@ -9,11 +9,13 @@ import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { parseURL } from './document.ts'
+import { originOf, parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
 import { fire } from './events.ts'
 import { decodeDataUrl } from './fetch.ts'
 import { BlobImpl, hostBlobOf, resolveObjectURL } from './file.ts'
+import { metrics } from './geometry.ts'
+import { isBeingRendered } from './html.ts'
 import { deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
@@ -351,6 +353,10 @@ function schedule(R: Realm, state: MediaState): void {
 }
 
 function tick(R: Realm, state: MediaState): void {
+  if (!allowedToPlay(state)) {
+    internalPause(R, state)
+    return
+  }
   const position = currentPosition(state)
   const forwards = state.playbackRate >= 0
   if (forwards ? position >= endOf(state) : position <= 0) {
@@ -502,8 +508,56 @@ function sandboxedAutomaticFeatures(id: number): boolean {
   return false
 }
 
+const PLAYBACK_WHILE_NOT_VISIBLE = 'media-playback-while-not-visible'
+
+const originString = (document: number): string => URL.parse(originOf(document))?.origin ?? 'null'
+
+function containerAllows(frame: number, feature: string, origin: string): boolean {
+  for (const directive of (getAttributeValue(frame, 'allow') ?? '').split(';')) {
+    const [name, ...allowlist] = directive.trim().split(/[\t\n\f\r ]+/)
+    if (name !== feature) {
+      continue
+    }
+    const src = getAttributeValue(frame, 'src')
+    const srcOrigin = src === null ? null : (parseURL(ownerDocumentOf(frame), src)?.origin ?? null)
+    return (allowlist.length === 0 ? ["'src'"] : allowlist).some(
+      (item) =>
+        item === '*' ||
+        (item === "'src'" && srcOrigin === origin) ||
+        (item === "'self'" && originString(ownerDocumentOf(frame)) === origin) ||
+        item === origin,
+    )
+  }
+  return true
+}
+
+const shown = (frame: number): boolean => {
+  const box = metrics(frame)
+  return (
+    isBeingRendered(frame) &&
+    binding.computedValue(frame, 'visibility') === 'visible' &&
+    box !== null &&
+    box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3] > 0 &&
+    box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2] > 0
+  )
+}
+
+function allowedToPlay(state: MediaState): boolean {
+  let hidden = false
+  let disabled = false
+  for (let R = realmOfNode(state.id); R.frame !== undefined; R = R.frame.parent) {
+    hidden ||= !shown(R.frame.element)
+    disabled ||= !containerAllows(R.frame.element, PLAYBACK_WHILE_NOT_VISIBLE, originString(R.document))
+  }
+  return !(hidden && disabled)
+}
+
 const eligibleForAutoplay = (state: MediaState): boolean =>
-  state.canAutoplay && state.paused && hasAttribute(state, 'autoplay') && !sandboxedAutomaticFeatures(state.id)
+  state.canAutoplay &&
+  state.paused &&
+  hasAttribute(state, 'autoplay') &&
+  !sandboxedAutomaticFeatures(state.id) &&
+  allowedToPlay(state)
 
 function delayLoadEvent(state: MediaState, delaying: boolean): void {
   if (delaying && !isLazy(state.id)) {
@@ -685,6 +739,15 @@ function loadPoster(R: Realm, state: MediaState): void {
     naturalSize(state)
     return
   }
+  if (
+    deferUntilVisible(R, state.id, () => generation === state.posterLoads && fetchPoster(R, state, url, generation))
+  ) {
+    return
+  }
+  fetchPoster(R, state, url, generation)
+}
+
+function fetchPoster(R: Realm, state: MediaState, url: URL, generation: number): void {
   const release = delayLoad(ownerDocumentOf(state.id))
   void fetchBytes(R, state.id, url)
     .then(
@@ -1271,6 +1334,11 @@ const HTMLMediaElement = {
   },
   play(R: Realm, self: Platform): Promise<undefined> {
     const state = self$(self)
+    if (!allowedToPlay(state)) {
+      return R.intrinsics.Promise.reject(
+        domException(R, 'NotAllowedError', 'The media element is not allowed to play.'),
+      )
+    }
     const error = state.error === null ? null : StateImpl.state(Platform.unwrap(state.error) as MediaErrorImpl)
     if (error?.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
       return R.intrinsics.Promise.reject(domException(R, 'NotSupportedError', 'The media resource is not supported.'))
