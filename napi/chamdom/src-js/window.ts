@@ -628,6 +628,9 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
   }
   const navigation = (frame.navigation = (frame.navigation ?? 0) + 1)
   const current = (): boolean => frame.navigation === navigation
+  if (!/^about:blank(?:[?#]|$)/.test(documentState(R.document).url)) {
+    fire(R, R.global, 'beforeunload', { cancelable: true }, IFACE.BeforeUnloadEvent)
+  }
   if (url.protocol === 'data:') {
     const decoded = decodeDataUrl(url.href)
     navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type, { initiator })
@@ -1008,6 +1011,16 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
   }
   const source = getAttributeValue(element, 'src')
   const url = source === null || source === '' ? null : parseURL(ownerDocumentOf(element), source)
+  const withoutFragment = (href: string): string => href.split('#')[0]
+  for (
+    let ancestor: Realm | undefined = parent;
+    url !== null && ancestor !== undefined;
+    ancestor = ancestor.frame?.parent
+  ) {
+    if (withoutFragment(documentState(ancestor.document).url) === withoutFragment(url.href)) {
+      return
+    }
+  }
   if (url?.protocol === 'javascript:') {
     const release = initial && !isLazy(element) ? delayLoad(ownerDocumentOf(element)) : undefined
     const navigation = R.frame!.navigation
