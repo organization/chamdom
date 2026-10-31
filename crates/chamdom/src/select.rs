@@ -204,6 +204,13 @@ impl<'a> ElementRef<'a> {
     }
 
     fn is_link(self) -> bool {
+        if self.0.name.ns == ns!(svg) && self.0.name.local == local_name!("a") {
+            return self.has_attribute(&local_name!("href"))
+                || self
+                    .0
+                    .attribute(&ns!(xlink), &local_name!("href"))
+                    .is_some();
+        }
         (self.is_html(&local_name!("a")) || self.is_html(&local_name!("area")))
             && self.has_attribute(&local_name!("href"))
     }
