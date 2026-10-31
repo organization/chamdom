@@ -164,6 +164,7 @@ import {
 import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { animationImplementations, noteStyleAttribute } from './animations.ts'
+import { scrollTimelineImplementations } from './scroll-timelines.ts'
 import {
   capabilityActivation,
   capabilityImplementations,
@@ -908,6 +909,7 @@ implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...H
 for (const group of [
   renderingImplementations,
   animationImplementations,
+  scrollTimelineImplementations,
   geometryImplementations,
   canvasImplementations(),
   drawableImplementations(),

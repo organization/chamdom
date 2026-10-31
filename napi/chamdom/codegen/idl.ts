@@ -30,6 +30,7 @@ export const SPECS = [
   'css-transitions',
   'css-animations-2',
   'web-animations',
+  'scroll-animations',
   'clipboard-apis',
   'css-cascade',
   'css-cascade-6',
@@ -238,19 +239,33 @@ export function load(): Model {
   roots.push(...parse('typedef DOMString CSSOMString;'))
   roots.push(
     ...parse(`
-      partial interface AnimationTimeline { readonly attribute double? currentTime; };
-      partial interface Animation { attribute double? startTime; attribute double? currentTime; };
+      typedef (double or CSSNumericValue) CSSNumberish;
+      partial interface AnimationTimeline {
+        readonly attribute CSSNumberish? currentTime;
+        readonly attribute CSSNumberish? duration;
+      };
+      partial interface Animation {
+        attribute CSSNumberish? startTime;
+        attribute CSSNumberish? currentTime;
+        readonly attribute double? overallProgress;
+        attribute any rangeStart;
+        attribute any rangeEnd;
+      };
       partial dictionary EffectTiming { double delay = 0; double endDelay = 0; (unrestricted double or DOMString) duration = "auto"; };
-      partial dictionary ComputedEffectTiming { unrestricted double endTime; unrestricted double activeDuration; double? localTime; };
+      partial dictionary ComputedEffectTiming { any startTime; any endTime; any activeDuration; any localTime; };
+      enum IterationCompositeOperation { "replace", "accumulate" };
+      partial interface KeyframeEffect { attribute IterationCompositeOperation iterationComposite; };
+      partial dictionary KeyframeEffectOptions { IterationCompositeOperation iterationComposite = "replace"; };
+      partial dictionary KeyframeAnimationOptions { any rangeStart; any rangeEnd; };
       [Exposed=Window] interface CSSTransition : Animation { readonly attribute CSSOMString transitionProperty; };
       partial interface TransitionEvent { readonly attribute CSSTransition? animation; };
       partial dictionary TransitionEventInit { CSSTransition? animation = null; };
       [Exposed=Window] interface AnimationPlaybackEvent : Event {
         constructor(DOMString type, optional AnimationPlaybackEventInit eventInitDict = {});
-        readonly attribute double? currentTime;
-        readonly attribute double? timelineTime;
+        readonly attribute CSSNumberish? currentTime;
+        readonly attribute CSSNumberish? timelineTime;
       };
-      dictionary AnimationPlaybackEventInit : EventInit { double? currentTime = null; double? timelineTime = null; };
+      dictionary AnimationPlaybackEventInit : EventInit { CSSNumberish? currentTime = null; CSSNumberish? timelineTime = null; };
     `),
   )
   roots.push(
