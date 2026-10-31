@@ -172,6 +172,7 @@ import {
   legacyCanceledActivation,
   legacyPreActivation,
   selectedContentInserted,
+  radiosInserted,
   selectedContentMoved,
   selectedContentRemoved,
   setLabelClick,
@@ -856,6 +857,7 @@ hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
   selectedContentInserted(node)
+  radiosInserted(node)
   noteInsertedNode(node)
   pictureChildInserted(node)
   mediaChildInserted(node)
