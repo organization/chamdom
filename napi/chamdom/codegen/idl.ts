@@ -102,6 +102,19 @@ partial interface mixin CanvasText {
 };
 `
 
+const TYPED_OM = new Set([
+  'CSSStyleValue',
+  'StylePropertyMapReadOnly',
+  'StylePropertyMap',
+  'CSSKeywordValue',
+  'CSSNumericValue',
+  'CSSUnitValue',
+  'Element',
+  'CSSStyleRule',
+  'ElementCSSInlineStyle',
+  'CSS',
+])
+
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
 
 export interface Interface {
@@ -202,6 +215,17 @@ export function load(): Model {
   )
   roots.push(...parse(CANVAS_TEXT))
   roots.push(...parse(STREAMING_METHODS))
+  for (const root of parse(readFileSync(join(folder, 'css-typed-om.idl'), 'utf8'))) {
+    if (!('name' in root) || root.type === 'typedef' || root.type === 'enum' || root.type === 'dictionary') {
+      continue
+    }
+    if (TYPED_OM.has(root.name)) {
+      if (root.name === 'CSSNumericValue' && root.type === 'interface') {
+        root.members = root.members.filter((member) => member.type === 'operation' && member.special === 'static')
+      }
+      roots.push(root)
+    }
+  }
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []
