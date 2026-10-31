@@ -10,7 +10,7 @@ import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
-import { flatParent, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
+import { flatParent, handleInterestChange, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -106,6 +106,7 @@ function focusContainers(document: number): void {
     withFocus.add(parent)
     if (previous !== 0) {
       fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
+      handleInterestChange(frame.parent, previous, false, true)
       fire(
         frame.parent,
         wrap(previous)!,
@@ -114,6 +115,7 @@ function focusContainers(document: number): void {
         IFACE.FocusEvent,
       )
     }
+    handleInterestChange(frame.parent, frame.element, true, true)
   }
 }
 
@@ -198,6 +200,7 @@ function setFocus(R: Realm, document: number, target: number): void {
       blurFrameContents(old)
     }
     fire(R, wrap(old)!, 'blur', { composed: true, relatedTarget: target === 0 ? null : wrap(target) }, IFACE.FocusEvent)
+    handleInterestChange(R, old, false, true)
     fire(
       R,
       wrap(old)!,
@@ -218,6 +221,7 @@ function setFocus(R: Realm, document: number, target: number): void {
     state.activeElement = target
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
+    handleInterestChange(R, target, true, true)
     if (state.activeElement !== target) {
       return
     }

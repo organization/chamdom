@@ -26,7 +26,9 @@ use crate::shadow::SlotAssignment;
 use crate::styling::opaque_element;
 use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
 
-pub(crate) const STATE_KNOWN: u64 = 1 << 63;
+// HACK: every ElementState bit Servo can match is taken, and Servo never sets the Gecko-only
+// DRAGOVER bit, so it marks elements whose state JavaScript has pushed.
+pub(crate) const STATE_KNOWN: u64 = ElementState::DRAGOVER.bits();
 
 static HEADING_OFFSET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingoffset"));
 static HEADING_RESET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingreset"));

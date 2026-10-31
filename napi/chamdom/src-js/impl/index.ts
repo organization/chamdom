@@ -137,6 +137,7 @@ import {
   hideRemovedPopovers,
   popoverAttributeChanged,
   elementReferenceChanged,
+  interestAttributeChanged,
   invokerActivation,
   popoverImplementations,
 } from './popover.ts'
@@ -366,6 +367,9 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   } else if (namespace === null) {
     elementReferenceChanged(id, localName)
     ariaReferenceChanged(id, localName)
+    if ((localName === 'interestfor' || localName === 'id') && oldValue !== value) {
+      interestAttributeChanged(id, localName)
+    }
   }
   if (namespace === null && localName.startsWith('on')) {
     attributeHandlerChanged(R, id, localName.slice(2), value)
