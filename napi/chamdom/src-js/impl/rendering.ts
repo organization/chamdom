@@ -132,6 +132,14 @@ export function noteScroll(R: Realm, target: object, ended: boolean): void {
   scheduleRendering(R)
 }
 
+export function forgetScrollEnd(R: Realm, target: object): void {
+  const pending = renderingOf(R).scrollEnded
+  const index = pending.indexOf(target)
+  if (index !== -1) {
+    pending.splice(index, 1)
+  }
+}
+
 export function cancelFrame(R: Realm, id: number): void {
   renderingOf(R).frames.delete(id)
 }
