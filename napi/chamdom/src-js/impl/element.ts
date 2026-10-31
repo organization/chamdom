@@ -53,7 +53,10 @@ const hasOpenSteps = (id: number): boolean =>
   namespaceOf(id) === NS_HTML && (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details')
 
 const wantsOldValue = (id: number): boolean =>
-  hasObservers() || isCustom(id) || hasOpenSteps(id) || (namespaceOf(id) === NS_HTML && elementLocalName(id) === 'img')
+  hasObservers() ||
+  isCustom(id) ||
+  hasOpenSteps(id) ||
+  (namespaceOf(id) === NS_HTML && (elementLocalName(id) === 'img' || elementLocalName(id) === 'track'))
 
 class AttributeCache {
   readonly #ids = new Uint32Array(4096)

@@ -271,10 +271,18 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             number_attribute(tree, element, &local_name!("width")),
             number_attribute(tree, element, &local_name!("height")),
         ),
+        local_name!("audio") if record.attribute(&ns!(), &local_name!("controls")).is_some() => {
+            attributes(300.0, 54.0)
+        }
         local_name!("canvas") => Size {
             width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
             height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
         },
+        local_name!("video") if tree.image_sizes.contains_key(&element) => concrete_size(
+            natural_size(tree, element),
+            number_attribute(tree, element, &local_name!("width")),
+            number_attribute(tree, element, &local_name!("height")),
+        ),
         local_name!("video")
         | local_name!("iframe")
         | local_name!("embed")
