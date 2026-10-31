@@ -7,7 +7,7 @@ import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { fire } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
-import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
+import { noteResize, now, paintTimes, scheduleRendering } from './impl/rendering.ts'
 import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
@@ -168,6 +168,50 @@ const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetc
           : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
       }
 
+const paintTimingToken = Symbol('paint timing')
+
+class PerformancePaintTiming {
+  readonly #name: string
+  readonly #startTime: number
+
+  constructor(token: symbol, name: string, startTime: number) {
+    if (token !== paintTimingToken) {
+      throw new TypeError('Illegal constructor')
+    }
+    this.#name = name
+    this.#startTime = startTime
+  }
+
+  get name(): string {
+    return this.#name
+  }
+
+  get entryType(): string {
+    return 'paint'
+  }
+
+  get startTime(): number {
+    return this.#startTime
+  }
+
+  get duration(): number {
+    return 0
+  }
+
+  toJSON(): object {
+    return { name: this.#name, entryType: 'paint', startTime: this.#startTime, duration: 0 }
+  }
+}
+
+function paintEntries(R: Realm, name?: string): PerformancePaintTiming[] {
+  const time = paintTimes(R)
+  return time === undefined
+    ? []
+    : ['first-paint', 'first-contentful-paint']
+        .filter((entry) => name === undefined || entry === name)
+        .map((entry) => new PerformancePaintTiming(paintTimingToken, entry, time))
+}
+
 const realmPerformance = (R: Realm): Performance =>
   new Proxy(performance, {
     get(target, key) {
@@ -176,6 +220,18 @@ const realmPerformance = (R: Realm): Performance =>
       }
       if (key === 'timeOrigin') {
         return R.timeOrigin
+      }
+      if (key === 'getEntriesByType') {
+        return (type: string) => (type === 'paint' ? paintEntries(R) : target.getEntriesByType(type))
+      }
+      if (key === 'getEntriesByName') {
+        return (name: string, type?: string) =>
+          type === 'paint'
+            ? paintEntries(R, name)
+            : [...target.getEntriesByName(name, type), ...(type === undefined ? paintEntries(R, name) : [])]
+      }
+      if (key === 'getEntries') {
+        return () => [...target.getEntries(), ...paintEntries(R)]
       }
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === 'function' ? value.bind(target) : value
@@ -340,6 +396,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   const extras: Record<string, unknown> = {
     console: options.console ?? console,
     performance: realmPerformance(R),
+    PerformancePaintTiming,
     URL: realmURL(R),
     URLSearchParams,
     TextEncoder: realmTextEncoder(R),

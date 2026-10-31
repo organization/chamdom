@@ -80,6 +80,7 @@ export interface DocumentState {
   sandbox?: string[]
   domain?: string
   ignoreDestructiveWrites: number
+  firstPaint?: number
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
