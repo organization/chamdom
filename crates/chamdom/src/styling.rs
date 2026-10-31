@@ -1668,6 +1668,12 @@ impl Tree {
             Some(name) => self.computed_pseudo_style(element, &parse_pseudo(name)?)?,
         };
         let id = PropertyId::parse_enabled_for_all_content(property).ok()?;
+        if id
+            .non_custom_id()
+            .is_some_and(|id| !id.allowed_in_rule(CssRuleType::Style.into()))
+        {
+            return Some(String::new());
+        }
         match &id {
             PropertyId::NonCustom(property) => {
                 if let Some(longhand) = property.as_longhand() {
