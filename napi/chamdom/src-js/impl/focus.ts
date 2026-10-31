@@ -538,7 +538,7 @@ function focusScopes(document: number, elements: number[]) {
         : parent
     } else if (parent === documentElementOf(document) || kindOf(parent) !== ELEMENT_NODE) {
       owner = document
-    } else if (popoverTrigger(id) !== 0) {
+    } else if (popoverTrigger(id) !== 0 && !isInclusiveAncestor(id, popoverTrigger(id))) {
       owner = popoverTrigger(id)
       inPopover.add(id)
     } else {
@@ -632,14 +632,16 @@ function sequentialCandidate(document: number, elements: number[], start: number
     }
   }
   let current = start
+  const climbed = new Set<number>()
   for (let scope = ownerOf(start); ; scope = ownerOf(scope)) {
     const found = search(scope, current)
     if (found !== 0) {
       return found
     }
-    if (scope === document) {
+    if (scope === document || climbed.has(scope)) {
       return 0
     }
+    climbed.add(scope)
     if (backward && suitable(scope) && ordered(ownerOf(scope)).includes(scope)) {
       return scope
     }
