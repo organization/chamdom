@@ -12,7 +12,7 @@ import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { userActivationOf } from './popover.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
-import { documentState, originOf, parseURL } from './document.ts'
+import { documentState, originOf, parseURL, syncDocumentBase } from './document.ts'
 import {
   addEventListener,
   callUserObject,
@@ -233,6 +233,7 @@ const documentURL = (state: WindowState): URL => new URL(documentState(state.doc
 
 function setDocumentURL(state: WindowState, url: URL): void {
   documentState(state.document).url = url.href
+  syncDocumentBase(state.document)
   noteStateChange()
 }
 

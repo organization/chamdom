@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
-import { baseURL, documentState, originOf, parseURL, registerDocument } from './impl/document.ts'
+import { baseURL, documentState, originOf, parseURL, registerDocument, syncDocumentBase } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
 import { fire } from './impl/events.ts'
@@ -862,6 +862,7 @@ function openFrame(parent: Realm, element: number): Realm {
     aboutBaseURL: baseURL(creator),
     origin: originOf(creator),
   })
+  syncDocumentBase(R.document)
   return R
 }
 

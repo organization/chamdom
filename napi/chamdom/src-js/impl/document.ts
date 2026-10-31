@@ -107,9 +107,14 @@ export function documentState(document: number): DocumentState {
   return state
 }
 
+export function syncDocumentBase(document: number): void {
+  binding.setDocumentBase(document, fallbackBaseURL(document), documentState(document).baseURLOverride)
+}
+
 export function registerDocument(R: Realm, document: number, state: Partial<DocumentState> = {}, iface?: number): void {
   documentRealms[document] = R
   Object.assign(documentState(document), state)
+  syncDocumentBase(document)
   if (state.browsingContext === true) {
     pinDocument(document)
   }

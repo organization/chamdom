@@ -231,9 +231,21 @@ const StyleSheet = {
 }
 
 const CSSStyleSheet = {
-  construct(R: Realm, newTarget: Function, options: { media?: unknown; disabled?: boolean }): object {
+  construct(
+    R: Realm,
+    newTarget: Function,
+    options: { baseURL?: string | null; media?: unknown; disabled?: boolean },
+  ): object {
     const media = typeof options.media === 'string' ? options.media : undefined
-    const sheet = binding.createSheet(R.document, media)
+    let base: string | undefined
+    if (options.baseURL !== undefined && options.baseURL !== null) {
+      const parsed = parseURL(R.document, options.baseURL)
+      if (parsed === null) {
+        throw domException(R, 'NotAllowedError', 'The base URL is not valid.')
+      }
+      base = parsed.href
+    }
+    const sheet = binding.createSheet(R.document, media, base)
     const object = create(
       R,
       IFACE.CSSStyleSheet,

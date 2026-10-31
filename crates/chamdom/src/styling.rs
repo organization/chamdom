@@ -1351,30 +1351,31 @@ impl Tree {
 
     fn refresh_inline_style(&mut self, element: NodeId, quirks: QuirksMode) {
         let lock = self.store.style_lock.clone();
-        let record = self.store.element_mut(element);
+        let Some(record) = self.store.element(element) else {
+            return;
+        };
         let source = record
             .attribute(&ns!(), &local_name!("style"))
             .map(str::to_owned);
-        match source {
-            None => record.inline_style = None,
-            Some(source) => {
-                if record
-                    .inline_style
-                    .as_ref()
-                    .is_some_and(|(old, _)| *old == source)
-                {
-                    return;
-                }
-                let block = parse_style_attribute(
-                    &source,
-                    &URL_DATA,
-                    None,
-                    selector_quirks_mode(quirks),
-                    CssRuleType::Style,
-                );
-                record.inline_style = Some((source, Arc::new(lock.wrap(block))));
-            }
+        let Some(source) = source else {
+            self.store.element_mut(element).inline_style = None;
+            return;
+        };
+        if record
+            .inline_style
+            .as_ref()
+            .is_some_and(|(old, _)| *old == source)
+        {
+            return;
         }
+        let block = parse_style_attribute(
+            &source,
+            &self.document_base(self.owner_document(element)),
+            None,
+            selector_quirks_mode(quirks),
+            CssRuleType::Style,
+        );
+        self.store.element_mut(element).inline_style = Some((source, Arc::new(lock.wrap(block))));
     }
 
     pub fn set_default_language(&mut self, document: NodeId, language: &str) {
