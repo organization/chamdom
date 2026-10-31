@@ -27,8 +27,8 @@ use taffy::{
 };
 
 use super::{
-    DocumentLayout, LayoutBox, Pass, border_box, box_transform, containing_area,
-    is_scroll_container, margin_box, place, taffy_id, to_physical,
+    DocumentLayout, LayoutBox, Pass, border_box, box_transform, containing_area, content_size,
+    is_scroll_container, margin_box, place, relative_offset, taffy_id, to_physical,
 };
 use crate::select::ElementRef;
 use crate::tree::{NodeId, Tree};
@@ -115,6 +115,10 @@ fn uses_anchors(style: &ComputedValues) -> bool {
         || !position.position_try_fallbacks.value.is_none()
         || position.justify_self.0.value() == AlignFlags::ANCHOR_CENTER
         || position.align_self.0.value() == AlignFlags::ANCHOR_CENTER
+        || matches!(
+            position.position_anchor.value,
+            PositionAnchorKeyword::Auto | PositionAnchorKeyword::Ident(_)
+        )
 }
 
 fn is_absolutely_positioned(style: &ComputedValues) -> bool {
@@ -630,7 +634,13 @@ impl Tree {
         let element = layout.boxes[index].element;
         let base = layout.boxes[index].style.clone();
         let cb_mode = layout.boxes[container].style.writing_mode;
-        let cb = containing_area(layout, index);
+        let mut cb = containing_area(layout, index);
+        if is_scroll_container(&layout.boxes[container])
+            && layout.boxes[container].parent.is_some()
+            && self.default_anchor(layout, context, index, &base).is_some()
+        {
+            cb = scrollable_containing_block(layout, container, cb);
+        }
         let options = self.position_options(document, element, &base);
         let previous = context
             .previous
@@ -658,26 +668,7 @@ impl Tree {
                 )
             })
             .collect();
-        let mut order: Vec<usize> = (0..prepared.len()).collect();
-        let try_order = base.get_position().position_try_order;
-        if try_order != PositionTryOrder::Normal {
-            let horizontal = match try_order {
-                PositionTryOrder::MostWidth => true,
-                PositionTryOrder::MostHeight => false,
-                PositionTryOrder::MostBlockSize => cb_mode.is_vertical(),
-                PositionTryOrder::MostInlineSize | PositionTryOrder::Normal => {
-                    !cb_mode.is_vertical()
-                }
-            };
-            let size = |imcb: &Rect<f32>| {
-                if horizontal {
-                    imcb.right - imcb.left
-                } else {
-                    imcb.bottom - imcb.top
-                }
-            };
-            order.sort_by(|&a, &b| size(&prepared[b].imcb).total_cmp(&size(&prepared[a].imcb)));
-        }
+        let order = try_order(&prepared, base.get_position().position_try_order, cb_mode);
         let single = prepared.len() == 1;
         let mut attempt = |position: usize| {
             let option = &prepared[position];
@@ -836,6 +827,49 @@ impl Tree {
         let index = layout.principal.get(&element)?;
         Some(layout.anchored.get(index)?.computed.clone())
     }
+}
+
+fn try_order(prepared: &[Prepared], order: PositionTryOrder, cb_mode: WritingMode) -> Vec<usize> {
+    let mut positions: Vec<usize> = (0..prepared.len()).collect();
+    let horizontal = match order {
+        PositionTryOrder::Normal => return positions,
+        PositionTryOrder::MostWidth => true,
+        PositionTryOrder::MostHeight => false,
+        PositionTryOrder::MostBlockSize => cb_mode.is_vertical(),
+        PositionTryOrder::MostInlineSize => !cb_mode.is_vertical(),
+    };
+    let size = |imcb: &Rect<f32>| {
+        if horizontal {
+            imcb.right - imcb.left
+        } else {
+            imcb.bottom - imcb.top
+        }
+    };
+    positions.sort_by(|&a, &b| size(&prepared[b].imcb).total_cmp(&size(&prepared[a].imcb)));
+    positions
+}
+
+fn scrollable_containing_block(
+    layout: &DocumentLayout,
+    container: usize,
+    cb: Rect<f32>,
+) -> Rect<f32> {
+    let item = &layout.boxes[container];
+    let basis = content_size(item);
+    let padding = item.layout.padding;
+    item.children
+        .iter()
+        .map(|&child| &layout.boxes[child])
+        .filter(|child| !child.out_of_flow)
+        .fold(cb, |area, child| {
+            let outer = margin_box(child);
+            let shift = relative_offset(&child.style, basis);
+            Rect {
+                right: area.right.max(outer.right - shift.x + padding.right),
+                bottom: area.bottom.max(outer.bottom - shift.y + padding.bottom),
+                ..area
+            }
+        })
 }
 
 fn transformed_rect(
