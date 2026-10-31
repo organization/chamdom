@@ -392,6 +392,16 @@ impl Store {
                     .any(|ancestor| ancestor == node))
     }
 
+    pub(crate) fn shadow_including_root(&self, node: NodeId) -> NodeId {
+        let mut root = self.root(node);
+        while self.is_shadow_root(root)
+            && let Some(host) = NodeId::new(self.get(root, Field::Name))
+        {
+            root = self.root(host);
+        }
+        root
+    }
+
     pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
         let mut current = of;
         loop {
