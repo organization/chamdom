@@ -398,7 +398,13 @@ interface ScrollPosition {
 }
 
 const SMOOTH_FRAMES = 10
-const smoothScrolls = new WeakMap<object, { frame: number; to: ScrollPosition }>()
+interface SmoothScroll {
+  frame: number
+  to: ScrollPosition
+  done: ((interrupted: boolean) => void)[]
+}
+
+const smoothScrolls = new WeakMap<object, SmoothScroll>()
 const scrolledDirections = new WeakMap<object, number>()
 const SCROLLED_TOP = 1
 const SCROLLED_RIGHT = 2
@@ -426,7 +432,15 @@ export function performScroll(
   to: ScrollPosition,
   position: ScrollPosition,
   relative = false,
-): void {
+): Promise<unknown> {
+  let finish = (_: boolean): void => {}
+  const promise = new R.intrinsics.Promise<unknown>((resolve) => {
+    finish = (interrupted: boolean): void => {
+      const result = new R.intrinsics.Object() as { interrupted: boolean }
+      result.interrupted = interrupted
+      resolve(result)
+    }
+  })
   const smooth =
     behavior === 'smooth' ||
     (behavior !== 'instant' && element !== 0 && binding.computedValue(element, 'scroll-behavior') === 'smooth')
@@ -434,10 +448,14 @@ export function performScroll(
   let moved = pending !== undefined
   if (pending !== undefined) {
     if (smooth && pending.to.left === to.left && pending.to.top === to.top) {
-      return
+      pending.done.push(finish)
+      return promise
     }
     cancelFrame(R, pending.frame)
     smoothScrolls.delete(key)
+    for (const done of pending.done) {
+      done(true)
+    }
   }
   const from = { left: position.left, top: position.top }
   const directions = relative
@@ -464,22 +482,28 @@ export function performScroll(
     if (moved) {
       noteScroll(R, target, true)
     }
-    return
+    finish(false)
+    return promise
   }
   let frame = 0
+  const done = [finish]
   const step = (): void => {
     frame++
     const progress = frame / SMOOTH_FRAMES
     if (frame < SMOOTH_FRAMES) {
       move(from.left + (to.left - from.left) * progress, from.top + (to.top - from.top) * progress)
-      smoothScrolls.set(key, { frame: requestFrame(R, step), to })
+      smoothScrolls.set(key, { frame: requestFrame(R, step), to, done })
     } else {
       move(to.left, to.top)
       smoothScrolls.delete(key)
       noteScroll(R, target, true)
+      for (const callback of done) {
+        callback(false)
+      }
     }
   }
-  smoothScrolls.set(key, { frame: requestFrame(R, step), to })
+  smoothScrolls.set(key, { frame: requestFrame(R, step), to, done })
+  return promise
 }
 
 function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
@@ -505,33 +529,31 @@ function scrollElementTo(
   top: number | undefined,
   behavior?: unknown,
   relative = false,
-): void {
+): Promise<unknown> | undefined {
   const id = idOfSelf(self)
   if (isViewportElement(id)) {
     const view = hooks.defaultView(ownerDocumentOf(id)) as {
-      scroll(options: { left?: number; top?: number; behavior?: unknown }): void
-      scrollBy(options: { left?: number; top?: number; behavior?: unknown }): void
+      scroll(options: { left?: number; top?: number; behavior?: unknown }): Promise<unknown>
+      scrollBy(options: { left?: number; top?: number; behavior?: unknown }): Promise<unknown>
     } | null
     if (relative) {
-      view?.scrollBy({
+      return view?.scrollBy({
         left: left === undefined ? undefined : left - scrollValue(self, 'left'),
         top: top === undefined ? undefined : top - scrollValue(self, 'top'),
         behavior,
       })
-    } else {
-      view?.scroll({ left, top, behavior })
     }
-    return
+    return view?.scroll({ left, top, behavior })
   }
   if (!hasScrollingBox(id)) {
-    return
+    return undefined
   }
   const current = scrollOffsets(self)
   const to = {
     left: left === undefined ? current.left : clampScroll(id, 'left', left),
     top: top === undefined ? current.top : clampScroll(id, 'top', top),
   }
-  performScroll(R, self, wrap(id)!, id, behavior, to, current, relative)
+  return performScroll(R, self, wrap(id)!, id, behavior, to, current, relative)
 }
 
 const PAGE_STEP = 0.875
@@ -554,9 +576,9 @@ export function scrollByPage(R: Realm, id: number, x: number, y: number): void {
 }
 
 const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
-  axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined)
+  void (axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined))
 
-function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): void {
+function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> | undefined {
   let left: number | undefined
   let top: number | undefined
   let behavior: unknown
@@ -572,7 +594,7 @@ function scrollElement(R: Realm, self: Platform, args: unknown[], relative: bool
   const current = isViewportElement(idOfSelf(self))
     ? { left: scrollValue(self, 'left'), top: scrollValue(self, 'top') }
     : scrollOffsets(self)
-  scrollElementTo(
+  return scrollElementTo(
     R,
     self,
     left === undefined ? undefined : (relative ? current.left : 0) + left,
@@ -704,7 +726,7 @@ function scrollEdges(id: number, property: string, basis: [number, number]): num
   })
 }
 
-function scrollIntoView(R: Realm, id: number, arg: unknown): void {
+function scrollIntoView(R: Realm, id: number, arg: unknown): Promise<unknown> | undefined {
   const options =
     typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
@@ -716,8 +738,9 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
       ? metrics(id)
       : { x: svg.x + shift.x, y: svg.y + shift.y, width: svg.width, height: svg.height }
   if (found === null) {
-    return
+    return undefined
   }
+  const scrolls: (Promise<unknown> | undefined)[] = []
   const margin = scrollEdges(id, 'scroll-margin', [0, 0])
   const target = {
     x: found.x - margin[3],
@@ -772,20 +795,26 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
           height - padding[0] - padding[2],
         )
       : undefined
-    scrollElementTo(R, wrapper, left, top, options.behavior)
+    scrolls.push(scrollElementTo(R, wrapper, left, top, options.behavior))
     offset.x += left === undefined ? current.left : clampScroll(ancestor, 'left', left)
     offset.y += top === undefined ? current.top : clampScroll(ancestor, 'top', top)
   }
   const view = hooks.defaultView(ownerDocumentOf(id)) as
-    | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): void })
+    | (Viewport & { scroll(options: { left: number; top: number; behavior?: unknown }): Promise<unknown> })
     | null
-  if (view === null || fixed) {
-    return
+  if (view !== null && !fixed) {
+    scrolls.push(
+      view.scroll({
+        left: Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth)),
+        top: Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight)),
+        behavior: options.behavior,
+      }),
+    )
   }
-  view.scroll({
-    left: Math.max(0, align(inline, target.x - offset.x, target.width, view.scrollX, view.innerWidth)),
-    top: Math.max(0, align(block, target.y - offset.y, target.height, view.scrollY, view.innerHeight)),
-    behavior: options.behavior,
+  return R.intrinsics.Promise.all(scrolls).then((results) => {
+    const result = new R.intrinsics.Object() as { interrupted: boolean }
+    result.interrupted = results.some((value) => (value as { interrupted?: boolean } | undefined)?.interrupted === true)
+    return result
   })
 }
 
