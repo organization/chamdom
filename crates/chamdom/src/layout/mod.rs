@@ -915,7 +915,7 @@ impl Tree {
                 if let Some(own) = box_transform(&layout.boxes[index]) {
                     matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
                 }
-                if layout.boxes[index].drawable == Drawable::Root
+                if layout.boxes[index].drawable.is_root()
                     && let Some((mapping, canvas)) = self.drawable_mapping(layout, index)
                 {
                     matrix = Some(matrix.map_or(mapping, |inner| inner.then(&mapping)));
@@ -1051,7 +1051,7 @@ impl Tree {
         let mut positive = Vec::new();
         let mut stack: Vec<usize> = paint_children(layout, context).rev().collect();
         while let Some(index) = stack.pop() {
-            if layout.boxes[index].drawable == Drawable::Root {
+            if layout.boxes[index].drawable.is_root() {
                 continue;
             }
             let style = &layout.boxes[index].style;
@@ -1112,7 +1112,7 @@ impl Tree {
         {
             return;
         }
-        if item.drawable == Drawable::Canvas {
+        if item.drawable.is_canvas() {
             self.hit_drawables(layout, index, x, y, hits);
         }
         if let Some(hit) = self.hit_text(layout, index, x, y) {
@@ -1896,7 +1896,7 @@ impl Builder<'_> {
         };
         let index = self.push(element, false, style, kind);
         self.principal.insert(element, index);
-        if kind != Kind::Replaced || self.boxes[index].drawable == Drawable::Canvas {
+        if kind != Kind::Replaced || self.boxes[index].drawable.is_canvas() {
             self.queue.push((index, element));
         }
         Some(index)
