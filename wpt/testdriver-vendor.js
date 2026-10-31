@@ -193,6 +193,7 @@
   }
 
   internal.send_keys = async (element, keys) => {
+    await null
     if (document.activeElement !== element) {
       focusFrom(element)
     }
@@ -313,6 +314,7 @@
     if (sources.some(scrolls)) {
       throw new Error('action_sequence() cannot scroll with wheel or touch input')
     }
+    await null
     for (const state of pointers.values()) {
       state.clicked = null
     }
