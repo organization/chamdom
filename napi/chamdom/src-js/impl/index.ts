@@ -105,7 +105,7 @@ import { Sanitizer } from './sanitizer.ts'
 import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
-import { geometryImplementations } from './geometry.ts'
+import { geometryImplementations, paddingOrigin } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
@@ -347,6 +347,7 @@ hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.slotChildrenChanged = slotChildrenChanged
+hooks.paddingOrigin = paddingOrigin
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)

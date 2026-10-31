@@ -2563,7 +2563,8 @@ function constructEntryList(R: Realm, form: number, submitter: number, encoding 
     const name = getAttributeValue(field, 'name') ?? ''
     if (type === 'image') {
       const prefix = name === '' ? '' : `${name}.`
-      entries.push([`${prefix}x`, '0'], [`${prefix}y`, '0'])
+      const [x, y] = selectedCoordinates.get(field) ?? [0, 0]
+      entries.push([`${prefix}x`, String(x)], [`${prefix}y`, String(y)])
       continue
     }
     if (name === '') {
@@ -2964,6 +2965,8 @@ function showPicker(R: Realm, id: number): void {
   showPickerIfApplicable(id)
 }
 
+const selectedCoordinates = new Map<number, [number, number]>()
+
 export function activationBehavior(R: Realm, id: number, event: Platform): boolean {
   const connected = (read(id, KIND) & CONNECTED) !== 0
   if (isHTML(id, 'input')) {
@@ -2986,6 +2989,14 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
     }
     const form = connected ? formOwner(id) : 0
     if (form !== 0 && (type === 'submit' || type === 'image')) {
+      const init = event === null ? undefined : eventState(event).init
+      const origin = type === 'image' && typeof init?.clientX === 'number' ? hooks.paddingOrigin(id) : null
+      if (origin !== null) {
+        selectedCoordinates.set(id, [
+          Math.trunc(init!.clientX as number) - Math.trunc(origin[0]),
+          Math.trunc((init!.clientY as number) ?? 0) - Math.trunc(origin[1]),
+        ])
+      }
       submitForm(R, form, id, false)
       return true
     }

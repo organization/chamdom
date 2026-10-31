@@ -1094,6 +1094,18 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
   result.MouseEvent.get_pageY = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
   result.MouseEvent.get_x = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0
   result.MouseEvent.get_y = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
+  const offset = (axis: 0 | 1) => (_: Realm, self: Platform) => {
+    const state = eventState(self)
+    const client = (state.init[axis === 0 ? 'clientX' : 'clientY'] as number) ?? 0
+    const target = state.target as object | null
+    if ((state.flags & DISPATCH) === 0 || target === null || !isNodeObject(target)) {
+      return client
+    }
+    const origin = hooks.paddingOrigin(nodeIdOfObject(target))
+    return origin === null ? client : client - origin[axis]
+  }
+  result.MouseEvent.get_offsetX = offset(0)
+  result.MouseEvent.get_offsetY = offset(1)
   result.MouseEvent.get_movementX = (_: Realm, self: Platform) => (eventState(self).init.movementX as number) ?? 0
   result.MouseEvent.get_movementY = (_: Realm, self: Platform) => (eventState(self).init.movementY as number) ?? 0
   result.KeyboardEvent.get_charCode = (_: Realm, self: Platform) => (eventState(self).init.charCode as number) ?? 0
