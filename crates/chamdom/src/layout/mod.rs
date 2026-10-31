@@ -1,4 +1,5 @@
 mod anchor;
+pub(crate) use anchor::AnchorMemory;
 pub(crate) mod caret;
 mod fonts;
 pub(crate) mod paint;
@@ -114,6 +115,7 @@ struct LayoutBox {
     drawable: Drawable,
     candidate: Option<OofCandidate>,
     anchor_center: Point<Option<f32>>,
+    overflow_limit: Option<Rect<f32>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -693,7 +695,8 @@ impl Tree {
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
             layout.styles = std::mem::take(&mut styles);
-            self.position_anchored(&mut layout, document, root_box);
+            let memory = std::mem::take(&mut self.anchor_memory);
+            self.anchor_memory = self.position_anchored(&mut layout, document, root_box, memory);
             styles = std::mem::take(&mut layout.styles);
             for item in &layout.boxes {
                 layout.extent.width = layout
@@ -858,16 +861,24 @@ impl Tree {
     }
 
     fn sticky_shift(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> Point<f32> {
-        if !layout.sticky {
+        if !layout.sticky && layout.anchored.is_empty() {
             return Point::ZERO;
         }
         std::iter::successors(Some(index), |&parent| layout.boxes[parent].parent).fold(
             Point::ZERO,
             |shift, box_index| {
-                let offset = self.sticky_offset(layout, document, box_index);
+                let sticky = if layout.sticky {
+                    self.sticky_offset(layout, document, box_index)
+                } else {
+                    Point::ZERO
+                };
+                let anchored = layout
+                    .anchored
+                    .get(&box_index)
+                    .map_or(Point::ZERO, |anchored| self.anchor_shift(anchored));
                 Point {
-                    x: shift.x + offset.x,
-                    y: shift.y + offset.y,
+                    x: shift.x + sticky.x + anchored.x,
+                    y: shift.y + sticky.y + anchored.y,
                 }
             },
         )
@@ -1180,6 +1191,14 @@ impl Tree {
             return;
         }
         let document = self.owner_document(element);
+        if self.layouts.get(&document).is_some_and(|layout| {
+            layout
+                .anchored
+                .values()
+                .any(|anchored| anchored.options > 1)
+        }) {
+            self.store.data_version = self.store.data_version.wrapping_add(1);
+        }
         if !self.layout_fresh(document) {
             return;
         }
@@ -2501,6 +2520,7 @@ impl Builder<'_> {
             },
             candidate: None,
             anchor_center: Point { x: None, y: None },
+            overflow_limit: None,
         });
         self.boxes.len() - 1
     }
@@ -3515,6 +3535,10 @@ impl LayoutContainingBlock for Pass<'_> {
 
     fn get_oof_anchor_center(&self, node: taffy::NodeId) -> Point<Option<f32>> {
         self.boxes[box_index(node)].anchor_center
+    }
+
+    fn get_oof_overflow_limit(&self, node: taffy::NodeId) -> Option<Rect<f32>> {
+        self.boxes[box_index(node)].overflow_limit
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {

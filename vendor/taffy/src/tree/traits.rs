@@ -248,6 +248,16 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
         Point { x: None, y: None }
     }
 
+    /// The containing block that the out-of-flow box `node_id` may shift into when it overflows
+    /// its inset-modified containing block, relative to the border box of the box passed to the
+    /// positioning pass, when it is not the area passed to that pass (as with `position-area`)
+    /// <https://drafts.csswg.org/css-anchor-position-1/#position-area-alignment>
+    #[inline(always)]
+    fn get_oof_overflow_limit(&self, node_id: NodeId) -> Option<crate::geometry::Rect<f32>> {
+        let _ = node_id;
+        None
+    }
+
     /// Read back the detailed layout information most recently recorded for `node_id`
     /// (as stored by [`LayoutGridContainer::set_detailed_grid_info`]).
     ///
