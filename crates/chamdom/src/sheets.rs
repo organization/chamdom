@@ -776,6 +776,9 @@ impl Tree {
             self.detach_sheet(old);
         }
         let (sheet, requests) = self.parse_sheet(document, source, media, true, errors);
+        if self.starts_disabled(document, owner) {
+            sheet.0.set_disabled(true);
+        }
         let handle = self.add_sheet(SheetRecord {
             document,
             owner: Some(owner),
@@ -786,6 +789,31 @@ impl Tree {
         self.register_imports(handle, 0, requests);
         self.owner_sheets.insert(owner, handle);
         handle
+    }
+
+    fn starts_disabled(&mut self, document: NodeId, owner: NodeId) -> bool {
+        let Some(element) = self.element(owner) else {
+            return false;
+        };
+        let Some(title) = element
+            .attribute(&ns!(), &local_name!("title"))
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        let alternate = element.name.local == local_name!("link")
+            && element
+                .attribute(&ns!(), &local_name!("rel"))
+                .is_some_and(|rel| {
+                    rel.split_ascii_whitespace()
+                        .any(|token| token.eq_ignore_ascii_case("alternate"))
+                });
+        let preferred = self.preferred_sheet_sets.entry(document).or_default();
+        if preferred.is_empty() && !alternate {
+            preferred.clone_from(&title);
+        }
+        alternate || *preferred != title
     }
 
     pub fn update_style_block(&mut self, element: NodeId) -> StyleBlockUpdate {
@@ -909,6 +937,7 @@ impl Tree {
             .retain(|_, handle| self.sheets[*handle as usize - 1].is_some());
         for document in documents {
             self.adopted_sheets.remove(document);
+            self.preferred_sheet_sets.remove(document);
         }
     }
 
