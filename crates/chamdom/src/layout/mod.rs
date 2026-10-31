@@ -282,6 +282,10 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
             height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
         },
+        local_name!("audio") => Size {
+            width: 300.0,
+            height: 54.0,
+        },
         local_name!("video")
         | local_name!("iframe")
         | local_name!("embed")
