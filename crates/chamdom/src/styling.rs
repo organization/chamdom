@@ -699,6 +699,7 @@ impl FontMetricsProvider for DefaultFontMetrics {
     ) -> FontMetrics {
         FontMetrics {
             ascent: size * AHEM_ASCENT,
+            zero_advance_measure: Some(size),
             ..FontMetrics::default()
         }
     }
