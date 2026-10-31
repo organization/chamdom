@@ -754,6 +754,8 @@ const displaySize = (select: number): number => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
 }
 
+export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1
+
 function setSelected(option: number, selected: boolean): void {
   const state = controlState(option)
   if (state.selected !== selected || !state.selectedSet) {

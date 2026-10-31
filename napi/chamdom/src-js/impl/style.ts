@@ -14,6 +14,7 @@ import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
 import { baseURL, originOf, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
+import { rendersAsDropDown } from './forms.ts'
 
 interface StyleState {
   element: number
@@ -703,13 +704,16 @@ class ComputedValues {
 }
 
 export function computedStyle(R: Realm, element: object, pseudo?: string | null): object {
+  const id = nodeId(element)
+  const name = pseudoElement(pseudo)
+  const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id)
   return createStyle(R, [
     {
       element: 0,
       readonly: true,
       text: '',
       names: null,
-      computed: new ComputedValues(nodeId(element), pseudoElement(pseudo)),
+      computed: new ComputedValues(id, missing ? null : name),
       context: nodeId(element),
       rule: null,
     },
