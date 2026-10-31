@@ -1,4 +1,4 @@
-import { END, IFACE } from '../generated/ids.ts'
+import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName, isConnected } from '../native.ts'
@@ -71,6 +71,7 @@ const RULE_INTERFACES: Record<number, string> = {
   8: 'CSSKeyframeRule',
   9: 'CSSMarginRule',
   10: 'CSSNamespaceRule',
+  11: 'CSSCounterStyleRule',
   12: 'CSSSupportsRule',
   16: 'CSSLayerBlockRule',
   17: 'CSSLayerStatementRule',
@@ -790,6 +791,23 @@ export const cssomImplementations = {
     },
     get_style: CSSStyleRule.get_style,
   },
+  CSSCounterStyleRule: Object.fromEntries(
+    ATTRIBUTES.CSSCounterStyleRule.flatMap((attribute) => {
+      const name = attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+      return [
+        [
+          `get_${attribute}`,
+          (_: Realm, self: Platform) =>
+            binding.counterStyleDescriptor(ruleState(self).sheet, ruleState(self).key, name),
+        ],
+        [
+          `set_${attribute}`,
+          (_: Realm, self: Platform, value: string) =>
+            binding.setCounterStyleDescriptor(ruleState(self).sheet, ruleState(self).key, name, value),
+        ],
+      ]
+    }),
+  ),
   CSSMarginRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
     get_style: CSSStyleRule.get_style,

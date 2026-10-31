@@ -1432,6 +1432,16 @@ pub fn rule_style_important(sheet: u32, key: f64, name: String) -> bool {
 }
 
 #[napi(catch_unwind)]
+pub fn counter_style_descriptor(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.counter_style_descriptor(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn set_counter_style_descriptor(sheet: u32, key: f64, name: String, value: String) {
+    with(|tree| tree.set_counter_style_descriptor(sheet, rule_key(key), &name, &value));
+}
+
+#[napi(catch_unwind)]
 pub fn font_face_text(sheet: u32, key: f64) -> String {
     with(|tree| tree.font_face_text(sheet, rule_key(key)))
 }

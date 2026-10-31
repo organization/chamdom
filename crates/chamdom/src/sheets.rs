@@ -8,6 +8,9 @@ use html5ever::{local_name, ns};
 use selectors::SelectorList;
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use selectors::parser::{ParseRelative, SelectorParseErrorKind};
+use style::counter_style::{
+    CounterStyleRule, DescriptorId as CounterStyleDescriptorId, parse_counter_style_name_definition,
+};
 use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
@@ -1409,6 +1412,73 @@ impl Tree {
             crate::cssom::block_important(block, name)
         })
         .unwrap_or_default()
+    }
+
+    fn counter_style_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<CounterStyleRule>>> {
+        match self.rule(handle, key)? {
+            CssRule::CounterStyle(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
+    pub fn counter_style_descriptor(&self, handle: u32, key: usize, name: &str) -> String {
+        let Some(rule) = self.counter_style_rule(handle, key) else {
+            return String::new();
+        };
+        let guard = self.store.style_lock.read();
+        let rule = rule.read_with(&guard);
+        if name == "name" {
+            return rule.name().to_css_string();
+        }
+        let Ok(id) = Parser::new(name).parse_entirely(CounterStyleDescriptorId::parse) else {
+            return String::new();
+        };
+        let mut value = String::new();
+        rule.descriptors()
+            .get(id, &mut value)
+            .expect("writing to a String does not fail");
+        value
+    }
+
+    pub fn set_counter_style_descriptor(
+        &mut self,
+        handle: u32,
+        key: usize,
+        name: &str,
+        value: &str,
+    ) -> bool {
+        let (Some(rule), Some(context)) = (
+            self.counter_style_rule(handle, key),
+            self.font_face_context(handle),
+        ) else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        let mut guard = lock.write();
+        let rule = rule.write_with(&mut guard);
+        let changed = if name == "name" {
+            match Parser::new(value).parse_entirely(parse_counter_style_name_definition) {
+                Ok(name) => {
+                    rule.set_name(name);
+                    true
+                }
+                Err(_) => false,
+            }
+        } else {
+            Parser::new(name)
+                .parse_entirely(CounterStyleDescriptorId::parse)
+                .ok()
+                .and_then(|id| {
+                    rule.set_descriptor(id, &context, &mut Parser::new(value))
+                        .ok()
+                })
+                .unwrap_or(false)
+        };
+        drop(guard);
+        if changed {
+            self.touch_sheets();
+        }
+        changed
     }
 
     fn font_face_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<FontFaceRule>>> {
