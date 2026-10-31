@@ -1,6 +1,16 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
+import {
+  CONNECTED,
+  ELEMENT_NODE,
+  KIND,
+  NS_HTML,
+  NS_SVG,
+  binding,
+  elementLocalName,
+  namespaceOf,
+  read,
+} from '../native.ts'
 import { Platform, create } from '../platform.ts'
 import { StateImpl } from '../objects.ts'
 import type { Realm } from '../realm.ts'
@@ -41,12 +51,12 @@ import {
   stepControl,
   stepSelect,
 } from './forms.ts'
-import { scrollByPage } from './geometry.ts'
+import { metrics, scrollByPage, viewportRect } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
 import { consumeUserActivation as consumeFormsActivation, notifyActivation } from './window.ts'
-import { noteStateChange, setPointedElement } from './states.ts'
+import { noteStateChange, setPointedElement, syncStates } from './states.ts'
 import { fullscreenElementOf, fullyExitFullscreen, isFullscreen, topLevelDocument } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
@@ -84,6 +94,7 @@ interface PopoverState {
   previous: number
   toggle: Toggle | null
   watcher: CloseWatcher | null
+  shownViaInterest: boolean
 }
 
 interface DocumentPopovers {
@@ -117,6 +128,7 @@ function popoverState(id: number): PopoverState {
       previous: 0,
       toggle: null,
       watcher: null,
+      shownViaInterest: false,
     }
     popovers.set(id, state)
   }
@@ -140,6 +152,9 @@ export function forgetPopovers(ids: Iterable<number>): void {
     explicitElements.commandfor.delete(id)
     explicitElements.interestfor.delete(id)
     topLayerStamps.delete(id)
+    interests.delete(id)
+    interestSources.delete(id)
+    designated.delete(id)
   }
 }
 
@@ -585,6 +600,7 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
     state.showing = true
     state.type = originalType
     state.trigger = source
+    state.shownViaInterest = false
     noteStateChange()
     popoverFocusingSteps(R, id)
     if (shouldRestoreFocus && popoverType(id) !== null) {
@@ -645,10 +661,22 @@ export function hidePopover(
       if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
         return
       }
+      const interested = interestSources.get(id)
+      if (interested !== undefined && interestReady(interested, id)) {
+        loseInterest(R, interested, id, true, false)
+        if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
+          return
+        }
+      }
     }
     shared.topLayer = shared.topLayer.filter((item) => item !== id)
     stampTopLayer(id, false)
+    const interested = interestSources.get(id)
+    if (interested !== undefined && (!fireEvents || !interestReady(interested, id))) {
+      resetInterestState(interested)
+    }
     state.trigger = 0
+    state.shownViaInterest = false
     state.mode = null
     state.type = null
     state.showing = false
@@ -664,6 +692,9 @@ export function hidePopover(
       state.previous = 0
       const focused = focusedElement(document)
       if (focusPreviousElement && focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)) {
+        if (interestTarget(previous) === id) {
+          interestOf(previous).suppressFocus = true
+        }
         focus(R, previous, {})
       }
     }
@@ -1138,6 +1169,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     }
   }
   const node = nodeId(target)
+  if (node !== 0 && state.type === 'pointerover' && init.pointerType !== 'touch') {
+    noteDesignatedElement(realmOfNode(node), ownerDocumentOf(node), node)
+  }
   if (node !== 0 && HOVER_TYPES.has(state.type)) {
     setPointedElement('hover', ownerDocumentOf(node), node)
   } else if (node !== 0 && state.type === 'pointerdown' && (init.button ?? 0) === 0) {
@@ -1179,11 +1213,16 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     processPendingCapture(R, pointerId, init)
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled && windowFullyActive(global)) {
-    processCloseWatchers(global)
+    if (!loseAllInterest(global, node === 0 ? R.document : ownerDocumentOf(node))) {
+      processCloseWatchers(global)
+    }
   }
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
     notePointerFocus(notCanceled)
+  }
+  if (state.type === 'click' && notCanceled && node !== 0) {
+    interestButtonActivation(global, node, init)
   }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
@@ -1270,6 +1309,274 @@ const POPOVER_TARGET = {
 
 export function elementReferenceChanged(id: number, name: string): void {
   explicitElements[name]?.delete(id)
+}
+
+interface Interest {
+  target: number
+  gain: object | null
+  lose: object | null
+  suppressFocus: boolean
+  explicit: boolean
+}
+
+const interests = new Map<number, Interest>()
+const interestSources = new Map<number, number>()
+const designated = new Map<number, number>()
+
+function interestOf(id: number): Interest {
+  let state = interests.get(id)
+  if (state === undefined) {
+    state = { target: 0, gain: null, lose: null, suppressFocus: false, explicit: false }
+    interests.set(id, state)
+  }
+  return state
+}
+
+export const isInterestSource = (id: number): boolean => (interests.get(id)?.target ?? 0) !== 0
+
+export const isInterestTarget = (id: number): boolean => interestSources.has(id)
+
+export const interestParticipants = (): number[] => [...interestSources.keys(), ...interestSources.values()]
+
+function isInterestInvoker(id: number): boolean {
+  if (kindOf(id) !== ELEMENT_NODE) {
+    return false
+  }
+  const name = elementLocalName(id)
+  if (namespaceOf(id) === NS_SVG) {
+    return name === 'a' && (getAttributeValue(id, 'href') ?? getAttributeValue(id, 'xlink:href')) !== null
+  }
+  if (namespaceOf(id) !== NS_HTML) {
+    return false
+  }
+  return name === 'button'
+    ? !isDisabled(id)
+    : (name === 'a' || name === 'area') && getAttributeValue(id, 'href') !== null
+}
+
+const interestTarget = (id: number): number => resolveReferenceTarget(associatedElement(id, 'interestfor'))
+
+const interestReady = (source: number, target: number): boolean =>
+  isInterestInvoker(source) &&
+  connected(source) &&
+  fullyActive(ownerDocumentOf(source)) &&
+  interestTarget(source) === target
+
+const NORMAL_INTEREST_DELAY = { 'interest-delay-start': 500, 'interest-delay-end': 250 }
+
+function interestDelay(id: number, property: keyof typeof NORMAL_INTEREST_DELAY): number {
+  syncStates(id)
+  const value = binding.computedValue(id, property) ?? 'normal'
+  const milliseconds = value === 'normal' ? NORMAL_INTEREST_DELAY[property] : Number.parseFloat(value) * 1000
+  return milliseconds >= 0 && milliseconds <= 2 ** 31 - 1 ? milliseconds : Number.NaN
+}
+
+function recursiveInterestSources(element: number): number[] {
+  const sources: number[] = []
+  const pending = [element]
+  for (let current = pending.shift(); current !== undefined; current = pending.shift()) {
+    for (let node = current; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+      const source = interestSources.get(node)
+      if (source !== undefined && source !== element && !sources.includes(source)) {
+        sources.push(source)
+        pending.push(source)
+      }
+    }
+  }
+  return sources
+}
+
+function scheduleLosingInterest(R: Realm, source: number): void {
+  const state = interests.get(source)
+  if (state === undefined || state.target === 0) {
+    return
+  }
+  const delay = interestDelay(source, 'interest-delay-end')
+  if (Number.isNaN(delay)) {
+    return
+  }
+  const handle = {}
+  state.lose = handle
+  hooks.setTimeout(
+    R,
+    () => {
+      if (state.lose !== handle) {
+        return
+      }
+      state.lose = null
+      if (state.target !== 0 && interestReady(source, state.target)) {
+        loseInterest(R, source, state.target, true, true)
+      }
+    },
+    delay,
+  )
+}
+
+export function handleInterestChange(R: Realm, element: number, show: boolean, viaFocus: boolean): void {
+  if (!connected(element) || !fullyActive(ownerDocumentOf(element))) {
+    return
+  }
+  for (let candidate = element; candidate !== 0; candidate = flatParent(candidate)) {
+    if (kindOf(candidate) !== ELEMENT_NODE) {
+      continue
+    }
+    if (!show) {
+      const state = interests.get(candidate)
+      if (state !== undefined) {
+        state.gain = null
+        if (state.target !== 0 && !state.explicit) {
+          scheduleLosingInterest(R, candidate)
+        }
+      }
+      for (const source of recursiveInterestSources(candidate)) {
+        scheduleLosingInterest(R, source)
+      }
+      continue
+    }
+    for (const source of recursiveInterestSources(candidate)) {
+      interestOf(source).lose = null
+    }
+    const state = interestOf(candidate)
+    state.lose = null
+    if (viaFocus && state.suppressFocus) {
+      state.suppressFocus = false
+      continue
+    }
+    if (state.target !== 0 || !isInterestInvoker(candidate)) {
+      continue
+    }
+    const target = interestTarget(candidate)
+    const delay = target === 0 ? Number.NaN : interestDelay(candidate, 'interest-delay-start')
+    if (Number.isNaN(delay)) {
+      continue
+    }
+    const handle = {}
+    state.gain = handle
+    hooks.setTimeout(
+      R,
+      () => {
+        if (state.gain !== handle) {
+          return
+        }
+        state.gain = null
+        if (interestReady(candidate, target)) {
+          gainInterest(R, candidate, target, false)
+        }
+      },
+      delay,
+    )
+  }
+}
+
+function gainInterest(R: Realm, source: number, target: number, explicit: boolean): void {
+  const state = interestOf(source)
+  if (state.target === target) {
+    state.lose = null
+    state.explicit ||= explicit
+    return
+  }
+  if (state.target !== 0 && (!loseInterest(R, source, state.target, true, true) || !interestReady(source, target))) {
+    return
+  }
+  const other = interestSources.get(target)
+  if (other !== undefined && (!loseInterest(R, other, target, true, true) || !interestReady(source, target))) {
+    return
+  }
+  const init = { cancelable: true, composed: true, source: wrap(source) }
+  if (!fire(R, wrap(target)!, 'interest', init, IFACE.InterestEvent) || !interestReady(source, target)) {
+    return
+  }
+  state.target = target
+  state.explicit = explicit
+  interestSources.set(target, source)
+  noteStateChange()
+  if (isHTMLElement(target) && popoverType(target) !== null && !isShowing(target)) {
+    showPopover(R, target, false, source)
+    if (isShowing(target)) {
+      popoverState(target).shownViaInterest = true
+    }
+  }
+}
+
+function loseInterest(R: Realm, source: number, target: number, cancelable: boolean, hide: boolean): boolean {
+  const init = { cancelable, composed: true, source: wrap(source) }
+  if (!fire(R, wrap(target)!, 'loseinterest', init, IFACE.InterestEvent)) {
+    return false
+  }
+  resetInterestState(source)
+  if (hide && isHTMLElement(target) && isShowing(target) && popovers.get(target)?.shownViaInterest === true) {
+    hidePopover(R, target, true, true, false, 0)
+  }
+  return true
+}
+
+function resetInterestState(source: number): void {
+  const state = interests.get(source)
+  if (state === undefined) {
+    return
+  }
+  if (state.target !== 0) {
+    interestSources.delete(state.target)
+    noteStateChange()
+  }
+  state.target = 0
+  state.explicit = false
+  state.gain = null
+  state.lose = null
+}
+
+function loseAllInterest(R: Realm, document: number): boolean {
+  const active = [...interestSources].filter(([, source]) => ownerDocumentOf(source) === document).reverse()
+  for (const [target, source] of active) {
+    if (interestSources.get(target) === source) {
+      loseInterest(R, source, target, false, true)
+    }
+  }
+  return active.length > 0
+}
+
+export function interestAttributeChanged(id: number, name: string): void {
+  if (name === 'interestfor') {
+    resetInterestState(id)
+  } else if (name === 'id') {
+    const source = interestSources.get(id)
+    if (source !== undefined) {
+      resetInterestState(source)
+    }
+  }
+}
+
+function interestButtonAt(node: number, x: number, y: number): number {
+  for (let current = node; current !== 0 && kindOf(current) === ELEMENT_NODE; current = flatParent(current)) {
+    const box = isInterestInvoker(current) ? metrics(current, '::interest-button') : null
+    const rect = box === null ? null : viewportRect(current, box.x, box.y, box.width, box.height)
+    if (rect !== null && x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
+      return current
+    }
+  }
+  return 0
+}
+
+function interestButtonActivation(R: Realm, node: number, init: Record<string, unknown>): void {
+  const source = interestButtonAt(node, Number(init.clientX ?? 0), Number(init.clientY ?? 0))
+  const target = source === 0 ? 0 : interestTarget(source)
+  if (target !== 0 && interestReady(source, target)) {
+    gainInterest(R, source, target, true)
+  }
+}
+
+export function noteDesignatedElement(R: Realm, document: number, node: number): void {
+  const previous = designated.get(document) ?? 0
+  if (previous === node) {
+    return
+  }
+  designated.set(document, node)
+  queueMicrotask(() => {
+    if (previous !== 0) {
+      handleInterestChange(R, previous, false, false)
+    }
+    handleInterestChange(R, node, true, false)
+  })
 }
 
 const INTEREST_INVOKER = {

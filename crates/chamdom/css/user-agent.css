@@ -100,6 +100,29 @@ dialog:popover-open {
   background-color: transparent;
 }
 
+[interestfor]::interest-button {
+  display: inline-block;
+  vertical-align: middle;
+  box-sizing: border-box;
+  min-inline-size: 24px;
+  min-block-size: max(24px, 1lh);
+  align-content: center;
+  text-align: center;
+  user-select: none;
+  cursor: help;
+}
+
+camera::permission-icon, geolocation::permission-icon, microphone::permission-icon,
+usermedia::permission-icon {
+  fill: currentColor;
+}
+
+camera, geolocation, install, microphone, usermedia {
+  display: inline-block;
+  cursor: pointer;
+  user-select: none;
+}
+
 cite, dfn, em, i, var { font-style: italic; }
 b, strong { font-weight: bolder; }
 code, kbd, samp, tt { font-family: monospace; }
@@ -128,10 +151,6 @@ link:link[rel~=help], link:visited[rel~=help] { cursor: help; }
 
 a:focus, area:focus {
   outline: thin dotted;
-}
-
-input:focus, textarea:focus, button:focus {
-  outline: thin solid black;
 }
 
 mark { background: Mark; color: MarkText; }

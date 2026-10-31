@@ -196,6 +196,36 @@ export function load(): Model {
         readonly attribute Element? source;
       };
       dictionary InterestEventInit : EventInit { Element? source = null; };
+      interface mixin CapabilityElement {
+        readonly attribute boolean isValid;
+        readonly attribute DOMString invalidReason;
+        attribute EventHandler onvalidationstatuschange;
+      };
+      [Exposed=Window] interface HTMLGeolocationElement : HTMLElement { [HTMLConstructor] constructor(); };
+      HTMLGeolocationElement includes CapabilityElement;
+      [Exposed=Window] interface HTMLUserMediaElement : HTMLElement {
+        [HTMLConstructor] constructor();
+        undefined setConstraints(optional object constraints = {});
+        readonly attribute DOMException? error;
+        attribute EventHandler onstream;
+      };
+      HTMLUserMediaElement includes CapabilityElement;
+      [Exposed=Window] interface HTMLCameraElement : HTMLElement { [HTMLConstructor] constructor(); };
+      HTMLCameraElement includes CapabilityElement;
+      [Exposed=Window] interface HTMLMicrophoneElement : HTMLElement { [HTMLConstructor] constructor(); };
+      HTMLMicrophoneElement includes CapabilityElement;
+      [Exposed=Window] interface HTMLInstallElement : HTMLElement {
+        [HTMLConstructor] constructor();
+        [CEReactions, ReflectURL] attribute USVString manifest;
+        [CEReactions, ReflectURL="manifestid"] attribute USVString manifestId;
+      };
+      HTMLInstallElement includes CapabilityElement;
+      [Exposed=Window] interface InstallResultEvent : Event {
+        constructor(DOMString type, optional InstallResultEventInit eventInitDict = {});
+        readonly attribute DOMString result;
+      };
+      dictionary InstallResultEventInit : EventInit { DOMString result = ""; };
+      partial interface mixin GlobalEventHandlers { attribute EventHandler oninstallresult; };
       partial interface Element { ContainerQueryList matchContainer(CSSOMString query); };
       [Exposed=Window] interface ContainerQueryList : EventTarget {
         readonly attribute CSSOMString query;

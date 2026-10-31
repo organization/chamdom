@@ -7,10 +7,18 @@ import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
 import { fire } from './events.ts'
-import { isBeingRendered, isEditingHost } from './html.ts'
+import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
-import { flatParent, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
+import { isCapabilityElement } from './capability.ts'
+import {
+  flatParent,
+  handleInterestChange,
+  hasTransientActivation,
+  inTopLayer,
+  popoverTrigger,
+  showingPopovers,
+} from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -46,10 +54,17 @@ export function isFocusable(id: number): boolean {
         const parent = parentOf(id)
         return parent !== 0 && namespaceOf(parent) === NS_HTML && elementLocalName(parent) === 'details'
       }
+      case 'details':
+        return firstSummary(id) === 0
       case 'audio':
       case 'video':
         return getAttributeValue(id, 'controls') !== null
       case 'dialog':
+      case 'camera':
+      case 'geolocation':
+      case 'install':
+      case 'microphone':
+      case 'usermedia':
         return true
       default:
         break
@@ -106,6 +121,7 @@ function focusContainers(document: number): void {
     withFocus.add(parent)
     if (previous !== 0) {
       fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
+      handleInterestChange(frame.parent, previous, false, true)
       fire(
         frame.parent,
         wrap(previous)!,
@@ -114,6 +130,7 @@ function focusContainers(document: number): void {
         IFACE.FocusEvent,
       )
     }
+    handleInterestChange(frame.parent, frame.element, true, true)
   }
 }
 
@@ -198,6 +215,7 @@ function setFocus(R: Realm, document: number, target: number): void {
       blurFrameContents(old)
     }
     fire(R, wrap(old)!, 'blur', { composed: true, relatedTarget: target === 0 ? null : wrap(target) }, IFACE.FocusEvent)
+    handleInterestChange(R, old, false, true)
     fire(
       R,
       wrap(old)!,
@@ -218,6 +236,7 @@ function setFocus(R: Realm, document: number, target: number): void {
     state.activeElement = target
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
+    handleInterestChange(R, target, true, true)
     if (state.activeElement !== target) {
       return
     }
@@ -301,7 +320,7 @@ export function noteKeyboardInput(document: number): void {
 
 export function focus(R: Realm, id: number, options: unknown): void {
   const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0
-  if (target === 0) {
+  if (target === 0 || (isCapabilityElement(target) && !hasTransientActivation(realmOfNode(target)))) {
     return
   }
   const document = ownerDocumentOf(id)
