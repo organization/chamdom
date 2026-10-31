@@ -100,6 +100,18 @@ dialog:popover-open {
   background-color: transparent;
 }
 
+[interestfor]::interest-button {
+  display: inline-block;
+  vertical-align: middle;
+  box-sizing: border-box;
+  min-inline-size: 24px;
+  min-block-size: max(24px, 1lh);
+  align-content: center;
+  text-align: center;
+  user-select: none;
+  cursor: help;
+}
+
 camera, geolocation, install, microphone, usermedia {
   display: inline-block;
   cursor: pointer;
