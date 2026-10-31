@@ -727,7 +727,8 @@ function optionsOf(select: number): number[] {
       options.push(node)
     }
     const skip =
-      isHTML(node, 'select', 'hr', 'option', 'datalist') || (isHTML(node, 'optgroup') && optgroupBetween(node, select))
+      isHTML(node, 'select', 'hr', 'option', 'datalist', 'selectedcontent') ||
+      (isHTML(node, 'optgroup') && optgroupBetween(node, select))
     node = skip ? followingSkippingChildren(node, select) : following(node, select)
   }
   return options
@@ -1813,14 +1814,26 @@ const HTMLTextAreaElement = {
 
 class OptionsCollectionImpl extends HTMLCollectionImpl {}
 
+function isListedOption(id: number, select: number): boolean {
+  if (!isHTML(id, 'option') || selectOf(id) !== select) {
+    return false
+  }
+  for (let ancestor = parentOf(id); ancestor !== select; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'selectedcontent')) {
+      return false
+    }
+  }
+  return true
+}
+
 function optionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select, {
+  return createCollection(R, select, (id) => isListedOption(id, select), {
     iface: IFACE.HTMLOptionsCollection,
   })
 }
 
 function selectedOptionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select && isOptionSelected(id), {
+  return createCollection(R, select, (id) => isListedOption(id, select) && isOptionSelected(id), {
     attributeSensitive: true,
   })
 }
