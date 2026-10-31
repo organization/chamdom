@@ -417,10 +417,6 @@ details[open]::details-content {
   display: block;
 }
 
-svg > * {
-  display: none;
-}
-
 *|*::-servo-anonymous-box {
   unicode-bidi: inherit;
   direction: inherit;
