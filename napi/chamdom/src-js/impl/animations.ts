@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { ELEMENT_NODE, binding } from '../native.ts'
+import { ELEMENT_NODE, NS_HTML, NS_MATHML, NS_SVG, binding, namespaceOf } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -10,7 +10,21 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
-import { documentTimeline, renderingTime, scheduleRendering, timelineState } from './rendering.ts'
+import { afterMicrotasks, documentTimeline, renderingTime, scheduleRendering, timelineState } from './rendering.ts'
+import {
+  type RangeSpec,
+  cssTimeline,
+  isProgressTimeline,
+  parseNumber,
+  parseRange,
+  progressTime,
+  rangeFrom,
+  rangeValue,
+  resolveRange,
+  unresolvedTimeline,
+  updateProgressTimelines,
+} from './scroll-timelines.ts'
+import { numericParts, unitValue } from './typed-om.ts'
 
 const SCRIPT = 0
 const CSS_ANIMATION = 1
@@ -32,8 +46,14 @@ interface Deferred {
   settled: boolean
 }
 
+interface TimelineOffset {
+  name: string
+  pct: number
+}
+
 interface Keyframe {
   offset: number | null
+  range?: TimelineOffset | null
   computedOffset: number
   easing: string
   composite: string
@@ -46,6 +66,7 @@ interface EffectState {
   target: number
   pseudo: string | null
   composite: string
+  iterationComposite: string
   keyframes: Keyframe[]
   css: boolean
   animation: AnimationState | null
@@ -72,12 +93,21 @@ interface AnimationState {
   id: string
   name: string
   owner: number
+  lastOwner: number
   pseudo: string
   styleOverride: boolean
   sequence: number
   phase: number
   iteration: number | null
   cancelElapsed: number
+  autoAlign: boolean
+  rangeStart: RangeSpec
+  rangeEnd: RangeSpec
+  range: [number, number] | null
+  timelineSpec: string[] | null
+  timelineOverride: boolean
+  rangeOverride: [boolean, boolean]
+  named: number[]
 }
 
 class AnimationImpl extends EventTargetStateImpl<AnimationState> {}
@@ -90,7 +120,19 @@ const effectState = (effect: object | null): EffectState | null =>
 
 const byRust = new Map<number, WeakRef<object>>()
 const live = new Map<Realm, Set<AnimationState>>()
-const pendingEvents = new Map<Realm, { time: number; order: number; run: () => void }[]>()
+type CompositeKey = Pick<AnimationState, 'owner' | 'kind' | 'sequence' | 'pseudo' | 'name' | 'rust'> & {
+  position?: number
+}
+
+interface QueuedEvent {
+  time: number
+  css: boolean
+  key: CompositeKey
+  order: number
+  run: () => void
+}
+
+const pendingEvents = new Map<Realm, QueuedEvent[]>()
 let sequence = 0
 let eventOrder = 0
 
@@ -145,11 +187,16 @@ const abort = (state: AnimationState, value: Deferred): void => {
 
 const nullable = (value: number): number | null => (Number.isNaN(value) ? null : value)
 
+const isProgress = (state: AnimationState): boolean => isProgressTimeline(state.timeline)
+
 function timelineTime(state: AnimationState): number | null {
   if (state.timeline === null) {
     return null
   }
   const timeline = timelineState(state.timeline)
+  if (timeline.progress !== null) {
+    return progressTime(timeline)
+  }
   const realm = documentRealms[timeline.document]
   if (realm === undefined || realm.document !== timeline.document || realm.window === undefined) {
     return null
@@ -178,10 +225,28 @@ interface Computed {
   progress: number | null
   iteration: number | null
   phase: number
+  duration: number
+}
+
+const rangeLength = (state: AnimationState | null): number =>
+  state === null || !isProgress(state) ? Number.NaN : state.range === null ? 100 : state.range[1] - state.range[0]
+
+function atBoundary(state: AnimationState | null): boolean {
+  if (state === null || !isProgress(state)) {
+    return false
+  }
+  const time = timelineTime(state)
+  return time !== null && (Math.abs(time - 100) < 1e-7 || Math.abs(time) < 1e-7)
 }
 
 function computed(effect: EffectState, local: number | null, rate: number): Computed {
-  const values = binding.effectComputedTiming(effect.rust, local ?? Number.NaN, rate)
+  const values = binding.effectComputedTiming(
+    effect.rust,
+    local ?? Number.NaN,
+    rate,
+    rangeLength(effect.animation),
+    atBoundary(effect.animation),
+  )
   return {
     endTime: values[0],
     activeDuration: values[1],
@@ -189,6 +254,7 @@ function computed(effect: EffectState, local: number | null, rate: number): Comp
     progress: nullable(values[3]),
     iteration: nullable(values[4]),
     phase: values[5],
+    duration: values[6],
   }
 }
 
@@ -277,11 +343,53 @@ function push(state: AnimationState): void {
 
 function pushTimeline(state: AnimationState): void {
   if (state.timeline === null) {
-    binding.animationSetTimeline(state.rust, 0, 0)
+    binding.animationSetTimeline(state.rust, 0, 0, 0, Number.NaN, Number.NaN)
     return
   }
   const timeline = timelineState(state.timeline)
-  binding.animationSetTimeline(state.rust, timeline.document, timeline.origin)
+  const range = timeline.progress === null ? null : (state.range ?? [0, 100])
+  binding.animationSetTimeline(
+    state.rust,
+    timeline.document,
+    timeline.key,
+    timeline.origin,
+    range?.[0] ?? Number.NaN,
+    range?.[1] ?? Number.NaN,
+  )
+}
+
+function updateRange(state: AnimationState): void {
+  if (state.timeline === null || !isProgress(state)) {
+    return
+  }
+  const timeline = timelineState(state.timeline)
+  const start = resolveRange(timeline, state.rangeStart, false)
+  const end = resolveRange(timeline, state.rangeEnd, true)
+  if (start === null || end === null) {
+    return
+  }
+  const range: [number, number] = [start, Math.max(start, end)]
+  if (state.range === null || state.range[0] !== range[0] || state.range[1] !== range[1]) {
+    state.range = range
+    pushTimeline(state)
+  }
+  updateNamedRanges(state)
+}
+
+function autoAlignStart(state: AnimationState): void {
+  if (!state.autoAlign || timelineTime(state) === null) {
+    return
+  }
+  const current = playState(state)
+  if (current === 'idle' || (current === 'paused' && state.holdTime !== null)) {
+    return
+  }
+  updateRange(state)
+  const range = state.range ?? [0, 100]
+  state.startTime = effectiveRate(state) >= 0 ? range[0] : range[1]
+  applyPendingRate(state)
+  state.holdTime = null
+  push(state)
 }
 
 function applyPendingRate(state: AnimationState): void {
@@ -291,21 +399,51 @@ function applyPendingRate(state: AnimationState): void {
   }
 }
 
-function queueEvent(R: Realm, time: number | null, run: () => void): void {
+function queueEvent(state: AnimationState, css: boolean, time: number | null, run: () => void): void {
+  const R = state.realm
   let queue = pendingEvents.get(R)
   if (queue === undefined) {
     queue = []
     pendingEvents.set(R, queue)
   }
-  queue.push({ time: time ?? Number.POSITIVE_INFINITY, order: eventOrder++, run })
+  const scheduled = time === null ? Number.NEGATIVE_INFINITY : Math.round(time * 1000) / 1000
+  const { kind, sequence, pseudo, name, rust } = state
+  const owner = state.owner === 0 ? state.lastOwner : state.owner
+  const key = { owner, kind, sequence, pseudo, name, rust, position: binding.animationCssIndex(rust) }
+  queue.push({ time: scheduled, css, key, order: eventOrder++, run })
   scheduleRendering(R)
 }
 
 function playbackEvent(state: AnimationState, type: string, current: number | null, time: number | null): void {
   const timeline = timelineTime(state)
-  queueEvent(state.realm, time, () => {
-    fire(state.realm, state.self, type, { currentTime: current, timelineTime: timeline }, IFACE.AnimationPlaybackEvent)
+  const init = { currentTime: numberish(state, current), timelineTime: numberish(state, timeline) }
+  queueEvent(state, false, isProgress(state) ? renderingTime(state.realm) : time, () => {
+    fire(state.realm, state.self, type, init, IFACE.AnimationPlaybackEvent)
   })
+}
+
+const numberish = (state: AnimationState, value: number | null): unknown =>
+  value === null ? null : isProgress(state) ? unitValue(state.realm, value, 'percent') : value
+
+function timeFrom(state: AnimationState, value: unknown): number | null {
+  if (value === null) {
+    return null
+  }
+  const R = state.realm
+  const parts = numericParts(value)
+  if (isProgress(state)) {
+    if (parts === null || parts.unit !== 'percent') {
+      throw new R.intrinsics.TypeError('A time on a progress-based timeline must be a percentage.')
+    }
+    return parts.value
+  }
+  if (parts === null) {
+    return value as number
+  }
+  if (parts.unit === 'ms' || parts.unit === 's' || parts.unit === 'number') {
+    return parts.unit === 's' ? parts.value * 1000 : parts.value
+  }
+  throw new R.intrinsics.TypeError('A time on a monotonic timeline must be a number or a time value.')
 }
 
 function finishNotification(state: AnimationState): void {
@@ -365,6 +503,7 @@ function silentlySetCurrentTime(state: AnimationState, seek: number | null): voi
     }
     return
   }
+  state.autoAlign = false
   const time = timelineTime(state)
   if (state.holdTime !== null || state.startTime === null || time === null || state.playbackRate === 0) {
     state.holdTime = seek
@@ -390,6 +529,7 @@ function setCurrentTime(state: AnimationState, seek: number | null): void {
 }
 
 function setStartTime(state: AnimationState, start: number | null): void {
+  state.autoAlign = false
   const time = timelineTime(state)
   if (time === null && start !== null) {
     state.holdTime = null
@@ -415,24 +555,24 @@ function setStartTime(state: AnimationState, start: number | null): void {
 function play(state: AnimationState, autoRewind: boolean): void {
   const abortedPause = state.pendingPause
   let pendingReady = false
-  let seek: number | null = null
-  const current = currentTime(state)
+  const finite = isProgress(state)
+  const previous = currentTime(state)
   const end = effectEnd(state)
-  if (autoRewind) {
-    if (effectiveRate(state) >= 0 && (current === null || current < 0 || current >= end)) {
-      seek = 0
-    } else if (effectiveRate(state) < 0 && (current === null || current <= 0 || current > end)) {
-      if (end === Number.POSITIVE_INFINITY) {
-        throw domException(state.realm, 'InvalidStateError', 'The animation has an infinite end time.')
-      }
-      seek = end
+  const seek = autoRewind && !finite
+  const rate = effectiveRate(state)
+  if (rate > 0 && seek && (previous === null || previous < 0 || previous >= end)) {
+    state.holdTime = 0
+  } else if (rate < 0 && seek && (previous === null || previous <= 0 || previous > end)) {
+    if (end === Number.POSITIVE_INFINITY) {
+      throw domException(state.realm, 'InvalidStateError', 'The animation has an infinite end time.')
     }
+    state.holdTime = end
+  } else if (rate === 0 && previous === null) {
+    state.holdTime = 0
   }
-  if (seek === null && state.startTime === null && current === null) {
-    seek = 0
-  }
-  if (seek !== null) {
-    state.holdTime = seek
+  if (finite && autoRewind) {
+    state.autoAlign = true
+    state.holdTime = previous
   }
   if (state.holdTime !== null) {
     state.startTime = null
@@ -442,7 +582,7 @@ function play(state: AnimationState, autoRewind: boolean): void {
     state.pendingPause = false
     pendingReady = true
   }
-  if (state.holdTime === null && seek === null && !abortedPause && state.pendingPlaybackRate === null) {
+  if (state.holdTime === null && !abortedPause && state.pendingPlaybackRate === null && !state.autoAlign) {
     return
   }
   if (!pendingReady) {
@@ -456,20 +596,20 @@ function pause(state: AnimationState): void {
   if (state.pendingPause || playState(state) === 'paused') {
     return
   }
-  let seek: number | null = null
-  if (currentTime(state) === null) {
+  const finite = isProgress(state)
+  if (currentTime(state) === null && !finite) {
     if (state.playbackRate >= 0) {
-      seek = 0
+      state.holdTime = 0
     } else {
       const end = effectEnd(state)
       if (end === Number.POSITIVE_INFINITY) {
         throw domException(state.realm, 'InvalidStateError', 'The animation has an infinite end time.')
       }
-      seek = end
+      state.holdTime = end
     }
   }
-  if (seek !== null) {
-    state.holdTime = seek
+  if (finite && currentTime(state) === null) {
+    state.autoAlign = true
   }
   let pendingReady = false
   if (state.pendingPlay) {
@@ -494,21 +634,19 @@ function resetPendingTasks(state: AnimationState): void {
   state.ready = deferred(state.realm, state.self)
 }
 
-function activeTimeBoth(state: AnimationState): number {
+function activeTimeNow(state: AnimationState): number {
   const effect = effectState(state.effect)
   const current = currentTime(state)
   if (effect === null || current === null) {
     return 0
   }
-  const timing = timingOf(effect)
-  const result = computed(effect, current, state.playbackRate)
-  const delay = timing.delay
-  return Math.max(Math.min(current - delay, result.activeDuration), 0)
+  return computed(effect, current, state.playbackRate).activeTime ?? 0
 }
 
 function cancel(state: AnimationState): void {
+  state.styleOverride = true
   if (playState(state) !== 'idle') {
-    state.cancelElapsed = activeTimeBoth(state)
+    state.cancelElapsed = activeTimeNow(state)
     resetPendingTasks(state)
     abort(state, state.finished)
     state.finished = deferred(state.realm)
@@ -518,6 +656,7 @@ function cancel(state: AnimationState): void {
   state.holdTime = null
   state.startTime = null
   push(state)
+  cssEvents(state)
 }
 
 function finish(state: AnimationState): void {
@@ -547,7 +686,7 @@ function finish(state: AnimationState): void {
 
 function runPending(state: AnimationState): void {
   const ready = timelineTime(state)
-  if (ready === null) {
+  if (ready === null || (state.startTime === null && state.holdTime === null)) {
     return
   }
   if (state.pendingPlay) {
@@ -579,6 +718,61 @@ function runPending(state: AnimationState): void {
     settle(state.ready, state.self)
     updateFinished(state, false, false)
   }
+}
+
+function rangeChanged(state: AnimationState): void {
+  if (!isProgress(state)) {
+    return
+  }
+  updateRange(state)
+  if (state.autoAlign) {
+    autoAlignStart(state)
+  }
+  updateFinished(state, false, false)
+}
+
+function setTimeline(state: AnimationState, timeline: object | null): void {
+  if (timeline === state.timeline) {
+    return
+  }
+  const previousState = playState(state)
+  const previous = currentTime(state)
+  const end = effectEnd(state)
+  const progress = previous === null ? null : end === 0 ? 0 : previous / end
+  const fromFinite = isProgress(state)
+  state.cancelElapsed = activeTimeNow(state)
+  state.timeline = timeline
+  state.range = null
+  const toFinite = isProgress(state)
+  if (toFinite) {
+    updateRange(state)
+  }
+  pushTimeline(state)
+  if (toFinite) {
+    applyPendingRate(state)
+    state.autoAlign = true
+    state.startTime = null
+    state.holdTime = null
+    if (previousState === 'finished' || previousState === 'running') {
+      if (!state.pendingPlay) {
+        state.ready = deferred(state.realm)
+      }
+      state.pendingPlay = true
+    } else if (previousState === 'paused' && progress !== null) {
+      state.holdTime = progress * effectEnd(state)
+    }
+  } else {
+    state.autoAlign = false
+    if (fromFinite && progress !== null) {
+      setCurrentTime(state, progress * effectEnd(state))
+    } else if (state.pendingPlay && state.startTime === null && state.holdTime === null) {
+      state.holdTime = 0
+    }
+  }
+  if (state.startTime !== null) {
+    state.holdTime = null
+  }
+  updateFinished(state, false, false)
 }
 
 function setEffect(state: AnimationState, effect: object | null): void {
@@ -622,12 +816,21 @@ function newAnimation(R: Realm, rust: number, kind: number, newTarget?: Function
     id: '',
     name: '',
     owner: 0,
+    lastOwner: 0,
     pseudo: '',
     styleOverride: false,
     sequence: ++sequence,
     phase: IDLE,
     iteration: null,
     cancelElapsed: 0,
+    autoAlign: false,
+    rangeStart: 'normal',
+    rangeEnd: 'normal',
+    range: null,
+    timelineSpec: null,
+    timelineOverride: false,
+    rangeOverride: [false, false],
+    named: [],
   } as unknown as AnimationState
   const self = create(R, iface, AnimationImpl, [state], newTarget)
   state.self = self
@@ -642,7 +845,19 @@ function newEffect(R: Realm, rust: number, target: number, pseudo: string | null
     R,
     IFACE.KeyframeEffect,
     KeyframeEffectImpl,
-    [{ realm: R, rust, target, pseudo, composite: 'replace', keyframes: [], css: false, animation: null }],
+    [
+      {
+        realm: R,
+        rust,
+        target,
+        pseudo,
+        composite: 'replace',
+        iterationComposite: 'replace',
+        keyframes: [],
+        css: false,
+        animation: null,
+      },
+    ],
     newTarget,
   )
   return effect
@@ -699,10 +914,14 @@ function sync(): void {
             play(state, false)
           }
         }
+      } else if (change.kind === 4) {
+        state.timelineSpec = change.values
+        applyCssTimeline(state)
       } else if (change.kind === 3) {
+        state.lastOwner = state.owner
         state.owner = 0
         if (playState(state) !== 'idle') {
-          state.cancelElapsed = activeTimeBoth(state)
+          state.cancelElapsed = activeTimeNow(state)
           resetPendingTasks(state)
           abort(state, state.finished)
           state.finished = deferred(state.realm)
@@ -714,6 +933,24 @@ function sync(): void {
       }
     }
   }
+}
+
+function applyCssTimeline(state: AnimationState): void {
+  const spec = state.timelineSpec
+  if (spec === null || state.owner === 0) {
+    return
+  }
+  if (!state.rangeOverride[0]) {
+    state.rangeStart = parseRange(spec[1], false) ?? 'normal'
+  }
+  if (!state.rangeOverride[1]) {
+    state.rangeEnd = parseRange(spec[2], true) ?? 'normal'
+  }
+  if (!state.timelineOverride) {
+    const found = cssTimeline(state.realm, state.owner, spec[0])
+    setTimeline(state, found === undefined ? documentTimeline(state.realm, ownerDocumentOf(state.owner)) : found)
+  }
+  updateRange(state)
 }
 
 export function syncAnimations(): void {
@@ -892,14 +1129,15 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
         throw new R.intrinsics.TypeError('Each keyframe must be an object.')
       }
       const object = (item ?? {}) as Record<string, unknown>
-      const offset = toOffset(R, object.offset)
+      const range = timelineOffset(R, object.offset)
+      const offset = range === null ? toOffset(R, numericOffset(object.offset)) : null
       const easing = object.easing === undefined ? 'linear' : String(object.easing)
       const composite = toComposite(R, object.composite)
       const properties: [string, string][] = animationProperties(object).map(([key, name]) => [
         name,
         String(object[key]),
       ])
-      return { offset, computedOffset: 0, easing, composite, properties }
+      return { offset, range, computedOffset: 0, easing, composite, properties }
     })
     let last = Number.NEGATIVE_INFINITY
     for (const keyframe of keyframes) {
@@ -924,8 +1162,70 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
     }
     keyframe.easing = parsed
   }
-  computeOffsets(keyframes)
+  computeOffsets(keyframes.filter((keyframe) => (keyframe.range ?? null) === null))
   return keyframes
+}
+
+function timelineOffset(R: Realm, value: unknown): TimelineOffset | null {
+  if (typeof value === 'string' && parseNumber(value) === null) {
+    const parsed = parseRange(value, false)
+    if (parsed === null || parsed === 'normal' || parsed.offset.px !== 0 || !value.includes('%')) {
+      throw new R.intrinsics.TypeError(`'${value}' is not a valid keyframe offset.`)
+    }
+    return parsed.name === null ? null : { name: parsed.name, pct: parsed.offset.pct }
+  }
+  if (value !== null && typeof value === 'object' && numericParts(value) === null) {
+    const parsed = rangeFrom(R, value, false)
+    const unit = numericParts((value as { offset?: unknown }).offset)?.unit
+    if (parsed === 'normal' || parsed.name === null || unit !== 'percent') {
+      throw new R.intrinsics.TypeError('A keyframe offset needs a timeline range name and a percentage.')
+    }
+    return { name: parsed.name, pct: parsed.offset.pct }
+  }
+  return null
+}
+
+function numericOffset(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    return value
+  }
+  const number = parseNumber(value)
+  if (number !== null) {
+    return number
+  }
+  const parsed = parseRange(value, false)
+  return parsed !== null && parsed !== 'normal' && parsed.name === null ? parsed.offset.pct / 100 : value
+}
+
+const NAMED_RANGES = ['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll']
+
+function updateNamedRanges(state: AnimationState): void {
+  let named: number[] = []
+  if (state.timeline !== null && isProgress(state) && state.range !== null) {
+    const timeline = timelineState(state.timeline)
+    const [start, end] = state.range
+    named = NAMED_RANGES.flatMap((name) => {
+      const from = resolveRange(timeline, { name, offset: { pct: 0, px: 0 } }, false, true)
+      const to = resolveRange(timeline, { name, offset: { pct: 100, px: 0 } }, true, true)
+      return from === null || to === null || end === start
+        ? [Number.NaN, Number.NaN]
+        : [(from - start) / (end - start), (to - start) / (end - start)]
+    })
+  }
+  if (named.length !== state.named.length || named.some((value, index) => !Object.is(value, state.named[index]))) {
+    state.named = named
+    binding.animationSetNamedRanges(state.rust, named)
+  }
+}
+
+function computedTimelineOffset(effect: EffectState, range: TimelineOffset): number | null {
+  const named = effect.animation?.named ?? []
+  const index = NAMED_RANGES.indexOf(range.name)
+  if (named.length === 0 || index === -1) {
+    return null
+  }
+  const [from, to] = [named[index * 2], named[index * 2 + 1]]
+  return from + (range.pct / 100) * (to - from)
 }
 
 function listOf(value: unknown): unknown[] | null {
@@ -971,7 +1271,9 @@ function propertyIndexed(R: Realm, object: Record<string, unknown>): Keyframe[] 
     throw new R.intrinsics.TypeError('Too many keyframe offsets.')
   }
   offsets.forEach((offset, index) => {
-    keyframes[index].offset = toOffset(R, offset)
+    const range = timelineOffset(R, offset)
+    keyframes[index].range = range
+    keyframes[index].offset = range === null ? toOffset(R, numericOffset(offset)) : null
   })
   let last = Number.NEGATIVE_INFINITY
   for (const keyframe of keyframes) {
@@ -1018,6 +1320,8 @@ function pushKeyframes(effect: EffectState): void {
     effect.rust,
     effect.keyframes.map((keyframe) => ({
       offset: keyframe.computedOffset,
+      range: keyframe.range?.name ?? '',
+      rangeOffset: keyframe.range?.pct ?? Number.NaN,
       easing: keyframe.easing,
       composite: COMPOSITES.indexOf(keyframe.composite),
       properties: keyframe.properties.map(([name]) => name),
@@ -1057,6 +1361,8 @@ function makeEffect(
   effectDropped.register(effect, rust)
   const state = effectOf(Platform.unwrap(effect)!)
   state.composite = record.composite === undefined ? 'replace' : String(record.composite)
+  state.iterationComposite = record.iterationComposite === 'accumulate' ? 'accumulate' : 'replace'
+  binding.effectSetIterationComposite(rust, state.iterationComposite === 'accumulate')
   state.keyframes = processed
   pushTiming(state, timing)
   pushKeyframes(state)
@@ -1122,8 +1428,8 @@ function compareTree(a: number, b: number): number {
   return left.length - right.length
 }
 
-function compareComposite(a: AnimationState, b: AnimationState): number {
-  const rank = (state: AnimationState): number =>
+function compareComposite(a: CompositeKey, b: CompositeKey): number {
+  const rank = (state: CompositeKey): number =>
     state.owner === 0 ? 2 : state.kind === CSS_TRANSITION ? 0 : state.kind === CSS_ANIMATION ? 1 : 2
   const difference = rank(a) - rank(b)
   if (difference !== 0) {
@@ -1140,11 +1446,12 @@ function compareComposite(a: AnimationState, b: AnimationState): number {
   if (pseudo !== 0) {
     return pseudo
   }
+  const position = (a.position ?? binding.animationCssIndex(a.rust)) - (b.position ?? binding.animationCssIndex(b.rust))
+  if (position !== 0) {
+    return position
+  }
   if (a.kind === CSS_TRANSITION) {
-    if (a.sequence !== b.sequence) {
-      return a.sequence - b.sequence
-    }
-    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : a.sequence - b.sequence
   }
   return a.sequence - b.sequence
 }
@@ -1155,6 +1462,9 @@ function relevant(state: AnimationState): boolean {
     return false
   }
   const current = currentTime(state)
+  if (current === null && isProgress(state)) {
+    return playState(state) !== 'idle'
+  }
   const result = computed(effect, current, state.playbackRate)
   if (result.activeTime !== null) {
     return true
@@ -1174,9 +1484,23 @@ function flush(document: number): void {
   sync()
 }
 
+function flushed(state: AnimationState): AnimationState {
+  if (state.kind !== SCRIPT && state.owner !== 0) {
+    flush(ownerDocumentOf(state.owner))
+  } else {
+    sync()
+  }
+  return state
+}
+
 function animationsIn(R: Realm, include: (target: number, pseudo: string | null) => boolean): object[] {
   const result: AnimationState[] = []
-  for (const states of live.values()) {
+  for (const [realm, states] of live) {
+    if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
+      live.delete(realm)
+      pendingEvents.delete(realm)
+      continue
+    }
     for (const state of states) {
       const effect = effectState(state.effect)
       if (effect === null || effect.target === 0 || !include(effect.target, effect.pseudo)) {
@@ -1200,24 +1524,13 @@ function isDescendantOf(node: number, root: number): boolean {
   return false
 }
 
-function isShadowIncludingDescendantOf(node: number, root: number): boolean {
-  for (let current = node; current !== 0;) {
-    if (current === root) {
-      return true
-    }
-    const parent = parentOf(current)
-    current = parent !== 0 && isShadowRootId(parent) && parent !== root ? hooks.shadowHost(parent) : parent
-  }
-  return false
-}
-
 function commitStyles(state: AnimationState): void {
   const effect = effectState(state.effect)
   if (effect === null || effect.target === 0) {
     throw domException(state.realm, 'NoModificationAllowedError', 'The animation has no target element.')
   }
-  if (effect.pseudo !== null) {
-    throw domException(state.realm, 'NoModificationAllowedError', 'Styles cannot be committed to a pseudo-element.')
+  if (effect.pseudo !== null || ![NS_HTML, NS_SVG, NS_MATHML].includes(namespaceOf(effect.target))) {
+    throw domException(state.realm, 'NoModificationAllowedError', 'The target cannot have a style attribute.')
   }
   flush(ownerDocumentOf(effect.target))
   const values = binding.animationCommitValues(state.rust)
@@ -1225,12 +1538,16 @@ function commitStyles(state: AnimationState): void {
     throw domException(state.realm, 'InvalidStateError', 'The target element is not being rendered.')
   }
   const element = effect.target
-  let text = getAttributeValue(element, 'style') ?? ''
+  const previous = getAttributeValue(element, 'style')
+  let text = previous ?? ''
   for (let index = 0; index < values.length; index += 2) {
     const next = binding.styleSet(element, element, text, values[index], values[index + 1], false)
     if (next !== null) {
       text = next
     }
+  }
+  if (text === previous) {
+    return
   }
   cePush()
   try {
@@ -1253,24 +1570,15 @@ const Animation = {
     sync()
     setEffect(animationOf(self), effect)
   },
-  get_timeline: (_: Realm, self: Platform) => animationOf(self).timeline,
+  get_timeline(_: Realm, self: Platform): object | null {
+    const state = animationOf(self)
+    return state.timeline !== null && state.timeline === unresolvedTimeline(state.realm) ? null : state.timeline
+  },
   set_timeline(_: Realm, self: Platform, timeline: object | null): void {
     sync()
     const state = animationOf(self)
-    if (timeline === state.timeline) {
-      return
-    }
-    const previous = currentTime(state)
-    state.timeline = timeline
-    pushTimeline(state)
-    if (state.startTime !== null) {
-      state.holdTime = null
-    }
-    if (timeline === null && previous !== null && state.holdTime === null) {
-      state.holdTime = previous
-      state.startTime = null
-    }
-    updateFinished(state, false, false)
+    state.timelineOverride = true
+    setTimeline(state, timeline)
   },
   get_playbackRate: (_: Realm, self: Platform) => animationOf(self).playbackRate,
   set_playbackRate(_: Realm, self: Platform, rate: number): void {
@@ -1278,46 +1586,79 @@ const Animation = {
     const state = animationOf(self)
     state.pendingPlaybackRate = null
     const previous = currentTime(state)
+    const previousRate = state.playbackRate
     state.playbackRate = rate
-    if (previous !== null) {
+    if (isProgress(state) && state.startTime !== null) {
+      if (previousRate < 0 !== rate < 0) {
+        const [start, end] = state.range ?? [0, 100]
+        state.startTime = start + end - state.startTime
+      }
+      updateFinished(state, true, false)
+    } else if (previous !== null) {
       setCurrentTime(state, previous)
     } else {
       push(state)
     }
   },
   get_playState(_: Realm, self: Platform): string {
-    sync()
-    return playState(animationOf(self))
+    return playState(flushed(animationOf(self)))
   },
   get_replaceState: (_: Realm, self: Platform) => animationOf(self).replaceState,
   get_pending(_: Realm, self: Platform): boolean {
-    sync()
-    const state = animationOf(self)
+    const state = flushed(animationOf(self))
     return state.pendingPlay || state.pendingPause
   },
-  get_ready(_: Realm, self: Platform): Promise<unknown> {
-    sync()
-    return animationOf(self).ready.promise
-  },
+  get_ready: (_: Realm, self: Platform): Promise<unknown> => flushed(animationOf(self)).ready.promise,
   get_finished(_: Realm, self: Platform): Promise<unknown> {
     sync()
     return animationOf(self).finished.promise
   },
-  get_startTime(_: Realm, self: Platform): number | null {
+  get_startTime(_: Realm, self: Platform): unknown {
     sync()
-    return animationOf(self).startTime
+    const state = animationOf(self)
+    return numberish(state, state.startTime)
   },
-  set_startTime(_: Realm, self: Platform, value: number | null): void {
+  set_startTime(_: Realm, self: Platform, value: unknown): void {
     sync()
-    setStartTime(animationOf(self), value)
+    const state = animationOf(self)
+    setStartTime(state, timeFrom(state, value))
   },
-  get_currentTime(_: Realm, self: Platform): number | null {
+  get_currentTime(_: Realm, self: Platform): unknown {
     sync()
-    return currentTime(animationOf(self))
+    const state = animationOf(self)
+    return numberish(state, currentTime(state))
   },
-  set_currentTime(_: Realm, self: Platform, value: number | null): void {
+  set_currentTime(_: Realm, self: Platform, value: unknown): void {
     sync()
-    setCurrentTime(animationOf(self), value)
+    const state = animationOf(self)
+    setCurrentTime(state, timeFrom(state, value))
+  },
+  get_overallProgress(_: Realm, self: Platform): number | null {
+    sync()
+    const state = animationOf(self)
+    const current = currentTime(state)
+    if (state.effect === null || current === null) {
+      return null
+    }
+    const end = effectEnd(state)
+    if (end === 0) {
+      return current < 0 ? 0 : 1
+    }
+    return Math.min(Math.max(current / end, 0), 1)
+  },
+  get_rangeStart: (R: Realm, self: Platform) => rangeValue(R, animationOf(self).rangeStart),
+  set_rangeStart(R: Realm, self: Platform, value: unknown): void {
+    const state = animationOf(self)
+    state.rangeStart = rangeFrom(R, value, false)
+    state.rangeOverride[0] = true
+    rangeChanged(state)
+  },
+  get_rangeEnd: (R: Realm, self: Platform) => rangeValue(R, animationOf(self).rangeEnd),
+  set_rangeEnd(R: Realm, self: Platform, value: unknown): void {
+    const state = animationOf(self)
+    state.rangeEnd = rangeFrom(R, value, true)
+    state.rangeOverride[1] = true
+    rangeChanged(state)
   },
   cancel(_: Realm, self: Platform): void {
     sync()
@@ -1328,14 +1669,12 @@ const Animation = {
     finish(animationOf(self))
   },
   play(_: Realm, self: Platform): void {
-    sync()
-    const state = animationOf(self)
+    const state = flushed(animationOf(self))
     state.styleOverride = true
     play(state, true)
   },
   pause(_: Realm, self: Platform): void {
-    sync()
-    const state = animationOf(self)
+    const state = flushed(animationOf(self))
     state.styleOverride = true
     pause(state)
   },
@@ -1369,7 +1708,7 @@ const Animation = {
       throw domException(state.realm, 'InvalidStateError', 'The animation has no active timeline.')
     }
     const original = state.pendingPlaybackRate
-    state.pendingPlaybackRate = -effectiveRate(state)
+    state.pendingPlaybackRate = effectiveRate(state) === 0 ? 0 : -effectiveRate(state)
     try {
       play(state, true)
     } catch (error) {
@@ -1378,7 +1717,10 @@ const Animation = {
     }
   },
   persist(_: Realm, self: Platform): void {
-    animationOf(self).replaceState = 'persisted'
+    const state = animationOf(self)
+    state.replaceState = 'persisted'
+    binding.animationSetRemoved(state.rust, false)
+    liveOf(state.realm).add(state)
   },
   commitStyles(_: Realm, self: Platform): void {
     sync()
@@ -1404,8 +1746,13 @@ function localTime(effect: EffectState): { local: number | null; rate: number } 
 
 const AnimationEffect = {
   getTiming(R: Realm, self: Platform): object {
-    sync()
-    const timing = timingOf(effectOf(self))
+    const effect = effectOf(self)
+    if (effect.animation !== null) {
+      flushed(effect.animation)
+    } else {
+      sync()
+    }
+    const timing = timingOf(effect)
     return Object.assign(new R.intrinsics.Object(), timing)
   },
   getComputedTiming(R: Realm, self: Platform): object {
@@ -1414,13 +1761,17 @@ const AnimationEffect = {
     const timing = timingOf(effect)
     const { local, rate } = localTime(effect)
     const result = computed(effect, local, rate)
+    const progress = effect.animation !== null && isProgress(effect.animation)
+    const time = (value: number | null): unknown =>
+      value === null ? null : progress ? unitValue(R, value, 'percent') : value
     return Object.assign(new R.intrinsics.Object(), {
       ...timing,
       fill: fill(timing.fill),
-      duration: timing.duration === 'auto' ? 0 : timing.duration,
-      endTime: result.endTime,
-      activeDuration: result.activeDuration,
-      localTime: local,
+      duration: time(Number.isNaN(result.duration) ? 0 : result.duration),
+      startTime: time(0),
+      endTime: time(result.endTime),
+      activeDuration: time(result.activeDuration),
+      localTime: time(local),
       progress: result.progress,
       currentIteration: result.iteration,
     })
@@ -1464,7 +1815,12 @@ const KeyframeEffect = {
         R,
         source.target === 0 ? null : wrap(source.target),
         null,
-        { ...timingOf(source), composite: source.composite, pseudoElement: source.pseudo },
+        {
+          ...timingOf(source),
+          composite: source.composite,
+          iterationComposite: source.iterationComposite,
+          pseudoElement: source.pseudo,
+        },
         newTarget,
       )
       const state = effectOf(Platform.unwrap(effect)!)
@@ -1489,6 +1845,12 @@ const KeyframeEffect = {
     effect.pseudo = checkPseudo(R, value)
     pushTarget(effect)
   },
+  get_iterationComposite: (_: Realm, self: Platform) => effectOf(self).iterationComposite,
+  set_iterationComposite(_: Realm, self: Platform, value: string): void {
+    const effect = effectOf(self)
+    effect.iterationComposite = value
+    binding.effectSetIterationComposite(effect.rust, value === 'accumulate')
+  },
   get_composite: (_: Realm, self: Platform) => effectOf(self).composite,
   set_composite(_: Realm, self: Platform, value: string): void {
     const effect = effectOf(self)
@@ -1500,9 +1862,18 @@ const KeyframeEffect = {
     const effect = effectOf(self)
     const keyframes = effect.css ? cssKeyframes(effect) : effect.keyframes
     return keyframes.map((keyframe) => {
+      const range = keyframe.range ?? null
       const result = Object.assign(new R.intrinsics.Object(), {
-        offset: keyframe.offset,
-        computedOffset: keyframe.computedOffset,
+        offset:
+          range === null ? keyframe.offset : rangeValue(R, { name: range.name, offset: { pct: range.pct, px: 0 } }),
+        computedOffset:
+          range === null
+            ? keyframe.computedOffset
+            : effect.css
+              ? effect.animation !== null && effect.animation.named.length > 0
+                ? keyframe.computedOffset
+                : null
+              : computedTimelineOffset(effect, range),
         easing: keyframe.easing,
         composite: keyframe.composite,
       }) as unknown as Record<string, unknown>
@@ -1524,9 +1895,10 @@ const KeyframeEffect = {
 function cssKeyframes(effect: EffectState): Keyframe[] {
   return binding.effectKeyframes(effect.rust).map((keyframe) => ({
     offset: keyframe.offset,
+    range: keyframe.range === '' ? null : { name: keyframe.range, pct: keyframe.rangeOffset },
     computedOffset: keyframe.offset,
     easing: keyframe.easing,
-    composite: 'auto',
+    composite: COMPOSITES[keyframe.composite] ?? 'auto',
     properties: keyframe.properties.map((name, index): [string, string] => [name, keyframe.values[index]]),
   }))
 }
@@ -1542,6 +1914,9 @@ const Animatable = {
     const animation = constructAnimation(R, effect, timeline)
     const state = animationOf(Platform.unwrap(animation)!)
     state.id = record.id === undefined ? '' : String(record.id)
+    state.rangeStart = rangeFrom(R, record.rangeStart, false)
+    state.rangeEnd = rangeFrom(R, record.rangeEnd, true)
+    updateRange(state)
     play(state, true)
     return animation
   },
@@ -1562,7 +1937,7 @@ const Animatable = {
     }
     return animationsIn(R, (target, effectPseudo) => {
       if (subtree) {
-        return isShadowIncludingDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
+        return isDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
       }
       return target === id && effectPseudo === pseudo
     })
@@ -1578,33 +1953,49 @@ const DocumentOrShadowRoot = {
 }
 
 function cssEvents(state: AnimationState): void {
-  const effect = effectState(state.effect)
-  if (state.kind === SCRIPT || effect === null) {
+  if (state.kind === SCRIPT) {
     return
   }
+  const effect = effectState(state.effect)
   const current = currentTime(state)
   const idle = playState(state) === 'idle'
-  const result = computed(effect, idle ? null : current, state.playbackRate)
-  const phase = idle ? IDLE : result.phase
+  let phase = idle || current === null ? IDLE : current < 0 ? BEFORE : AFTER
+  let iteration: number | null = null
+  let delay = 0
+  let duration = 0
+  let iterationStart = 0
+  let start = 0
+  let end = 0
+  if (effect !== null) {
+    const result = computed(effect, idle ? null : current, state.playbackRate)
+    const timing = timingOf(effect)
+    phase = idle ? IDLE : result.phase
+    iteration = result.iteration
+    delay = timing.delay
+    duration = timing.duration === 'auto' ? 0 : (timing.duration as number)
+    iterationStart = timing.iterationStart
+    start = Math.max(Math.min(-delay, result.activeDuration), 0)
+    end = Math.max(Math.min(result.endTime - delay, result.activeDuration), 0)
+  }
   const previous = state.phase
-  const iteration = result.iteration
-  const timing = timingOf(effect)
-  const duration = timing.duration === 'auto' ? 0 : (timing.duration as number)
-  const start = Math.max(Math.min(-timing.delay, result.activeDuration), 0)
-  const end = Math.max(Math.min(result.endTime - timing.delay, result.activeDuration), 0)
-  const target = state.owner
   state.phase = phase
   const previousIteration = state.iteration
   state.iteration = iteration
-  if (target === 0 && phase !== IDLE) {
+  const target = state.owner !== 0 ? state.owner : phase === IDLE ? state.lastOwner : 0
+  if (target === 0) {
     return
   }
   const scheduled = (elapsed: number): number | null => {
+    if (isProgress(state)) {
+      return renderingTime(state.realm)
+    }
     if (state.startTime === null || state.playbackRate === 0) {
       return timelineTime(state)
     }
-    return state.startTime + (timing.delay + elapsed) / state.playbackRate
+    return state.startTime + (delay + elapsed) / state.playbackRate
   }
+  const boundary =
+    iteration !== null && previousIteration !== null && iteration < previousIteration ? iteration + 1 : (iteration ?? 0)
   const events: [string, number][] = []
   if (state.kind === CSS_ANIMATION) {
     if ((previous === IDLE || previous === BEFORE) && phase === ACTIVE) {
@@ -1614,7 +2005,7 @@ function cssEvents(state: AnimationState): void {
     } else if (previous === ACTIVE && phase === BEFORE) {
       events.push(['animationend', start])
     } else if (previous === ACTIVE && phase === ACTIVE && iteration !== previousIteration && iteration !== null) {
-      events.push(['animationiteration', (iteration - timing.iterationStart) * duration])
+      events.push(['animationiteration', (boundary - iterationStart) * duration])
     } else if (previous === ACTIVE && phase === AFTER) {
       events.push(['animationend', end])
     } else if (previous === AFTER && phase === ACTIVE) {
@@ -1643,22 +2034,21 @@ function cssEvents(state: AnimationState): void {
       events.push(['transitionstart', end])
     } else if (previous === AFTER && phase === BEFORE) {
       events.push(['transitionstart', end], ['transitionend', start])
-    } else if (previous !== IDLE && phase === IDLE) {
+    } else if (previous !== IDLE && previous !== AFTER && phase === IDLE) {
       events.push(['transitioncancel', state.cancelElapsed])
     }
   }
-  const element = target !== 0 ? target : effect.target
-  if (element === 0) {
-    return
-  }
+  let time: number | null = Number.NEGATIVE_INFINITY
   for (const [type, elapsed] of events) {
+    const own = scheduled(elapsed)
+    time = own === null || time === null ? null : Math.max(own, time)
     const init =
       state.kind === CSS_ANIMATION
         ? { animationName: state.name, elapsedTime: elapsed / 1000, pseudoElement: state.pseudo, animation: state.self }
         : { propertyName: state.name, elapsedTime: elapsed / 1000, pseudoElement: state.pseudo, animation: state.self }
     const iface = state.kind === CSS_ANIMATION ? IFACE.AnimationEvent : IFACE.TransitionEvent
-    queueEvent(state.realm, scheduled(elapsed), () => {
-      const object = wrap(element)
+    queueEvent(state, true, time, () => {
+      const object = wrap(target)
       if (object !== null) {
         fire(state.realm, object, type, { bubbles: true, ...init }, iface)
       }
@@ -1667,17 +2057,73 @@ function cssEvents(state: AnimationState): void {
 }
 
 function needsFrames(state: AnimationState): boolean {
-  const current = playState(state)
-  return state.pendingPlay || state.pendingPause || current === 'running'
+  if (state.pendingPlay || state.pendingPause) {
+    return true
+  }
+  return !isProgress(state) && playState(state) === 'running'
 }
 
-export function updateAnimations(R: Realm): void {
+function replaceable(state: AnimationState): boolean {
+  const effect = effectState(state.effect)
+  return (
+    state.owner === 0 &&
+    state.replaceState !== 'removed' &&
+    effect !== null &&
+    effect.target !== 0 &&
+    state.timeline !== null &&
+    !isProgress(state) &&
+    playState(state) === 'finished' &&
+    computed(effect, currentTime(state), state.playbackRate).activeTime !== null
+  )
+}
+
+function removeReplaced(states: AnimationState[]): void {
+  const candidates = states.filter(replaceable)
+  if (candidates.length < 2) {
+    return
+  }
+  candidates.sort(compareComposite)
+  const covered = new Map<string, Set<string>>()
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const state = candidates[index]
+    const effect = effectState(state.effect)!
+    const key = `${effect.target}${effect.pseudo ?? ''}`
+    let properties = covered.get(key)
+    if (properties === undefined) {
+      properties = new Set()
+      covered.set(key, properties)
+    }
+    const targeted = binding.effectTargetProperties(effect.rust)
+    if (state.replaceState === 'active' && properties.size > 0 && targeted.every((name) => properties.has(name))) {
+      state.replaceState = 'removed'
+      binding.animationSetRemoved(state.rust, true)
+      playbackEvent(state, 'remove', currentTime(state), timelineTime(state))
+    }
+    for (const name of targeted) {
+      properties.add(name)
+    }
+  }
+}
+
+export function updateAnimations(R: Realm): boolean {
   const document = R.document
   sync()
   if (binding.mayAnimate(document)) {
     flush(document)
   }
   const states = [...liveOf(R)]
+  for (const state of states) {
+    if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
+      applyCssTimeline(state)
+    }
+  }
+  updateProgressTimelines(R)
+  for (const state of states) {
+    if (isProgress(state)) {
+      updateRange(state)
+      autoAlignStart(state)
+    }
+  }
   for (const state of states) {
     if (state.pendingPlay || state.pendingPause) {
       runPending(state)
@@ -1689,6 +2135,7 @@ export function updateAnimations(R: Realm): void {
   for (const state of states) {
     cssEvents(state)
   }
+  removeReplaced(states)
   const set = liveOf(R)
   for (const state of states) {
     const finishedTransition = state.kind === CSS_TRANSITION && state.phase === AFTER && playState(state) === 'finished'
@@ -1703,17 +2150,35 @@ export function updateAnimations(R: Realm): void {
       set.delete(state)
     }
   }
-  const queue = pendingEvents.get(R)
-  if (queue !== undefined && queue.length > 0) {
-    pendingEvents.set(R, [])
-    queue.sort((a, b) => a.time - b.time || a.order - b.order)
-    for (const event of queue) {
-      event.run()
-    }
-  }
   if ([...set].some(needsFrames) || (pendingEvents.get(R)?.length ?? 0) > 0) {
     scheduleRendering(R)
   }
+  return states.length > 0 || (pendingEvents.get(R)?.length ?? 0) > 0
+}
+
+const compareEvents = (a: QueuedEvent, b: QueuedEvent): number =>
+  a.time - b.time ||
+  Number(a.css) - Number(b.css) ||
+  (a.key.sequence === b.key.sequence ? 0 : compareComposite(a.key, b.key)) ||
+  a.order - b.order
+
+export function dispatchAnimationEvents(R: Realm, done: () => void): void {
+  const queue = pendingEvents.get(R) ?? []
+  pendingEvents.set(R, [])
+  queue.sort(compareEvents)
+  let index = 0
+  const next = (): void => {
+    if (R.window !== undefined && EventTargetStateImpl.state(R.window).closed) {
+      return
+    }
+    if (index === queue.length) {
+      done()
+      return
+    }
+    queue[index++].run()
+    afterMicrotasks(next)
+  }
+  next()
 }
 
 export function animationsWanted(R: Realm): boolean {
