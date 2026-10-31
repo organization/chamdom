@@ -348,6 +348,9 @@ hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
+  if (R.window !== undefined && renderingWanted(R)) {
+    scheduleRendering(R)
+  }
   if (
     namespace === null &&
     (localName === 'open' || localName === 'name') &&

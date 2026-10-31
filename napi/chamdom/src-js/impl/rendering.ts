@@ -227,12 +227,13 @@ interface Boxes {
   content: [number, number]
   border: [number, number]
   offset: [number, number]
+  vertical: boolean
 }
 
 function boxes(id: number): Boxes {
   const found = metrics(id)
   if (found === null || found.inline) {
-    return { content: [0, 0], border: [0, 0], offset: [0, 0] }
+    return { content: [0, 0], border: [0, 0], offset: [0, 0], vertical: false }
   }
   const [top, right, bottom, left] = found.border
   const [paddingTop, paddingRight, paddingBottom, paddingLeft] = found.padding
@@ -243,12 +244,14 @@ function boxes(id: number): Boxes {
     ],
     border: [found.width, found.height],
     offset: [paddingLeft, paddingTop],
+    vertical: !(binding.computedValue(id, 'writing-mode') ?? 'horizontal-tb').startsWith('horizontal'),
   }
 }
 
-function observedSize(observation: ResizeObservation): [number, number] {
-  const measured = boxes(observation.target)
-  return observation.box === 'border-box' ? measured.border : measured.content
+const logical = (size: [number, number], vertical: boolean): [number, number] => (vertical ? [size[1], size[0]] : size)
+
+function observedSize(observation: ResizeObservation, measured = boxes(observation.target)): [number, number] {
+  return logical(observation.box === 'border-box' ? measured.border : measured.content, measured.vertical)
 }
 
 const resizeState = (self: Platform): ResizeState => StateImpl.state(self as ResizeObserverImpl)
@@ -291,9 +294,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
       const state = resizeState(observer)
       const entries = state.active.map((observation) => {
         const measured = boxes(observation.target)
-        const current = observation.box === 'border-box' ? measured.border : measured.content
-        observation.inline = current[0]
-        observation.block = current[1]
+        ;[observation.inline, observation.block] = observedSize(observation, measured)
+        const border = logical(measured.border, measured.vertical)
+        const content = logical(measured.content, measured.vertical)
         next = Math.min(next, depth(observation.target))
         return create(R, IFACE.ResizeObserverEntry, EntryImpl, [
           {
@@ -306,9 +309,9 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
               measured.content[1],
               IFACE.DOMRectReadOnly,
             ),
-            borderBoxSize: Object.freeze([size(R, measured.border[0], measured.border[1])]),
-            contentBoxSize: Object.freeze([size(R, measured.content[0], measured.content[1])]),
-            devicePixelContentBoxSize: Object.freeze([size(R, measured.content[0], measured.content[1])]),
+            borderBoxSize: Object.freeze([size(R, border[0], border[1])]),
+            contentBoxSize: Object.freeze([size(R, content[0], content[1])]),
+            devicePixelContentBoxSize: Object.freeze([size(R, content[0], content[1])]),
           },
         ])
       })
@@ -343,8 +346,12 @@ const ResizeObserver = {
   observe(R: Realm, self: Platform, target: object, options: { box?: string } = {}): void {
     const state = resizeState(self)
     const id = nodeId(target)
+    const box = options.box ?? 'content-box'
+    if (state.observations.some((observation) => observation.target === id && observation.box === box)) {
+      return
+    }
     state.observations = state.observations.filter((observation) => observation.target !== id)
-    state.observations.push({ target: id, box: options.box ?? 'content-box', inline: 0, block: 0 })
+    state.observations.push({ target: id, box, inline: -1, block: -1 })
     renderingOf(state.realm).resize.add(self as ResizeObserverImpl)
     scheduleRendering(R)
   },
