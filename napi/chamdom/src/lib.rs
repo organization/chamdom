@@ -706,6 +706,16 @@ pub fn element_by_id(root: u32, id: String) -> u32 {
     with(|tree| found(tree.element_by_id(node(root), &id)))
 }
 
+#[napi(catch_unwind)]
+pub fn named_candidates(document: u32, name: String) -> Vec<u32> {
+    with(|tree| {
+        tree.named_candidates(node(document), &name)
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
+    })
+}
+
 fn select<R>(
     selectors: &str,
     f: impl FnOnce(&Tree, &Selectors) -> R,
