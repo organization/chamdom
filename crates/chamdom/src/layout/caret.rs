@@ -107,7 +107,10 @@ pub(crate) fn range_rects(
             continue;
         }
         match rects.last_mut() {
-            Some(last) if previous == Some(rtl) => last[2] = placed.x + advance - last[0],
+            #[allow(clippy::float_cmp)]
+            Some(last) if previous == Some(rtl) && last[1] == top => {
+                last[2] = placed.x + advance - last[0];
+            }
             _ => rects.push([placed.x, top, advance, height]),
         }
         previous = Some(rtl);
