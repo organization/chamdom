@@ -19,6 +19,7 @@ import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
+import { commitPlaceholders } from './canvas.ts'
 
 interface ResizeObservation {
   target: number
@@ -209,6 +210,7 @@ function updateRendering(R: Realm): void {
   if (closed(R)) {
     return
   }
+  commitPlaceholders(R)
   paintCanvases(R)
   if (closed(R)) {
     return

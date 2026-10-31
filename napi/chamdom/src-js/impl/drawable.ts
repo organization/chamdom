@@ -144,27 +144,44 @@ function defaultSize(R: Realm, canvas: number, value: object): object {
   return { width: image.width * x, height: image.height * y }
 }
 
+interface Geometry {
+  preserve: boolean
+  transform?: MatrixState
+  clip?: [number, number, number, number]
+}
+
+function convertGeometry(
+  R: Realm,
+  options: { preserveHitTestOrder?: boolean; canvasClip?: Record<string, number>; canvasTransform?: MatrixInit },
+): Geometry {
+  const clip = options.canvasClip
+  return {
+    preserve: options.preserveHitTestOrder === true,
+    transform: options.canvasTransform === undefined ? undefined : initValues(fixup(R, options.canvasTransform)),
+    clip: clip === undefined ? undefined : normalize(clip.x ?? 0, clip.y ?? 0, clip.width ?? 0, clip.height ?? 0),
+  }
+}
+
+function applyGeometry(canvas: number, element: number, geometry: Geometry): void {
+  if (geometry.transform !== undefined) {
+    transforms.set(element, geometry.transform)
+    binding.drawableSetTransform(element, new Float64Array(geometry.transform.m))
+  } else if (!transforms.has(element)) {
+    binding.drawableSetTransform(element, new Float64Array(initValues({}).m))
+  }
+  if (geometry.clip !== undefined) {
+    binding.drawableSetClip(element, new Float64Array(geometry.clip))
+  }
+  binding.drawableRaise(canvas, element, geometry.preserve)
+}
+
 function setGeometry(
   R: Realm,
   canvas: number,
   element: number,
   options: { preserveHitTestOrder?: boolean; canvasClip?: Record<string, number>; canvasTransform?: MatrixInit },
 ): void {
-  if (options.canvasTransform !== undefined) {
-    const state = initValues(fixup(R, options.canvasTransform))
-    transforms.set(element, state)
-    binding.drawableSetTransform(element, new Float64Array(state.m))
-  } else if (!transforms.has(element)) {
-    binding.drawableSetTransform(element, new Float64Array(initValues({}).m))
-  }
-  if (options.canvasClip !== undefined) {
-    const clip = options.canvasClip
-    binding.drawableSetClip(
-      element,
-      new Float64Array(normalize(clip.x ?? 0, clip.y ?? 0, clip.width ?? 0, clip.height ?? 0)),
-    )
-  }
-  binding.drawableRaise(canvas, element, options.preserveHitTestOrder === true)
+  applyGeometry(canvas, element, convertGeometry(R, options))
 }
 
 function clearGeometry(canvas: number, element: number): void {
@@ -220,20 +237,62 @@ const HTMLCanvasElement = {
 
 const placeholderOf = (self: Platform): number => offscreenState(self).placeholder ?? 0
 
+interface GeometryUpdate {
+  element: number
+  apply: () => void
+}
+
+const pendingGeometry = new Map<number, GeometryUpdate[]>()
+
+function queueGeometry(R: Realm, canvas: number, update: GeometryUpdate): void {
+  let pending = pendingGeometry.get(canvas)
+  if (pending !== undefined) {
+    pending.push(update)
+    return
+  }
+  pending = [update]
+  pendingGeometry.set(canvas, pending)
+  queueMicrotask(() => {
+    pendingGeometry.delete(canvas)
+    const elements: number[] = []
+    for (const { element, apply } of pending) {
+      if (isConnected(element) && nearestCanvas(element) === canvas) {
+        apply()
+        if (!elements.includes(element)) {
+          elements.push(element)
+        }
+      }
+    }
+    const target = wrap(canvas)
+    if (target !== null) {
+      fire(
+        R,
+        target,
+        'elementgeometryupdate',
+        { elements: elements.map((id) => wrap(id)) },
+        IFACE.ElementGeometryUpdateEvent,
+      )
+    }
+  })
+}
+
+function offscreenTarget(R: Realm, self: Platform, element: object): [number, number] {
+  const canvas = placeholderOf(self)
+  if (canvas === 0) {
+    throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no placeholder canvas.')
+  }
+  return [canvas, geometryTarget(R, canvas, element)]
+}
+
 const OffscreenCanvas = {
   updateElementGeometry(R: Realm, self: Platform, element: object, options: Record<string, unknown> = {}): void {
-    const canvas = placeholderOf(self)
-    if (canvas === 0 || elementImageState(element) === null) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no placeholder canvas.')
-    }
-    setGeometry(R, canvas, geometryTarget(R, canvas, element), options)
+    const [canvas, target] = offscreenTarget(R, self, element)
+    const geometry = convertGeometry(R, options)
+    queueGeometry(R, canvas, { element: target, apply: () => applyGeometry(canvas, target, geometry) })
   },
   clearElementGeometry(R: Realm, self: Platform, element: object): void {
-    const canvas = placeholderOf(self)
-    if (canvas === 0 || elementImageState(element) === null) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no placeholder canvas.')
-    }
-    clearGeometry(canvas, geometryTarget(R, canvas, element))
+    const [canvas, target] = offscreenTarget(R, self, element)
+    queueGeometry(R, canvas, { element: target, apply: () => clearGeometry(canvas, target) })
   },
   getElementImageDefaultSize(R: Realm, self: Platform, element: object): object {
     if (elementImageState(element) === null) {
@@ -305,11 +364,15 @@ function drawElementImage(R: Realm, self: Platform, element: object, ...rest: un
     [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -sx, -sy, 0, 1],
     [scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   ].reduce((left, right) => multiply(left, right))
-  if (isConnected(image.element) && nearestCanvas(image.element) === canvas) {
-    transforms.set(image.element, { m: matrix, is2D: true })
-    binding.drawableSetTransform(image.element, new Float64Array(matrix))
-    binding.drawableSetClip(image.element, new Float64Array([sx / scaleX, sy / scaleY, sw / scaleX, sh / scaleY]))
-    binding.drawableRaise(canvas, image.element, false)
+  const geometry: Geometry = {
+    preserve: false,
+    transform: { m: matrix, is2D: true },
+    clip: [sx / scaleX, sy / scaleY, sw / scaleX, sh / scaleY],
+  }
+  if (offscreen) {
+    queueGeometry(R, canvas, { element: image.element, apply: () => applyGeometry(canvas, image.element, geometry) })
+  } else if (isConnected(image.element) && nearestCanvas(image.element) === canvas) {
+    applyGeometry(canvas, image.element, geometry)
   }
 }
 
