@@ -81,6 +81,7 @@ export const hooks = {
   insertedFromLog: (_node: number): void => {},
   adoptedFromLog: (_node: number, _oldDocument: number): void => {},
   movedFromLog: (_node: number): void => {},
+  slotChildrenChanged: (_parent: number): void => {},
   shadowRootOf: (_id: number): number => 0,
   shadowActiveElement: (_root: number): object | null => null,
   shadowDisabled: (_host: number): boolean => false,
