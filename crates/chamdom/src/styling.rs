@@ -855,6 +855,7 @@ pub fn pseudo_element_name(text: &str) -> Option<String> {
 pub(crate) struct ShadowStyle {
     styles: AuthorStyles<DocumentStyleSheet>,
     sheets: Vec<DocumentStyleSheet>,
+    version: u32,
 }
 
 type DeviceInputs = ((f32, f32), (f32, f32), bool);
@@ -1219,6 +1220,7 @@ impl Tree {
 
     fn prepare_shadow_styles(&mut self, document: NodeId) -> bool {
         let mut changed = false;
+        let sheets_version = self.sheets_version;
         for root in self.connected_shadow_roots(document) {
             let handles = self.collect_sheets(root);
             let sheets = self.scoped_sheets(&handles);
@@ -1230,21 +1232,26 @@ impl Tree {
             };
             let entry = self.store.shadow_styles.entry(root).or_default();
             if entry.sheets == sheets {
-                continue;
+                if entry.version == sheets_version {
+                    continue;
+                }
+                entry.styles.stylesheets.force_dirty();
+            } else {
+                for sheet in entry.sheets.drain(..) {
+                    entry
+                        .styles
+                        .stylesheets
+                        .remove_stylesheet(None, &custom_media, sheet, &guard);
+                }
+                for sheet in &sheets {
+                    entry
+                        .styles
+                        .stylesheets
+                        .append_stylesheet(sheet.clone(), &guard);
+                }
+                entry.sheets = sheets;
             }
-            for sheet in entry.sheets.drain(..) {
-                entry
-                    .styles
-                    .stylesheets
-                    .remove_stylesheet(None, &custom_media, sheet, &guard);
-            }
-            for sheet in &sheets {
-                entry
-                    .styles
-                    .stylesheets
-                    .append_stylesheet(sheet.clone(), &guard);
-            }
-            entry.sheets = sheets;
+            entry.version = sheets_version;
             drop(entry.styles.flush(&mut style.stylist, &guard));
             changed = true;
         }
