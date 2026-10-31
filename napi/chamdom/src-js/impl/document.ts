@@ -163,9 +163,40 @@ export function baseURL(document: number): string {
   }
 }
 
+const SPECIAL_QUERY_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'file:'])
+const UTF8_OUTPUTS = new Set(['UTF-8', 'UTF-16LE', 'UTF-16BE', 'replacement'])
+
+function encodeQuery(value: string, encoding: string): string {
+  const fragment = value.indexOf('#')
+  const start = value.indexOf('?')
+  if (start === -1 || (fragment !== -1 && fragment < start)) {
+    return value
+  }
+  const end = fragment === -1 ? value.length : fragment
+  let query = ''
+  for (const character of value.slice(start + 1, end)) {
+    if (character.charCodeAt(0) < 0x80) {
+      query += character
+      continue
+    }
+    const bytes = binding.encodeText(character, encoding)
+    query +=
+      bytes[0] === 0x26
+        ? `%26%23${character.codePointAt(0)}%3B`
+        : Array.from(bytes, (byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`).join('')
+  }
+  return value.slice(0, start + 1) + query + value.slice(end)
+}
+
 export function parseURL(document: number, value: string): URL | null {
   try {
-    return new URL(value, baseURL(document))
+    const base = baseURL(document)
+    const url = new URL(value, base)
+    const encoding = documentState(document).encoding
+    if (UTF8_OUTPUTS.has(encoding) || !SPECIAL_QUERY_SCHEMES.has(url.protocol) || !/[^\0-\x7f]/.test(value)) {
+      return url
+    }
+    return new URL(encodeQuery(value, encoding), base)
   } catch {
     return null
   }
