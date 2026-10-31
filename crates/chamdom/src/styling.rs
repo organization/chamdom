@@ -1530,9 +1530,12 @@ impl Tree {
         let mut current = Some(element);
         while let Some(node) = current {
             if self.node_type(node) == NodeType::Element
-                && self
-                    .resolve(node, node == element)
-                    .is_none_or(|style| style.get_box().display.is_none())
+                && if node == element {
+                    self.computed_style(node)
+                } else {
+                    self.resolve(node, false)
+                }
+                .is_none_or(|style| style.get_box().display.is_none())
             {
                 return false;
             }
