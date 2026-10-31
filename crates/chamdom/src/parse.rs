@@ -470,13 +470,19 @@ impl Sink {
             .unwrap_or((parent, before))
     }
 
-    fn document_has_child(&self, parent: NodeId, node: NodeId) -> bool {
+    fn insertable(
+        &self,
+        child: &NodeOrText<NodeId>,
+        parent: NodeId,
+        before: Option<NodeId>,
+    ) -> bool {
         let tree = self.tree();
-        tree.node_type(parent) == NodeType::Document
-            && tree.node_type(node) == NodeType::Element
-            && tree
-                .children(parent)
-                .any(|child| tree.node_type(child) == NodeType::Element)
+        match child {
+            NodeOrText::AppendNode(node) => tree
+                .ensure_pre_insert_validity(*node, parent, before)
+                .is_ok(),
+            NodeOrText::AppendText(_) => tree.node_type(parent) != NodeType::Document,
+        }
     }
 
     fn admit(&self, node: NodeId, parent: NodeId, before: Option<NodeId>) -> bool {
@@ -825,17 +831,18 @@ impl TreeSink for Sink {
             return;
         }
         if let NodeOrText::AppendNode(node) = &child
-            && (!self.admit(*node, parent, before) || self.document_has_child(parent, *node))
+            && !self.admit(*node, parent, before)
         {
+            return;
+        }
+        if !self.insertable(&child, parent, before) {
             return;
         }
         let mut tree = self.tree();
         match child {
             NodeOrText::AppendNode(node) => {
-                if !tree.is_inclusive_ancestor(node, parent) {
-                    tree.inherit_registry(parent, node);
-                    tree.insert(node, parent, before);
-                }
+                tree.inherit_registry(parent, node);
+                tree.insert(node, parent, before);
             }
             NodeOrText::AppendText(text) => {
                 let last = before.map_or_else(
@@ -921,18 +928,28 @@ impl TreeSink for Sink {
             .tree()
             .parent(*sibling)
             .expect("siblings have a parent");
+        let contents = self.tree().element(parent).and_then(|element| {
+            (element.name.ns == ns!(html) && element.name.local == local_name!("template"))
+                .then_some(element.template_contents)
+                .flatten()
+        });
+        if let Some(contents) = contents {
+            self.append(&contents, child);
+            return;
+        }
         if let NodeOrText::AppendNode(node) = &child
             && !self.admit(*node, parent, Some(*sibling))
         {
             return;
         }
+        if !self.insertable(&child, parent, Some(*sibling)) {
+            return;
+        }
         let mut tree = self.tree();
         match child {
             NodeOrText::AppendNode(node) => {
-                if !tree.is_inclusive_ancestor(node, parent) {
-                    tree.inherit_registry(parent, node);
-                    tree.insert(node, parent, Some(*sibling));
-                }
+                tree.inherit_registry(parent, node);
+                tree.insert(node, parent, Some(*sibling));
             }
             NodeOrText::AppendText(text) => {
                 let previous = tree.previous_sibling(*sibling);
@@ -979,7 +996,7 @@ impl TreeSink for Sink {
             return;
         }
         let mut tree = self.tree();
-        if tree.is_inclusive_ancestor(*node, *new_parent) {
+        if tree.is_host_including_inclusive_ancestor(*node, *new_parent) {
             return;
         }
         while let Some(child) = tree.first_child(*node) {
