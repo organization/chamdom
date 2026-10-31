@@ -115,7 +115,11 @@ fn build(setup: &FontSetup, faces: &[Face]) -> FontContext {
         .into_iter()
         .map(|(family, _)| family)
         .collect();
-    collection.load_fonts_from_paths(&setup.faces);
+    for path in &setup.faces {
+        if let Ok(data) = std::fs::read(path) {
+            collection.register_fonts(Blob::new(Arc::new(data)), None);
+        }
+    }
     for (name, families) in &setup.generic {
         let Some(generic) = GenericFamily::parse(name) else {
             continue;
