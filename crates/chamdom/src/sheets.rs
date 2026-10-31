@@ -26,6 +26,7 @@ use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
 use style::stylesheets::container_rule::ContainerCondition;
+use style::stylesheets::font_feature_values_rule::FFVDeclaration;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::scope_rule::ScopeBounds;
@@ -1763,6 +1764,25 @@ impl Tree {
                             .map(ToCss::to_css_string)
                             .collect(),
                     ),
+                ]
+            }
+            CssRule::FontFeatureValues(rule) => {
+                fn block<T: ToCss>(declarations: &[FFVDeclaration<T>]) -> String {
+                    declarations
+                        .iter()
+                        .map(|item| format!("{}\u{2}{}", item.name, item.value.to_css_string()))
+                        .collect::<Vec<_>>()
+                        .join("\u{1}")
+                }
+                vec![
+                    rule.family_names.to_css_string(),
+                    block(&rule.annotation),
+                    block(&rule.ornaments),
+                    block(&rule.stylistic),
+                    block(&rule.swash),
+                    block(&rule.character_variant),
+                    block(&rule.styleset),
+                    block(&rule.historical_forms),
                 ]
             }
             CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
