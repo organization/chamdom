@@ -221,6 +221,7 @@ function updateRendering(R: Realm): void {
     blur(R, focused)
   }
   resnapViewport(document)
+  binding.recordPositionOptions(document)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }

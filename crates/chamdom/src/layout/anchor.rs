@@ -1,6 +1,9 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 
+use euclid::default::Transform3D;
 use style::Atom;
+use style::computed_values::overflow_x::T as Overflow;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::{LogicalAxis, PhysicalAxis, PhysicalSide, WritingMode};
 use style::properties::{ComputedValues, StyleBuilder};
@@ -24,8 +27,8 @@ use taffy::{
 };
 
 use super::{
-    DocumentLayout, LayoutBox, Pass, border_box, containing_area, margin_box, place, taffy_id,
-    to_physical,
+    DocumentLayout, LayoutBox, Pass, border_box, box_transform, containing_area,
+    is_scroll_container, margin_box, place, taffy_id, to_physical,
 };
 use crate::select::ElementRef;
 use crate::tree::{NodeId, Tree};
@@ -40,6 +43,40 @@ const SIDES: [PhysicalSide; 4] = [
 pub(crate) struct Anchored {
     pub(crate) area: Rect<f32>,
     pub(crate) computed: Arc<ComputedValues>,
+    scroll: Option<AnchorScroll>,
+    pub(crate) options: usize,
+}
+
+pub(crate) struct AnchorMemory {
+    base: Arc<ComputedValues>,
+    sheets: u32,
+    successful: Option<usize>,
+    option: usize,
+    offsets: HashMap<NodeId, Point<f32>>,
+}
+
+impl AnchorMemory {
+    fn matches(&self, base: &ComputedValues, sheets: u32, options: usize) -> bool {
+        self.sheets == sheets
+            && self.option < options
+            && self.successful.is_none_or(|option| option < options)
+            && self.base.get_box().position == base.get_box().position
+            && self.base.get_position() == base.get_position()
+            && self.base.get_margin() == base.get_margin()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Scroller {
+    element: NodeId,
+    axes: Point<bool>,
+}
+
+#[derive(Clone)]
+struct AnchorScroll {
+    scrollers: Vec<Scroller>,
+    remembered: Point<f32>,
+    axes: Point<bool>,
 }
 
 struct Named {
@@ -52,6 +89,8 @@ struct Context {
     containers: Vec<Option<usize>>,
     names: HashMap<Atom, Vec<Named>>,
     named_boxes: HashMap<usize, Vec<Atom>>,
+    previous: RefCell<HashMap<NodeId, AnchorMemory>>,
+    next: RefCell<HashMap<NodeId, AnchorMemory>>,
 }
 
 struct Prepared {
@@ -60,6 +99,9 @@ struct Prepared {
     area: Rect<f32>,
     center: Point<Option<f32>>,
     imcb: Rect<f32>,
+    limit: Rect<f32>,
+    scroll: Option<AnchorScroll>,
+    offsets: HashMap<NodeId, Point<f32>>,
 }
 
 fn self_alignment_is_normal(value: SelfAlignment) -> bool {
@@ -198,7 +240,12 @@ fn alignment_towards(start: bool, inline: bool, cb_mode: WritingMode) -> AlignFl
 }
 
 impl Context {
-    fn new(tree: &Tree, layout: &DocumentLayout, root: usize) -> Self {
+    fn new(
+        tree: &Tree,
+        layout: &DocumentLayout,
+        root: usize,
+        previous: HashMap<NodeId, AnchorMemory>,
+    ) -> Self {
         let count = layout.boxes.len();
         let mut order = vec![usize::MAX; count];
         let mut stack = vec![root];
@@ -250,7 +297,51 @@ impl Context {
             containers,
             names,
             named_boxes,
+            previous: RefCell::new(previous),
+            next: RefCell::new(HashMap::new()),
         }
+    }
+
+    fn scrollers(
+        &self,
+        layout: &DocumentLayout,
+        anchor: usize,
+        positioned: usize,
+    ) -> Vec<Scroller> {
+        let target = self.containers[positioned];
+        let mut scrollers = Vec::new();
+        let mut current = anchor;
+        while let Some(container) = self.containers[current] {
+            if Some(container) == target {
+                break;
+            }
+            let item = &layout.boxes[container];
+            if is_scroll_container(item) {
+                let scrollable =
+                    |overflow: Overflow| matches!(overflow, Overflow::Auto | Overflow::Scroll);
+                let overflow = item.style.get_box();
+                scrollers.push(Scroller {
+                    element: item.element,
+                    axes: Point {
+                        x: scrollable(overflow.overflow_x),
+                        y: scrollable(overflow.overflow_y),
+                    },
+                });
+            }
+            current = container;
+        }
+        let fixed = |index: usize| layout.boxes[index].style.get_box().position == Position::Fixed;
+        if target.is_none()
+            && fixed(positioned)
+            && self.containers[current].is_none()
+            && layout.boxes[current].parent.is_none()
+        {
+            scrollers.push(Scroller {
+                element: layout.boxes[current].element,
+                axes: Point { x: true, y: true },
+            });
+        }
+        scrollers
     }
 
     fn acceptable(&self, layout: &DocumentLayout, anchor: usize, positioned: usize) -> bool {
@@ -273,6 +364,63 @@ impl Context {
 }
 
 impl Tree {
+    fn scroll_sum(&self, scrollers: &[Scroller]) -> Point<f32> {
+        scrollers.iter().fold(Point::ZERO, |sum, scroller| {
+            let [x, y] = self
+                .store
+                .scroll_positions
+                .get(&scroller.element)
+                .map_or([0.0; 2], |&(offset, _)| offset);
+            Point {
+                x: sum.x + if scroller.axes.x { x } else { 0.0 },
+                y: sum.y + if scroller.axes.y { y } else { 0.0 },
+            }
+        })
+    }
+
+    fn anchor_rect(
+        &self,
+        layout: &DocumentLayout,
+        context: &Context,
+        anchor: usize,
+        positioned: usize,
+        offsets: &mut HashMap<NodeId, Point<f32>>,
+    ) -> Rect<f32> {
+        let rect = transformed_rect(layout, context, anchor, positioned);
+        let scroll = *offsets
+            .entry(layout.boxes[anchor].element)
+            .or_insert_with(|| self.scroll_sum(&context.scrollers(layout, anchor, positioned)));
+        Rect {
+            left: rect.left - scroll.x,
+            right: rect.right - scroll.x,
+            top: rect.top - scroll.y,
+            bottom: rect.bottom - scroll.y,
+        }
+    }
+
+    pub(super) fn anchor_shift(&self, anchored: &Anchored) -> Point<f32> {
+        anchored
+            .scroll
+            .as_ref()
+            .map_or(Point::ZERO, |scroll| self.scroll_shift(scroll))
+    }
+
+    fn scroll_shift(&self, scroll: &AnchorScroll) -> Point<f32> {
+        let now = self.scroll_sum(&scroll.scrollers);
+        Point {
+            x: if scroll.axes.x {
+                scroll.remembered.x - now.x
+            } else {
+                0.0
+            },
+            y: if scroll.axes.y {
+                scroll.remembered.y - now.y
+            } else {
+                0.0
+            },
+        }
+    }
+
     fn shadow_including_contains(&self, outer: Option<NodeId>, inner: Option<NodeId>) -> bool {
         let mut current = inner;
         loop {
@@ -411,16 +559,22 @@ impl Tree {
         layout: &mut DocumentLayout,
         document: NodeId,
         root: usize,
-    ) {
+        memory: HashMap<NodeId, AnchorMemory>,
+    ) -> HashMap<NodeId, AnchorMemory> {
+        let (mut kept, previous): (HashMap<_, _>, HashMap<_, _>) = memory
+            .into_iter()
+            .partition(|&(element, _)| self.owner_document(element) != document);
         if !layout
             .boxes
             .iter()
             .any(|item| item.out_of_flow && uses_anchors(&item.style))
         {
-            return;
+            return kept;
         }
-        let context = Context::new(self, layout, root);
+        let context = Context::new(self, layout, root, previous);
         self.anchor_descendants(layout, &context, document, root);
+        kept.extend(context.next.into_inner());
+        kept
     }
 
     fn anchor_descendants(
@@ -477,14 +631,37 @@ impl Tree {
         let base = layout.boxes[index].style.clone();
         let cb_mode = layout.boxes[container].style.writing_mode;
         let cb = containing_area(layout, index);
-        let mut prepared: Vec<Prepared> = self
-            .position_options(document, element, &base)
+        let options = self.position_options(document, element, &base);
+        let previous = context
+            .previous
+            .borrow_mut()
+            .remove(&element)
+            .filter(|memory| memory.matches(&base, self.sheets_version, options.len()));
+        let current = previous.as_ref().and_then(|memory| memory.successful);
+        let prepared: Vec<Prepared> = options
             .iter()
-            .map(|option| self.prepare(layout, context, document, index, option, (cb, cb_mode)))
+            .enumerate()
+            .map(|(position, option)| {
+                let remembered = previous
+                    .as_ref()
+                    .filter(|memory| memory.option == position)
+                    .map(|memory| memory.offsets.clone())
+                    .unwrap_or_default();
+                self.prepare(
+                    layout,
+                    context,
+                    document,
+                    index,
+                    option,
+                    (cb, cb_mode),
+                    remembered,
+                )
+            })
             .collect();
-        let order = base.get_position().position_try_order;
-        if order != PositionTryOrder::Normal {
-            let horizontal = match order {
+        let mut order: Vec<usize> = (0..prepared.len()).collect();
+        let try_order = base.get_position().position_try_order;
+        if try_order != PositionTryOrder::Normal {
+            let horizontal = match try_order {
                 PositionTryOrder::MostWidth => true,
                 PositionTryOrder::MostHeight => false,
                 PositionTryOrder::MostBlockSize => cb_mode.is_vertical(),
@@ -499,29 +676,55 @@ impl Tree {
                     imcb.bottom - imcb.top
                 }
             };
-            prepared.sort_by(|a, b| size(&b.imcb).total_cmp(&size(&a.imcb)));
+            order.sort_by(|&a, &b| size(&prepared[b].imcb).total_cmp(&size(&prepared[a].imcb)));
         }
-        let count = prepared.len();
-        let chosen = prepared
+        let single = prepared.len() == 1;
+        let mut attempt = |position: usize| {
+            let option = &prepared[position];
+            lay_out_anchored(layout, container, index, candidate, option);
+            let shift = option
+                .scroll
+                .as_ref()
+                .map_or(Point::ZERO, |scroll| self.scroll_shift(scroll));
+            single || fits(layout, index, option.imcb, shift)
+        };
+        let chosen = if let Some(position) = current.filter(|&position| attempt(position)) {
+            position
+        } else if let Some(position) = order
             .iter()
-            .position(|option| {
-                lay_out_anchored(layout, container, index, candidate, option);
-                count == 1 || fits(layout, index, option.imcb)
-            })
-            .unwrap_or_else(|| {
-                lay_out_anchored(layout, container, index, candidate, &prepared[0]);
-                0
-            });
+            .copied()
+            .filter(|&position| Some(position) != current)
+            .find(|&position| attempt(position))
+        {
+            position
+        } else {
+            let keep = current.unwrap_or(order[0]);
+            attempt(keep);
+            keep
+        };
         let option = &prepared[chosen];
         layout.anchored.insert(
             index,
             Anchored {
                 area: option.area,
                 computed: option.computed.clone(),
+                scroll: option.scroll.clone(),
+                options: prepared.len(),
+            },
+        );
+        context.next.borrow_mut().insert(
+            element,
+            AnchorMemory {
+                base,
+                sheets: self.sheets_version,
+                successful: current,
+                option: chosen,
+                offsets: option.offsets.clone(),
             },
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &self,
         layout: &DocumentLayout,
@@ -530,10 +733,13 @@ impl Tree {
         index: usize,
         option: &Arc<ComputedValues>,
         (cb, cb_mode): (Rect<f32>, WritingMode),
+        mut offsets: HashMap<NodeId, Point<f32>>,
     ) -> Prepared {
         let self_mode = option.writing_mode;
         let default = self.default_anchor(layout, context, index, option);
-        let anchor = default.map(|anchor| border_box(&layout.boxes[anchor]));
+        let anchor =
+            default.map(|anchor| self.anchor_rect(layout, context, anchor, index, &mut offsets));
+        let scrollers = default.map(|anchor| context.scrollers(layout, anchor, index));
         let position = option.get_position();
         let region = (!position.position_area.is_none())
             .then_some(anchor)
@@ -551,10 +757,18 @@ impl Tree {
             cb_mode,
             self_mode,
             default,
+            scrollers: scrollers.clone().unwrap_or_default(),
+            axes: Point {
+                x: region.is_some(),
+                y: region.is_some(),
+            },
+            offsets,
         };
         let computed = self.derived_style(document, option, |builder| {
             resolve_anchor_functions(builder, &mut query);
         });
+        let mut axes = query.axes;
+        let offsets = query.offsets;
         let mut center = Point { x: None, y: None };
         let used = self.derived_style(document, &computed, |builder| {
             if let Some((x, y, _)) = region {
@@ -564,6 +778,18 @@ impl Tree {
                 center = apply_anchor_center(builder, anchor, cb_mode);
             }
         });
+        axes.x |= center.x.is_some();
+        axes.y |= center.y.is_some();
+        let scroll = default
+            .zip(scrollers)
+            .map(|(anchor, scrollers)| AnchorScroll {
+                remembered: offsets
+                    .get(&layout.boxes[anchor].element)
+                    .copied()
+                    .unwrap_or(Point::ZERO),
+                scrollers,
+                axes,
+            });
         let imcb = inset_modified_area(&used, area);
         Prepared {
             used,
@@ -571,6 +797,32 @@ impl Tree {
             area,
             center,
             imcb,
+            limit: cb,
+            scroll,
+            offsets,
+        }
+    }
+
+    pub fn record_position_options(&mut self, document: NodeId) {
+        if self
+            .layouts
+            .get(&document)
+            .is_some_and(|layout| layout.anchored.is_empty())
+        {
+            return;
+        }
+        let Some(layout) = self.document_layout(document) else {
+            return;
+        };
+        let elements: Vec<NodeId> = layout
+            .anchored
+            .keys()
+            .map(|&index| layout.boxes[index].element)
+            .collect();
+        for element in elements {
+            if let Some(memory) = self.anchor_memory.get_mut(&element) {
+                memory.successful = Some(memory.option);
+            }
         }
     }
 
@@ -584,6 +836,58 @@ impl Tree {
         let index = layout.principal.get(&element)?;
         Some(layout.anchored.get(index)?.computed.clone())
     }
+}
+
+fn transformed_rect(
+    layout: &DocumentLayout,
+    context: &Context,
+    anchor: usize,
+    positioned: usize,
+) -> Rect<f32> {
+    let rect = border_box(&layout.boxes[anchor]);
+    let target = context.containers[positioned];
+    let mut matrix: Option<Transform3D<f64>> = None;
+    let mut current = Some(anchor);
+    while let Some(index) = current {
+        if Some(index) == target {
+            break;
+        }
+        if let Some(own) = box_transform(&layout.boxes[index]) {
+            matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
+        }
+        current = context.containers[index];
+    }
+    let Some(matrix) = matrix else {
+        return rect;
+    };
+    let corners = [
+        (rect.left, rect.top),
+        (rect.right, rect.top),
+        (rect.right, rect.bottom),
+        (rect.left, rect.bottom),
+    ]
+    .map(|(x, y)| {
+        matrix
+            .transform_point2d(euclid::default::Point2D::new(f64::from(x), f64::from(y)))
+            .map_or((x, y), |point| {
+                #[allow(clippy::cast_possible_truncation)]
+                (point.x as f32, point.y as f32)
+            })
+    });
+    corners.iter().fold(
+        Rect {
+            left: f32::INFINITY,
+            right: f32::NEG_INFINITY,
+            top: f32::INFINITY,
+            bottom: f32::NEG_INFINITY,
+        },
+        |bounds, &(x, y)| Rect {
+            left: bounds.left.min(x),
+            right: bounds.right.max(x),
+            top: bounds.top.min(y),
+            bottom: bounds.bottom.max(y),
+        },
+    )
 }
 
 fn position_area_region(
@@ -713,16 +1017,16 @@ fn inset_modified_area(style: &ComputedValues, area: Rect<f32>) -> Rect<f32> {
     }
 }
 
-fn fits(layout: &DocumentLayout, index: usize, imcb: Rect<f32>) -> bool {
+fn fits(layout: &DocumentLayout, index: usize, imcb: Rect<f32>, shift: Point<f32>) -> bool {
     const EPSILON: f32 = 0.01;
     if imcb.right < imcb.left || imcb.bottom < imcb.top {
         return false;
     }
     let outer = margin_box(&layout.boxes[index]);
-    outer.left >= imcb.left - EPSILON
-        && outer.right <= imcb.right + EPSILON
-        && outer.top >= imcb.top - EPSILON
-        && outer.bottom <= imcb.bottom + EPSILON
+    outer.left + shift.x >= imcb.left - EPSILON
+        && outer.right + shift.x <= imcb.right + EPSILON
+        && outer.top + shift.y >= imcb.top - EPSILON
+        && outer.bottom + shift.y <= imcb.bottom + EPSILON
 }
 
 fn lay_out_anchored(
@@ -742,6 +1046,13 @@ fn lay_out_anchored(
         stack.extend(layout.boxes[current].hoisted.iter().copied());
     }
     let area = logical_area(&layout.boxes[owner], mode, option.area);
+    let limit = logical_area(&layout.boxes[owner], mode, option.limit);
+    layout.boxes[index].overflow_limit = Some(Rect {
+        left: limit.offset.x,
+        right: limit.offset.x + limit.size.width,
+        top: limit.offset.y,
+        bottom: limit.offset.y + limit.size.height,
+    });
     let owner_box = &layout.boxes[owner];
     let direction = TaffyStyloStyle::new(&*owner_box.style, owner_box.flags).direction();
     let claims = ContainingBlockClaims {
@@ -791,6 +1102,9 @@ struct Query<'a> {
     cb_mode: WritingMode,
     self_mode: WritingMode,
     default: Option<usize>,
+    scrollers: Vec<Scroller>,
+    axes: Point<bool>,
+    offsets: HashMap<NodeId, Point<f32>>,
 }
 
 impl Query<'_> {
@@ -816,8 +1130,36 @@ impl AnchorResolver for Query<'_> {
         property: PhysicalSide,
     ) -> Option<Length> {
         let target = self.target(name)?;
-        let rect = border_box(&self.layout.boxes[target]);
+        let rect = self.tree.anchor_rect(
+            self.layout,
+            self.context,
+            target,
+            self.index,
+            &mut self.offsets,
+        );
         let horizontal = is_horizontal(property);
+        if self.default.is_some() {
+            let nearest = |scrollers: &[Scroller]| {
+                scrollers
+                    .iter()
+                    .find(|scroller| {
+                        if horizontal {
+                            scroller.axes.x
+                        } else {
+                            scroller.axes.y
+                        }
+                    })
+                    .map(|scroller| scroller.element)
+            };
+            let theirs = self.context.scrollers(self.layout, target, self.index);
+            if nearest(&theirs) == nearest(&self.scrollers) {
+                if horizontal {
+                    self.axes.x = true;
+                } else {
+                    self.axes.y = true;
+                }
+            }
+        }
         let (low, high) = if horizontal {
             (rect.left, rect.right)
         } else {
