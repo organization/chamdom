@@ -1377,6 +1377,10 @@ impl Tree {
         }
     }
 
+    pub fn set_scripting(&mut self, document: NodeId, scripting: bool) {
+        self.store.document_mut(document).scripting = scripting;
+    }
+
     pub fn set_default_language(&mut self, document: NodeId, language: &str) {
         self.store.document_mut(document).default_language = Some(language.to_owned());
         if let Some(style) = self.styles.get_mut(&document) {

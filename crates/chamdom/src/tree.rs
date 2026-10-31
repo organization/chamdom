@@ -155,6 +155,7 @@ pub struct DocumentRecord {
     pub screen: Option<(f32, f32)>,
     pub preferences: Preferences,
     pub default_language: Option<String>,
+    pub scripting: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]

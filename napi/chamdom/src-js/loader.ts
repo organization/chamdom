@@ -1120,13 +1120,10 @@ export function openHTMLStream(
   runScripts: boolean,
   sanitizer: SanitizerConfig | null,
 ): HTMLStream {
-  const document = ownerDocumentOf(parent)
-  const realm = documentRealms[document]
-  const scripting = isActive(realm, document) && realm.runScripts
   inheritParsedRegistry(parent)
   return {
     R,
-    parser: binding.openFragmentParser(context, parent, before, scripting, sanitizer),
+    parser: binding.openFragmentParser(context, parent, before, false, sanitizer),
     parent,
     runScripts,
     session: {

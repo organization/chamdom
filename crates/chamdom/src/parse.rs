@@ -1320,6 +1320,11 @@ impl Tree {
         let scratch = self.create_document(false);
         let quirks_mode = self.document(owner).quirks_mode;
         self.store.document_mut(scratch).quirks_mode = quirks_mode;
+        let target = self
+            .element(context)
+            .and_then(|element| element.template_contents)
+            .map_or(owner, |contents| self.owner_document(contents));
+        let scripting = scripting || self.document(target).scripting;
         let options = options(scripting);
         let form = self.inclusive_ancestors(context).find(|&node| {
             self.element(node).is_some_and(|element| {

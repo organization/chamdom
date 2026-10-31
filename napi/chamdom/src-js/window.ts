@@ -38,7 +38,7 @@ import {
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
-import { deferUntilVisible, isLazy } from './impl/image.ts'
+import { deferUntilVisible, isLazy, scriptingEnabled } from './impl/image.ts'
 
 export interface WindowOptions {
   url?: string
@@ -142,6 +142,14 @@ const JS_GLOBALS = [
 ]
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
+
+function frameAllowsScripts(element: number): boolean {
+  const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  return (
+    (sandbox === null || asciiLowercase(sandbox).split(/[\t\n\f\r ]+/).includes('allow-scripts')) &&
+    scriptingEnabled(element)
+  )
+}
 
 const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
   fetchResource === undefined
@@ -255,6 +263,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   } else {
     document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
   }
+  binding.setScripting(document, runScripts && (frame === undefined || frameAllowsScripts(frame.element)))
   if (streaming && !xml) {
     startParser(document, html, runScripts, locations)
   } else if (!xml) {
@@ -468,6 +477,8 @@ function navigateFrame(
   )
   R.document = document
   windowOf(R).document = document
+  const scripting = frameAllowsScripts(element)
+  binding.setScripting(document, scripting)
   resizeFrame(R)
   if (typeof parsed === 'string') {
     appendParserError(R, document, parsed)
@@ -483,7 +494,7 @@ function navigateFrame(
         : image
           ? `<body style="margin: 0"><img src="${url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">`
           : html,
-      R.runScripts,
+      scripting,
     )
   }
   loadDocument(R)

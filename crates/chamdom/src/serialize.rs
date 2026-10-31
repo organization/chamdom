@@ -197,7 +197,10 @@ impl Tree {
                     .parent(node)
                     .and_then(|parent| self.element(parent))
                     .is_some_and(|parent| {
-                        parent.name.ns == ns!(html) && RAW_TEXT.contains(&parent.name.local)
+                        parent.name.ns == ns!(html)
+                            && (RAW_TEXT.contains(&parent.name.local)
+                                || (parent.name.local == local_name!("noscript")
+                                    && self.document(self.owner_document(node)).scripting))
                     });
                 if raw {
                     out.push_str(self.data(node));
