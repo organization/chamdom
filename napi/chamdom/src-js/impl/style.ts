@@ -12,7 +12,7 @@ import { cePop, cePush } from './custom-elements.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
-import { baseURL, originOf, parseURL } from './document.ts'
+import { baseURL, documentState, originOf, parseURL } from './document.ts'
 import { metrics } from './geometry.ts'
 import { rendersAsDropDown } from './forms.ts'
 
@@ -569,8 +569,13 @@ function sides([top, right, bottom, left]: string[]): string {
 }
 
 function hasStyle(id: number): boolean {
-  const frame = documentRealms[ownerDocumentOf(id)]?.frame
-  return binding.inFlatTree(id) && (frame === undefined || binding.isBeingRendered(frame.element))
+  const document = ownerDocumentOf(id)
+  const frame = documentRealms[document]?.frame
+  return (
+    binding.inFlatTree(id) &&
+    documentState(document).browsingContext &&
+    (frame === undefined || binding.isBeingRendered(frame.element))
+  )
 }
 
 const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid'])
