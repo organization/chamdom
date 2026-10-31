@@ -118,6 +118,7 @@ import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
 import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
+import { drawableImplementations, forgetDrawables, noteDrawableChange } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -463,6 +464,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
+  noteDrawableChange(R)
   imageAttributeChanged(id, localName, oldValue, value)
   if (namespace === null) {
     mediaAttributeChanged(R, id, localName, oldValue, value)
@@ -908,6 +910,7 @@ for (const group of [
   animationImplementations,
   geometryImplementations,
   canvasImplementations(),
+  drawableImplementations(),
   matrixImplementations(),
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
@@ -1077,6 +1080,7 @@ function releaseDocuments(documents: number[]): void {
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)
+  forgetDrawables(released)
   forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
@@ -1094,6 +1098,7 @@ onNodesReleased((ids) => {
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)
+  forgetDrawables(ids)
   forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)

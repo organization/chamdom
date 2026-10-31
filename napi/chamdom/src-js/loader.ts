@@ -23,6 +23,7 @@ import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted, isImage, lazyAttribute, selectSource } from './impl/image.ts'
+import { noteDrawableCanvas } from './impl/drawable.ts'
 import { mediaConnected, mediaParserProgress, provideStableState } from './impl/embedded.ts'
 import { capabilityConnected, isCapabilityElement } from './impl/capability.ts'
 import {
@@ -1550,7 +1551,7 @@ export function syncResources(): void {
       continue
     }
     const name = elementLocalName(id)
-    if ((kind & CONNECTED) === 0 && name !== 'img') {
+    if ((kind & CONNECTED) === 0 && name !== 'img' && name !== 'image') {
       continue
     }
     if (name === 'link') {
@@ -1560,6 +1561,8 @@ export function syncResources(): void {
       }
     } else if (isImage(id)) {
       imageInserted(id)
+    } else if (name === 'canvas') {
+      noteDrawableCanvas(id)
     } else if (name === 'selectedcontent') {
       selectedContentConnected(id)
     } else if (name === 'audio' || name === 'video' || name === 'source') {

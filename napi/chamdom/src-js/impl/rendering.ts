@@ -21,6 +21,8 @@ import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { animationsWanted, updateAnimations } from './animations.ts'
 import { updateSelectPickers } from './picker.ts'
+import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
+import { commitPlaceholders } from './canvas.ts'
 
 interface ResizeObservation {
   target: number
@@ -140,6 +142,7 @@ export function renderingWanted(R: Realm): boolean {
     focusedElement(R.document) !== 0 ||
     hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
+    hasDrawableCanvases(R) ||
     (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0)) ||
     animationsWanted(R)
   )
@@ -227,6 +230,11 @@ function updateRendering(R: Realm): void {
   if (rendering.intersection.size > 0) {
     updateIntersections(R, rendering, time)
   }
+  if (closed(R)) {
+    return
+  }
+  commitPlaceholders(R)
+  paintCanvases(R)
   if (closed(R)) {
     return
   }

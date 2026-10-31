@@ -527,6 +527,31 @@ impl<'a> TElement for ElementRef<'a> {
         false
     }
 
+    fn is_drawable_canvas(&self) -> bool {
+        self.0.name.ns == ns!(html)
+            && self.0.name.local == local_name!("canvas")
+            && crate::tree::is_drawable_content(self.0.attribute(&ns!(), &local_name!("content")))
+    }
+
+    fn is_drawable_element(&self) -> bool {
+        if !self
+            .0
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "drawable")
+        {
+            return false;
+        }
+        let mut current = self.traversal_parent();
+        while let Some(ancestor) = current {
+            if ancestor.0.name.ns == ns!(html) && ancestor.0.name.local == local_name!("canvas") {
+                return ancestor.is_drawable_canvas();
+            }
+            current = ancestor.traversal_parent();
+        }
+        false
+    }
+
     fn set_may_have_animations(&self) {}
 
     fn may_have_animations(&self) -> bool {
@@ -1989,7 +2014,7 @@ impl Tree {
     }
 
     pub fn is_being_rendered(&mut self, element: NodeId) -> bool {
-        if !self.is_connected(element) {
+        if !self.is_connected(element) || !self.in_flat_tree(element) {
             return false;
         }
         let mut current = Some(element);
@@ -2073,22 +2098,30 @@ impl Tree {
         self.pseudo_style(element, *pseudo, &primary)
     }
 
-    fn pseudo_style(
-        &mut self,
+    fn eager_pseudo_style(
+        &self,
         element: NodeId,
         pseudo: PseudoElement,
-        primary: &Arc<ComputedValues>,
     ) -> Option<Arc<ComputedValues>> {
-        let document = self.owner_document(element);
-        let style = self.styles.get(&document)?;
-        let eager = match pseudo {
-            PseudoElement::Before => Some(0),
-            PseudoElement::After => Some(1),
-            _ => None,
+        let index = match pseudo {
+            PseudoElement::Before => 0,
+            PseudoElement::After => 1,
+            _ => return None,
         };
-        if let Some(found) = eager.and_then(|index| style.pseudos.get(&element)?[index].clone()) {
+        let style = self.styles.get(&self.owner_document(element))?;
+        style.pseudos.get(&element)?[index].clone()
+    }
+
+    pub(crate) fn unanimated_pseudo_style(
+        &self,
+        element: NodeId,
+        pseudo: PseudoElement,
+        primary: &ComputedValues,
+    ) -> Option<Arc<ComputedValues>> {
+        if let Some(found) = self.eager_pseudo_style(element, pseudo) {
             return Some(found);
         }
+        let style = self.styles.get(&self.owner_document(element))?;
         let author = self.store.style_lock.read();
         let ua = USER_AGENT.lock.read();
         let guards = StylesheetGuards {
@@ -2104,38 +2137,58 @@ impl Tree {
             _ => *candidate == pseudo,
         };
         thread_state::enter(ThreadState::LAYOUT);
-        let result = style
-            .stylist
-            .lazily_compute_pseudo_element_style(
-                &guards,
-                target,
-                &pseudo,
-                RuleInclusion::All,
-                primary,
-                false,
-                Some(&same_pseudo),
-            )
-            .map(|computed| {
-                let cx = Cx {
-                    stylist: &style.stylist,
-                    guards: &guards,
-                    lock: &self.store.style_lock,
-                    document,
-                };
-                let rendered = !primary.get_box().display.is_none()
-                    && ancestors_rendered(&style.cache, target);
-                self.animations.process(
-                    &cx,
-                    target,
-                    Some(pseudo),
-                    computed,
-                    Some(primary),
-                    Some(primary),
-                    rendered,
-                )
-            });
+        let result = style.stylist.lazily_compute_pseudo_element_style(
+            &guards,
+            target,
+            &pseudo,
+            RuleInclusion::All,
+            primary,
+            false,
+            Some(&same_pseudo),
+        );
         thread_state::exit(ThreadState::LAYOUT);
         result
+    }
+
+    pub(crate) fn pseudo_style(
+        &mut self,
+        element: NodeId,
+        pseudo: PseudoElement,
+        primary: &Arc<ComputedValues>,
+    ) -> Option<Arc<ComputedValues>> {
+        if let Some(found) = self.eager_pseudo_style(element, pseudo) {
+            return Some(found);
+        }
+        let computed = self.unanimated_pseudo_style(element, pseudo, primary)?;
+        let document = self.owner_document(element);
+        let style = self.styles.get(&document)?;
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let guards = StylesheetGuards {
+            author: &author,
+            ua_or_user: &ua,
+        };
+        let target = ElementRef::new(&self.store, element)?;
+        let cx = Cx {
+            stylist: &style.stylist,
+            guards: &guards,
+            lock: &self.store.style_lock,
+            document,
+        };
+        let rendered =
+            !primary.get_box().display.is_none() && ancestors_rendered(&style.cache, target);
+        thread_state::enter(ThreadState::LAYOUT);
+        let result = self.animations.process(
+            &cx,
+            target,
+            Some(pseudo),
+            computed,
+            Some(primary),
+            Some(primary),
+            rendered,
+        );
+        thread_state::exit(ThreadState::LAYOUT);
+        Some(result)
     }
 
     pub fn match_container(&mut self, element: NodeId, query: &str) -> bool {

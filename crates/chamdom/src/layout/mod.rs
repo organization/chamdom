@@ -1,5 +1,6 @@
 pub(crate) mod caret;
 mod fonts;
+pub(crate) mod paint;
 mod table;
 mod text_style;
 
@@ -45,6 +46,7 @@ use taffy::{
 };
 
 use self::fonts::TextContext;
+use self::paint::Drawable;
 use self::table::TableWrapper;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::element::ElementRecord;
@@ -109,6 +111,7 @@ struct LayoutBox {
     parent: Option<usize>,
     context: WritingMode,
     grid: Option<Box<DetailedGridInfo<Atom>>>,
+    drawable: Drawable,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,6 +132,8 @@ pub(crate) struct DocumentLayout {
     key: LayoutKey,
     extent: Size<f32>,
     sticky: bool,
+    styles: HashMap<NodeId, Arc<ComputedValues>>,
+    generated_styles: Generated,
 }
 
 #[derive(Clone, Copy)]
@@ -611,8 +616,7 @@ impl Tree {
         self.layouts.get(&document).map(|layout| &**layout)
     }
 
-    #[allow(clippy::type_complexity)]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::type_complexity, clippy::too_many_lines)]
     fn build_layout(
         &mut self,
         document: NodeId,
@@ -659,11 +663,14 @@ impl Tree {
             key,
             extent: Size::ZERO,
             sticky: false,
+            styles: HashMap::new(),
+            generated_styles: HashMap::new(),
         };
         layout.sticky = layout
             .boxes
             .iter()
             .any(|item| item.style.get_box().position == Position::Sticky);
+        self.mark_paint_roots(&mut layout);
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
             let mode = layout.boxes[root_box].style.writing_mode;
@@ -719,6 +726,8 @@ impl Tree {
                 Some((*node, self.scroll_state(&layout, document, *node, index)))
             })
             .collect();
+        layout.styles = styles;
+        layout.generated_styles = generated;
         (layout, sizes, scroll_states)
     }
 
@@ -1437,10 +1446,22 @@ impl Tree {
         let mut matrix: Option<Transform3D<f64>> = None;
         let mut node = Some(element);
         while let Some(current) = node {
-            if let Some(&index) = layout.principal.get(&current)
-                && let Some(own) = box_transform(&layout.boxes[index])
-            {
-                matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
+            if let Some((mapping, canvas)) = self.inline_drawable_mapping(layout, current) {
+                matrix = Some(matrix.map_or(mapping, |inner| inner.then(&mapping)));
+                node = Some(canvas);
+                continue;
+            }
+            if let Some(&index) = layout.principal.get(&current) {
+                if let Some(own) = box_transform(&layout.boxes[index]) {
+                    matrix = Some(matrix.map_or(own, |inner| inner.then(&own)));
+                }
+                if layout.boxes[index].drawable.is_root()
+                    && let Some((mapping, canvas)) = self.drawable_mapping(layout, index)
+                {
+                    matrix = Some(matrix.map_or(mapping, |inner| inner.then(&mapping)));
+                    node = Some(canvas);
+                    continue;
+                }
             }
             node = self.layout_parent(current);
         }
@@ -1603,6 +1624,9 @@ impl Tree {
         let mut positive = Vec::new();
         let mut stack: Vec<usize> = paint_children(layout, context).rev().collect();
         while let Some(index) = stack.pop() {
+            if layout.boxes[index].drawable.is_root() {
+                continue;
+            }
             let style = &layout.boxes[index].style;
             let z = z_index(style);
             if creates_stacking_context(style) {
@@ -1660,6 +1684,9 @@ impl Tree {
                 == style::computed_values::pointer_events::T::None
         {
             return;
+        }
+        if item.drawable.is_canvas() {
+            self.hit_drawables(layout, index, x, y, hits);
         }
         if let Some(hit) = self.hit_text(layout, index, x, y) {
             hits.push(hit);
@@ -1745,11 +1772,12 @@ fn paint_children(
     index: usize,
 ) -> impl DoubleEndedIterator<Item = usize> + '_ {
     let item = &layout.boxes[index];
+    let replaced = item.kind == Kind::Replaced;
     item.children
         .iter()
         .copied()
-        .filter(move |&child| !layout.boxes[child].out_of_flow)
-        .chain(item.hoisted.iter().copied())
+        .filter(move |&child| !replaced && !layout.boxes[child].out_of_flow)
+        .chain(item.hoisted.iter().copied().filter(move |_| !replaced))
 }
 
 fn border_box(item: &LayoutBox) -> Rect<f32> {
@@ -2473,6 +2501,11 @@ impl Builder<'_> {
             parent: None,
             context: WritingMode::empty(),
             grid: None,
+            drawable: if kind == Kind::Replaced && self.tree.is_drawable_canvas(element) {
+                Drawable::Canvas
+            } else {
+                Drawable::None
+            },
         });
         self.boxes.len() - 1
     }
@@ -2523,7 +2556,7 @@ impl Builder<'_> {
         };
         let index = self.push(element, false, style, kind);
         self.principal.insert(element, index);
-        if kind != Kind::Replaced {
+        if kind != Kind::Replaced || self.boxes[index].drawable.is_canvas() {
             self.queue.push((index, element));
         }
         Some(index)
@@ -2695,7 +2728,31 @@ impl Builder<'_> {
         self.build_inline(index, items);
     }
 
+    fn build_drawable_content(&mut self, index: usize, element: NodeId) {
+        let mut items = Vec::new();
+        self.flatten_children(element, &mut items);
+        let mut run = Vec::new();
+        for item in items {
+            match item {
+                Item::Text(_) => run.push(item),
+                Item::Element(child) => {
+                    self.anonymous(index, &run);
+                    run.clear();
+                    if let Some(child_box) = self.element_box(child) {
+                        self.boxes[index].children.push(child_box);
+                    }
+                }
+                Item::Generated(..) => {}
+            }
+        }
+        self.anonymous(index, &run);
+    }
+
     fn build_flow(&mut self, index: usize, element: NodeId) {
+        if self.boxes[index].kind == Kind::Replaced {
+            self.build_drawable_content(index, element);
+            return;
+        }
         let mut items = Vec::new();
         self.flatten(element, &mut items);
         let has_block = items.iter().any(|item| self.item_is_block(*item));
@@ -3075,8 +3132,9 @@ impl Pass<'_> {
                 let intrinsic = item.style.writing_mode.logical_size(item.intrinsic);
                 let fills_width = item.fills_width;
                 let keeps_ratio = item.keeps_ratio;
+                let has_content = !item.children.is_empty();
                 let style = self.style(node);
-                compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
+                let leaf = compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
                     match (known.width, known.height, available.width) {
                         (None, _, AvailableSpace::Definite(width)) if fills_width => Size {
                             width,
@@ -3097,7 +3155,22 @@ impl Pass<'_> {
                             height: known.height.unwrap_or(intrinsic.height),
                         },
                     }
-                })
+                });
+                if has_content && inputs.run_mode == RunMode::PerformLayout {
+                    let mut content = compute_block_layout(
+                        self,
+                        node,
+                        LayoutInput {
+                            known_dimensions: leaf.size.map(Some),
+                            ..inputs
+                        },
+                        None,
+                    );
+                    content.size = leaf.size;
+                    content
+                } else {
+                    leaf
+                }
             }
             Kind::Inline => self.inline_layout(node, inputs),
             Kind::Flex => compute_flexbox_layout(self, node, inputs),

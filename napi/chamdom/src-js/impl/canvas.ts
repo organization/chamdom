@@ -13,6 +13,8 @@ import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './ma
 import { rect } from './geometry.ts'
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
+import { callUserObject, callbackRealm, reportException } from './events.ts'
+import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
@@ -123,6 +125,26 @@ const contextHandles = new Map<number, number>()
 const tainted = new Set<number>()
 const openLayers = new Set<number>()
 
+function taint(handle: number): void {
+  tainted.add(handle)
+  for (const [element, owned] of contextHandles) {
+    if (owned === handle) {
+      binding.drawableSetContext(element, handle, false)
+    }
+  }
+}
+
+function untaint(handle: number): void {
+  if (!tainted.delete(handle)) {
+    return
+  }
+  for (const [element, owned] of contextHandles) {
+    if (owned === handle) {
+      binding.drawableSetContext(element, handle, true)
+    }
+  }
+}
+
 function releaseCanvas(handle: number): void {
   tainted.delete(handle)
   openLayers.delete(handle)
@@ -135,7 +157,12 @@ function assertOriginClean(R: Realm, handle: number | undefined): void {
   }
 }
 
-const contextState = (self: Platform): ContextState => StateImpl.state(self as Context2DImpl)
+export function canvasGeneration(element: number): number {
+  const handle = contextHandles.get(element)
+  return handle === undefined ? 0 : binding.canvasGeneration(handle)
+}
+
+export const contextState = (self: Platform): ContextState => StateImpl.state(self as Context2DImpl)
 const handleOf = (self: Platform): number => contextState(self).handle
 
 const isCanvasElement = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'canvas'
@@ -148,12 +175,15 @@ function parseDimension(value: string | null, fallback: number): number {
   return parsed === null || parsed > 0x7fffffff ? fallback : parsed
 }
 
-const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
-const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
+export const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
+export const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
 
 const freshStyles = (): Styles => ({ fill: null, stroke: null, filter: 'none', text: defaultText() })
 
 export function canvasAttributeChanged(id: number, localName: string): void {
+  if (localName === 'content') {
+    noteDrawableCanvas(id)
+  }
   if ((localName !== 'width' && localName !== 'height') || !isCanvasElement(id)) {
     return
   }
@@ -162,6 +192,7 @@ export function canvasAttributeChanged(id: number, localName: string): void {
     return
   }
   binding.canvasResize(handle, canvasWidth(id), canvasHeight(id))
+  untaint(handle)
   const element = peekWrapper(id)
   const context =
     element === undefined
@@ -173,6 +204,7 @@ export function canvasAttributeChanged(id: number, localName: string): void {
 }
 
 function clearStack(state: ContextState): void {
+  untaint(state.handle)
   state.styles = freshStyles()
   state.stack = []
   state.layers = []
@@ -186,6 +218,7 @@ function assertNoLayers(R: Realm, handle: number | undefined): void {
 }
 
 export function forgetCanvases(ids: Uint32Array): void {
+  forgetPlaceholders(ids)
   if (contextHandles.size === 0) {
     return
   }
@@ -218,6 +251,7 @@ function createContext(
   }
   if (element !== 0) {
     contextHandles.set(element, handle)
+    binding.drawableSetContext(element, handle, true)
   }
   const context = create(R, iface, Context2DImpl, [
     { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
@@ -265,14 +299,88 @@ function pngBytes(id: number): Uint8Array {
   }
 }
 
+const placeholders = new Map<number, { realm: Realm; state: OffscreenState }>()
+
+export function commitPlaceholders(R: Realm): void {
+  for (const [id, { realm, state }] of placeholders) {
+    if (realm !== R || state.detached) {
+      continue
+    }
+    if (canvasWidth(id) !== state.width) {
+      setAttributeValue(R, id, 'width', String(state.width))
+    }
+    if (canvasHeight(id) !== state.height) {
+      setAttributeValue(R, id, 'height', String(state.height))
+    }
+    if (state.handle === 0 || state.width === 0 || state.height === 0) {
+      continue
+    }
+    let target = contextHandles.get(id)
+    if (target === undefined) {
+      target = binding.canvasCreate(state.width, state.height, 0)
+      contextHandles.set(id, target)
+      binding.drawableSetContext(id, target, true)
+    }
+    const image = binding.imageFromCanvas(state.handle)
+    binding.canvasClearBitmap(target)
+    const { width, height } = state
+    binding.canvasDrawImage(target, image, new Float64Array([0, 0, width, height, 0, 0, width, height]))
+    binding.imageRelease(image)
+    if (tainted.has(state.handle)) {
+      taint(target)
+    } else {
+      untaint(target)
+    }
+  }
+}
+
+export function forgetPlaceholders(ids: Uint32Array): void {
+  if (placeholders.size === 0) {
+    return
+  }
+  for (const id of ids) {
+    placeholders.delete(id)
+  }
+}
+
+function assertNotPlaceholder(R: Realm, self: Platform): void {
+  if (NodeImpl.extra(self as NodeImpl).offscreen !== undefined) {
+    throw domException(R, 'InvalidStateError', 'The canvas has transferred its control to an OffscreenCanvas.')
+  }
+}
+
 const HTMLCanvasElement = {
   get_width: (_: Realm, self: Platform) => canvasWidth(idOfSelf(self)),
-  set_width: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 300 : value)),
+  set_width(R: Realm, self: Platform, value: number): void {
+    assertNotPlaceholder(R, self)
+    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 300 : value))
+  },
   get_height: (_: Realm, self: Platform) => canvasHeight(idOfSelf(self)),
-  set_height: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value)),
+  set_height(R: Realm, self: Platform, value: number): void {
+    assertNotPlaceholder(R, self)
+    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value))
+  },
+  transferControlToOffscreen(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    if (extra.context2d !== undefined || extra.bitmapContext !== undefined || extra.offscreen !== undefined) {
+      throw domException(R, 'InvalidStateError', 'The canvas already has a rendering context.')
+    }
+    const id = idOfSelf(self)
+    const state: OffscreenState = {
+      width: canvasWidth(id),
+      height: canvasHeight(id),
+      context: null,
+      handle: 0,
+      detached: false,
+      placeholder: id,
+    }
+    const offscreen = create(R, IFACE.OffscreenCanvas, OffscreenImpl, [state])
+    extra.offscreen = offscreen
+    placeholders.set(id, { realm: R, state })
+    return offscreen
+  },
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
+    assertNotPlaceholder(R, self)
     const extra = NodeImpl.extra(self as NodeImpl)
     const id = idOfSelf(self)
     if (contextId === 'bitmaprenderer') {
@@ -286,10 +394,11 @@ const HTMLCanvasElement = {
     if (contextId !== '2d' || extra.bitmapContext !== undefined) {
       return null
     }
+    const settings = contextSettings(R, options)
     if (extra.context2d !== undefined) {
       return extra.context2d as object
     }
-    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), contextSettings(R, options))
+    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), settings)
     extra.context2d = context
     return context
   },
@@ -312,7 +421,11 @@ const HTMLCanvasElement = {
       R,
       () => {
         const blob = bytes === null ? null : createBlob(R, new HostBlob([Buffer.from(bytes)], { type: 'image/png' }))
-        Reflect.apply(callback, undefined, [blob])
+        try {
+          callUserObject(R, callback, 'handleEvent', undefined, [blob])
+        } catch (error) {
+          reportException(callbackRealm(callback) ?? R, error)
+        }
       },
       0,
     )
@@ -563,6 +676,7 @@ interface OffscreenState {
   context: object | null
   handle: number
   detached: boolean
+  placeholder?: number
 }
 
 interface BitmapState {
@@ -576,7 +690,7 @@ class OffscreenImpl extends StateImpl<OffscreenState> {}
 class BitmapContextImpl extends StateImpl<{ canvas: object; element: number }> {}
 class BitmapImpl extends StateImpl<BitmapState> {}
 
-const offscreenState = (self: Platform): OffscreenState => StateImpl.state(self as OffscreenImpl)
+export const offscreenState = (self: Platform): OffscreenState => StateImpl.state(self as OffscreenImpl)
 const bitmapState = (self: Platform): BitmapState => StateImpl.state(self as BitmapImpl)
 
 function snapshot(state: OffscreenState): number {
@@ -740,13 +854,14 @@ const ImageBitmapRenderingContext = {
     }
     const handle = binding.canvasCreate(source.width, source.height, 0)
     contextHandles.set(id, handle)
+    binding.drawableSetContext(id, handle, true)
     if (source.handle !== 0) {
       const { width, height } = source
       binding.canvasDrawImage(handle, source.handle, new Float64Array([0, 0, width, height, 0, 0, width, height]))
       binding.imageRelease(source.handle)
     }
     if (!source.clean) {
-      tainted.add(handle)
+      taint(handle)
     }
   },
 }
@@ -995,7 +1110,7 @@ function setStyle(self: Platform, stroke: boolean, value: unknown): void {
   } else if (patternImpl !== null) {
     const pattern = StateImpl.state(patternImpl as PatternImpl)
     if (!pattern.clean) {
-      tainted.add(state.handle)
+      taint(state.handle)
     }
     binding.canvasSetPattern(state.handle, stroke, pattern.handle)
   } else {
@@ -1512,7 +1627,15 @@ function baseFontSize(element: number): number {
   return Number.isFinite(parsed) ? parsed : 10
 }
 
-function resolveSize(value: string, base: number): number | null {
+function baseLineHeight(element: number, size: number): number {
+  if (element === 0 || (read(element, KIND) & CONNECTED) === 0) {
+    return size * 1.2
+  }
+  const parsed = Number.parseFloat(binding.computedValue(element, 'line-height', undefined) ?? '')
+  return Number.isFinite(parsed) ? parsed : size * 1.2
+}
+
+function resolveSize(value: string, base: number, lineHeight = base * 1.2): number | null {
   const keyword = SIZE_KEYWORDS[value]
   if (keyword !== undefined) {
     return keyword
@@ -1541,6 +1664,12 @@ function resolveSize(value: string, base: number): number | null {
   if (unit === 'rem') {
     return number * 16
   }
+  if (unit === 'lh') {
+    return number * lineHeight
+  }
+  if (unit === 'rlh') {
+    return number * 16 * 1.2
+  }
   const factor = LENGTH_UNITS[unit]
   return factor === undefined ? null : number * factor
 }
@@ -1554,7 +1683,8 @@ function resolveFont(context: number, element: number, value: string): ResolvedF
     return null
   }
   const longhand = (name: string): string => binding.styleValue(context, block, name)
-  const size = resolveSize(longhand('font-size'), baseFontSize(element))
+  const base = baseFontSize(element)
+  const size = resolveSize(longhand('font-size'), base, baseLineHeight(element, base))
   if (size === null || !Number.isFinite(size)) {
     return null
   }
@@ -2047,7 +2177,7 @@ const CanvasRenderingContext2D = {
       ;[sx, sy, sw, sh] = normalizeRect(sx, sy, sw, sh)
       ;[dx, dy, dw, dh] = normalizeRect(dx, dy, dw, dh)
       if (!source.clean) {
-        tainted.add(handleOf(self))
+        taint(handleOf(self))
       }
       binding.canvasDrawImage(handleOf(self), source.handle, new Float64Array([sx, sy, sw, sh, dx, dy, dw, dh]))
     })
