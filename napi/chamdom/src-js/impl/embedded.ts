@@ -14,6 +14,7 @@ import { fire } from './events.ts'
 import { deferUntilVisible, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
+import { noteStateChange } from './states.ts'
 import { firstChildOf, firstElementChildOf, nextElementSiblingOf, nextSiblingOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
@@ -65,6 +66,15 @@ function mediaState(self: Platform): MediaState {
     release: null,
     started: false,
   }) as MediaState
+}
+
+function setMediaState<K extends 'networkState' | 'paused' | 'muted'>(
+  state: MediaState,
+  key: K,
+  value: MediaState[K],
+): void {
+  state[key] = value
+  noteStateChange()
 }
 
 function queueMediaTask(R: Realm, self: Platform, steps: (target: object, current: boolean) => void): void {
@@ -136,6 +146,16 @@ export const isMediaElement = (id: number): boolean =>
 
 const selfOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
 
+export function mediaFlags(id: number): { paused: boolean; buffering: boolean; muted: boolean } {
+  const self = selfOf(id)
+  const state = mediaState(self)
+  return {
+    paused: state.paused,
+    buffering: !state.paused && state.networkState === NETWORK_LOADING,
+    muted: isMuted(self, state),
+  }
+}
+
 function delayLoadEvent(state: MediaState, id: number, delaying: boolean): void {
   if (delaying) {
     state.release ??= delayLoad(ownerDocumentOf(id))
@@ -159,7 +179,7 @@ function sourceFailure(R: Realm, self: Platform): void {
   state.error = create(R, IFACE.MediaError, MediaErrorImpl, [
     { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: 'The media resource is not supported.' },
   ])
-  state.networkState = NETWORK_NO_SOURCE
+  setMediaState(state, 'networkState', NETWORK_NO_SOURCE)
   queueMediaTask(R, self, (target, current) => {
     if (current) {
       fire(R, target, 'error')
@@ -178,7 +198,7 @@ function selectResource(R: Realm, self: Platform): void {
   const id = idOfSelf(self)
   const tasks = state.tasks
   const current = (): boolean => state.tasks === tasks
-  state.networkState = NETWORK_NO_SOURCE
+  setMediaState(state, 'networkState', NETWORK_NO_SOURCE)
   state.waiting = null
   delayLoadEvent(state, id, true)
   enableMutationLog()
@@ -222,14 +242,14 @@ function selectResource(R: Realm, self: Platform): void {
         return
       }
     }
-    state.networkState = NETWORK_NO_SOURCE
+    setMediaState(state, 'networkState', NETWORK_NO_SOURCE)
     queueMediaTask(R, self, (_, live) => live && state.waiting !== null && delayLoadEvent(state, id, false))
     state.waiting = () => {
       state.waiting = null
       queueMicrotask(() => {
         if (current()) {
           delayLoadEvent(state, id, true)
-          state.networkState = NETWORK_LOADING
+          setMediaState(state, 'networkState', NETWORK_LOADING)
           next()
         }
       })
@@ -242,11 +262,11 @@ function selectResource(R: Realm, self: Platform): void {
     const children = getAttributeValue(id, 'src') === null
     const candidate = children ? firstSourceChild(id) : 0
     if (children && candidate === 0) {
-      state.networkState = NETWORK_EMPTY
+      setMediaState(state, 'networkState', NETWORK_EMPTY)
       delayLoadEvent(state, id, false)
       return
     }
-    state.networkState = NETWORK_LOADING
+    setMediaState(state, 'networkState', NETWORK_LOADING)
     queueEvent(R, self, 'loadstart')
     if (children) {
       state.pointer = candidate
@@ -390,14 +410,14 @@ const HTMLMediaElement = {
     }
     if (state.networkState !== NETWORK_EMPTY) {
       queueEvent(R, self, 'emptied')
-      state.networkState = NETWORK_EMPTY
+      setMediaState(state, 'networkState', NETWORK_EMPTY)
       if (state.startPosition !== 0) {
         state.startPosition = 0
         queueEvent(R, self, 'timeupdate')
       }
     }
     if (!state.paused) {
-      state.paused = true
+      setMediaState(state, 'paused', true)
       for (const play of state.plays.splice(0)) {
         play.reject(domException(R, 'AbortError', 'The play() request was interrupted by a call to load().'))
       }
@@ -438,7 +458,7 @@ const HTMLMediaElement = {
       selectResource(R, self)
     }
     if (state.paused) {
-      state.paused = false
+      setMediaState(state, 'paused', false)
       queueEvent(R, self, 'play')
       queueEvent(R, self, 'waiting')
     }
@@ -452,7 +472,7 @@ const HTMLMediaElement = {
     if (state.paused) {
       return
     }
-    state.paused = true
+    setMediaState(state, 'paused', true)
     const plays = state.plays.splice(0)
     queueMediaTask(R, self, (target, current) => {
       if (current) {
@@ -479,7 +499,7 @@ const HTMLMediaElement = {
   set_muted(R: Realm, self: Platform, value: boolean): void {
     const state = mediaState(self)
     const before = isMuted(self, state)
-    state.muted = value
+    setMediaState(state, 'muted', value)
     if (before !== value) {
       queueEvent(R, self, 'volumechange')
     }

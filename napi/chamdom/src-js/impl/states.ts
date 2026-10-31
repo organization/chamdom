@@ -6,6 +6,7 @@ import { isModal, modalVersion } from './dialog.ts'
 import { activeElements, focusVersion, focusedElement } from './focus.ts'
 import { formStatesVersion, labeledControl, stateBits } from './forms.ts'
 import { contentEditable } from './html.ts'
+import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
@@ -22,8 +23,11 @@ const URL_TARGET = 256
 const MODAL = 2 ** 40
 const POPOVER_OPEN = 2 ** 47
 const FULLSCREEN = 2 ** 9
+const PAUSED = 2n ** 52n
+const BUFFERING = 2n ** 54n
+const MUTED = 2n ** 56n
 const READ_WRITE = 16777216
-const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress'
+const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress,audio,video'
 
 const STATE_ATTRIBUTES = new Set([
   'checked',
@@ -40,6 +44,7 @@ const STATE_ATTRIBUTES = new Set([
   'min',
   'minlength',
   'multiple',
+  'muted',
   'name',
   'novalidate',
   'open',
@@ -56,6 +61,11 @@ const STATE_ATTRIBUTES = new Set([
 ])
 
 let stateChanges = 0
+
+function mediaBits(id: number): bigint {
+  const { paused, buffering, muted } = mediaFlags(id)
+  return (paused ? PAUSED : 0n) + (buffering ? BUFFERING : 0n) + (muted ? MUTED : 0n)
+}
 
 export function noteAttribute(localName: string): void {
   if (STATE_ATTRIBUTES.has(localName)) {
@@ -298,7 +308,7 @@ export function syncStates(context: number): void {
     ) {
       bits += FOCUS_RING
     }
-    binding.setElementState(id, bits)
+    binding.setElementState(id, BigInt(bits) + (isMediaElement(id) ? mediaBits(id) : 0n))
   }
   if (synced.size > 1024) {
     synced.clear()
