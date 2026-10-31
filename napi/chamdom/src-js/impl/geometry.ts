@@ -278,12 +278,12 @@ const position = (id: number): string => {
 
 function offsetParent(id: number): number {
   const document = ownerDocumentOf(id)
-  if (metrics(id) === null || id === documentElementOf(document) || id === bodyOf(document)) {
+  if (metrics(id) === null || id === documentElementOf(document) || isHTML(id, 'body')) {
     return 0
   }
   const own = position(id)
   if (own === 'fixed') {
-    return 0
+    return binding.containingBlock(id)
   }
   for (
     let ancestor = flatParent(id);
