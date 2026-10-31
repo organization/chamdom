@@ -576,7 +576,8 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
     const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
     for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
       const select = elementLocalName(item) === 'option' ? selectOf(item) : 0
-      if (isFocusable(item) && !delegatesFocus(item) && (select === 0 || listBoxTabStop(select) === item)) {
+      const listBox = select !== 0 && isListBoxBase(select)
+      if (isFocusable(item) && !delegatesFocus(item) && (!listBox || listBoxTabStop(select) === item)) {
         order.push(item)
       }
       if (isOwner(item) && !seen.has(item)) {
