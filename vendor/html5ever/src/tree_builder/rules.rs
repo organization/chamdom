@@ -819,7 +819,7 @@ where
                             local_name!("select"),
                         )
                     {
-                        self.unexpected(&tag);
+                        return self.unexpected(&tag);
                     }
 
                     if self.in_scope_named(default_scope, local_name!("select")) {
