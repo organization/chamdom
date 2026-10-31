@@ -159,10 +159,12 @@
   const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' }
   const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
 
+  const frameDocument = (frame) => frame?.contentDocument ?? frame?.contentWindow?.document ?? null
+
   function keyTarget() {
     let target = document.activeElement ?? document.body
-    while (target?.contentDocument) {
-      target = target.contentDocument.activeElement ?? target.contentDocument.body
+    for (let inner = frameDocument(target); inner !== null; inner = frameDocument(target)) {
+      target = inner.activeElement ?? inner.body
     }
     return target
   }
@@ -253,7 +255,7 @@
   function frameHitTest(x, y) {
     let target = hitTest(x, y)
     while (target !== null && (target.localName === 'iframe' || target.localName === 'frame')) {
-      const inner = target.contentDocument
+      const inner = frameDocument(target)
       if (inner === null || inner.documentElement === null) {
         break
       }
@@ -428,6 +430,7 @@
         state.touchTarget = target
         state.touchId = nextTouchId++
         touchEvent('touchstart', state, true)
+        window.__chamdomScrollGesture?.(true)
       }
       if (send(target, new MouseEvent('mousedown', { ...init(action.button ?? 0), detail: 1 }))) {
         focusFrom(target, true)
@@ -440,6 +443,7 @@
       if (pointerType === 'touch' && state.touchTarget !== null) {
         touchEvent('touchend', state, false)
         state.touchTarget = null
+        window.__chamdomScrollGesture?.(false)
       }
       send(target, new MouseEvent('mouseup', { ...init(button), detail: 1 }))
       if (state.down !== null) {
@@ -464,6 +468,10 @@
       state.clicked = null
     }
     const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
+    const wheel = sources.some((source) => source.type === 'wheel')
+    if (wheel) {
+      window.__chamdomScrollGesture?.(true)
+    }
     const transactions = new Map(sources.map((source) => [source, { target: null, observer: null }]))
     for (let tick = 0; tick < ticks; tick++) {
       for (const source of sources) {
@@ -486,6 +494,9 @@
     }
     for (const transaction of transactions.values()) {
       transaction.observer?.disconnect()
+    }
+    if (wheel) {
+      window.__chamdomScrollGesture?.(false)
     }
     await settle()
   }

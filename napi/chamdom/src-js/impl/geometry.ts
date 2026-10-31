@@ -438,6 +438,18 @@ interface SmoothScroll {
 }
 
 const smoothScrolls = new WeakMap<object, SmoothScroll>()
+let gestureScrolls: Set<number> | null = null
+
+export function userScrollGesture(active: boolean): void {
+  const scrolled = gestureScrolls
+  gestureScrolls = active ? (scrolled ?? new Set()) : null
+  if (!active && scrolled !== null) {
+    for (const element of scrolled) {
+      const target = wrap(element) as { scrollLeft: number; scrollTop: number; scrollTo(options: object): void }
+      target.scrollTo({ left: target.scrollLeft, top: target.scrollTop, behavior: 'instant' })
+    }
+  }
+}
 const scrolledDirections = new WeakMap<object, number>()
 const SCROLLED_TOP = 1
 const SCROLLED_RIGHT = 2
@@ -490,7 +502,9 @@ export function performScroll(
       done(true)
     }
   }
-  if (element !== 0) {
+  if (element !== 0 && gestureScrolls !== null) {
+    gestureScrolls.add(element)
+  } else if (element !== 0) {
     const [left, top] = binding.layoutSnapDestination(element, to.left, to.top)
     to = { left, top }
   }
