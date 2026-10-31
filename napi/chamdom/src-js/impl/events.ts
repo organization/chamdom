@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
 import {
@@ -623,6 +625,7 @@ function innerInvoke(
 }
 
 const incumbents: Realm[] = []
+const incumbentJobs = new AsyncLocalStorage<Realm>()
 let lastIncumbent: Realm | undefined
 
 export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
@@ -632,13 +635,14 @@ export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
   incumbents.push(R)
   lastIncumbent = R
   try {
-    return steps()
+    return incumbentJobs.run(R, steps)
   } finally {
     incumbents.pop()
   }
 }
 
-export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? lastIncumbent ?? fallback
+export const incumbentRealm = (fallback: Realm): Realm =>
+  incumbents.at(-1) ?? incumbentJobs.getStore() ?? lastIncumbent ?? fallback
 
 export function callUserObject(
   R: Realm,

@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { closeWindow, createWindow } from 'chamdom'
-import { JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
+import { type WindowOptions, closeWindow, createWindow } from 'chamdom'
+import { CookieJar, JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
 import liberation from '../packages/fonts-liberation/index.js'
 import { computedLabel, computedRole } from '../napi/chamdom/dist/impl/accessibility.js'
@@ -54,50 +54,53 @@ const override = (url: string): string | undefined => {
 const isFrame = (element: object | null): boolean =>
   element !== null && ['iframe', 'frame', 'object', 'embed'].includes((element as Element).localName)
 
-interface Fetched {
-  body: Uint8Array
-  contentType?: string
-  urls: string[]
-}
+type CookieStore = NonNullable<WindowOptions['cookies']>
 
-async function fetchResource(
-  url: string,
-  element: object | null,
-  signal: AbortSignal,
-  request?: { headers: Record<string, string> },
-): Promise<Fetched | null> {
-  const text = override(url)
-  if (text !== undefined) {
-    return { body: new TextEncoder().encode(text), contentType: 'text/javascript; charset=utf-8', urls: [url] }
-  }
-  try {
-    const urls = [url]
-    const headers = request?.headers
-    let response = await fetch(url, { signal, redirect: 'manual', headers })
-    for (
-      let location = response.headers.get('location');
-      response.status >= 300 && response.status < 400 && location !== null && urls.length <= 20;
-      location = response.headers.get('location')
-    ) {
-      await response.body?.cancel()
-      urls.push(new URL(location, urls.at(-1)).href)
-      response = await fetch(urls.at(-1)!, { signal, redirect: 'manual', headers })
+const cookieStore = (jar: CookieJar): CookieStore => ({
+  get: (url, http) => jar.getCookieStringSync(url, { http: http === true }),
+  set: (url, value, http) => {
+    try {
+      jar.setCookieSync(value, url, { http: http === true, ignoreError: true })
+    } catch {}
+  },
+})
+
+const resourceFetcher =
+  (cookies: CookieStore): NonNullable<WindowOptions['fetchResource']> =>
+  async (url, element, signal, request) => {
+    const text = override(url)
+    if (text !== undefined) {
+      return { body: new TextEncoder().encode(text), contentType: 'text/javascript; charset=utf-8', urls: [url] }
     }
-    const body = new Uint8Array(await response.arrayBuffer())
-    if (!response.ok && !isFrame(element)) {
+    try {
+      const credentials = request?.credentials !== 'omit'
+      const headers = new Headers(request?.headers)
+      const cookie = credentials ? cookies.get(url, true) : ''
+      if (cookie !== '') {
+        headers.set('cookie', cookie)
+      }
+      const response = await fetch(url, { signal, redirect: request?.redirect ?? 'follow', headers })
+      if (credentials) {
+        for (const value of response.headers.getSetCookie()) {
+          cookies.set(url, value, true)
+        }
+      }
+      const redirect = response.status >= 300 && response.status < 400 && response.headers.has('location')
+      if (!response.ok && !redirect && !isFrame(element)) {
+        await response.body?.cancel()
+        return null
+      }
+      return {
+        body: response.body ?? new Uint8Array(),
+        contentType: response.headers.get('content-type') ?? undefined,
+        urls: response.redirected ? [url, response.url] : [url],
+        headers: response.headers,
+        status: response.status,
+      }
+    } catch {
       return null
     }
-    return {
-      body,
-      contentType: response.headers.get('content-type') ?? undefined,
-      urls,
-      headers: response.headers,
-      status: response.status,
-    }
-  } catch {
-    return null
   }
-}
 
 const interceptor = requestInterceptor((request) => {
   const text = override(request.url)
@@ -122,12 +125,14 @@ async function fetchPage(url: string): Promise<Page> {
 }
 
 function openWindow(page: Page, report: (window: object) => void): { close(): void } {
+  const jar = new CookieJar()
   if (process.argv[2] === 'jsdom') {
     const dom = new JSDOM(Buffer.from(page.html), {
       url: page.url,
       contentType: page.contentType,
       runScripts: 'dangerously',
       resources: { interceptors: [interceptor] },
+      cookieJar: jar,
       virtualConsole: new VirtualConsole(),
       pretendToBeVisual: true,
       beforeParse: report,
@@ -139,7 +144,8 @@ function openWindow(page: Page, report: (window: object) => void): { close(): vo
     html: page.html,
     contentType: page.contentType,
     runScripts: true,
-    fetchResource,
+    fetchResource: resourceFetcher(cookieStore(jar)),
+    cookies: cookieStore(jar),
     width: 800,
     height: 600,
     fonts: { ...liberation, system: false },

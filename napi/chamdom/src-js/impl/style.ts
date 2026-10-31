@@ -444,7 +444,8 @@ export function styleSheetText(
       return null
     }
     const origin = new URL(originOf(document)).origin
-    const sameOrigin = origin !== 'null' && (result.urls ?? [url]).every((item) => new URL(item).origin === origin)
+    const sameOrigin =
+      origin !== 'null' && result.tainting !== 'opaque' && new URL((result.urls ?? [url]).at(-1)!).origin === origin
     if (valid && essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
       return null
     }
