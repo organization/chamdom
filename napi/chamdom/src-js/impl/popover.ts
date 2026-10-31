@@ -51,7 +51,7 @@ import {
   stepControl,
   stepSelect,
 } from './forms.ts'
-import { scrollByPage } from './geometry.ts'
+import { metrics, scrollByPage, viewportRect } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
@@ -1219,6 +1219,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     setNavigationStart(node)
     notePointerFocus(notCanceled)
   }
+  if (state.type === 'click' && notCanceled && node !== 0) {
+    interestButtonActivation(global, node, init)
+  }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
     const radio = arrow ? nextRadio(node, init.key === 'ArrowDown' || init.key === 'ArrowRight') : 0
@@ -1528,6 +1531,25 @@ export function interestAttributeChanged(id: number, name: string): void {
     if (source !== undefined) {
       resetInterestState(source)
     }
+  }
+}
+
+function interestButtonAt(node: number, x: number, y: number): number {
+  for (let current = node; current !== 0 && kindOf(current) === ELEMENT_NODE; current = flatParent(current)) {
+    const box = isInterestInvoker(current) ? metrics(current, '::interest-button') : null
+    const rect = box === null ? null : viewportRect(current, box.x, box.y, box.width, box.height)
+    if (rect !== null && x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
+      return current
+    }
+  }
+  return 0
+}
+
+function interestButtonActivation(R: Realm, node: number, init: Record<string, unknown>): void {
+  const source = interestButtonAt(node, Number(init.clientX ?? 0), Number(init.clientY ?? 0))
+  const target = source === 0 ? 0 : interestTarget(source)
+  if (target !== 0 && interestReady(source, target)) {
+    gainInterest(R, source, target, true)
   }
 }
 
