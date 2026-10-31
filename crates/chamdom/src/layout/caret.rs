@@ -179,6 +179,7 @@ fn control_text<'a>(
     value: &str,
     wrap: bool,
     scroll: [f32; 2],
+    fonts: u32,
 ) -> ControlText<'a> {
     let layout = &item.layout;
     let content = [
@@ -197,10 +198,8 @@ fn control_text<'a>(
     if wrap && style.overflow_wrap == OverflowWrap::Normal {
         style.overflow_wrap = OverflowWrap::BreakWord;
     }
-    let text = with_text(|context| {
-        let mut builder = context
-            .layout
-            .tree_builder(&mut context.fonts, 1.0, true, &style);
+    let text = with_text(fonts, |fonts, layout| {
+        let mut builder = layout.tree_builder(fonts, 1.0, true, &style);
         builder.set_base_direction(base_direction(&item.style));
         builder.push_text(value);
         let mut text = TextLayout::new();
@@ -253,7 +252,7 @@ impl Tree {
         else {
             return Vec::new();
         };
-        let control = control_text(item, value, wrap, scroll);
+        let control = control_text(item, value, wrap, scroll, layout.key.font_set);
         let range = utf16_to_byte(value, start as usize)..utf16_to_byte(value, end as usize);
         let mut rects = range_rects(&control.text, range.clone(), None);
         if rects.is_empty() && range.is_empty() {
@@ -300,7 +299,7 @@ impl Tree {
         else {
             return 0;
         };
-        let control = control_text(item, value, wrap, scroll);
+        let control = control_text(item, value, wrap, scroll, layout.key.font_set);
         let [left, top, _, _] = text_rect(item, control.shift[0], control.shift[1], 0.0, 0.0);
         let byte = index_at(&control.text, x - left, y - top);
         u32::try_from(byte_to_utf16(value, byte)).unwrap_or(u32::MAX)
@@ -392,13 +391,9 @@ impl Tree {
             });
         let item = &layout.boxes[*layout.principal.get(&control)?];
         let content = content_box(item);
-        let byte = with_text(|context| {
-            let mut builder = context.layout.tree_builder(
-                &mut context.fonts,
-                1.0,
-                true,
-                &text_style(control.get(), &item.style),
-            );
+        let byte = with_text(layout.key.font_set, |fonts, text_layout| {
+            let mut builder =
+                text_layout.tree_builder(fonts, 1.0, true, &text_style(control.get(), &item.style));
             builder.push_text(&value);
             let mut text = TextLayout::new();
             builder.build_into(&mut text);

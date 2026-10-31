@@ -11,13 +11,14 @@ use std::collections::HashMap;
 use euclid::default::Transform3D;
 use html5ever::{LocalName, local_name, ns};
 use parley::{
-    AlignmentOptions, BaseDirection, InlineBox, InlineBoxKind, Layout as TextLayout,
-    PositionedLayoutItem, StyleProperty, WhiteSpaceCollapse,
+    AlignmentOptions, BaseDirection, FontContext, InlineBox, InlineBoxKind, Layout as TextLayout,
+    LayoutContext, PositionedLayoutItem, StyleProperty, WhiteSpaceCollapse,
 };
 use style::Atom;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
 use style::logical_geometry::{PhysicalSide, WritingMode};
+use style::properties::style_structs::Font;
 use style::properties::{ComputedValues, LonghandId, PropertyId};
 use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc;
@@ -45,6 +46,8 @@ use taffy::{
     compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
+pub use self::fonts::FontSetup;
+pub(crate) use self::fonts::PrimaryMetrics;
 use self::fonts::TextContext;
 use self::paint::Drawable;
 use self::table::TableWrapper;
@@ -57,7 +60,24 @@ use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
 pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
     FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    with_text(|context| context.register(family, data, descriptors))
+    with_context(|context| context.register(family, data, descriptors))
+}
+
+pub fn font_set(setup: FontSetup) -> u32 {
+    with_context(|context| context.font_set(setup))
+}
+
+pub(crate) fn font_metrics(
+    set: u32,
+    font: &Font,
+    size: f32,
+    vertical: bool,
+) -> Option<PrimaryMetrics> {
+    let families = text_style::font_families(font);
+    let attributes = text_style::font_attributes(font);
+    with_text(set, |fonts, _| {
+        fonts::primary_metrics(fonts, &families, attributes, size, vertical)
+    })
 }
 
 // HACK: parley resolves nested span styles recursively and panics past u16::MAX styles, so inline
@@ -75,8 +95,18 @@ const EMPTY_INLINE_MARKER_AFTER_SPACE: &str = "\u{200b}";
 
 pub(crate) static FONT_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-pub(crate) fn with_text<R>(f: impl FnOnce(&mut TextContext) -> R) -> R {
+fn with_context<R>(f: impl FnOnce(&mut TextContext) -> R) -> R {
     TEXT.with(|cell| f(cell.borrow_mut().get_or_insert_with(TextContext::new)))
+}
+
+pub(crate) fn with_text<R>(
+    set: u32,
+    f: impl FnOnce(&mut FontContext, &mut LayoutContext<u32>) -> R,
+) -> R {
+    with_context(|context| {
+        let (fonts, layout) = context.fonts(set);
+        f(fonts, layout)
+    })
 }
 
 thread_local! {
@@ -121,6 +151,7 @@ struct LayoutKey {
     data: u32,
     sheets: u32,
     fonts: u32,
+    font_set: u32,
     viewport: (f32, f32),
 }
 
@@ -556,6 +587,7 @@ impl Tree {
             data: self.store.data_version,
             sheets: self.sheets_version,
             fonts: FONT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
+            font_set: self.document(document).fonts,
             viewport: self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT),
         }
     }
@@ -2465,6 +2497,10 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    fn font_set(&self) -> u32 {
+        self.tree.document(self.document).fonts
+    }
+
     fn push(
         &mut self,
         element: NodeId,
@@ -2660,15 +2696,8 @@ impl Builder<'_> {
     fn build_text(&mut self, index: usize, text: &str) {
         let style = self.boxes[index].style.clone();
         let brush = self.boxes[index].element.get();
-        let layout = TEXT.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            let text_context = cell.get_or_insert_with(TextContext::new);
-            let mut builder = text_context.layout.tree_builder(
-                &mut text_context.fonts,
-                1.0,
-                true,
-                &text_style(brush, &style),
-            );
+        let layout = with_text(self.font_set(), |fonts, layout| {
+            let mut builder = layout.tree_builder(fonts, 1.0, true, &text_style(brush, &style));
             builder.set_base_direction(base_direction(&style));
             builder.push_text(text);
             let mut layout = TextLayout::new();
@@ -2867,15 +2896,9 @@ impl Builder<'_> {
         let root_style = self.boxes[index].style.clone();
         let brush = self.boxes[index].element.get();
         let mut content = false;
-        let layout = TEXT.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            let text_context = cell.get_or_insert_with(TextContext::new);
-            let mut builder = text_context.layout.tree_builder(
-                &mut text_context.fonts,
-                1.0,
-                true,
-                &text_style(brush, &root_style),
-            );
+        let layout = with_text(self.font_set(), |fonts, layout| {
+            let mut builder =
+                layout.tree_builder(fonts, 1.0, true, &text_style(brush, &root_style));
             builder.set_base_direction(base_direction(&root_style));
             self.after_space = false;
             for item in items {
