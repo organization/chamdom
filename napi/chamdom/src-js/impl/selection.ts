@@ -58,7 +58,7 @@ function caretAt(document: number, x: number, y: number): [number, number] | nul
   if (parent === 0 || isInert(parent) || binding.computedValue(parent, 'user-select') === 'none') {
     return null
   }
-  return [node!, offset!]
+  return offset! > nodeLength(node!) ? [parent, indexOf(node!)] : [node!, offset!]
 }
 
 export function pointerSelection(R: Realm, type: string, init: Record<string, unknown>, document: number): void {
