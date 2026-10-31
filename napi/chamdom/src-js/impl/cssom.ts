@@ -6,7 +6,7 @@ import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
-import { baseURL, parseURL } from './document.ts'
+import { baseURL, documentState, parseURL } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
@@ -482,6 +482,9 @@ export function reportContainerChanges(R: Realm): void {
   const changed: object[] = []
   for (const list of containerLists.get(R) ?? []) {
     const state = containerState(Platform.unwrap(list)!)
+    if (!documentState(ownerDocumentOf(state.element)).browsingContext) {
+      continue
+    }
     const matches = containerMatches(state)
     if (matches !== state.matches) {
       state.matches = matches
