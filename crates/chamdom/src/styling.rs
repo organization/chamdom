@@ -619,6 +619,12 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
+        if namespace.0.is_empty() && self.is_html_element_in_html_document() {
+            return self
+                .0
+                .attribute(&namespace.0, &name.0.to_ascii_lowercase())
+                .map(str::to_owned);
+        }
         self.0.attribute(&namespace.0, &name.0).map(str::to_owned)
     }
 }
