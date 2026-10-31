@@ -1270,8 +1270,8 @@ pub fn source_size(document: u32, sizes: String) -> Vec<f64> {
 }
 
 #[napi(catch_unwind)]
-pub fn set_prefers_dark(document: u32, dark: bool) {
-    with(|tree| tree.set_prefers_dark(node(document), dark));
+pub fn set_preference(document: u32, name: String, value: String) {
+    with(|tree| tree.set_preference(node(document), &name, &value));
 }
 
 #[napi(catch_unwind)]

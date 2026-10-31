@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::container_rule::ContainerScrollState;
 
@@ -152,8 +153,18 @@ pub struct DocumentRecord {
     pub template_owner: Option<NodeId>,
     pub viewport: Option<(f32, f32)>,
     pub screen: Option<(f32, f32)>,
-    pub prefers_dark: bool,
+    pub preferences: Preferences,
     pub default_language: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Preferences {
+    pub dark: bool,
+    pub contrast: PrefersContrast,
+    pub reduced_motion: bool,
+    pub reduced_transparency: bool,
+    pub reduced_data: bool,
 }
 
 pub struct Doctype {
