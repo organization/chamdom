@@ -433,7 +433,9 @@ const StyleSheetList = {
   get_length: (_: Realm, self: Platform) => listedSheets(self).length,
   item(R: Realm, self: Platform, index: number): object | null {
     const sheet = listedSheets(self)[index]
-    return sheet === undefined ? null : sheetObject(R, sheet, StateImpl.state(self as StyleSheetListImpl).document)
+    return sheet === undefined
+      ? null
+      : sheetObject(R, sheet, ownerDocumentOf(StateImpl.state(self as StyleSheetListImpl).document))
   },
   indexedGetter: (R: Realm, self: Platform, index: number) => StyleSheetList.item(R, self, index),
 }
