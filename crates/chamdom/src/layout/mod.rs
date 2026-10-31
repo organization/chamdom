@@ -125,6 +125,7 @@ pub(crate) struct DocumentLayout {
     generated: HashMap<(NodeId, usize), usize>,
     key: LayoutKey,
     extent: Size<f32>,
+    sticky: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -604,7 +605,12 @@ impl Tree {
             generated: builder.generated_boxes,
             key,
             extent: Size::ZERO,
+            sticky: false,
         };
+        layout.sticky = layout
+            .boxes
+            .iter()
+            .any(|item| item.style.get_box().position == Position::Sticky);
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
             let mode = layout.boxes[root_box].style.writing_mode;
@@ -662,6 +668,142 @@ impl Tree {
         (layout, sizes, scroll_states)
     }
 
+    fn scrollport(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        index: usize,
+    ) -> (usize, Rect<f32>) {
+        let html = self.document_element(document);
+        let body = self.body(document);
+        let viewport_overflows = html
+            .and_then(|html| layout.principal.get(&html))
+            .is_some_and(|&root| {
+                let root = &layout.boxes[root];
+                let overflow = TaffyStyloStyle::new(&*root.style, root.flags).overflow();
+                overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
+            });
+        let scroller = std::iter::successors(layout.boxes[index].parent, |&parent| {
+            layout.boxes[parent].parent
+        })
+        .find(|&ancestor| {
+            let item = &layout.boxes[ancestor];
+            item.parent.is_some()
+                && is_scroll_container(item)
+                && (Some(item.element) != body || viewport_overflows)
+        });
+        let offset = |element: Option<NodeId>| {
+            element
+                .and_then(|element| self.store.scroll_positions.get(&element))
+                .map_or([0.0; 2], |&(offset, _)| offset)
+        };
+        if let Some(scroller) = scroller {
+            let port = padding_box(&layout.boxes[scroller]);
+            let [x, y] = offset(Some(layout.boxes[scroller].element));
+            return (
+                scroller,
+                Rect {
+                    left: port.left + x,
+                    right: port.right + x,
+                    top: port.top + y,
+                    bottom: port.bottom + y,
+                },
+            );
+        }
+        let (width, height) = layout.key.viewport;
+        let [x, y] = offset(html);
+        (
+            usize::MAX,
+            Rect {
+                left: x,
+                right: x + width,
+                top: y,
+                bottom: y + height,
+            },
+        )
+    }
+
+    fn sticky_offset(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> Point<f32> {
+        let item = &layout.boxes[index];
+        if item.style.get_box().position != Position::Sticky {
+            return Point::ZERO;
+        }
+        let (_, port) = self.scrollport(layout, document, index);
+        let Some(container) =
+            std::iter::successors(item.parent, |&parent| layout.boxes[parent].parent)
+                .find(|&ancestor| layout.boxes[ancestor].kind != Kind::Inline)
+        else {
+            return Point::ZERO;
+        };
+        let area = content_box(&layout.boxes[container]);
+        let outer = border_box(item);
+        let margin = item.layout.margin;
+        let insets = item.style.get_position();
+        let inset = |value: &Inset, basis: f32| match value {
+            Inset::LengthPercentage(value) => Some(value.resolve(CSSPixelLength::new(basis)).px()),
+            _ => None,
+        };
+        let axis = |start: Option<f32>,
+                    end: Option<f32>,
+                    port: (f32, f32),
+                    outer: (f32, f32),
+                    area: (f32, f32),
+                    margin: (f32, f32)| {
+            let mut shift = 0.0_f32;
+            if let Some(start) = start
+                && outer.0 < port.0 + start
+            {
+                shift = (port.0 + start - outer.0)
+                    .min(area.1 - margin.1 - outer.1)
+                    .max(0.0);
+            }
+            if let Some(end) = end
+                && outer.1 + shift > port.1 - end
+            {
+                shift = (port.1 - end - outer.1)
+                    .max(area.0 + margin.0 - outer.0)
+                    .min(shift);
+            }
+            shift
+        };
+        let width = port.right - port.left;
+        let height = port.bottom - port.top;
+        Point {
+            x: axis(
+                inset(&insets.left, width),
+                inset(&insets.right, width),
+                (port.left, port.right),
+                (outer.left, outer.right),
+                (area.left, area.right),
+                (margin.left, margin.right),
+            ),
+            y: axis(
+                inset(&insets.top, height),
+                inset(&insets.bottom, height),
+                (port.top, port.bottom),
+                (outer.top, outer.bottom),
+                (area.top, area.bottom),
+                (margin.top, margin.bottom),
+            ),
+        }
+    }
+
+    fn sticky_shift(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> Point<f32> {
+        if !layout.sticky {
+            return Point::ZERO;
+        }
+        std::iter::successors(Some(index), |&parent| layout.boxes[parent].parent).fold(
+            Point::ZERO,
+            |shift, box_index| {
+                let offset = self.sticky_offset(layout, document, box_index);
+                Point {
+                    x: shift.x + offset.x,
+                    y: shift.y + offset.y,
+                }
+            },
+        )
+    }
+
     fn scroll_state(
         &self,
         layout: &DocumentLayout,
@@ -670,6 +812,12 @@ impl Tree {
         index: usize,
     ) -> ContainerScrollState {
         let item = &layout.boxes[index];
+        let stuck = self.sticky_offset(layout, document, index);
+        let mut state = ContainerScrollState::empty();
+        state.set(ContainerScrollState::STUCK_TOP, stuck.y > 0.0);
+        state.set(ContainerScrollState::STUCK_BOTTOM, stuck.y < 0.0);
+        state.set(ContainerScrollState::STUCK_LEFT, stuck.x > 0.0);
+        state.set(ContainerScrollState::STUCK_RIGHT, stuck.x < 0.0);
         let html = self.document_element(document);
         let propagated = self.body(document) == Some(element)
             && html
@@ -698,7 +846,7 @@ impl Tree {
                 scroll_origin_is_end(item),
             )
         } else {
-            return ContainerScrollState::empty();
+            return state;
         };
         let (offset, scrolled) = self
             .store
@@ -716,7 +864,7 @@ impl Tree {
         };
         let [left, right] = range(0, end.x);
         let [top, bottom] = range(1, end.y);
-        let mut state = ContainerScrollState::from_bits_truncate(u16::from(scrolled) << 4);
+        state |= ContainerScrollState::from_bits_truncate(u16::from(scrolled) << 4);
         state.set(ContainerScrollState::SCROLLABLE_TOP, offset[1] > top);
         state.set(ContainerScrollState::SCROLLABLE_BOTTOM, offset[1] < bottom);
         state.set(ContainerScrollState::SCROLLABLE_LEFT, offset[0] > left);
@@ -737,26 +885,25 @@ impl Tree {
         if !self.layout_fresh(document) {
             return;
         }
-        let Some(&old) = self
-            .store
-            .container_scroll_states
-            .get(&document)
-            .and_then(|states| states.get(&element))
-        else {
+        let (Some(layout), Some(states)) = (
+            self.layouts.get(&document),
+            self.store.container_scroll_states.get(&document),
+        ) else {
             return;
         };
-        let Some(layout) = self.layouts.get(&document) else {
-            return;
-        };
-        let Some(&index) = layout.principal.get(&element) else {
-            return;
-        };
-        let state = self.scroll_state(layout, document, element, index);
-        if state == old {
+        let changed: Vec<(NodeId, ContainerScrollState)> = states
+            .iter()
+            .filter_map(|(&container, &old)| {
+                let &index = layout.principal.get(&container)?;
+                let state = self.scroll_state(layout, document, container, index);
+                (state != old).then_some((container, state))
+            })
+            .collect();
+        if changed.is_empty() {
             return;
         }
         if let Some(states) = self.store.container_scroll_states.get_mut(&document) {
-            states.insert(element, state);
+            states.extend(changed);
         }
         self.store.bump_attribute_version();
     }
@@ -792,8 +939,14 @@ impl Tree {
             } else {
                 Size::ZERO
             };
+            let shift = self.sticky_shift(layout, document, index);
             return Some(Metrics {
-                rect: [item.origin.x, item.origin.y, size.width, size.height],
+                rect: [
+                    item.origin.x + shift.x,
+                    item.origin.y + shift.y,
+                    size.width,
+                    size.height,
+                ],
                 border: [border.top, border.right, border.bottom, border.left],
                 padding: [padding.top, padding.right, padding.bottom, padding.left],
                 margin: [margin.top, margin.right, margin.bottom, margin.left],
@@ -980,9 +1133,10 @@ impl Tree {
         };
         if let Some(&index) = layout.principal.get(&element) {
             let item = &layout.boxes[index];
+            let shift = self.sticky_shift(layout, document, index);
             return vec![[
-                item.origin.x,
-                item.origin.y,
+                item.origin.x + shift.x,
+                item.origin.y + shift.y,
                 item.layout.size.width,
                 item.layout.size.height,
             ]];
@@ -995,9 +1149,11 @@ impl Tree {
             return Vec::new();
         };
         let item = &layout.boxes[root];
+        let shift = self.sticky_shift(layout, self.owner_document(element), root);
+        let shifted = |[x, y, width, height]: [f32; 4]| [x + shift.x, y + shift.y, width, height];
         let Some(text) = item.text.as_deref() else {
             if self.node_type(element) == NodeType::Element {
-                return vec![text_rect(item, 0.0, 0.0, 0.0, 0.0)];
+                return vec![shifted(text_rect(item, 0.0, 0.0, 0.0, 0.0))];
             }
             return Vec::new();
         };
@@ -1064,12 +1220,12 @@ impl Tree {
                     None => continue,
                 },
             };
-            rects.push([
+            rects.push(shifted([
                 line_rect.left,
                 line_rect.top,
                 line_rect.right - line_rect.left,
                 line_rect.bottom - line_rect.top,
-            ]);
+            ]));
         }
         rects
     }
