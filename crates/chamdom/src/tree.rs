@@ -643,7 +643,8 @@ impl Store {
                     || element.name.local == local_name!("source")))
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
-                        || element.name.local == local_name!("style")))
+                        || element.name.local == local_name!("style")
+                        || element.name.local == local_name!("image")))
         })
     }
 

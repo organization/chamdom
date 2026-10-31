@@ -12,7 +12,7 @@ import { asciiLowercase } from './impl/node.ts'
 import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
-import { imageInserted } from './impl/image.ts'
+import { imageInserted, isImage } from './impl/image.ts'
 import { mediaConnected } from './impl/embedded.ts'
 import {
   type ModuleScript,
@@ -1192,7 +1192,7 @@ export function syncResources(): void {
         links.add(id)
         loadLink(id)
       }
-    } else if (name === 'img') {
+    } else if (isImage(id)) {
       imageInserted(id)
     } else if (name === 'selectedcontent') {
       selectedContentConnected(id)
