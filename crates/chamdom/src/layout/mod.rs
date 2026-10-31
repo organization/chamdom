@@ -248,6 +248,16 @@ fn fills_width(tree: &Tree, element: NodeId) -> bool {
         && number_attribute(tree, element, &local_name!("height")).is_none()
 }
 
+fn display_size(tree: &Tree, element: NodeId) -> f32 {
+    let multiple = tree
+        .element(element)
+        .is_some_and(|record| record.attribute(&ns!(), &local_name!("multiple")).is_some());
+    let rows = unsigned_attribute(tree, element, &local_name!("size"))
+        .filter(|&size| size > 0)
+        .unwrap_or(if multiple { 4 } else { 1 });
+    f32::from(u16::try_from(rows).unwrap_or(u16::MAX))
+}
+
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
@@ -321,7 +331,7 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         },
         local_name!("select") => Size {
             width: font_size * 4.0 + 20.0,
-            height: line,
+            height: line * display_size(tree, element),
         },
         local_name!("meter") => Size {
             width: 80.0,
