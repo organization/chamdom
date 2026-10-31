@@ -14,7 +14,7 @@ import type { BufferedFetcher, NetworkFetcher, ResourceFetcher, StreamFetcher } 
 
 export interface FontOptions {
   system?: boolean
-  faces?: string[]
+  faces?: (string | ArrayBuffer | ArrayBufferView)[]
   generic?: Record<string, string[]>
 }
 

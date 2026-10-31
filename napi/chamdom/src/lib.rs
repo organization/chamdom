@@ -1227,6 +1227,7 @@ pub fn register_font(
 pub struct FontOptions {
     pub system: bool,
     pub faces: Vec<String>,
+    pub data: Vec<Uint8Array>,
     pub generic: Vec<String>,
     pub families: Vec<Vec<String>>,
 }
@@ -1236,6 +1237,11 @@ pub fn font_set(options: FontOptions) -> u32 {
     chamdom::font_set(chamdom::FontSetup {
         system: options.system,
         faces: options.faces,
+        data: options
+            .data
+            .iter()
+            .map(|bytes| std::sync::Arc::new(bytes.to_vec()))
+            .collect(),
         generic: options.generic.into_iter().zip(options.families).collect(),
     })
 }

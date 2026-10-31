@@ -16,6 +16,7 @@ static AHEM: &[u8] = include_bytes!("../../fonts/Ahem.ttf");
 pub struct FontSetup {
     pub system: bool,
     pub faces: Vec<String>,
+    pub data: Vec<Arc<Vec<u8>>>,
     pub generic: Vec<(String, Vec<String>)>,
 }
 
@@ -24,6 +25,7 @@ impl Default for FontSetup {
         Self {
             system: true,
             faces: Vec::new(),
+            data: Vec::new(),
             generic: Vec::new(),
         }
     }
@@ -119,6 +121,9 @@ fn build(setup: &FontSetup, faces: &[Face]) -> FontContext {
         if let Ok(data) = std::fs::read(path) {
             collection.register_fonts(Blob::new(Arc::new(data)), None);
         }
+    }
+    for data in &setup.data {
+        collection.register_fonts(Blob::new(data.clone()), None);
     }
     for (name, families) in &setup.generic {
         let Some(generic) = GenericFamily::parse(name) else {

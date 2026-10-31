@@ -123,7 +123,16 @@ export function fontSet(options: FontOptions | undefined): number {
   }
   let id = fontSets.get(options)
   if (id === undefined) {
-    const faces = (options.faces ?? []).map((face) => resolve(String(face)))
+    const binary = (face: unknown): face is ArrayBuffer | ArrayBufferView =>
+      face instanceof ArrayBuffer || ArrayBuffer.isView(face)
+    const faces = (options.faces ?? []).filter((face) => !binary(face)).map((face) => resolve(String(face)))
+    const data = (options.faces ?? [])
+      .filter(binary)
+      .map((face) =>
+        face instanceof ArrayBuffer
+          ? new Uint8Array(face)
+          : new Uint8Array(face.buffer, face.byteOffset, face.byteLength),
+      )
     const missing = faces.find((face) => !existsSync(face))
     if (missing !== undefined) {
       throw new TypeError(`The font file ${missing} does not exist.`)
@@ -132,6 +141,7 @@ export function fontSet(options: FontOptions | undefined): number {
     id = binding.fontSet({
       system: options.system !== false,
       faces,
+      data,
       generic: generic.map(([name]) => name),
       families: generic.map(([, families]) => Array.from(families, String)),
     })
