@@ -274,7 +274,8 @@ export const descriptorStyle = (
 
 let supported: Set<string> | undefined
 
-const supportedProperties = (): Set<string> => (supported ??= new Set([...binding.cssPropertyNames(), 'overlay']))
+export const supportedProperties = (): Set<string> =>
+  (supported ??= new Set([...binding.cssPropertyNames(), 'overlay']))
 
 function idlAttribute(name: string, lowercaseFirst: boolean): string {
   let output = ''
