@@ -27,7 +27,7 @@ import { syncStates } from './states.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
-import { following, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
 
 export interface RectState {
@@ -1116,7 +1116,13 @@ function caretAt(document: number, x: number, y: number): { node: number; offset
     return { node, offset }
   }
   const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
-  return element === undefined ? null : { node: element, offset: 0 }
+  if (element === undefined) {
+    return null
+  }
+  const parent = parentOf(element)
+  return (isHTML(element, 'audio') || isHTML(element, 'video')) && parent !== 0
+    ? { node: parent, offset: indexOf(element) }
+    : { node: element, offset: 0 }
 }
 
 function caretPositionFromPoint(R: Realm, self: Platform, x: number, y: number): object | null {
