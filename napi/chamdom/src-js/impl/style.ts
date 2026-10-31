@@ -346,13 +346,14 @@ const PSEUDOS = new Set([
   'before',
   'after',
   'first-letter',
+  'first-line',
   'marker',
   'placeholder',
   'backdrop',
   'selection',
   'file-selector-button',
 ])
-const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter'])
+const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter', 'first-line'])
 
 const escapedCodePoint = (code: number): string =>
   code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\ufffd' : String.fromCodePoint(code)
