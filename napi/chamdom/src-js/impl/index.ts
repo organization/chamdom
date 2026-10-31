@@ -140,6 +140,7 @@ import {
   invokerActivation,
   popoverImplementations,
 } from './popover.ts'
+import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import {
   CSS,
@@ -964,6 +965,7 @@ function releaseDocuments(documents: number[]): void {
   forgetNonces(released)
   forgetSubmissionValues(released)
   forgetPopovers(released)
+  forgetPickers(released)
   forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
@@ -981,6 +983,7 @@ onNodesReleased((ids) => {
   forgetSubmissionValues(ids)
   forgetNodes(ids)
   forgetPopovers(ids)
+  forgetPickers(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)

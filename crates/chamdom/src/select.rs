@@ -30,6 +30,7 @@ pub(crate) const STATE_KNOWN: u64 = 1 << 63;
 
 static HEADING_OFFSET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingoffset"));
 static HEADING_RESET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingreset"));
+static PSEUDO: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("pseudo"));
 
 fn heading_offset_value(value: &str) -> u64 {
     let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
@@ -181,6 +182,14 @@ impl<'a> ElementRef<'a> {
         let store = self.store();
         std::iter::successors(step(store, self.node()), |&node| step(store, node))
             .find_map(|node| Self::new(store, node))
+    }
+
+    pub(crate) fn is_select_picker(self) -> bool {
+        self.is_html(&local_name!("div"))
+            && self.0.attribute(&ns!(), &PSEUDO) == Some("picker(select)")
+            && self
+                .containing_shadow_host()
+                .is_some_and(|host| host.is_html(&local_name!("select")))
     }
 
     fn is_html(self, local: &LocalName) -> bool {
@@ -551,7 +560,15 @@ impl Element for ElementRef<'_> {
     }
 
     fn is_pseudo_element(&self) -> bool {
-        false
+        self.is_select_picker()
+    }
+
+    fn pseudo_element_originating_element(&self) -> Option<Self> {
+        if self.is_select_picker() {
+            self.containing_shadow_host()
+        } else {
+            self.parent_element()
+        }
     }
 
     fn prev_sibling_element(&self) -> Option<Self> {
@@ -670,6 +687,9 @@ impl Element for ElementRef<'_> {
                 self.is_form_control() && !self.has_attribute(&local_name!("required"))
             }
             NonTSPseudoClass::Open => {
+                if self.is_html(&local_name!("select")) {
+                    return state & ElementState::OPEN.bits() != 0;
+                }
                 (self.is_html(&local_name!("details")) || self.is_html(&local_name!("dialog")))
                     && self.has_attribute(&local_name!("open"))
             }
@@ -682,10 +702,10 @@ impl Element for ElementRef<'_> {
 
     fn match_pseudo_element(
         &self,
-        _: &PseudoElement,
+        pseudo: &PseudoElement,
         _: &mut MatchingContext<SelectorImpl>,
     ) -> bool {
-        false
+        matches!(pseudo, PseudoElement::Picker) && self.is_select_picker()
     }
 
     fn apply_selector_flags(&self, _: ElementSelectorFlags) {}

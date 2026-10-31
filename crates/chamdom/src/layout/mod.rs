@@ -25,7 +25,7 @@ use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::computed::position::Inset;
 use style::values::computed::transform::{Matrix3D, TransformOperation};
-use style::values::computed::{ContainerType, TransformBox};
+use style::values::computed::{Appearance, ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
@@ -46,6 +46,7 @@ use taffy::{
 use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::ensure_sufficient_stack;
+use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
@@ -262,7 +263,10 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             .is_some_and(|parent| parent.name.ns == ns!(svg));
         return (!parent_is_svg).then(|| attributes(300.0, 150.0));
     }
-    if record.name.ns != ns!(html) {
+    if record.name.ns != ns!(html)
+        || (record.name.local == local_name!("select")
+            && style.get_box().appearance == Appearance::BaseSelect)
+    {
         return None;
     }
     Some(match record.name.local {
@@ -461,6 +465,7 @@ impl Tree {
     }
 
     #[allow(clippy::type_complexity)]
+    #[allow(clippy::too_many_lines)]
     fn build_layout(
         &mut self,
         document: NodeId,
@@ -521,6 +526,7 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
+            self.anchor_select_pickers(&mut layout, width, height);
             for item in &layout.boxes {
                 layout.extent.width = layout
                     .extent
@@ -570,6 +576,52 @@ impl Tree {
             })
             .collect();
         (layout, sizes, scroll_states)
+    }
+
+    fn anchor_select_pickers(&self, layout: &mut DocumentLayout, width: f32, height: f32) {
+        let pickers: Vec<(NodeId, usize)> = layout
+            .principal
+            .iter()
+            .filter(|&(&node, &index)| {
+                layout.boxes[index].out_of_flow
+                    && !layout.boxes[index]
+                        .style
+                        .get_position()
+                        .position_area
+                        .is_none()
+                    && ElementRef::new(&self.store, node).is_some_and(ElementRef::is_select_picker)
+            })
+            .map(|(&node, &index)| (node, index))
+            .collect();
+        for (node, index) in pickers {
+            let Some(&anchor) = self
+                .shadow_host(self.root(node))
+                .and_then(|host| layout.principal.get(&host))
+            else {
+                continue;
+            };
+            let anchor = border_box(&layout.boxes[anchor]);
+            let size = layout.boxes[index].layout.size;
+            let y = if anchor.bottom + size.height > height && anchor.top >= size.height {
+                anchor.top - size.height
+            } else {
+                anchor.bottom
+            };
+            let x = if anchor.left + size.width > width && anchor.right >= size.width {
+                anchor.right - size.width
+            } else {
+                anchor.left
+            };
+            let location = layout.boxes[index].layout.location;
+            place(
+                &mut layout.boxes,
+                index,
+                Point {
+                    x: x - location.x,
+                    y: y - location.y,
+                },
+            );
+        }
     }
 
     fn scroll_state(

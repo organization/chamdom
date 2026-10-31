@@ -5,7 +5,15 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
+import {
+  commitUserInput,
+  isDisabled,
+  isRadioNavigationTarget,
+  labeledControl,
+  rendersAsDropDown,
+  selectOf,
+} from './forms.ts'
+import { isPickerOpen, isSelectButton, selectPickerOf } from './picker.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
@@ -33,6 +41,11 @@ export function isFocusable(id: number): boolean {
       case 'area':
         return getAttributeValue(id, 'href') !== null
       case 'button':
+        return !isSelectButton(id)
+      case 'option': {
+        const select = selectOf(id)
+        return selectPickerOf(select) !== 0 && (isPickerOpen(select) || !rendersAsDropDown(select))
+      }
       case 'select':
       case 'textarea':
       case 'iframe':

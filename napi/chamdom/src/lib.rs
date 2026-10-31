@@ -901,6 +901,13 @@ pub fn attach_shadow(host: u32, flags: u32) -> i32 {
         clonable: flags & 8 != 0,
         serializable: flags & 16 != 0,
     };
+    if flags & 32 != 0 {
+        return with(|tree| {
+            tree.attach_user_agent_shadow(node(host), init)
+                .get()
+                .cast_signed()
+        });
+    }
     with(|tree| id_or_error(tree.attach_shadow(node(host), init, false)))
 }
 

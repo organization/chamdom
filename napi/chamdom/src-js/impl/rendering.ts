@@ -18,6 +18,7 @@ import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
+import { updateSelectPickers } from './picker.ts'
 
 interface ResizeObservation {
   target: number
@@ -190,6 +191,7 @@ function updateRendering(R: Realm): void {
     return
   }
   const document = R.document
+  updateSelectPickers(R)
   syncStates(document)
   const focused = focusedElement(document)
   if (focused !== 0 && ownerDocumentOf(focused) === document && !isBeingRendered(focused)) {

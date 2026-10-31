@@ -56,6 +56,7 @@ import {
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
 import { queueTask, sameOriginWithTop } from './window.ts'
 import { consumeUserActivation, hasTransientActivation } from './popover.ts'
+import { showSelectPicker } from './picker.ts'
 import { isBeingRendered } from './html.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
@@ -747,7 +748,7 @@ function selectOf(option: number): number {
   return 0
 }
 
-const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
+export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
 
 const displaySize = (select: number): number => {
   const size = getAttributeValue(select, 'size')
@@ -810,7 +811,7 @@ const isOptionSelected = (option: number): boolean => {
   return optionSelected(option)
 }
 
-function selectOption(select: number, target: number): void {
+export function selectOption(select: number, target: number): void {
   settleSelectedness(select)
   for (const option of optionsOf(select)) {
     if (option === target) {
@@ -822,7 +823,7 @@ function selectOption(select: number, target: number): void {
   }
 }
 
-function optionText(id: number): string {
+export function optionText(id: number): string {
   let text = ''
   for (let node = following(id, id); node !== 0; node = following(node, id)) {
     if (kindOf(node) === TEXT_NODE) {
@@ -848,6 +849,10 @@ const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? op
 function selectValue(select: number): string {
   const option = optionsOf(select).find(isOptionSelected)
   return option === undefined ? '' : optionValue(option)
+}
+
+export function selectedOptionOf(select: number): number {
+  return optionsOf(select).find(isOptionSelected) ?? 0
 }
 
 function selectedIndex(select: number): number {
@@ -886,7 +891,7 @@ const selectedContentsOf = (select: number): number[] =>
     (id) => isHTML(id, 'selectedcontent') && selectedContentSelect(id) === select,
   )
 
-function updateSelectedContents(R: Realm, select: number): void {
+export function updateSelectedContents(R: Realm, select: number): void {
   pendingSelects.delete(select)
   if (isMultiple(select)) {
     return
@@ -2975,7 +2980,9 @@ function showPicker(R: Realm, id: number): void {
   if (isHTML(id, 'select') && skippedOrNotRendered(id)) {
     throw domException(R, 'NotSupportedError', 'The select element is not being rendered.')
   }
-  showPickerIfApplicable(id)
+  if (showPickerIfApplicable(id) && isHTML(id, 'select')) {
+    showSelectPicker(R, id)
+  }
 }
 
 export function activationBehavior(R: Realm, id: number, event: Platform): boolean {

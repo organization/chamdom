@@ -55,6 +55,7 @@ import {
   topLevelDocument,
 } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isSelectPicker, selectDefaultAction, selectPickerHidden, selectPickerOf } from './picker.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
 type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
@@ -158,6 +159,9 @@ export function popoverType(id: number): PopoverType | null {
 function attributeType(id: number): PopoverType | null {
   if (!isHTMLElement(id)) {
     return null
+  }
+  if (isSelectPicker(id)) {
+    return 'auto'
   }
   const value = getAttributeValue(id, 'popover')
   if (value === null) {
@@ -665,6 +669,9 @@ export function hidePopover(
     if (fireEvents) {
       queueToggle(R, id, 'open', 'closed', source)
     }
+    if (isSelectPicker(id)) {
+      selectPickerHidden(R, id, focusPreviousElement)
+    }
     const previous = state.previous
     if (previous !== 0) {
       state.previous = 0
@@ -974,6 +981,9 @@ export function invokerActivation(R: Realm, id: number, eventTarget: number): vo
 }
 
 function targetPopover(id: number): number {
+  if (isHTMLElement(id) && elementLocalName(id) === 'select') {
+    return selectPickerOf(id)
+  }
   if (!isHTMLElement(id) || elementLocalName(id) !== 'button') {
     return popoverTargetElement(id)
   }
@@ -1206,6 +1216,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
     notePointerFocus(notCanceled)
+  }
+  if (notCanceled && node !== 0 && selectDefaultAction(global, node, state.type, init)) {
+    return notCanceled
   }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
