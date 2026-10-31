@@ -318,6 +318,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     Object.defineProperties(global, Object.getOwnPropertyDescriptors(unforgeable))
   }
   const extras: Record<string, unknown> = {
+    HTMLDocument: R.exposed.Document,
     console: options.console ?? console,
     performance: realmPerformance(R),
     URL: realmURL(R),
