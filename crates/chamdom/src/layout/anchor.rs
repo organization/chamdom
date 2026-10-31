@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use euclid::default::Transform3D;
 use style::Atom;
+use style::computed_values::box_sizing::T as BoxSizing;
 use style::computed_values::overflow_x::T as Overflow;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::{LogicalAxis, PhysicalAxis, PhysicalSide, WritingMode};
@@ -13,7 +14,10 @@ use style::style_adjuster::{has_anchor_functions, resolve_anchor_functions};
 use style::values::DashedIdent;
 use style::values::computed::length_percentage::AnchorResolver;
 use style::values::computed::position::{AnchorSide, Inset};
-use style::values::computed::{CSSPixelLength, Length, LengthPercentage, Margin};
+use style::values::computed::{
+    CSSPixelLength, Length, LengthPercentage, Margin, MaxSize, Size as StyleSize,
+};
+use style::values::generics::NonNegative;
 use style::values::generics::length::AnchorSizeKeyword;
 use style::values::generics::position::{AnchorSideKeyword, TreeScoped};
 use style::values::specified::align::{AlignFlags, SelfAlignment};
@@ -804,6 +808,7 @@ impl Tree {
                 axes,
             });
         let imcb = inset_modified_area(&used, area);
+        let used = self.stretch_limits(document, used, imcb, area);
         Prepared {
             used,
             computed,
@@ -814,6 +819,86 @@ impl Tree {
             scroll,
             offsets,
         }
+    }
+
+    fn stretch_limits(
+        &self,
+        document: NodeId,
+        style: Arc<ComputedValues>,
+        imcb: Rect<f32>,
+        area: Rect<f32>,
+    ) -> Arc<ComputedValues> {
+        let stretches =
+            |size: &StyleSize| matches!(size, StyleSize::Stretch | StyleSize::WebkitFillAvailable);
+        let max_stretches =
+            |size: &MaxSize| matches!(size, MaxSize::Stretch | MaxSize::WebkitFillAvailable);
+        let position = style.get_position();
+        if !stretches(&position.min_width)
+            && !stretches(&position.min_height)
+            && !max_stretches(&position.max_width)
+            && !max_stretches(&position.max_height)
+        {
+            return style;
+        }
+        let basis = CSSPixelLength::new(area.right - area.left);
+        let margin = |side: PhysicalSide| match style.get_margin().get_margin(side) {
+            Margin::LengthPercentage(value) => value.resolve(basis).px(),
+            _ => 0.0,
+        };
+        let content_box = style.get_position().box_sizing == BoxSizing::ContentBox;
+        let edges = |start: PhysicalSide, end: PhysicalSide| {
+            if !content_box {
+                return 0.0;
+            }
+            let padding = style.get_padding();
+            let border = style.get_border();
+            [start, end]
+                .iter()
+                .map(|&side| {
+                    let padding = match side {
+                        PhysicalSide::Top => &padding.padding_top,
+                        PhysicalSide::Right => &padding.padding_right,
+                        PhysicalSide::Bottom => &padding.padding_bottom,
+                        PhysicalSide::Left => &padding.padding_left,
+                    };
+                    let width = match side {
+                        PhysicalSide::Top => &border.border_top_width,
+                        PhysicalSide::Right => &border.border_right_width,
+                        PhysicalSide::Bottom => &border.border_bottom_width,
+                        PhysicalSide::Left => &border.border_left_width,
+                    };
+                    padding.0.resolve(basis).px() + width.0.to_f32_px()
+                })
+                .sum::<f32>()
+        };
+        let width = (imcb.right
+            - imcb.left
+            - margin(PhysicalSide::Left)
+            - margin(PhysicalSide::Right)
+            - edges(PhysicalSide::Left, PhysicalSide::Right))
+        .max(0.0);
+        let height = (imcb.bottom
+            - imcb.top
+            - margin(PhysicalSide::Top)
+            - margin(PhysicalSide::Bottom)
+            - edges(PhysicalSide::Top, PhysicalSide::Bottom))
+        .max(0.0);
+        let length = |value: f32| NonNegative(LengthPercentage::new_length(Length::new(value)));
+        self.derived_style(document, &style, |builder| {
+            let position = builder.mutate_position();
+            if stretches(&position.min_width) {
+                position.set_min_width(StyleSize::LengthPercentage(length(width)));
+            }
+            if stretches(&position.min_height) {
+                position.set_min_height(StyleSize::LengthPercentage(length(height)));
+            }
+            if max_stretches(&position.max_width) {
+                position.set_max_width(MaxSize::LengthPercentage(length(width)));
+            }
+            if max_stretches(&position.max_height) {
+                position.set_max_height(MaxSize::LengthPercentage(length(height)));
+            }
+        })
     }
 
     pub fn record_position_options(&mut self, document: NodeId) {
