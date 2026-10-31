@@ -106,7 +106,7 @@ interface AnimationState {
   range: [number, number] | null
   timelineSpec: string[] | null
   timelineOverride: boolean
-  rangeOverride: boolean
+  rangeOverride: [boolean, boolean]
   named: number[]
 }
 
@@ -829,7 +829,7 @@ function newAnimation(R: Realm, rust: number, kind: number, newTarget?: Function
     range: null,
     timelineSpec: null,
     timelineOverride: false,
-    rangeOverride: false,
+    rangeOverride: [false, false],
     named: [],
   } as unknown as AnimationState
   const self = create(R, iface, AnimationImpl, [state], newTarget)
@@ -940,8 +940,10 @@ function applyCssTimeline(state: AnimationState): void {
   if (spec === null || state.owner === 0) {
     return
   }
-  if (!state.rangeOverride) {
+  if (!state.rangeOverride[0]) {
     state.rangeStart = parseRange(spec[1], false) ?? 'normal'
+  }
+  if (!state.rangeOverride[1]) {
     state.rangeEnd = parseRange(spec[2], true) ?? 'normal'
   }
   if (!state.timelineOverride) {
@@ -1648,14 +1650,14 @@ const Animation = {
   set_rangeStart(R: Realm, self: Platform, value: unknown): void {
     const state = animationOf(self)
     state.rangeStart = rangeFrom(R, value, false)
-    state.rangeOverride = true
+    state.rangeOverride[0] = true
     rangeChanged(state)
   },
   get_rangeEnd: (R: Realm, self: Platform) => rangeValue(R, animationOf(self).rangeEnd),
   set_rangeEnd(R: Realm, self: Platform, value: unknown): void {
     const state = animationOf(self)
     state.rangeEnd = rangeFrom(R, value, true)
-    state.rangeOverride = true
+    state.rangeOverride[1] = true
     rangeChanged(state)
   },
   cancel(_: Realm, self: Platform): void {
