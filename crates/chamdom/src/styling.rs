@@ -830,6 +830,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.image-orientation.enabled", true);
         style_config::set_pref!("layout.css.margin-trim.enabled", true);
         style_config::set_pref!("layout.css.field-sizing.enabled", true);
+        style_config::set_pref!("layout.css.webkit-box-orient.enabled", true);
         style_config::set_pref!("layout.css.webkit-text-stroke.enabled", true);
         style_config::set_pref!("layout.css.gap-decorations.enabled", true);
     });
