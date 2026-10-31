@@ -337,7 +337,12 @@ function installPropertyAccessors(R: Realm): void {
           if (target === null) {
             throw new R.intrinsics.TypeError('Illegal invocation')
           }
-          const text = value === null ? '' : `${value as string}`
+          let text: string
+          try {
+            text = value === null ? '' : `${value as string}`
+          } catch (error) {
+            throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error
+          }
           cePush()
           try {
             setValue(R, styleState(target), name, text, '')
