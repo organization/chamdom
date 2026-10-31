@@ -1281,13 +1281,17 @@ impl Animations {
         let mut old = self.css.remove(&key).unwrap_or_default();
         old.retain(|id| self.records.contains_key(id));
         let mut current = Vec::with_capacity(names.len());
-        for (index, name) in names {
-            let paused = ui.animation_play_state_mod(index) == AnimationPlayState::Paused;
-            let existing = old.iter().position(|id| {
-                matches!(&self.records[id].kind, Kind::Animation { name: other, .. } if *other == name)
+        let mut matched: Vec<Option<u32>> = vec![None; names.len()];
+        for (slot, (_, name)) in names.iter().enumerate().rev() {
+            let existing = old.iter().rposition(|id| {
+                matches!(&self.records[id].kind, Kind::Animation { name: other, .. } if other == name)
             });
+            matched[slot] = existing.map(|position| old.remove(position));
+        }
+        for ((index, name), existing) in names.into_iter().zip(matched) {
+            let paused = ui.animation_play_state_mod(index) == AnimationPlayState::Paused;
             let id = match existing {
-                Some(position) => old.remove(position),
+                Some(id) => id,
                 None => self.create_css_animation(cx, key, &name, index, paused),
             };
             self.update_css_animation(id, base, index, paused);
@@ -2500,6 +2504,20 @@ impl Tree {
             range,
         );
         self.animations_changed(changed);
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    pub fn animation_css_index(&self, id: u32) -> i32 {
+        match self
+            .animations
+            .records
+            .get(&id)
+            .map(|animation| &animation.kind)
+        {
+            Some(Kind::Animation { index, .. }) => *index as i32,
+            Some(Kind::Transition { generation, .. }) => *generation as i32,
+            _ => -1,
+        }
     }
 
     pub fn animation_set_named_ranges(&mut self, id: u32, values: &[f64]) {

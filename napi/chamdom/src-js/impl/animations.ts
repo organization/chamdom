@@ -120,7 +120,9 @@ const effectState = (effect: object | null): EffectState | null =>
 
 const byRust = new Map<number, WeakRef<object>>()
 const live = new Map<Realm, Set<AnimationState>>()
-type CompositeKey = Pick<AnimationState, 'owner' | 'kind' | 'sequence' | 'pseudo' | 'name'>
+type CompositeKey = Pick<AnimationState, 'owner' | 'kind' | 'sequence' | 'pseudo' | 'name' | 'rust'> & {
+  position?: number
+}
 
 interface QueuedEvent {
   time: number
@@ -391,8 +393,9 @@ function queueEvent(state: AnimationState, css: boolean, time: number | null, ru
     pendingEvents.set(R, queue)
   }
   const scheduled = time === null ? Number.NEGATIVE_INFINITY : Math.round(time * 1000) / 1000
-  const { kind, sequence, pseudo, name } = state
-  const key = { owner: state.owner === 0 ? state.lastOwner : state.owner, kind, sequence, pseudo, name }
+  const { kind, sequence, pseudo, name, rust } = state
+  const owner = state.owner === 0 ? state.lastOwner : state.owner
+  const key = { owner, kind, sequence, pseudo, name, rust, position: binding.animationCssIndex(rust) }
   queue.push({ time: scheduled, css, key, order: eventOrder++, run })
   scheduleRendering(R)
 }
@@ -423,7 +426,7 @@ function timeFrom(state: AnimationState, value: unknown): number | null {
   if (parts === null) {
     return value as number
   }
-  if (parts.unit === 'ms' || parts.unit === 's') {
+  if (parts.unit === 'ms' || parts.unit === 's' || parts.unit === 'number') {
     return parts.unit === 's' ? parts.value * 1000 : parts.value
   }
   throw new R.intrinsics.TypeError('A time on a monotonic timeline must be a number or a time value.')
@@ -1413,11 +1416,12 @@ function compareComposite(a: CompositeKey, b: CompositeKey): number {
   if (pseudo !== 0) {
     return pseudo
   }
+  const position = (a.position ?? binding.animationCssIndex(a.rust)) - (b.position ?? binding.animationCssIndex(b.rust))
+  if (position !== 0) {
+    return position
+  }
   if (a.kind === CSS_TRANSITION) {
-    if (a.sequence !== b.sequence) {
-      return a.sequence - b.sequence
-    }
-    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : a.sequence - b.sequence
   }
   return a.sequence - b.sequence
 }
@@ -1461,7 +1465,12 @@ function flushed(state: AnimationState): AnimationState {
 
 function animationsIn(R: Realm, include: (target: number, pseudo: string | null) => boolean): object[] {
   const result: AnimationState[] = []
-  for (const states of live.values()) {
+  for (const [realm, states] of live) {
+    if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
+      live.delete(realm)
+      pendingEvents.delete(realm)
+      continue
+    }
     for (const state of states) {
       const effect = effectState(state.effect)
       if (effect === null || effect.target === 0 || !include(effect.target, effect.pseudo)) {
@@ -1481,17 +1490,6 @@ function isDescendantOf(node: number, root: number): boolean {
     if (current === root) {
       return true
     }
-  }
-  return false
-}
-
-function isShadowIncludingDescendantOf(node: number, root: number): boolean {
-  for (let current = node; current !== 0;) {
-    if (current === root) {
-      return true
-    }
-    const parent = parentOf(current)
-    current = parent !== 0 && isShadowRootId(parent) && parent !== root ? hooks.shadowHost(parent) : parent
   }
   return false
 }
@@ -1680,7 +1678,7 @@ const Animation = {
       throw domException(state.realm, 'InvalidStateError', 'The animation has no active timeline.')
     }
     const original = state.pendingPlaybackRate
-    state.pendingPlaybackRate = -effectiveRate(state)
+    state.pendingPlaybackRate = effectiveRate(state) === 0 ? 0 : -effectiveRate(state)
     try {
       play(state, true)
     } catch (error) {
@@ -1718,8 +1716,13 @@ function localTime(effect: EffectState): { local: number | null; rate: number } 
 
 const AnimationEffect = {
   getTiming(R: Realm, self: Platform): object {
-    sync()
-    const timing = timingOf(effectOf(self))
+    const effect = effectOf(self)
+    if (effect.animation !== null) {
+      flushed(effect.animation)
+    } else {
+      sync()
+    }
+    const timing = timingOf(effect)
     return Object.assign(new R.intrinsics.Object(), timing)
   },
   getComputedTiming(R: Realm, self: Platform): object {
@@ -1904,7 +1907,7 @@ const Animatable = {
     }
     return animationsIn(R, (target, effectPseudo) => {
       if (subtree) {
-        return isShadowIncludingDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
+        return isDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
       }
       return target === id && effectPseudo === pseudo
     })
