@@ -12,6 +12,7 @@ use style::rule_tree::CascadeLevel;
 use style::servo_arc::Arc;
 use style::style_adjuster::{has_anchor_functions, resolve_anchor_functions};
 use style::values::DashedIdent;
+use style::values::computed::ContainerType;
 use style::values::computed::length_percentage::AnchorResolver;
 use style::values::computed::position::{AnchorSide, Inset};
 use style::values::computed::{
@@ -22,7 +23,8 @@ use style::values::generics::length::AnchorSizeKeyword;
 use style::values::generics::position::{AnchorSideKeyword, TreeScoped};
 use style::values::specified::align::{AlignFlags, SelfAlignment};
 use style::values::specified::position::{
-    PositionAnchorKeyword, PositionArea, PositionAreaAxis, PositionAreaKeyword, PositionTryOrder,
+    PositionAnchorKeyword, PositionArea, PositionAreaAxis, PositionAreaKeyword,
+    PositionTryFallbacksItem, PositionTryOrder,
 };
 use stylo_taffy::TaffyStyloStyle;
 use taffy::{
@@ -49,6 +51,33 @@ pub(crate) struct Anchored {
     pub(crate) computed: Arc<ComputedValues>,
     scroll: Option<AnchorScroll>,
     pub(crate) options: usize,
+    fallback: Option<PositionTryFallbacksItem>,
+    cb_mode: WritingMode,
+}
+
+impl DocumentLayout {
+    pub(super) fn anchored_containers(
+        &self,
+    ) -> HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)> {
+        self.anchored
+            .iter()
+            .filter(|&(&index, _)| {
+                let item = &self.boxes[index];
+                self.principal.get(&item.element) == Some(&index)
+                    && item
+                        .style
+                        .get_box()
+                        .container_type
+                        .intersects(ContainerType::ANCHORED)
+            })
+            .map(|(&index, anchored)| {
+                (
+                    self.boxes[index].element,
+                    (anchored.cb_mode, anchored.fallback.clone()),
+                )
+            })
+            .collect()
+    }
 }
 
 pub(crate) type BoxKey = (NodeId, usize);
@@ -655,10 +684,14 @@ impl Tree {
         document: NodeId,
         element: NodeId,
         base: &Arc<ComputedValues>,
-    ) -> Vec<Arc<ComputedValues>> {
-        let mut options = vec![base.clone()];
+    ) -> Vec<(Arc<ComputedValues>, Option<PositionTryFallbacksItem>)> {
+        let mut options = vec![(base.clone(), None)];
         if !base.get_position().position_try_fallbacks.value.is_none() {
-            options.extend(self.position_try_styles(document, element, base));
+            options.extend(
+                self.position_try_styles(document, element, base)
+                    .into_iter()
+                    .map(|(style, item)| (style, Some(item))),
+            );
         }
         options
     }
@@ -694,7 +727,7 @@ impl Tree {
         let prepared: Vec<Prepared> = options
             .iter()
             .enumerate()
-            .map(|(position, option)| {
+            .map(|(position, (option, _))| {
                 let remembered = previous
                     .as_ref()
                     .filter(|memory| memory.option == position)
@@ -744,6 +777,8 @@ impl Tree {
                 computed: option.computed.clone(),
                 scroll: option.scroll.clone(),
                 options: prepared.len(),
+                fallback: options[chosen].1.clone(),
+                cb_mode,
             },
         );
         context.next.borrow_mut().insert(

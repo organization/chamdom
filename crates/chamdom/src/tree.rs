@@ -11,10 +11,12 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use style::Atom;
+use style::logical_geometry::WritingMode;
 use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::stylesheets::container_rule::ContainerScrollState;
+use style::values::specified::position::PositionTryFallbacksItem;
 
 use crate::element::{Attribute, ElementRecord};
 use crate::layout::DocumentLayout;
@@ -212,6 +214,8 @@ pub struct Store {
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
     pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
+    pub(crate) container_fallbacks:
+        HashMap<NodeId, HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)>>,
     pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
     pub(crate) named: HashMap<Atom, Vec<NodeId>>,
     named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
@@ -281,6 +285,7 @@ impl Default for Tree {
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             container_scroll_states: HashMap::new(),
+            container_fallbacks: HashMap::new(),
             scroll_positions: HashMap::new(),
             named: HashMap::new(),
             named_keys: HashMap::new(),
@@ -825,6 +830,7 @@ impl Store {
                 self.free_documents.push(data);
                 self.container_sizes.remove(&node);
                 self.container_scroll_states.remove(&node);
+                self.container_fallbacks.remove(&node);
             }
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();

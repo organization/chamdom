@@ -595,6 +595,7 @@ impl Tree {
             let mut before_last = None;
             for _ in 0..CONTAINER_PASSES {
                 let (layout, sizes, scroll_states) = self.build_layout(document, root);
+                let anchored = layout.anchored_containers();
                 self.layouts.insert(document, Box::new(layout));
                 if self
                     .store
@@ -606,12 +607,20 @@ impl Tree {
                         .container_scroll_states
                         .get(&document)
                         .map_or(scroll_states.is_empty(), |old| *old == scroll_states)
+                    && self
+                        .store
+                        .container_fallbacks
+                        .get(&document)
+                        .map_or(anchored.is_empty(), |old| *old == anchored)
                 {
                     break;
                 }
-                let current = (sizes, scroll_states);
+                let current = (sizes, scroll_states, anchored);
                 if before_last.as_ref() == Some(&current) {
                     break;
+                }
+                if self.store.container_fallbacks.get(&document) != Some(&current.2) {
+                    self.store.bump_attribute_version();
                 }
                 before_last = Some((
                     self.store
@@ -621,6 +630,10 @@ impl Tree {
                     self.store
                         .container_scroll_states
                         .insert(document, current.1)
+                        .unwrap_or_default(),
+                    self.store
+                        .container_fallbacks
+                        .insert(document, current.2)
                         .unwrap_or_default(),
                 ));
                 if let Some(style) = self.styles.get_mut(&document) {
