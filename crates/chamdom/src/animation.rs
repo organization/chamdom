@@ -42,6 +42,8 @@ pub(crate) type Key = (NodeId, Option<PseudoElement>);
 
 type KeyframeText = (f64, String, Vec<(String, String)>);
 
+type PseudoStyle = (Option<PseudoElement>, Arc<ComputedValues>);
+
 const EPSILON: f64 = 1e-7;
 
 const fn linear() -> TimingFunction {
@@ -368,6 +370,46 @@ pub const OVERRIDE_DURATION: u32 = 1 << 5;
 pub const OVERRIDE_DIRECTION: u32 = 1 << 6;
 
 #[derive(Default)]
+pub struct BeforeChange(HashMap<NodeId, Vec<PseudoStyle>>);
+
+impl BeforeChange {
+    pub(crate) fn insert(&mut self, (node, pseudo): Key, style: Arc<ComputedValues>) {
+        let styles = self.0.entry(node).or_default();
+        match styles.iter_mut().find(|(other, _)| *other == pseudo) {
+            Some(entry) => entry.1 = style,
+            None => styles.push((pseudo, style)),
+        }
+    }
+
+    fn get(&self, (node, pseudo): &Key) -> Option<&Arc<ComputedValues>> {
+        self.0
+            .get(node)?
+            .iter()
+            .find(|(other, _)| other == pseudo)
+            .map(|(_, style)| style)
+    }
+
+    fn remove(&mut self, (node, pseudo): &Key) {
+        if let Some(styles) = self.0.get_mut(node) {
+            styles.retain(|(other, _)| other != pseudo);
+            if styles.is_empty() {
+                self.0.remove(node);
+            }
+        }
+    }
+
+    fn forget(&mut self, nodes: &HashSet<NodeId>) {
+        if nodes.len() < self.0.len() {
+            for node in nodes {
+                self.0.remove(node);
+            }
+        } else {
+            self.0.retain(|node, _| !nodes.contains(node));
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Animations {
     pub(crate) effects: HashMap<u32, Effect>,
     pub(crate) records: HashMap<u32, Animation>,
@@ -379,7 +421,7 @@ pub struct Animations {
     css: HashMap<Key, Vec<u32>>,
     transitions: HashMap<Key, Vec<u32>>,
     completed: HashMap<Key, Vec<(OwnedPropertyDeclarationId, AnimationValue)>>,
-    pub(crate) before_change: HashMap<Key, Arc<ComputedValues>>,
+    pub(crate) before_change: BeforeChange,
     timelines: HashMap<NodeId, f64>,
     pub(crate) changes: Vec<Change>,
     pub(crate) documents: HashSet<NodeId>,
@@ -738,6 +780,9 @@ impl Animations {
         };
         let changed = animation.timeline != timeline;
         animation.timeline = timeline;
+        if let Some((document, _)) = timeline {
+            self.documents.insert(document);
+        }
         changed
     }
 
@@ -826,18 +871,14 @@ impl Animations {
 
     pub fn has_document(&self, document: NodeId) -> bool {
         self.documents.contains(&document)
-            || self.records.values().any(|animation| {
-                animation
-                    .timeline
-                    .is_some_and(|(timeline, _)| timeline == document)
-            })
     }
 
     pub fn forget_nodes(&mut self, released: &HashSet<NodeId>) {
-        self.before_change
-            .retain(|(node, _), _| !released.contains(node));
-        self.completed
-            .retain(|(node, _), _| !released.contains(node));
+        self.before_change.forget(released);
+        if !self.completed.is_empty() {
+            self.completed
+                .retain(|(node, _), _| !released.contains(node));
+        }
         let effects: Vec<u32> = self
             .effects
             .iter()
@@ -867,13 +908,14 @@ impl Animations {
     }
 
     pub fn has_style_state(&self) -> bool {
-        !self.before_change.is_empty() || !self.css.is_empty() || !self.transitions.is_empty()
+        !self.before_change.0.is_empty() || !self.css.is_empty() || !self.transitions.is_empty()
     }
 
     pub fn disconnect(&mut self, nodes: &HashSet<NodeId>) {
-        self.before_change
-            .retain(|(node, _), _| !nodes.contains(node));
-        self.completed.retain(|(node, _), _| !nodes.contains(node));
+        self.before_change.forget(nodes);
+        if !self.completed.is_empty() {
+            self.completed.retain(|(node, _), _| !nodes.contains(node));
+        }
         let keys: Vec<Key> = self
             .css
             .keys()
