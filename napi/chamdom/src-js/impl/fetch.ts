@@ -3,12 +3,17 @@ import { isAnyArrayBuffer } from 'node:util/types'
 
 import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentState } from './document.ts'
+import { documentState, originOf } from './document.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { formBoundary, multipart } from './form-encoding.ts'
 import { formDataEntries } from './forms.ts'
-import { fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
+import { type CookieAccess, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 import { queueTask } from './window.ts'
+
+export const httpCookies = (R: Realm): CookieAccess | undefined =>
+  R.cookies === undefined
+    ? undefined
+    : { get: (url) => R.cookies!.get(url, true), set: (url, value) => R.cookies!.set(url, value, true) }
 
 const TYPES: Record<string, string> = {
   png: 'image/png',
@@ -230,7 +235,7 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
     }
   }
 
-  async function fetchNetwork(url: URL, init: RequestInit | undefined): Promise<Response> {
+  async function fetchNetwork(url: URL, init: RequestInit | undefined, credentials: string): Promise<Response> {
     const fetcher: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
     const headers = new Headers(init?.headers)
     let requestBody: Buffer | undefined
@@ -241,10 +246,11 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
       }
       requestBody = Buffer.from(await extractedBody.bytes)
     }
+    const sameOrigin = R.document !== 0 && url.origin === URL.parse(originOf(R.document))?.origin
     const response = await fetcher(
       url.href,
       { method: init?.method ?? 'GET', headers, body: requestBody as BodyInit | undefined },
-      undefined,
+      credentials === 'include' || (credentials === 'same-origin' && sameOrigin) ? httpCookies(R) : undefined,
     )
     const body =
       response.body === null ? null : new Uint8Array(await new globalThis.Response(response.body).arrayBuffer())
@@ -293,7 +299,14 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
             return
           }
           if (R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
-            fetchNetwork(url, init).then(resolve, () => reject(new R.intrinsics.TypeError('Failed to fetch')))
+            const credentials =
+              init?.credentials ??
+              (typeof input === 'object' && input !== null && 'credentials' in input
+                ? String((input as { credentials: unknown }).credentials)
+                : 'same-origin')
+            fetchNetwork(url, init, credentials).then(resolve, () =>
+              reject(new R.intrinsics.TypeError('Failed to fetch')),
+            )
             return
           }
           const bytes = R.loadBinary?.(url.href) ?? null
