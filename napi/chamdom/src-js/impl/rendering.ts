@@ -8,7 +8,8 @@ import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
-import { metrics, rect, viewportRect } from './geometry.ts'
+import { metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
@@ -232,6 +233,10 @@ interface Boxes {
 
 function boxes(id: number): Boxes {
   const found = metrics(id)
+  const svg = found === null ? svgContentSize(id) : null
+  if (svg !== null) {
+    return { content: svg, border: svg, offset: [0, 0], vertical: false }
+  }
   if (found === null || found.inline) {
     return { content: [0, 0], border: [0, 0], offset: [0, 0], vertical: false }
   }
@@ -446,7 +451,8 @@ const domRect = (R: Realm, box: Box): object =>
 function clientBox(id: number, padding: boolean): Box | null {
   const found = metrics(id)
   if (found === null) {
-    return null
+    const svg = svgRect(id)
+    return svg === null ? null : { left: svg.x, top: svg.y, right: svg.x + svg.width, bottom: svg.y + svg.height }
   }
   const [top, right, bottom, left] = padding ? found.border : [0, 0, 0, 0]
   const box = viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)

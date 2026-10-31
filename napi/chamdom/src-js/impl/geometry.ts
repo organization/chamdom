@@ -24,6 +24,7 @@ import { retarget } from './events.ts'
 import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
+import { type SvgLayout, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
@@ -250,9 +251,32 @@ function nearViewport(id: number): boolean {
   )
 }
 
+export function svgRect(id: number, given?: SvgLayout): RectState | null {
+  const layout = given ?? svgLayout(id)
+  if (layout === null) {
+    return null
+  }
+  const shift = scrollShift(id)
+  const { box, matrix } = layout
+  const corners = [
+    apply(matrix, box.x, box.y),
+    apply(matrix, box.x + box.width, box.y),
+    apply(matrix, box.x + box.width, box.y + box.height),
+    apply(matrix, box.x, box.y + box.height),
+  ]
+  const left = Math.min(...corners.map(([x]) => x))
+  const top = Math.min(...corners.map(([, y]) => y))
+  return {
+    x: left - shift.x,
+    y: top - shift.y,
+    width: Math.max(...corners.map(([x]) => x)) - left,
+    height: Math.max(...corners.map(([, y]) => y)) - top,
+  }
+}
+
 export function clientBox(id: number): RectState | null {
   const found = metrics(id)
-  return found === null ? null : viewportRect(id, found.x, found.y, found.width, found.height)
+  return found === null ? svgRect(id) : viewportRect(id, found.x, found.y, found.width, found.height)
 }
 
 function getBoundingClientRect(R: Realm, self: Platform): object {
@@ -267,6 +291,10 @@ function getClientRects(R: Realm, self: Platform): object {
   for (let index = 0; index + 3 < values.length; index += 4) {
     const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
     rects.push(rect(R, box.x, box.y, box.width, box.height))
+  }
+  const svg = values.length === 0 ? svgRect(id) : null
+  if (svg !== null) {
+    rects.push(rect(R, svg.x, svg.y, svg.width, svg.height))
   }
   return create(R, IFACE.DOMRectList, RectListImpl, [{ rects }])
 }
@@ -581,7 +609,7 @@ const Element = {
     } = {},
   ): boolean {
     const id = idOfSelf(self)
-    if (metrics(id) === null) {
+    if (metrics(id) === null && svgLayout(id) === null) {
       return false
     }
     const opacity = options.checkOpacity || options.opacityProperty
@@ -681,7 +709,12 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
     typeof arg === 'object' && arg !== null ? (arg as { block?: string; inline?: string; behavior?: unknown }) : {}
   const block = arg === false ? 'end' : (options.block ?? 'start')
   const inline = options.inline ?? 'nearest'
-  const found = metrics(id)
+  const svg = metrics(id) === null ? svgRect(id) : null
+  const shift = svg === null ? null : scrollShift(id)
+  const found =
+    svg === null || shift === null
+      ? metrics(id)
+      : { x: svg.x + shift.x, y: svg.y + shift.y, width: svg.width, height: svg.height }
   if (found === null) {
     return
   }
@@ -825,7 +858,7 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
   }
   for (const id of hits) {
     const area = imageMapAreaAt(id, pageX, pageY)
-    for (const hit of area === 0 ? [id] : [area, id]) {
+    for (const hit of area === 0 ? [...svgHits(id, pageX, pageY), id] : [area, id]) {
       const element = retarget(wrap(hit), target)!
       if (!result.includes(element)) {
         result.push(element)
@@ -922,7 +955,18 @@ function localToViewport(id: number): { matrix: number[]; box: Metrics | null } 
   }
   const found = metrics(id)
   if (found === null) {
-    return null
+    const layout = svgLayout(id)
+    if (layout === null) {
+      return null
+    }
+    const shift = scrollShift(id)
+    return {
+      matrix: multiply(
+        translation(-shift.x, -shift.y, 0),
+        multiply(layout.matrix, translation(layout.box.x, layout.box.y, 0)),
+      ),
+      box: null,
+    }
   }
   const shift = scrollShift(id)
   const transform = binding.layoutTransform(id)
@@ -990,10 +1034,11 @@ function getBoxQuads(R: Realm, self: Platform, options: { box?: BoxType; relativ
     return result
   }
   const found = metrics(id)
-  if (found === null) {
-    return []
-  }
   const node = wrap(id)!
+  if (found === null) {
+    const layout = svgLayout(id)
+    return layout === null ? [] : [convertQuad(R, target, rectQuad(0, 0, layout.box.width, layout.box.height), node)]
+  }
   if (found.inline) {
     const values = clientRects(id)
     const result: object[] = []
@@ -1060,11 +1105,23 @@ function rangeRects(self: Platform): RectState[] {
   const root = rootOf(start)
   for (let node = root; node !== 0; node = following(node, root)) {
     if (isText(node) && (node === start || node === end || contained(node))) {
-      rects.push(...textRects(node, node === start ? startOffset : 0, node === end ? endOffset : nodeLength(node)))
+      const from = node === start ? startOffset : 0
+      const to = node === end ? endOffset : nodeLength(node)
+      const found = textRects(node, from, to)
+      rects.push(...found)
+      if (found.length === 0) {
+        for (const layout of svgTextRects(node, from, to)) {
+          rects.push(svgRect(node, layout)!)
+        }
+      }
     } else if (kindOf(node) === ELEMENT_NODE && contained(node) && !contained(parentOf(node))) {
       const values = clientRects(node)
       for (let index = 0; index + 3 < values.length; index += 4) {
         rects.push(viewportRect(node, values[index], values[index + 1], values[index + 2], values[index + 3]))
+      }
+      const svg = values.length === 0 ? svgRect(node) : null
+      if (svg !== null) {
+        rects.push(svg)
       }
     }
   }
@@ -1115,10 +1172,11 @@ function caretAt(document: number, x: number, y: number): { node: number; offset
   if (node !== undefined) {
     return { node, offset }
   }
-  const [element] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
-  if (element === undefined) {
+  const [hit] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+  if (hit === undefined) {
     return null
   }
+  const [element = hit] = svgHits(hit, x + view.scrollX, y + view.scrollY)
   const parent = parentOf(element)
   return (isHTML(element, 'audio') || isHTML(element, 'video')) && parent !== 0
     ? { node: parent, offset: indexOf(element) }
