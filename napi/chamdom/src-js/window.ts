@@ -17,7 +17,13 @@ import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
+import {
+  type NetworkFetcher,
+  fetchFollowingRedirects,
+  resourceBody,
+  resourceHeader,
+  resourceType,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   delayLoad,
@@ -547,7 +553,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     (result) =>
       signal.aborted ||
       !current() ||
-      navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
+      navigateFrame(R, url.href, resourceBody(result) ?? '', resourceType(result), {
         initiator,
         refresh: resourceHeader(result, 'refresh'),
       }),
