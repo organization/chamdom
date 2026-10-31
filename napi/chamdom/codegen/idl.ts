@@ -30,6 +30,7 @@ export const SPECS = [
   'clipboard-apis',
   'css-cascade',
   'css-cascade-6',
+  'css-counter-styles',
   'css-anchor-position',
   'mediaqueries-5',
   'css-conditional-5',

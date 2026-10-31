@@ -731,6 +731,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.contain.enabled", true);
         style_config::set_pref!("layout.css.content.alt-text.enabled", true);
         style_config::set_pref!("layout.css.corner-shape.enabled", true);
+        style_config::set_pref!("layout.css.counter-style-rule.enabled", true);
         style_config::set_pref!("layout.css.counters.enabled", true);
         style_config::set_pref!("layout.css.cross-fade.enabled", true);
         style_config::set_pref!("layout.css.display-animations.enabled", true);
