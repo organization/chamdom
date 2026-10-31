@@ -96,7 +96,7 @@
   }
 
   function local(node, x, y) {
-    for (let doc = node.ownerDocument ?? node; doc !== document; ) {
+    for (let doc = node.ownerDocument ?? node; doc !== document;) {
       const frame = frameElementOf(doc)
       if (frame === null) {
         break
@@ -121,7 +121,10 @@
     const center = (start, size, limit) =>
       Math.floor((Math.max(0, Math.min(start, start + size)) + Math.min(limit, Math.max(start, start + size))) / 2)
     const [left, top] = local(origin, 0, 0)
-    return [x + center(rect.x, rect.width, view.innerWidth) - left, y + center(rect.y, rect.height, view.innerHeight) - top]
+    return [
+      x + center(rect.x, rect.width, view.innerWidth) - left,
+      y + center(rect.y, rect.height, view.innerHeight) - top,
+    ]
   }
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -521,7 +524,13 @@
         state.clicks = button === 0 && clicked === state.clicked ? state.clicks + 1 : 1
         state.clicked = button === 0 ? clicked : null
         const view = clicked.ownerDocument.defaultView
-        send(clicked, new view.PointerEvent(button === 0 ? 'click' : 'auxclick', { ...init(clicked, button), detail: state.clicks }))
+        send(
+          clicked,
+          new view.PointerEvent(button === 0 ? 'click' : 'auxclick', {
+            ...init(clicked, button),
+            detail: state.clicks,
+          }),
+        )
         if (state.clicks === 2) {
           mouse('dblclick', clicked, button, { detail: 2 })
         }
