@@ -42,6 +42,8 @@ export const SPECS = [
   'resize-observer',
   'intersection-observer',
   'css-font-loading',
+  'css-fonts',
+  'css-paint-api',
   'css-fonts-5',
   'wai-aria',
   'fullscreen',
@@ -105,6 +107,19 @@ partial interface mixin CanvasText {
   undefined strokeTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
 };
 `
+
+const TYPED_OM = new Set([
+  'CSSStyleValue',
+  'StylePropertyMapReadOnly',
+  'StylePropertyMap',
+  'CSSKeywordValue',
+  'CSSNumericValue',
+  'CSSUnitValue',
+  'Element',
+  'CSSStyleRule',
+  'ElementCSSInlineStyle',
+  'CSS',
+])
 
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
 
@@ -185,7 +200,6 @@ export function load(): Model {
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
       partial interface ShadowRoot { Element? elementFromPoint(double x, double y); sequence<Element> elementsFromPoint(double x, double y); };
-      [Exposed=Window] interface CSSFontPaletteValuesRule : CSSRule { readonly attribute CSSOMString name; readonly attribute CSSOMString fontFamily; readonly attribute CSSOMString basePalette; readonly attribute CSSOMString overrideColors; };
       interface mixin InterestInvokerElement { [CEReactions] attribute Element? interestForElement; };
       HTMLButtonElement includes InterestInvokerElement;
       HTMLAnchorElement includes InterestInvokerElement;
@@ -247,6 +261,17 @@ export function load(): Model {
   )
   roots.push(...parse(CANVAS_TEXT))
   roots.push(...parse(STREAMING_METHODS))
+  for (const root of parse(readFileSync(join(folder, 'css-typed-om.idl'), 'utf8'))) {
+    if (!('name' in root) || root.type === 'typedef' || root.type === 'enum' || root.type === 'dictionary') {
+      continue
+    }
+    if (TYPED_OM.has(root.name)) {
+      if (root.name === 'CSSNumericValue' && root.type === 'interface') {
+        root.members = root.members.filter((member) => member.type === 'operation' && member.special === 'static')
+      }
+      roots.push(root)
+    }
+  }
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()
   const includes: W.IncludesType[] = []

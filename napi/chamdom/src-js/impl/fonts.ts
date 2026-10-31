@@ -1,3 +1,5 @@
+import { inflateSync } from 'node:zlib'
+
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { attributeVersion, binding, treeVersion } from '../native.ts'
@@ -38,6 +40,7 @@ interface FaceState {
   resolve: (face: object) => void
   reject: (error: unknown) => void
   sets: Set<SetState>
+  font: Uint8Array | null
 }
 
 interface SetState {
@@ -45,6 +48,8 @@ interface SetState {
   document: number
   added: object[]
   css: Map<string, object>
+  order: object[]
+  winners: Map<string, object>
   pending: number
   ready: Promise<object> | null
   resolveReady: ((value: object) => void) | null
@@ -126,6 +131,7 @@ function settle(state: FaceState, face: object, ok: boolean): void {
     state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`))
   }
   for (const set of state.sets) {
+    restoreWinners(set)
     set.pending--
     if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
       const resolveReady = set.resolveReady
@@ -135,12 +141,83 @@ function settle(state: FaceState, face: object, ok: boolean): void {
   }
 }
 
-function register(state: FaceState, bytes: Uint8Array | null): boolean {
-  if (bytes === null) {
+const WOFF = 0x774f4646
+
+function sfntOf(bytes: Uint8Array): Uint8Array | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (bytes.length < 44 || view.getUint32(0) !== WOFF) {
+    return bytes
+  }
+  const count = view.getUint16(12)
+  if (count === 0 || bytes.length < 44 + count * 20) {
+    return null
+  }
+  const tables: { tag: number; checksum: number; data: Uint8Array }[] = []
+  for (let index = 0; index < count; index++) {
+    const at = 44 + index * 20
+    const offset = view.getUint32(at + 4)
+    const compressed = view.getUint32(at + 8)
+    const length = view.getUint32(at + 12)
+    const raw = bytes.subarray(offset, offset + compressed)
+    let data: Uint8Array
+    try {
+      data = compressed < length ? inflateSync(raw) : raw
+    } catch {
+      return null
+    }
+    if (data.length !== length) {
+      return null
+    }
+    tables.push({ tag: view.getUint32(at), checksum: view.getUint32(at + 16), data })
+  }
+  const padded = (length: number): number => (length + 3) & ~3
+  let offset = 12 + count * 16
+  const sfnt = new Uint8Array(tables.reduce((size, table) => size + padded(table.data.length), offset))
+  const out = new DataView(sfnt.buffer)
+  const power = 2 ** Math.floor(Math.log2(count))
+  out.setUint32(0, view.getUint32(4))
+  out.setUint16(4, count)
+  out.setUint16(6, power * 16)
+  out.setUint16(8, Math.log2(power))
+  out.setUint16(10, (count - power) * 16)
+  tables.forEach((table, index) => {
+    out.setUint32(12 + index * 16, table.tag)
+    out.setUint32(16 + index * 16, table.checksum)
+    out.setUint32(20 + index * 16, offset)
+    out.setUint32(24 + index * 16, table.data.length)
+    sfnt.set(table.data, offset)
+    offset += padded(table.data.length)
+  })
+  return sfnt
+}
+
+const registered = new Map<string, object>()
+
+const faceKey = (state: FaceState): string => JSON.stringify([state.family, ...numericDescriptors(state.descriptors)])
+
+function registerFace(face: object, font: Uint8Array): boolean {
+  const state = faceState(face as Platform)
+  const [weight, style, stretch] = numericDescriptors(state.descriptors)
+  if (!binding.registerFont(state.family, font, weight, style, stretch)) {
     return false
   }
-  const [weight, style, stretch] = numericDescriptors(state.descriptors)
-  return binding.registerFont(state.family, bytes, weight, style, stretch)
+  state.font = font
+  registered.set(faceKey(state), face)
+  return true
+}
+
+function register(face: object, bytes: Uint8Array | null): boolean {
+  const font = bytes === null ? null : sfntOf(bytes)
+  return font !== null && registerFace(face, font)
+}
+
+function restoreWinners(set: SetState): void {
+  for (const [key, face] of set.winners) {
+    const font = faceState(face as Platform).font
+    if (font !== null && registered.get(key) !== face) {
+      registerFace(face, font)
+    }
+  }
 }
 
 function startLoad(face: object): void {
@@ -161,7 +238,7 @@ function startLoad(face: object): void {
       } catch {
         continue
       }
-      if (register(state, await fetchFont(R, url))) {
+      if (register(face, await fetchFont(R, url))) {
         return true
       }
     }
@@ -171,7 +248,7 @@ function startLoad(face: object): void {
     R,
     () => {
       if (typeof state.source !== 'string') {
-        settle(state, face, register(state, state.source))
+        settle(state, face, register(face, state.source))
         return
       }
       void load(state.source).then((ok) => settle(state, face, ok))
@@ -217,6 +294,7 @@ function createFace(
     resolve,
     reject,
     sets: new Set(),
+    font: null,
   }
   return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget)
 }
@@ -261,20 +339,28 @@ export function syncFontFaces(document: number): void {
   }
   const state = setState((set ?? fontsOf(R, document)) as Platform)
   state.stamp = stamp
+  state.order = []
+  state.winners = new Map()
   for (const rule of binding.fontFaces(document)) {
     const key = `${rule.sheet}\u0000${rule.text}`
-    if (state.css.has(key)) {
-      continue
+    let face = state.css.get(key)
+    if (face === undefined) {
+      const parsed = parseRule(rule.text)
+      if (parsed === null) {
+        continue
+      }
+      face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
+      faceState(face as Platform).sets.add(state)
+      state.css.set(key, face)
     }
-    const parsed = parseRule(rule.text)
-    if (parsed === null) {
-      continue
-    }
-    const face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
-    faceState(face as Platform).sets.add(state)
-    state.css.set(key, face)
+    state.order.push(face)
+    state.winners.delete(faceKey(faceState(face as Platform)))
+    state.winners.set(faceKey(faceState(face as Platform)), face)
+  }
+  for (const face of state.winners.values()) {
     startLoad(face)
   }
+  restoreWinners(state)
 }
 
 export function fontsOf(R: Realm, document: number): object {
@@ -285,6 +371,8 @@ export function fontsOf(R: Realm, document: number): object {
       document,
       added: [],
       css: new Map(),
+      order: [],
+      winners: new Map(),
       pending: 0,
       ready: null,
       resolveReady: null,
@@ -369,7 +457,19 @@ function familiesOf(R: Realm, font: string): string[] | null {
 function members(self: Platform): object[] {
   const state = setState(self)
   syncFontFaces(state.document)
-  return [...state.css.values(), ...state.added]
+  return [...state.order, ...state.added]
+}
+
+function matchingFaces(self: Platform, families: string[]): object[] {
+  const winners = new Map<string, object>()
+  for (const face of members(self)) {
+    const state = faceState(face as Platform)
+    if (families.includes(state.family)) {
+      winners.delete(faceKey(state))
+      winners.set(faceKey(state), face)
+    }
+  }
+  return [...winners.values()]
 }
 
 const FontFaceSet = {
@@ -422,7 +522,7 @@ const FontFaceSet = {
     if (families === null) {
       return R.intrinsics.Promise.reject(domException(R, 'SyntaxError', `'${font}' is not a valid font.`))
     }
-    const matching = members(self).filter((face) => families.includes(faceState(face as Platform).family))
+    const matching = matchingFaces(self, families)
     for (const face of matching) {
       startLoad(face)
     }
@@ -435,9 +535,7 @@ const FontFaceSet = {
     if (families === null) {
       throw domException(R, 'SyntaxError', `'${font}' is not a valid font.`)
     }
-    return members(self)
-      .filter((face) => families.includes(faceState(face as Platform).family))
-      .every((face) => faceState(face as Platform).status === 'loaded')
+    return matchingFaces(self, families).every((face) => faceState(face as Platform).status === 'loaded')
   },
 }
 

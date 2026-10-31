@@ -61,19 +61,25 @@ impl TextContext {
             2.0 => FontStyle::Oblique(None),
             _ => FontStyle::Normal,
         };
-        !self
-            .fonts
-            .collection
-            .register_fonts(
-                Blob::new(std::sync::Arc::new(data)),
-                Some(FontInfoOverride {
-                    family_name: Some(family),
-                    width: Some(FontWidth::from_percentage(stretch)),
-                    style: Some(font_style),
-                    weight: Some(FontWeight::new(weight)),
-                    axes: None,
-                }),
-            )
-            .is_empty()
+        let width = FontWidth::from_percentage(stretch);
+        let weight = FontWeight::new(weight);
+        let info = FontInfoOverride {
+            family_name: Some(family),
+            width: Some(width),
+            style: Some(font_style),
+            weight: Some(weight),
+            axes: None,
+        };
+        let blob = Blob::new(std::sync::Arc::new(data));
+        let collection = &mut self.fonts.collection;
+        let Some((id, _)) = collection
+            .register_fonts(blob.clone(), Some(info))
+            .into_iter()
+            .next()
+        else {
+            return false;
+        };
+        collection.unregister_font(id, width, font_style, weight);
+        !collection.register_fonts(blob, Some(info)).is_empty()
     }
 }
