@@ -888,6 +888,7 @@ export function setEventHandler(R: Realm, target: EventTargetImpl, name: string,
   addEventListener(R, owner, type, callback, false)
   handler.listener = EventTargetImpl.listeners(owner).get(type)!.at(-1)!
   handlers.set(type, handler)
+  hooks.eventHandlerSet(owner, type)
 }
 
 function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: unknown): unknown {
@@ -923,8 +924,9 @@ function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: un
 
 const eventGetter = (name: string) => (R: Realm, self: Platform) => {
   void R
-  const value = eventState(self).init[name]
-  return value === undefined ? null : value
+  const state = eventState(self)
+  const value = state.init[name]
+  return value === undefined && !(state.trusted && Object.hasOwn(state.init, name)) ? null : value
 }
 
 const EVENT_INTERFACES = [

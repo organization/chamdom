@@ -238,7 +238,8 @@ impl StylesheetLoader for ImportCollector {
         } else {
             ImportSheet::Sheet(Arc::new(Stylesheet::from_str(
                 "",
-                URL_DATA.clone(),
+                url.url()
+                    .map_or_else(|| URL_DATA.clone(), |url| UrlExtraData(url.clone())),
                 Origin::Author,
                 media,
                 lock.clone(),
@@ -559,6 +560,7 @@ impl Tree {
         media: Option<&str>,
         imports: bool,
         errors: Option<&ErrorCollector>,
+        base: UrlExtraData,
     ) -> (DocumentStyleSheet, ImportRequests) {
         let mode = self.document(document).quirks_mode;
         let lock = &self.store.style_lock;
@@ -567,7 +569,7 @@ impl Tree {
         let sheet = DocumentStyleSheet(
             Arc::new(Stylesheet::from_str(
                 source,
-                URL_DATA.clone(),
+                base,
                 Origin::Author,
                 Arc::new(lock.wrap(media)),
                 lock.clone(),
@@ -661,9 +663,10 @@ impl Tree {
         };
         let collector = ImportCollector::new(quirks(mode));
         let errors = ErrorCollector::default();
+        let base = target.contents.read_with(&lock.read()).url_data.clone();
         let parsed = Stylesheet::from_str(
             text,
-            URL_DATA.clone(),
+            base,
             Origin::Author,
             target.media.clone(),
             lock.clone(),
@@ -697,6 +700,63 @@ impl Tree {
         };
         self.touch_sheets();
         handle
+    }
+
+    fn sheet_base(&self, handle: u32) -> UrlExtraData {
+        self.sheet(handle).map_or_else(
+            || URL_DATA.clone(),
+            |record| {
+                record
+                    .sheet
+                    .0
+                    .contents
+                    .read_with(&self.store.style_lock.read())
+                    .url_data
+                    .clone()
+            },
+        )
+    }
+
+    pub fn set_document_base(&mut self, document: NodeId, fallback: &str, base: Option<&str>) {
+        let parse = |url: &str| url::Url::parse(url).ok().map(UrlExtraData::from);
+        let record = self.store.document_mut(document);
+        record.fallback_base = parse(fallback);
+        record.base_override = base.and_then(parse);
+        record.base_cache.take();
+    }
+
+    pub(crate) fn document_base(&self, document: NodeId) -> UrlExtraData {
+        let key = [
+            self.store.header_value(Header::TreeVersion),
+            self.store.header_value(Header::AttributeVersion),
+        ];
+        let record = self.document(document);
+        if let Some((cached, base)) = &*record.base_cache.borrow()
+            && *cached == key
+        {
+            return base.clone();
+        }
+        let fallback = record
+            .fallback_base
+            .clone()
+            .unwrap_or_else(|| URL_DATA.clone());
+        let href = self.descendants(document).find_map(|node| {
+            let element = self.element(node)?;
+            (element.name.ns == ns!(html) && element.name.local == local_name!("base"))
+                .then(|| element.attribute(&ns!(), &local_name!("href")))
+                .flatten()
+        });
+        let base = match href {
+            Some(href) => fallback
+                .0
+                .join(href)
+                .ok()
+                .filter(|url| !matches!(url.scheme(), "data" | "javascript"))
+                .map_or(fallback, UrlExtraData::from),
+            None => record.base_override.clone().unwrap_or(fallback),
+        };
+        *record.base_cache.borrow_mut() = Some((key, base.clone()));
+        base
     }
 
     pub(crate) fn sheet(&self, handle: u32) -> Option<&SheetRecord> {
@@ -743,7 +803,7 @@ impl Tree {
             return self
                 .link_sources
                 .get(&node)
-                .map(|source| (source.clone(), media));
+                .map(|(source, _)| (source.clone(), media));
         }
         None
     }
@@ -775,7 +835,11 @@ impl Tree {
         if let Some(old) = self.owner_sheets.get(&owner).copied() {
             self.detach_sheet(old);
         }
-        let (sheet, requests) = self.parse_sheet(document, source, media, true, errors);
+        let base = match self.link_sources.get(&owner) {
+            Some((_, Some(url))) => url.clone(),
+            _ => self.document_base(document),
+        };
+        let (sheet, requests) = self.parse_sheet(document, source, media, true, errors, base);
         if self.starts_disabled(document, owner) {
             sheet.0.set_disabled(true);
         }
@@ -951,9 +1015,12 @@ impl Tree {
         }
     }
 
-    pub fn set_link_source(&mut self, element: NodeId, source: Option<String>) {
+    pub fn set_link_source(&mut self, element: NodeId, source: Option<String>, url: Option<&str>) {
         match source {
-            Some(source) => self.link_sources.insert(element, source),
+            Some(source) => {
+                let url = url.and_then(|url| url::Url::parse(url).ok().map(UrlExtraData::from));
+                self.link_sources.insert(element, (source, url))
+            }
             None => self.link_sources.remove(&element),
         };
         self.touch_sheets();
@@ -977,8 +1044,16 @@ impl Tree {
             .collect()
     }
 
-    pub fn create_sheet(&mut self, document: NodeId, media: Option<&str>) -> u32 {
-        let (sheet, _) = self.parse_sheet(document, "", media, false, None);
+    pub fn create_sheet(
+        &mut self,
+        document: NodeId,
+        media: Option<&str>,
+        base: Option<&str>,
+    ) -> u32 {
+        let base = base
+            .and_then(|base| url::Url::parse(base).ok().map(UrlExtraData::from))
+            .unwrap_or_else(|| self.document_base(document));
+        let (sheet, _) = self.parse_sheet(document, "", media, false, None, base);
         self.add_sheet(SheetRecord {
             document,
             owner: None,
@@ -992,9 +1067,10 @@ impl Tree {
         let Some(record) = self.sheet(handle) else {
             return false;
         };
-        let (replacement, _) = self.parse_sheet(record.document, source, None, false, None);
         let target = record.sheet.clone();
         let lock = self.store.style_lock.clone();
+        let base = target.0.contents.read_with(&lock.read()).url_data.clone();
+        let (replacement, _) = self.parse_sheet(record.document, source, None, false, None, base);
         let contents = replacement.0.contents.read_with(&lock.read()).clone();
         *target.0.contents.write_with(&mut lock.write()) = contents;
         self.touch_sheets();
@@ -1646,8 +1722,9 @@ impl Tree {
         let mode = quirks(self.document(record.document).quirks_mode);
         let current = block.read_with(&self.store.style_lock.read()).clone();
         let rule_type = self.declarations_rule_type(handle, key);
+        let base = self.sheet_base(handle);
         let Some(updated) =
-            crate::cssom::declaration_set(current, name, value, important, mode, rule_type)
+            crate::cssom::declaration_set(current, name, value, important, mode, rule_type, &base)
         else {
             return false;
         };
@@ -1666,7 +1743,8 @@ impl Tree {
             return false;
         };
         let rule_type = self.declarations_rule_type(handle, key);
-        let parsed = parse_style_attribute(css, &URL_DATA, None, quirks(mode), rule_type);
+        let base = self.sheet_base(handle);
+        let parsed = parse_style_attribute(css, &base, None, quirks(mode), rule_type);
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = parsed;
         self.touch_sheets();

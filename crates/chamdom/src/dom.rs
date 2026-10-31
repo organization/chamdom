@@ -793,11 +793,13 @@ impl Tree {
     }
 
     fn set_connected(&mut self, node: NodeId, connected: bool) {
-        let mut frames = false;
+        let mut frames = Vec::new();
         let mut resources = Vec::new();
         let mut visit = |store: &Store, descendant: NodeId| {
             store.set_flag(descendant, Flags::CONNECTED, connected);
-            frames |= store.is_frame(descendant);
+            if store.is_frame(descendant) {
+                frames.push(descendant);
+            }
             if connected && store.is_resource(descendant) {
                 resources.push(descendant);
             }
@@ -811,8 +813,13 @@ impl Tree {
                 visit(&self.store, descendant);
             }
         }
-        if frames {
+        if !frames.is_empty() {
             self.store.bump_frames_version();
+        }
+        if !connected {
+            for frame in frames {
+                self.store.record_removed_frame(frame);
+            }
         }
         for resource in resources {
             self.store.record_resource(resource);

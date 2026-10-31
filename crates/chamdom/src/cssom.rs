@@ -16,15 +16,15 @@ use style::properties::{
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
-use style::stylesheets::{CssRuleType, CssRuleTypes, Origin};
+use style::stylesheets::{CssRuleType, CssRuleTypes, Origin, UrlExtraData};
 use style_traits::ParsingMode;
 
 use crate::select::URL_DATA;
 use crate::tree::{NodeId, QuirksMode as DocumentQuirksMode, Tree};
 
-fn parse(css: &str, quirks: QuirksMode) -> PropertyDeclarationBlock {
+fn parse(css: &str, quirks: QuirksMode, url_data: &UrlExtraData) -> PropertyDeclarationBlock {
     crate::styling::enable_preferences();
-    parse_style_attribute(css, &URL_DATA, None, quirks, CssRuleType::Style)
+    parse_style_attribute(css, url_data, None, quirks, CssRuleType::Style)
 }
 
 static ALL_LONGHANDS: LazyLock<usize> = LazyLock::new(|| ShorthandId::All.longhands().count());
@@ -99,6 +99,7 @@ pub(crate) fn declaration_set(
     important: bool,
     quirks: QuirksMode,
     rule_type: CssRuleType,
+    url_data: &UrlExtraData,
 ) -> Option<PropertyDeclarationBlock> {
     let id = property(name)?;
     if !id
@@ -115,7 +116,7 @@ pub(crate) fn declaration_set(
         id,
         value,
         Origin::Author,
-        &URL_DATA,
+        url_data,
         None,
         ParsingMode::DEFAULT,
         quirks,
@@ -181,6 +182,7 @@ pub fn css_supports_declaration(name: &str, value: &str) -> bool {
         false,
         QuirksMode::NoQuirks,
         CssRuleType::Style,
+        &URL_DATA,
     )
     .is_some()
 }
@@ -194,8 +196,16 @@ impl Tree {
         }
     }
 
+    fn parse_style(&self, context: NodeId, css: &str) -> PropertyDeclarationBlock {
+        parse(
+            css,
+            self.quirks_for(context),
+            &self.document_base(self.owner_document(context)),
+        )
+    }
+
     pub fn style_text(&mut self, context: NodeId, inline: Option<NodeId>, css: &str) -> String {
-        let block = parse(css, self.quirks_for(context));
+        let block = self.parse_style(context, css);
         self.keep_inline_style(inline, block)
     }
 
@@ -210,7 +220,7 @@ impl Tree {
             Some((source, block)) if source == css => {
                 block.read_with(&self.store.style_lock.read()).clone()
             }
-            _ => parse(css, self.quirks_for(context)),
+            _ => self.parse_style(context, css),
         }
     }
 
@@ -228,15 +238,15 @@ impl Tree {
     }
 
     pub fn style_names(&self, context: NodeId, css: &str) -> Vec<String> {
-        block_names(&parse(css, self.quirks_for(context)))
+        block_names(&self.parse_style(context, css))
     }
 
     pub fn style_value(&self, context: NodeId, css: &str, name: &str) -> String {
-        block_value(&parse(css, self.quirks_for(context)), name)
+        block_value(&self.parse_style(context, css), name)
     }
 
     pub fn style_important(&self, context: NodeId, css: &str, name: &str) -> bool {
-        block_important(&parse(css, self.quirks_for(context)), name)
+        block_important(&self.parse_style(context, css), name)
     }
 
     pub fn style_set(
@@ -256,6 +266,7 @@ impl Tree {
             important,
             self.quirks_for(context),
             CssRuleType::Style,
+            &self.document_base(self.owner_document(context)),
         )?;
         Some(self.keep_inline_style(inline, block))
     }

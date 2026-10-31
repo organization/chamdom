@@ -348,6 +348,24 @@ function sheetSettled(document: number, link: number): void {
   waiters.forEach((callback) => callback())
 }
 const linkURLs = new Map<number, string>()
+const dirtyLinks = new Set<number>()
+const enabledLinks = new Set<number>()
+
+export function linkDisabledRemoved(id: number): void {
+  enabledLinks.add(id)
+}
+
+function responseOriginClean(document: number, id: number, result: Uint8Array | FetchedResource | null): boolean {
+  if (result === null || result instanceof Uint8Array) {
+    return true
+  }
+  const origin = new URL(originOf(document)).origin
+  if (getAttributeValue(id, 'crossorigin') !== null) {
+    const allowed = [...(result.headers ?? [])].find(([name]) => name.toLowerCase() === 'access-control-allow-origin')
+    return allowed !== undefined && (allowed[1] === '*' || allowed[1] === origin)
+  }
+  return (result.urls ?? []).every((url) => url.startsWith('data:') || new URL(url).origin === origin)
+}
 const requestedLinks = new Map<number, string>()
 const preloadedLinks = new Map<number, string>()
 const inOrderScripts = new Map<number, number[]>()
@@ -695,6 +713,8 @@ export function forgetResources(ids: Iterable<number>): void {
   for (const id of ids) {
     asyncCleared.delete(id)
     linkURLs.delete(id)
+    dirtyLinks.delete(id)
+    enabledLinks.delete(id)
     requestedLinks.delete(id)
     preloadedLinks.delete(id)
   }
@@ -1301,7 +1321,7 @@ export function loadLink(id: number, changed = false): void {
   }
   const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
   const href = getAttributeValue(id, 'href')
-  const alternate = rel.includes('alternate')
+  const alternate = rel.includes('alternate') && !enabledLinks.has(id)
   if (rel.includes('expect')) {
     expectLink(document, id)
   }
@@ -1334,8 +1354,20 @@ export function loadLink(id: number, changed = false): void {
     requestedLinks.set(id, url.href)
   }
   const current = (): boolean => (read(id, KIND) & CONNECTED) !== 0 && getAttributeValue(id, 'href') === href
+  let clean = true
   const apply = (text: string | null): void => {
-    binding.setLinkSource(id, alternate ? null : text)
+    if (clean) {
+      dirtyLinks.delete(id)
+    } else {
+      dirtyLinks.add(id)
+    }
+    binding.setLinkSource(id, text, url?.href)
+    if (enabledLinks.has(id) && text !== null) {
+      const sheet = binding.sheetForOwner(id)
+      if (sheet !== 0) {
+        binding.setSheetDisabled(sheet, false)
+      }
+    }
     if (url === null) {
       linkURLs.delete(id)
     } else {
@@ -1361,7 +1393,10 @@ export function loadLink(id: number, changed = false): void {
     const signal = R.requests.signal
     void R.fetchResource(url.href, wrap(id), signal)
       .then(
-        (result) => (signal.aborted ? CANCELED : styleSheetText(document, url.href, result)),
+        (result) => {
+          clean = responseOriginClean(document, id, result)
+          return signal.aborted ? CANCELED : styleSheetText(document, url.href, result)
+        },
         () => (signal.aborted ? CANCELED : null),
       )
       .then((text) => {
@@ -1474,6 +1509,7 @@ const LEGACY_REFERRER_POLICIES: Record<string, string> = {
   never: 'no-referrer',
   'origin-when-crossorigin': 'origin-when-cross-origin',
 }
+export const linkOriginClean = (id: number): boolean => !dirtyLinks.has(id)
 
 function processPragma(id: number): void {
   const content = getAttributeValue(id, 'content')

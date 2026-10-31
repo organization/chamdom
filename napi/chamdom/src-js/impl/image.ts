@@ -167,7 +167,7 @@ function viewBoxRatio(value: string | null): number | null {
   return width > 0 && height > 0 ? width / height : null
 }
 
-function svgNatural(bytes: Uint8Array): Natural | null {
+export function svgNatural(bytes: Uint8Array): Natural | null {
   const document = binding.parseXml(new TextDecoder().decode(bytes))
   if (typeof document !== 'number') {
     return null
@@ -879,6 +879,8 @@ export function imageInserted(id: number): void {
     (state.state === 'unavailable' && !state.pending && !deferred.has(id) && state.source !== null)
   ) {
     updateImageData(id)
+  } else if (deferred.has(id) && isConnected(id)) {
+    scheduleRendering(realmOfNode(id))
   }
 }
 

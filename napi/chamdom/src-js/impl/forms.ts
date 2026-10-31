@@ -27,8 +27,9 @@ import {
   nodeListIds,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { createEvent, dispatch, eventState, fire, reportException, windowObject } from './events.ts'
-import { documentState, parseURL } from './document.ts'
+import { createEvent, dispatch, eventState, fire } from './events.ts'
+import { documentState, originOf, parseURL } from './document.ts'
+import { fetchFollowingRedirects } from '../redirects.ts'
 import { File as HostFile } from 'node:buffer'
 
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
@@ -2247,7 +2248,7 @@ function planNavigation(R: Realm, form: number, target: string, url: string, req
         return
       }
       plannedNavigations.delete(form)
-      hooks.navigateForm(ownerDocumentOf(form), target, url, request)
+      hooks.navigateForm(ownerDocumentOf(form), target, url, request, elementNoopener(form, target))
     },
     0,
   )
@@ -3187,40 +3188,98 @@ export const setLabelClick = (handler: (R: Realm, control: number, event: Platfo
   clickControl = handler
 }
 
+function elementNoopener(id: number, target: string): boolean {
+  const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
+  return (
+    rel.includes('noopener') ||
+    rel.includes('noreferrer') ||
+    (!rel.includes('opener') && asciiLowercase(target) === '_blank')
+  )
+}
+
 function followHyperlink(R: Realm, id: number): void {
   const href = getAttributeValue(id, 'href')
-  if (href === null || R.window === undefined) {
+  const document = ownerDocumentOf(id)
+  if (href === null || R.window === undefined || (isHTML(id, 'area') && (read(id, KIND) & CONNECTED) === 0)) {
     return
   }
-  const location = Reflect.get(windowObject(R.window), 'location') as { href: string }
-  try {
-    const url = new URL(href, location.href)
-    if (url.protocol === 'javascript:') {
-      if (R.runScripts) {
-        const code = decodeURIComponent(url.href.slice('javascript:'.length))
-        hooks.setTimeout(
-          R,
-          () => {
-            try {
-              R.evaluate(code)
-            } catch (error) {
-              reportException(R, error)
-            }
-          },
-          0,
-        )
-      }
-      return
+  const url = parseURL(document, href)
+  if (url !== null && getAttributeValue(id, 'download') !== null) {
+    hooks.downloadHyperlink(document, url.href)
+  } else if (url !== null) {
+    const target = getAttributeValue(id, 'target') ?? baseTarget(document)
+    hooks.followHyperlink(document, target, url.href, elementNoopener(id, target))
+    sendPings(R, id, document, url.href)
+  }
+}
+
+const REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+])
+
+const LEGACY_REFERRER_POLICIES: Record<string, string> = {
+  never: 'no-referrer',
+  default: 'strict-origin-when-cross-origin',
+  always: 'unsafe-url',
+  'origin-when-crossorigin': 'origin-when-cross-origin',
+}
+
+function documentReferrerPolicy(document: number): string {
+  let policy = ''
+  for (const meta of Array.from(binding.querySelectorAll(document, 'meta[name][content]') ?? [])) {
+    const content = asciiLowercase(getAttributeValue(meta, 'content')!)
+    const value = LEGACY_REFERRER_POLICIES[content] ?? content
+    if (asciiLowercase(getAttributeValue(meta, 'name')!) === 'referrer' && REFERRER_POLICIES.has(value)) {
+      policy = value
     }
-    const current = new URL(location.href)
-    if (url.href.includes('#') && url.href.split('#')[0] === current.href.split('#')[0]) {
-      location.href = url.href
-      return
-    }
-  } catch {
+  }
+  return policy
+}
+
+function sendPings(R: Realm, id: number, document: number, target: string): void {
+  const ping = getAttributeValue(id, 'ping')
+  if (ping === null) {
     return
   }
-  R.notImplemented?.('navigation (except hash changes)')
+  const from = new URL(documentState(document).url)
+  const origin = new URL(originOf(document)).origin
+  const policy = documentReferrerPolicy(document)
+  for (const token of ping.split(/[\t\n\f\r ]+/)) {
+    const url = token === '' ? null : parseURL(document, token)
+    if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+      continue
+    }
+    const headers: Record<string, string> = { 'content-type': 'text/ping', 'ping-to': target }
+    if (url.origin === from.origin) {
+      headers['ping-from'] = from.href
+    } else if (from.protocol !== 'https:') {
+      headers.referer = from.href
+      headers['ping-from'] = from.href
+    }
+    const downgrade = origin.startsWith('https:') && url.protocol !== 'https:'
+    headers.origin =
+      policy === 'no-referrer' ||
+      (downgrade &&
+        ['no-referrer-when-downgrade', 'strict-origin', 'strict-origin-when-cross-origin'].includes(policy)) ||
+      (policy === 'same-origin' && url.origin !== origin)
+        ? 'null'
+        : origin
+    void (R.fetchNetwork ?? fetchFollowingRedirects)(
+      url.href,
+      { method: 'POST', headers, body: 'PING' },
+      R.cookies,
+    ).then(
+      (response) => response.body?.cancel(),
+      () => {},
+    )
+  }
 }
 
 export function cloneControlState(source: number, copy: number): void {

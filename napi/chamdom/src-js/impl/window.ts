@@ -12,8 +12,9 @@ import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { userActivationOf } from './popover.ts'
+import { revokeRealmURLs } from './file.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
-import { documentState, originOf, parseURL } from './document.ts'
+import { checkSandboxedOrigin, documentState, originOf, parseURL, syncDocumentBase } from './document.ts'
 import {
   addEventListener,
   callUserObject,
@@ -21,6 +22,7 @@ import {
   dispatch,
   fire,
   incumbentRealm,
+  objectOf,
   removeEventListener,
   reportException,
   windowObject,
@@ -32,6 +34,8 @@ import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import { activeScriptBase, scriptOptions } from '../modules.ts'
 import {
+  type SerializedWithTransfer,
+  serializableInterfaces,
   structuredClone,
   structuredDeserializeWithTransfer,
   structuredSerializeWithTransfer,
@@ -200,6 +204,7 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 
 export function closeWindow(state: WindowState): void {
   state.closed = true
+  revokeRealmURLs(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
   const data = runtime(state)
@@ -236,6 +241,7 @@ const documentURL = (state: WindowState): URL => new URL(documentState(state.doc
 
 function setDocumentURL(state: WindowState, url: URL): void {
   documentState(state.document).url = url.href
+  syncDocumentBase(state.document)
   noteStateChange()
 }
 
@@ -255,6 +261,9 @@ export function percentDecode(value: string): string {
 }
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
+  if (!hooks.allowedToNavigate(incumbentRealm(R), state.realm)) {
+    throw domException(R, 'SecurityError', 'The navigation is blocked by the sandbox.')
+  }
   if (url.protocol === 'javascript:' && state.realm.frame !== undefined) {
     hooks.navigateForm(state.document, '', url.href, undefined)
     return
@@ -269,7 +278,11 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
   const sameDocument = fragment && url.href.split('#')[0] === current.href.split('#')[0]
   const crossDocument = !sameDocument
   if (crossDocument && !R.urlOnlyNavigation) {
-    R.notImplemented?.(`navigation to ${url.href}`)
+    if (state.realm.frame !== undefined || state.realm.auxiliary !== undefined) {
+      hooks.navigateDocument(state.document, url.href)
+    } else {
+      R.notImplemented?.(`navigation to ${url.href}`)
+    }
     return
   }
   const data = runtime(state)
@@ -362,8 +375,13 @@ const Location = {
     }
     navigate(R, state, url, true)
   },
-  reload(R: Realm): void {
-    R.notImplemented?.('location.reload()')
+  reload(R: Realm, self: Platform): void {
+    const state = ownerWindow(self)
+    if (state.realm.frame === undefined && state.realm.auxiliary === undefined) {
+      R.notImplemented?.('location.reload()')
+    } else if (documentURL(state).href !== 'about:blank') {
+      hooks.navigateDocument(state.document, documentURL(state).href)
+    }
   },
 }
 
@@ -763,11 +781,17 @@ const Window = {
   get_window: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_self: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_frames: (_: Realm, self: Platform) => globalOf(windowState(self)),
-  get_parent(_: Realm, self: Platform): object {
+  get_parent(_: Realm, self: Platform): object | null {
     const R = windowState(self).realm
+    if (windowState(self).closed) {
+      return null
+    }
     return R.frame === undefined ? globalOf(windowState(self)) : R.frame.parent.global
   },
   get_top(_: Realm, self: Platform): unknown {
+    if (windowState(self).closed) {
+      return null
+    }
     let R = windowState(self).realm
     while (R.frame !== undefined) {
       R = R.frame.parent
@@ -804,8 +828,11 @@ const Window = {
   get_toolbar: (R: Realm, self: Platform) => bar(R, self),
   get_status: () => '',
   set_status: () => {},
-  close(_: Realm, self: Platform): void {
-    closeWindow(windowState(self))
+  close(R: Realm, self: Platform): void {
+    const state = windowState(self)
+    if (state.realm.frame === undefined && hooks.allowedToNavigate(incumbentRealm(R), state.realm)) {
+      closeWindow(state)
+    }
   },
   get_closed: (_: Realm, self: Platform) => windowState(self).closed,
   stop(_: Realm, self: Platform): void {
@@ -816,22 +843,24 @@ const Window = {
   focus: () => {},
   blur: () => {},
   get_length: (_: Realm, self: Platform) => hooks.frames(windowState(self).realm).length,
-  get_opener: () => null,
-  set_opener: () => {},
+  get_opener(_: Realm, self: Platform): unknown {
+    const opener = windowState(self).opener
+    return opener === undefined ? null : opener
+  },
+  set_opener(_: Realm, self: Platform, value: unknown): void {
+    windowState(self).opener = value
+  },
   get_frameElement(_: Realm, self: Platform): object | null {
     const frame = windowState(self).realm.frame
     return frame === undefined ? null : wrap(frame.element)
   },
-  open(R: Realm, self: Platform, url = '', target = '_blank'): null {
-    if (url === '' || target.toLowerCase() === '_blank') {
-      return null
-    }
-    const parsed = parseURL(R.document, url)
-    if (parsed === null) {
+  open(R: Realm, self: Platform, url = '', target = '', features = ''): object | null {
+    const realm = windowState(self).realm
+    const parsed = url === '' ? null : parseURL(realm.document, url)
+    if (url !== '' && parsed === null) {
       throw domException(R, 'SyntaxError', `'${url}' is not a valid URL.`)
     }
-    hooks.navigateForm(windowState(self).realm.document, target, parsed.href, undefined)
-    return null
+    return hooks.openWindow(realm, parsed?.href ?? '', target === '' ? '_blank' : target, features)
   },
   get_originAgentCluster: () => false,
   alert(R: Realm): void {
@@ -851,7 +880,7 @@ const Window = {
   postMessage(R: Realm, self: Platform, message: unknown, options: unknown, transfer: object[] = []): void {
     const state = windowState(self)
     const incumbent = incumbentRealm(R)
-    const origin = documentURL(windowState(incumbent.window!)).origin
+    const origin = new URL(originOf(windowState(incumbent.window!).document)).origin
     let targetOrigin =
       typeof options === 'string' ? options : ((options as { targetOrigin?: string }).targetOrigin ?? '/')
     if (targetOrigin === '/') {
@@ -867,17 +896,19 @@ const Window = {
     const serialized = structuredSerializeWithTransfer(R, message, transferList)
     const source = incumbent.global
     setTimeout(() => {
-      if (state.closed || (targetOrigin !== '*' && targetOrigin !== documentURL(state).origin)) {
+      if (state.closed || (targetOrigin !== '*' && targetOrigin !== new URL(originOf(state.document)).origin)) {
         return
       }
       let data: unknown = null
       let type = 'message'
+      receivedPorts.length = 0
       try {
         data = structuredDeserializeWithTransfer(R, serialized)
       } catch {
         type = 'messageerror'
       }
-      fire(R, globalOf(state), type, { data, origin, source, lastEventId: '', ports: [] }, IFACE.MessageEvent)
+      const ports = Object.freeze(receivedPorts.splice(0))
+      fire(R, globalOf(state), type, { data, origin, source, lastEventId: '', ports }, IFACE.MessageEvent)
     }, 0)
   },
   captureEvents: () => {},
@@ -932,10 +963,12 @@ const Window = {
   cancelAnimationFrame: (R: Realm, _: Platform, id: number) => cancelFrame(R, id),
   get_localStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
+    checkSandboxedOrigin(R, state.document)
     return cached(runtime(state), 'localStorage', () => storageObject(R, state, 'local'))
   },
   get_sessionStorage(R: Realm, self: Platform): object {
     const state = windowState(self)
+    checkSandboxedOrigin(R, state.document)
     return cached(runtime(state), 'sessionStorage', () => storageObject(R, state, 'session'))
   },
   get_innerWidth: (_: Realm, self: Platform) => runtime(windowState(self)).innerWidth,
@@ -1081,7 +1114,200 @@ const bar = (R: Realm, self: Platform): object =>
     create(R, IFACE.BarProp, BarPropImpl, [{ window: self as WindowImpl }]),
   )
 
+interface ChannelState {
+  realm: Realm
+  name: string
+  key: string
+  closed: boolean
+}
+
+class BroadcastChannelImpl extends EventTargetStateImpl<ChannelState> {}
+
+const channels = new Set<BroadcastChannelImpl>()
+
+const channelState = (self: Platform): ChannelState => EventTargetStateImpl.state(self as BroadcastChannelImpl)
+
+function storageKey(document: number): string {
+  const origin = new URL(originOf(document)).origin
+  return origin === 'null' ? `${origin} ${document}` : origin
+}
+
+const BroadcastChannel = {
+  construct(R: Realm, newTarget: Function, name: string): object {
+    const state = { realm: R, name, key: storageKey(R.document), closed: false }
+    const object = create(R, IFACE.BroadcastChannel, BroadcastChannelImpl, [state], newTarget)
+    channels.add(Platform.unwrap(object) as BroadcastChannelImpl)
+    return object
+  },
+  get_name: (_: Realm, self: Platform) => channelState(self).name,
+  postMessage(R: Realm, self: Platform, message: unknown): void {
+    const state = channelState(self)
+    if (state.closed) {
+      throw domException(R, 'InvalidStateError', 'The channel is closed.')
+    }
+    const serialized = structuredSerializeWithTransfer(R, message, [])
+    const origin = new URL(originOf(state.realm.document)).origin
+    for (const channel of channels) {
+      const target = EventTargetStateImpl.state(channel)
+      const window = target.realm.window
+      if (window === undefined || windowState(window).closed) {
+        channels.delete(channel)
+        continue
+      }
+      if (channel === self || target.name !== state.name || target.key !== state.key) {
+        continue
+      }
+      queueTask(
+        target.realm,
+        () => {
+          if (target.closed) {
+            return
+          }
+          let data: unknown = null
+          let type = 'message'
+          try {
+            data = structuredDeserializeWithTransfer(target.realm, serialized)
+          } catch {
+            type = 'messageerror'
+          }
+          fire(target.realm, objectOf(channel), type, { data, origin }, IFACE.MessageEvent)
+        },
+        0,
+      )
+    }
+  },
+  close(_: Realm, self: Platform): void {
+    channelState(self).closed = true
+    channels.delete(self as BroadcastChannelImpl)
+  },
+}
+
+interface PortState {
+  realm: Realm
+  entangled: PortState | undefined
+  messages: SerializedWithTransfer[]
+  enabled: boolean
+  object: MessagePortImpl | undefined
+}
+
+class MessagePortImpl extends EventTargetStateImpl<PortState> {}
+class MessageChannelImpl extends StateImpl<{ port1: object; port2: object }> {}
+
+const portState = (self: Platform): PortState => EventTargetStateImpl.state(self as MessagePortImpl)
+
+const receivedPorts: object[] = []
+
+function createPort(R: Realm, state: PortState): object {
+  const object = create(R, IFACE.MessagePort, MessagePortImpl, [state])
+  state.realm = R
+  state.object = Platform.unwrap(object) as MessagePortImpl
+  return object
+}
+
+function deliverMessage(state: PortState): void {
+  queueTask(
+    state.realm,
+    () => {
+      const message = state.object === undefined ? undefined : state.messages.shift()
+      if (message === undefined) {
+        return
+      }
+      let data: unknown = null
+      let type = 'message'
+      receivedPorts.length = 0
+      try {
+        data = structuredDeserializeWithTransfer(state.realm, message)
+      } catch {
+        type = 'messageerror'
+      }
+      const ports = Object.freeze(receivedPorts.splice(0))
+      fire(
+        state.realm,
+        objectOf(state.object!),
+        type,
+        { data, origin: '', lastEventId: '', source: null, ports },
+        IFACE.MessageEvent,
+      )
+    },
+    0,
+  )
+}
+
+function startPort(state: PortState): void {
+  if (!state.enabled) {
+    state.enabled = true
+    state.messages.forEach(() => deliverMessage(state))
+  }
+}
+
+serializableInterfaces.set(IFACE.MessagePort, {
+  serialize(R: Realm): never {
+    throw domException(R, 'DataCloneError', 'A MessagePort can only be transferred.')
+  },
+  deserialize(R: Realm, data: unknown): object {
+    const port = createPort(R, data as PortState)
+    receivedPorts.push(port)
+    return port
+  },
+  isDetached: (value: Platform) => portState(value).object !== value,
+  transfer(_: Realm, value: Platform): PortState {
+    const state = portState(value)
+    state.object = undefined
+    state.enabled = false
+    return state
+  },
+})
+
+hooks.eventHandlerSet = (target, type) => {
+  if (type === 'message' && Platform.iface(target as Platform) === IFACE.MessagePort) {
+    startPort(EventTargetStateImpl.state(target as MessagePortImpl))
+  }
+}
+
+const MessageChannel = {
+  construct(R: Realm, newTarget: Function): object {
+    const first: PortState = { realm: R, entangled: undefined, messages: [], enabled: false, object: undefined }
+    const second: PortState = { ...first, messages: [], entangled: first }
+    first.entangled = second
+    const ports = { port1: createPort(R, first), port2: createPort(R, second) }
+    return create(R, IFACE.MessageChannel, MessageChannelImpl, [ports], newTarget)
+  },
+  get_port1: (_: Realm, self: Platform) => StateImpl.state(self as MessageChannelImpl).port1,
+  get_port2: (_: Realm, self: Platform) => StateImpl.state(self as MessageChannelImpl).port2,
+}
+
+const MessagePort = {
+  postMessage(R: Realm, self: Platform, message: unknown, options: unknown = []): void {
+    const state = portState(self)
+    const transfer = Array.isArray(options)
+      ? (options as object[])
+      : ((options as StructuredSerializeOptions | undefined)?.transfer ?? [])
+    if (transfer.some((item) => Platform.unwrap(item) === self)) {
+      throw domException(R, 'DataCloneError', 'A port cannot transfer itself.')
+    }
+    const serialized = structuredSerializeWithTransfer(R, message, transfer)
+    const target = state.entangled
+    if (target !== undefined) {
+      target.messages.push(serialized)
+      if (target.enabled) {
+        deliverMessage(target)
+      }
+    }
+  },
+  start: (_: Realm, self: Platform) => startPort(portState(self)),
+  close(_: Realm, self: Platform): void {
+    const state = portState(self)
+    if (state.entangled !== undefined) {
+      state.entangled.entangled = undefined
+      state.entangled = undefined
+    }
+  },
+}
+
 export const windowImplementations = {
+  BroadcastChannel,
+  MessageChannel,
+  MessagePort,
   Window,
   Location,
   History,
