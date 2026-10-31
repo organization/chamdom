@@ -595,6 +595,19 @@ export const fetchInlineModule = (
 ): Promise<ModuleScript | null> =>
   linkModuleScript(R, createModuleScript(R, 'javascript', source, base, elementOptions(element), lineOffset), element)
 
+const activeBases: string[] = []
+
+export const activeScriptBase = (): string | undefined => activeBases.at(-1)
+
+export function withActiveBase<T>(base: string, run: () => T): T {
+  activeBases.push(base)
+  try {
+    return run()
+  } finally {
+    activeBases.pop()
+  }
+}
+
 export function runModuleScript(script: ModuleScript): void {
   const R = script.realm
   if (script.errorToRethrow !== null) {
@@ -604,7 +617,7 @@ export function runModuleScript(script: ModuleScript): void {
   const record = script.record!
   let evaluation: Promise<void>
   try {
-    evaluation = withIncumbent(R, () => record.evaluate())
+    evaluation = withActiveBase(script.baseURL, () => withIncumbent(R, () => record.evaluate()))
   } catch (error) {
     reportException(R, error)
     return
