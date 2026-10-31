@@ -258,7 +258,15 @@ where
                         self.active_formatting
                             .borrow_mut()
                             .push(FormatEntry::Marker);
-                        self.frameset_ok.set(false);
+                        if !matches!(
+                            self.mode.get(),
+                            InsertionMode::InHead | InsertionMode::AfterHead
+                        ) {
+                            self.frameset_ok.set(false);
+                        }
+                        if !self.in_template_contents() {
+                            self.outer_frameset_ok.set(self.frameset_ok.get());
+                        }
                         self.mode.set(InsertionMode::InTemplate);
                         self.template_modes
                             .borrow_mut()
@@ -302,6 +310,9 @@ where
                             self.expect_to_close(local_name!("template"));
                             self.clear_active_formatting_to_marker();
                             self.template_modes.borrow_mut().pop();
+                            if !self.in_template_contents() {
+                                self.frameset_ok.set(self.outer_frameset_ok.get());
+                            }
                             self.mode.set(self.reset_insertion_mode());
                         }
                         ProcessResult::Done
@@ -541,14 +552,12 @@ where
                 },
 
                 Token::Tag(tag @ tag!(<form>)) => {
-                    if self.form_elem.borrow().is_some()
-                        && !self.in_html_elem_named(local_name!("template"))
-                    {
+                    if self.form_elem.borrow().is_some() && !self.in_template_contents() {
                         self.sink.parse_error(Borrowed("nested forms"));
                     } else {
                         self.close_p_element_in_button_scope();
                         let elem = self.insert_element_for(tag);
-                        if !self.in_html_elem_named(local_name!("template")) {
+                        if !self.in_template_contents() {
                             *self.form_elem.borrow_mut() = Some(elem);
                         }
                     }
@@ -630,7 +639,7 @@ where
                 },
 
                 Token::Tag(tag!(</form>)) => {
-                    if !self.in_html_elem_named(local_name!("template")) {
+                    if !self.in_template_contents() {
                         let Some(node) = self.form_elem.take() else {
                             self.sink
                                 .parse_error(Borrowed("Null form element pointer on </form>"));
@@ -1116,10 +1125,11 @@ where
 
                 Token::Tag(tag @ tag!(<form>)) => {
                     self.unexpected(&tag);
-                    if !self.in_html_elem_named(local_name!("template"))
-                        && self.form_elem.borrow().is_none()
-                    {
-                        *self.form_elem.borrow_mut() = Some(self.insert_and_pop_element_for(tag));
+                    if self.form_elem.borrow().is_none() {
+                        let form = self.insert_and_pop_element_for(tag);
+                        if !self.in_template_contents() {
+                            *self.form_elem.borrow_mut() = Some(form);
+                        }
                     }
                     ProcessResult::Done
                 },

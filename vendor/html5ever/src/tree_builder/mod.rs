@@ -123,6 +123,9 @@ pub struct TreeBuilder<Handle, Sink> {
     /// Frameset-ok flag.
     frameset_ok: Cell<bool>,
 
+    /// Frameset-ok flag outside the outermost open template.
+    outer_frameset_ok: Cell<bool>,
+
     /// Ignore a following U+000A LINE FEED?
     ignore_lf: Cell<bool>,
 
@@ -165,6 +168,7 @@ where
             head_elem: Default::default(),
             form_elem: Default::default(),
             frameset_ok: Cell::new(true),
+            outer_frameset_ok: Cell::new(true),
             ignore_lf: Default::default(),
             foster_parenting: Default::default(),
             context_elem: Default::default(),
@@ -205,6 +209,7 @@ where
             head_elem: Default::default(),
             form_elem: RefCell::new(form_elem),
             frameset_ok: Cell::new(true),
+            outer_frameset_ok: Cell::new(true),
             ignore_lf: Default::default(),
             foster_parenting: Default::default(),
             context_elem: RefCell::new(Some(context_elem)),
@@ -1112,6 +1117,10 @@ where
         *elem_name.ns() == ns!(html) && *elem_name.local_name() == name
     }
 
+    fn in_template_contents(&self) -> bool {
+        !self.template_modes.borrow().is_empty()
+    }
+
     fn in_html_elem_named(&self, name: LocalName) -> bool {
         self.open_elems
             .borrow()
@@ -1385,7 +1394,7 @@ where
         let qname = QualName::new(None, ns, name);
         let form_is_associatable = form_associatable(qname.expanded())
             && self.form_elem.borrow().is_some()
-            && !self.in_html_elem_named(local_name!("template"))
+            && !self.in_template_contents()
             && !(listed(qname.expanded())
                 && attrs
                     .iter()
