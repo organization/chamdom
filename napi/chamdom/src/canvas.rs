@@ -557,6 +557,21 @@ pub fn image_decode(bytes: Uint8Array) -> Vec<u32> {
 }
 
 #[napi(catch_unwind)]
+pub fn media_probe(bytes: Uint8Array) -> Vec<f64> {
+    chamdom::media::probe(&bytes).map_or_else(Vec::new, |info| {
+        let mut values = vec![
+            info.duration,
+            f64::from(info.width),
+            f64::from(info.height),
+            f64::from(info.audio_tracks),
+            f64::from(info.video_tracks),
+        ];
+        values.extend(info.text_tracks.iter().map(|kind| f64::from(*kind as u8)));
+        values
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn image_bitmap(
     image: u32,
     values: Float64Array,

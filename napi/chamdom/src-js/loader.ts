@@ -13,7 +13,7 @@ import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted } from './impl/image.ts'
-import { mediaConnected } from './impl/embedded.ts'
+import { mediaConnected, mediaParserProgress, provideStableState } from './impl/embedded.ts'
 import {
   type ModuleScript,
   fetchExternalModule,
@@ -380,6 +380,10 @@ function evaluate(
   if (ignoreWrites) {
     state.ignoreDestructiveWrites++
   }
+  const checkpoint = session !== undefined && executing === 0
+  if (checkpoint) {
+    provideStableState()
+  }
   executing++
   try {
     if (module) {
@@ -389,6 +393,9 @@ function evaluate(
     }
   } finally {
     executing--
+  }
+  if (checkpoint) {
+    provideStableState()
   }
   if (ignoreWrites) {
     state.ignoreDestructiveWrites--
@@ -641,6 +648,7 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
     checkExpectLinks(document)
     processMutationLog()
     hooks.afterMutation(R)
+    mediaParserProgress(document, step)
     // ponytail: rescans the document for declarative shadow roots after every script, O(nodes × scripts)
     hooks.registerParsedShadowRoots(document)
     cePop(document)
@@ -1197,7 +1205,7 @@ export function syncResources(): void {
     } else if (name === 'selectedcontent') {
       selectedContentConnected(id)
     } else if (name === 'audio' || name === 'video' || name === 'source') {
-      mediaConnected(id)
+      mediaConnected(id, executing === 0 && sessions.has(documentState(ownerDocumentOf(id))))
     } else if (name === 'meta') {
       processPragma(id)
     } else if (name === 'style') {

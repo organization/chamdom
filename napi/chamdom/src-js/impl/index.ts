@@ -110,7 +110,13 @@ import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forge
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
-import { embeddedImplementations, mediaAttributeChanged, mediaChildInserted, mediaChildRemoved } from './embedded.ts'
+import {
+  embeddedImplementations,
+  mediaAttributeChanged,
+  mediaChildInserted,
+  mediaChildRemoved,
+  mediaRemoved,
+} from './embedded.ts'
 import { matrixImplementations } from './matrix.ts'
 import {
   HTMLImageElement,
@@ -412,7 +418,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   canvasAttributeChanged(id, localName)
   imageAttributeChanged(id, localName, oldValue, value)
   if (namespace === null) {
-    mediaAttributeChanged(R, id, localName, value)
+    mediaAttributeChanged(R, id, localName, oldValue, value)
   }
 }
 Object.assign(implementations.Element, ShadowElement)
@@ -870,6 +876,7 @@ hooks.removedFromLog = (node, parent, previous, next) => {
     disconnected(node)
     noteRemovedNode(node)
     focusRemoved(node, parent)
+    mediaRemoved(node)
   }
   pictureChildRemoved(node, parent, next)
   mediaChildRemoved(node, parent, previous)

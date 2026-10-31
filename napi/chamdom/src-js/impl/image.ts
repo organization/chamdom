@@ -634,7 +634,16 @@ export function deferUntilVisible(R: Realm, id: number, load: () => void): boole
   if (!isLazy(id) || nearViewport(id)) {
     return false
   }
-  deferred.set(id, load)
+  const previous = deferred.get(id)
+  deferred.set(
+    id,
+    previous === undefined
+      ? load
+      : () => {
+          previous()
+          load()
+        },
+  )
   scheduleRendering(R)
   return true
 }
