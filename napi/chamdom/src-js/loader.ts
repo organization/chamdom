@@ -1009,11 +1009,29 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
   whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)))
 }
 
-export function startParser(document: number, html: string, scripting: boolean, locations = false): void {
+export function startParser(document: number, html: string, scripting: boolean, locations = false, close = true): void {
   noteMarkup(html)
   binding.openParser(document, scripting, locations)
   binding.parserAppend(document, html)
-  binding.closeParser(document)
+  if (close) {
+    binding.closeParser(document)
+  }
+}
+
+export function feedParser(R: Realm, document: number, text: string, done: boolean): boolean {
+  const session = sessions.get(documentState(document))
+  if (session === undefined || session.scriptCreated || !binding.hasParser(document)) {
+    return false
+  }
+  noteMarkup(text)
+  binding.parserAppend(document, text)
+  if (done) {
+    binding.closeParser(document)
+  }
+  if (session.pending === 0) {
+    resumeParser(R, document, session)
+  }
+  return true
 }
 
 function xmlScripts(document: number): number[] {

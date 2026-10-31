@@ -132,6 +132,15 @@ export function decodeSubresource(bytes: Uint8Array, contentType: string | undef
   return new TextDecoder(encoding ?? 'UTF-8').decode(bytes)
 }
 
+export function streamingEncoding(head: Uint8Array, contentType: string): string | undefined {
+  const transport = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(contentType)?.[1]
+  const encoding =
+    bomEncoding(head) ??
+    (transport === undefined ? undefined : encodingName(transport)) ??
+    prescan(head.subarray(0, 1024))
+  return encoding === 'replacement' ? undefined : encoding
+}
+
 export function decode(
   bytes: Uint8Array,
   contentType: string,
