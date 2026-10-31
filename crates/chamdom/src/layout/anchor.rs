@@ -504,33 +504,41 @@ impl Tree {
         .any(|parent| parent == ancestor)
     }
 
-    fn in_anchor_scope(
+    fn scoping_ancestor(
         &self,
         layout: &DocumentLayout,
-        anchor: NodeId,
+        node: NodeId,
         name: &Atom,
         root: Option<NodeId>,
-        positioned: NodeId,
-    ) -> bool {
+    ) -> Option<NodeId> {
         let all = Atom::from("all");
-        let mut current = Some(anchor);
-        while let Some(node) = current {
-            if let Some(style) = layout.styles.get(&node) {
+        std::iter::successors(Some(node), |&node| self.layout_parent(node)).find(|&node| {
+            layout.styles.get(&node).is_some_and(|style| {
                 let scope = &style.get_box().anchor_scope;
-                if !scope.is_none()
+                !scope.is_none()
                     && scope
                         .value
                         .0
                         .iter()
                         .any(|item| item.0 == all || item.0 == *name)
                     && self.scope_root(node, scope.scope) == root
-                {
-                    return self.flat_contains(node, positioned);
-                }
-            }
-            current = self.layout_parent(node);
-        }
-        true
+            })
+        })
+    }
+
+    fn in_anchor_scope(
+        &self,
+        layout: &DocumentLayout,
+        anchor: NodeId,
+        name: &Atom,
+        (root, reference): (Option<NodeId>, Option<NodeId>),
+        positioned: NodeId,
+    ) -> bool {
+        self.scoping_ancestor(layout, anchor, name, root)
+            .is_none_or(|scope| self.flat_contains(scope, positioned))
+            && self
+                .scoping_ancestor(layout, positioned, name, reference)
+                .is_none_or(|scope| scope == anchor || self.flat_contains(scope, anchor))
     }
 
     fn named_anchor(
@@ -551,7 +559,7 @@ impl Tree {
                     layout,
                     layout.boxes[named.index].element,
                     name,
-                    named.root,
+                    (named.root, reference),
                     element,
                 )
         };
