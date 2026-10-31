@@ -14,7 +14,7 @@ import { processMutationLog } from './observers.ts'
 import { idOfSelf } from './node.ts'
 import { sanitizerConfig } from './sanitizer.ts'
 import { shadowHost } from './shadow.ts'
-import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { firstChildOf, isShadowRootId, kindOf, lastChildOf, nextSiblingOf, parentOf } from './tree.ts'
 
 const PARSER_ERROR_NAMESPACE = 'http://www.mozilla.org/newlayout/xml/parsererror.xml'
 
@@ -71,6 +71,10 @@ export function parseXMLFragment(R: Realm, context: number, markup: string): num
   const parsed = binding.parseXml(`${start}${markup}${end}`)
   if (typeof parsed !== 'number') {
     throw domException(R, 'SyntaxError', `The markup is not well-formed XML: ${parsed}`)
+  }
+  if (firstChildOf(parsed) !== lastChildOf(parsed)) {
+    binding.releaseDocuments([parsed])
+    throw domException(R, 'SyntaxError', 'The markup closes its context element.')
   }
   const fragment = binding.createDocumentFragment(ownerDocumentOf(context))
   let root = firstChildOf(parsed)
