@@ -3310,7 +3310,13 @@ export function controlAttributeChanged(R: Realm, id: number, localName: string,
       }
     }
   } else if ((localName === 'size' || localName === 'multiple') && isHTML(id, 'select')) {
-    resetSelectedness(R, id, localName === 'multiple', () => {})
+    resetSelectedness(R, id, localName === 'multiple', () => {
+      if (localName === 'multiple' && value === null) {
+        for (const option of optionsOf(id).filter(optionSelected).slice(1)) {
+          setSelected(option, false)
+        }
+      }
+    })
   } else if (localName === 'disabled' && isHTML(id, 'option', 'optgroup')) {
     const select = isHTML(id, 'option') ? selectOf(id) : isHTML(parentOf(id), 'select') ? parentOf(id) : 0
     if (select !== 0) {
