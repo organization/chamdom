@@ -30,7 +30,7 @@ use style::stylesheets::{
     CustomMediaEvaluator, DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet,
     StylesheetLoader,
 };
-use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
+use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
 use style::values::{CssUrl, KeyframesName};
@@ -1282,7 +1282,16 @@ impl Tree {
             Some(CssRuleType::Scope) => ParseRelative::ForScope,
             _ => ParseRelative::No,
         };
-        let namespaces = Namespaces::default();
+        let Some(record) = self.sheet(handle) else {
+            return false;
+        };
+        let namespaces = record
+            .sheet
+            .0
+            .contents
+            .read_with(&self.store.style_lock.read())
+            .namespaces
+            .clone();
         let parser = SelectorParser {
             stylesheet_origin: Origin::Author,
             namespaces: &namespaces,
