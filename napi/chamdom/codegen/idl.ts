@@ -40,6 +40,7 @@ export const SPECS = [
   'intersection-observer',
   'css-font-loading',
   'css-fonts',
+  'css-paint-api',
   'css-fonts-5',
   'wai-aria',
   'fullscreen',
