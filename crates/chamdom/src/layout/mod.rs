@@ -1462,7 +1462,17 @@ impl Tree {
             return Vec::new();
         };
         let item = &layout.boxes[root];
-        let shift = self.sticky_shift(layout, self.owner_document(element), root);
+        let mut shift = self.sticky_shift(layout, self.owner_document(element), root);
+        let basis = content_size(item);
+        for ancestor in std::iter::successors(Some(element), |&node| self.layout_parent(node))
+            .take_while(|&ancestor| ancestor != item.element)
+        {
+            if let Some(style) = layout.styles.get(&ancestor) {
+                let offset = relative_offset(style, basis);
+                shift.x += offset.x;
+                shift.y += offset.y;
+            }
+        }
         let shifted = |[x, y, width, height]: [f32; 4]| [x + shift.x, y + shift.y, width, height];
         let Some(text) = item.text.as_deref() else {
             if self.node_type(element) == NodeType::Element {
@@ -1765,6 +1775,26 @@ fn content_size(item: &LayoutBox) -> Size<f32> {
     Size {
         width: (item.layout.size.width - edges.width).max(0.0),
         height: (item.layout.size.height - edges.height).max(0.0),
+    }
+}
+
+fn relative_offset(style: &ComputedValues, basis: Size<f32>) -> Point<f32> {
+    if style.get_box().position != Position::Relative {
+        return Point::ZERO;
+    }
+    let position = style.get_position();
+    let resolve = |value: &Inset, basis: f32| match value {
+        Inset::LengthPercentage(value) => Some(value.resolve(CSSPixelLength::new(basis)).px()),
+        _ => None,
+    };
+    let axis = |start: &Inset, end: &Inset, basis: f32| {
+        resolve(start, basis)
+            .or_else(|| resolve(end, basis).map(|value| -value))
+            .unwrap_or(0.0)
+    };
+    Point {
+        x: axis(&position.left, &position.right, basis.width),
+        y: axis(&position.top, &position.bottom, basis.height),
     }
 }
 
@@ -3339,9 +3369,25 @@ impl Pass<'_> {
                         ..child_inputs
                     },
                 );
+                let relative = if position == taffy::Position::Relative {
+                    let item = &self.boxes[child];
+                    let mode = item.context;
+                    let basis = mode.logical_size(child_parent.map(|size| size.unwrap_or(0.0)));
+                    let offset = relative_offset(&item.style, basis);
+                    match (mode.is_vertical(), mode.is_vertical_lr()) {
+                        (false, _) => offset,
+                        (true, true) => offset.transpose(),
+                        (true, false) => Point {
+                            x: offset.y,
+                            y: -offset.x,
+                        },
+                    }
+                } else {
+                    Point::ZERO
+                };
                 let location = Point {
-                    x: inset.left + inline_box.x + margin.left,
-                    y: inset.top + inline_box.y + margin.top,
+                    x: inset.left + inline_box.x + margin.left + relative.x,
+                    y: inset.top + inline_box.y + margin.top + relative.y,
                 };
                 child_output.oof_candidates.translate(location);
                 output
