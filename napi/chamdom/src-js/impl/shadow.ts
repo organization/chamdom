@@ -64,6 +64,13 @@ const shadowRoots = new Set<number>()
 const assignedSlots = new Map<number, number>()
 const assignedNodes = new Map<number, number[]>()
 const manualAssignments = new Map<number, number[]>()
+let userAgentSlottables: (slot: number) => number[] | null = () => null
+
+export const setUserAgentSlottables = (slottables: (slot: number) => number[] | null): void => {
+  userAgentSlottables = slottables
+}
+
+const manuallyAssigned = (slot: number): number[] => userAgentSlottables(slot) ?? manualAssignments.get(slot) ?? []
 const signalSlots: number[] = []
 
 const isSlot = (id: number): boolean =>
@@ -104,7 +111,7 @@ function findSlot(slottable: number, openOnly: boolean): number {
       continue
     }
     if (info.manual) {
-      if ((manualAssignments.get(id) ?? []).includes(slottable)) {
+      if (manuallyAssigned(id).includes(slottable)) {
         return id
       }
     } else if (slotName(id) === slottableName(slottable)) {
@@ -122,7 +129,7 @@ function findSlottables(slot: number): number[] {
   const host = shadowHost(root)
   const result: number[] = []
   if (shadowInfo(root).manual) {
-    for (const slottable of manualAssignments.get(slot) ?? []) {
+    for (const slottable of manuallyAssigned(slot)) {
       if (parentOf(slottable) === host) {
         result.push(slottable)
       }
