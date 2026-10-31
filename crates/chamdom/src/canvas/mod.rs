@@ -382,6 +382,7 @@ pub struct Context2D {
     stack: Vec<State>,
     layers: Vec<Layer>,
     opaque: bool,
+    generation: u32,
     pub path: CanvasPath,
 }
 
@@ -457,7 +458,12 @@ impl Canvases {
 
     pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
         let context = slot_mut(&mut self.contexts, handle)?;
+        context.generation += 1;
         Some((context, &mut self.shared))
+    }
+
+    pub fn generation(&self, handle: u32) -> u32 {
+        slot(&self.contexts, handle).map_or(0, |context| context.generation)
     }
 
     pub fn snapshot(&mut self, handle: u32) -> Option<Bitmap> {
@@ -736,6 +742,7 @@ impl Context2D {
             stack: Vec::new(),
             layers: Vec::new(),
             opaque: false,
+            generation: 0,
             path: CanvasPath::default(),
         }
     }
