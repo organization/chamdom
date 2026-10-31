@@ -34,6 +34,7 @@ use style::driver::traverse_dom;
 use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::logical_geometry::WritingMode;
 use style::media_queries::{MediaList, MediaType};
 use style::parser::{Parse, ParserContext};
 use style::properties::StyleBuilder;
@@ -67,6 +68,7 @@ use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::FontSize;
 use style::values::specified::color::{ColorScheme, ColorSchemeFlags};
+use style::values::specified::position::PositionTryFallbacksItem;
 use style::values::{AtomIdent, GenericAtomIdent, resolved};
 use style_dom::ElementState;
 use style_traits::ParsingMode;
@@ -701,6 +703,17 @@ impl<'a> TElement for ElementRef<'a> {
             size.map(|size| Au::from_f32_px(size[0])),
             size.map(|size| Au::from_f32_px(size[1])),
         )
+    }
+
+    fn query_anchored_fallback(&self) -> (WritingMode, Option<PositionTryFallbacksItem>) {
+        let store = self.0.store();
+        let node = self.0.node();
+        store
+            .container_fallbacks
+            .get(&store.owner_document(node))
+            .and_then(|fallbacks| fallbacks.get(&node))
+            .cloned()
+            .unwrap_or((WritingMode::empty(), None))
     }
 
     fn query_scroll_state(&self) -> ContainerScrollState {
@@ -2064,7 +2077,7 @@ impl Tree {
         document: NodeId,
         element: NodeId,
         base: &ComputedValues,
-    ) -> Vec<Arc<ComputedValues>> {
+    ) -> Vec<(Arc<ComputedValues>, PositionTryFallbacksItem)> {
         let Some(target) = ElementRef::new(&self.store, element) else {
             return Vec::new();
         };
@@ -2085,6 +2098,7 @@ impl Tree {
                 style
                     .stylist
                     .resolve_position_try(base, &guards, fallbacks.scope, target, item)
+                    .map(|resolved| (resolved, item.clone()))
             })
             .collect();
         thread_state::exit(ThreadState::LAYOUT);
