@@ -573,6 +573,16 @@ function hasScrollingBox(id: number): boolean {
   return overflows(id).some((value) => SCROLLING.has(value))
 }
 
+export function isUserScrollable(id: number): boolean {
+  if (isViewportElement(id) || !hasScrollingBox(id)) {
+    return false
+  }
+  return overflows(id).some(
+    (value, axis) =>
+      (value === 'auto' || value === 'scroll') && scrollSize(id, axis as 0 | 1) > clientSize(id, axis as 0 | 1),
+  )
+}
+
 function scrollElementTo(
   R: Realm,
   self: Platform,
@@ -696,7 +706,7 @@ export function keyboardScroll(R: Realm, node: number, key: string, shift: boole
     scrollValue(self, 'left') + x * direction * step(0),
     scrollValue(self, 'top') + y * direction * step(1),
     undefined,
-    true,
+    unit !== 'end',
   )
 }
 

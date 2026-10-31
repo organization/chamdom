@@ -6,7 +6,8 @@ import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, tie } from '../wrap.ts'
 import { attributeList, getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { blur, focus, isFocusable } from './focus.ts'
+import { blur, containsFocus, focus, isFocusableWithoutScrolling } from './focus.ts'
+import { scrollIntoView } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { parseURL } from './document.ts'
 import { mutations } from './mutations.ts'
@@ -591,13 +592,17 @@ export const HTMLElement = {
     if (parsed !== null && parsed >= -2147483648 && parsed <= 2147483647) {
       return parsed
     }
-    return (isFocusable(id) && !isHTMLName(id, 'dialog')) ||
+    return (isFocusableWithoutScrolling(id) && !isHTMLName(id, 'dialog')) ||
       isHTMLName(id, 'a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea', 'summary')
       ? 0
       : -1
   },
   focus(R: Realm, self: Platform, options: unknown): void {
-    focus(R, idOfSelf(self), options)
+    const id = idOfSelf(self)
+    focus(R, id, options)
+    if ((options as { preventScroll?: boolean } | null | undefined)?.preventScroll !== true && containsFocus(id)) {
+      void scrollIntoView(R, id, { block: 'center', inline: 'center' })
+    }
   },
   blur(R: Realm, self: Platform): void {
     blur(R, idOfSelf(self))

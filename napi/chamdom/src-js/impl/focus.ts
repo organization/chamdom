@@ -32,19 +32,31 @@ import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
+import { isUserScrollable, scrollIntoView } from './geometry.ts'
 
 const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
 
-export function isFocusable(id: number): boolean {
-  if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
-    return false
-  }
-  if (!isBeingRendered(id) || isDisabled(id)) {
-    return false
-  }
-  if (isSlot(id) && binding.computedValue(id, 'display') === 'contents') {
-    return false
-  }
+function canFocus(id: number): boolean {
+  return (
+    kindOf(id) === ELEMENT_NODE &&
+    (read(id, KIND) & CONNECTED) !== 0 &&
+    !isInert(id) &&
+    isBeingRendered(id) &&
+    !isDisabled(id) &&
+    !(isSlot(id) && binding.computedValue(id, 'display') === 'contents')
+  )
+}
+
+export const isFocusable = (id: number): boolean => canFocus(id) && (focusableArea(id) || isFocusableScroller(id))
+
+export const isFocusableWithoutScrolling = (id: number): boolean => canFocus(id) && focusableArea(id)
+
+export function isClickFocusable(element: object): boolean {
+  const id = nodeId(element)
+  return !canFocus(id) || focusableArea(id) || !isFocusableScroller(id)
+}
+
+function focusableArea(id: number): boolean {
   if (getAttributeValue(id, 'tabindex') !== null && /^[\t\n\f\r ]*[-+]?\d/.test(getAttributeValue(id, 'tabindex')!)) {
     return true
   }
@@ -93,6 +105,30 @@ export function isFocusable(id: number): boolean {
   return isEditingHost(id) && (parentOf(id) === 0 || !isEditingHost(parentOf(id)))
 }
 
+function flatChildren(id: number): number[] {
+  const element = kindOf(id) === ELEMENT_NODE
+  const shadow = element ? hooks.shadowRootOf(id) : 0
+  if (shadow !== 0) {
+    return [...childrenOf(shadow)]
+  }
+  if (element && isSlot(id) && isShadowRootId(rootOf(id))) {
+    const assigned = [...childrenOf(hooks.shadowHost(rootOf(id)))].filter((child) => hooks.assignedSlot(child) === id)
+    return assigned.length > 0 ? assigned : [...childrenOf(id)]
+  }
+  return [...childrenOf(id)]
+}
+
+function hasKeyboardFocusableDescendant(id: number): boolean {
+  return flatChildren(id).some(
+    (child) =>
+      kindOf(child) === ELEMENT_NODE &&
+      ((isFocusable(child) && tabIndexOf(child) >= 0) || hasKeyboardFocusableDescendant(child)),
+  )
+}
+
+const isFocusableScroller = (id: number): boolean =>
+  isUserScrollable(id) && (focusedElement(ownerDocumentOf(id)) === id || !hasKeyboardFocusableDescendant(id))
+
 export const focusedElement = (document: number): number => documentState(document).activeElement
 
 function contentDocument(element: number): number {
@@ -117,7 +153,7 @@ const withFocus = new Set<number>()
 
 export const focusedDocuments = (): Set<number> => withFocus
 
-const frameOf = (document: number): Realm['frame'] => {
+export const frameOf = (document: number): Realm['frame'] => {
   const R = documentRealms[document]
   return R !== undefined && R.document === document ? R.frame : undefined
 }
@@ -384,6 +420,18 @@ export function focusRemoved(node: number, parent: number): void {
   }
 }
 
+export function keyboardFocus(R: Realm, id: number, options: object): void {
+  focus(R, id, options)
+  if (containsFocus(id)) {
+    void scrollIntoView(R, id, { block: 'nearest', inline: 'nearest' })
+  }
+}
+
+export function containsFocus(id: number): boolean {
+  const focused = focusedElement(ownerDocumentOf(id))
+  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)
+}
+
 function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
   for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
     if (id === ancestor) {
@@ -544,17 +592,7 @@ export function isInert(id: number): boolean {
 function flatTreeElements(document: number): number[] {
   const elements: number[] = []
   const visit = (node: number): void => {
-    let children = [...childrenOf(node)]
-    const shadow = kindOf(node) === ELEMENT_NODE ? hooks.shadowRootOf(node) : 0
-    if (shadow !== 0) {
-      children = [...childrenOf(shadow)]
-    } else if (kindOf(node) === ELEMENT_NODE && isSlot(node) && isShadowRootId(rootOf(node))) {
-      const assigned = [...childrenOf(hooks.shadowHost(rootOf(node)))].filter(
-        (child) => hooks.assignedSlot(child) === node,
-      )
-      children = assigned.length > 0 ? assigned : children
-    }
-    for (const child of children) {
+    for (const child of flatChildren(node)) {
       if (kindOf(child) === ELEMENT_NODE) {
         elements.push(child)
         visit(child)
@@ -851,7 +889,7 @@ export function navigateSequentially(R: Realm, document: number, backward: boole
       : focused
   const next = navigableCandidate(document, elements, start, backward)
   if (next !== 0) {
-    focus(realmOfNode(next), next, {})
+    keyboardFocus(realmOfNode(next), next, {})
   } else if (focused !== 0) {
     blur(R, focused)
   }
