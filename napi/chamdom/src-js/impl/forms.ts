@@ -558,6 +558,19 @@ function radioGroup(id: number, self = false): number[] {
   return group
 }
 
+export function radiosInserted(root: number): void {
+  if (kindOf(root) !== ELEMENT_NODE) {
+    return
+  }
+  const radios = isHTML(root, 'input') ? [root] : (binding.querySelectorAll(root, 'input[type=radio i]') ?? [])
+  for (const id of radios) {
+    const changed = (read(id, KIND) & CONNECTED) !== 0 || formOwner(id) !== 0
+    if (changed && inputType(id) === 'radio' && isChecked(id)) {
+      setChecked(id, true, peekState(id)?.dirtyChecked ?? false)
+    }
+  }
+}
+
 export function setChecked(id: number, checked: boolean, dirty: boolean): void {
   const state = controlState(id)
   state.checked = checked
@@ -566,6 +579,7 @@ export function setChecked(id: number, checked: boolean, dirty: boolean): void {
     state.dirtyChecked = true
   }
   if (checked && inputType(id) === 'radio') {
+    enableMutationLog()
     for (const other of radioGroup(id)) {
       const otherState = controlState(other)
       otherState.checked = false
