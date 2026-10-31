@@ -35,6 +35,25 @@ pub(super) enum Drawable {
     None,
     Canvas,
     Root,
+    CanvasRoot,
+}
+
+impl Drawable {
+    pub(super) fn is_canvas(self) -> bool {
+        matches!(self, Self::Canvas | Self::CanvasRoot)
+    }
+
+    pub(super) fn is_root(self) -> bool {
+        matches!(self, Self::Root | Self::CanvasRoot)
+    }
+
+    fn with_root(self) -> Self {
+        if self.is_canvas() {
+            Self::CanvasRoot
+        } else {
+            Self::Root
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -77,6 +96,13 @@ enum Item {
         transform: Affine,
         clip: Option<BezPath>,
         alpha: f32,
+    },
+    Pattern {
+        transform: Affine,
+        path: BezPath,
+        rule: Fill,
+        tile: Rect,
+        items: Vec<Item>,
     },
     PushMask {
         transform: Affine,
@@ -217,6 +243,25 @@ impl Snapshot {
                     alpha.to_bits().hash(&mut hasher);
                 }
                 Item::Pop => 5u8.hash(&mut hasher),
+                Item::Pattern {
+                    transform,
+                    path: shape,
+                    rule,
+                    tile,
+                    items,
+                } => {
+                    9u8.hash(&mut hasher);
+                    path(&mut hasher, transform, shape);
+                    matches!(rule, Fill::EvenOdd).hash(&mut hasher);
+                    rect(&mut hasher, transform, tile);
+                    Snapshot {
+                        width: 0.0,
+                        height: 0.0,
+                        items: items.clone(),
+                    }
+                    .fingerprint()
+                    .hash(&mut hasher);
+                }
                 Item::Gradient {
                     transform,
                     path: shape,
@@ -313,8 +358,9 @@ impl Drawables {
 fn is_drawable(tree: &Tree, element: NodeId) -> bool {
     tree.element(element).is_some_and(|record| {
         record
-            .attribute(&ns!(), &LocalName::from("drawable"))
-            .is_some()
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "drawable")
     })
 }
 
@@ -570,7 +616,7 @@ impl<'a> Painter<'a> {
         let mut stack: Vec<usize> = paint_children(layout, index).rev().collect();
         while let Some(child) = stack.pop() {
             let child_box = &layout.boxes[child];
-            if child_box.drawable == Drawable::Root {
+            if child_box.drawable.is_root() {
                 self.items.push(Item::Nested {
                     transform,
                     origin: Point::new(
@@ -1087,13 +1133,93 @@ impl<'a> Painter<'a> {
                 if style.get_inherited_box().visibility == Visibility::Visible
                     && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
                 {
-                    self.svg_shape(child, &style, &path, local, viewport);
+                    self.svg_shape(child, &style, &path, local, viewport, depth);
                 }
             }
         }
         if opacity < 1.0 {
             self.items.push(Item::Pop);
         }
+    }
+
+    fn svg_pattern(
+        &mut self,
+        from: NodeId,
+        url: &str,
+        bounds: Rect,
+        viewport: (f64, f64),
+        depth: usize,
+    ) -> Option<(Rect, Vec<Item>)> {
+        if depth > 16 {
+            return None;
+        }
+        let tree = self.tree;
+        let element = self.svg_reference(from, url)?;
+        let root = self.layout.boxes[self.root].element;
+        if !tree
+            .inclusive_ancestors(element)
+            .any(|ancestor| ancestor == root)
+            || !tree.element(element).is_some_and(|record| {
+                record.name.ns == ns!(svg) && &*record.name.local == "pattern"
+            })
+        {
+            return None;
+        }
+        let attributes = svg_attributes(tree, element);
+        let user_space = attributes
+            .get("patternUnits")
+            .is_some_and(|units| units == "userSpaceOnUse");
+        let value = |key: &str, basis: f64, origin: f64| -> f64 {
+            if user_space {
+                crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
+            } else {
+                origin
+                    + attributes
+                        .get(key)
+                        .and_then(|text| svg_fraction(text))
+                        .unwrap_or(0.0)
+                        * basis
+            }
+        };
+        let (width_basis, height_basis) = if user_space {
+            viewport
+        } else {
+            (bounds.width(), bounds.height())
+        };
+        let (x_origin, y_origin) = if user_space {
+            (0.0, 0.0)
+        } else {
+            (bounds.x0, bounds.y0)
+        };
+        let x = value("x", width_basis, x_origin);
+        let y = value("y", height_basis, y_origin);
+        let width = value("width", width_basis, 0.0);
+        let height = value("height", height_basis, 0.0);
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let view_box = attributes
+            .get("viewBox")
+            .map(|text| crate::canvas::svg::numbers(text))
+            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+        let content = Affine::translate((x, y))
+            * match view_box {
+                Some(values) => {
+                    Affine::scale_non_uniform(width / values[2], height / values[3])
+                        * Affine::translate((-values[0], -values[1]))
+                }
+                None if attributes
+                    .get("patternContentUnits")
+                    .is_some_and(|units| units == "objectBoundingBox") =>
+                {
+                    Affine::scale_non_uniform(bounds.width(), bounds.height())
+                }
+                None => Affine::IDENTITY,
+            };
+        let saved = std::mem::take(&mut self.items);
+        self.svg_children(element, content, viewport, depth + 1);
+        let items = std::mem::replace(&mut self.items, saved);
+        Some((Rect::new(x, y, x + width, y + height), items))
     }
 
     fn svg_reference(&self, from: NodeId, reference: &str) -> Option<NodeId> {
@@ -1221,6 +1347,7 @@ impl<'a> Painter<'a> {
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::too_many_arguments)]
     fn svg_shape(
         &mut self,
         element: NodeId,
@@ -1228,6 +1355,7 @@ impl<'a> Painter<'a> {
         path: &BezPath,
         transform: Affine,
         viewport: (f64, f64),
+        depth: usize,
     ) {
         use style::values::generics::svg::{SVGLength, SVGOpacity, SVGPaintKind};
         let svg = style.get_inherited_svg();
@@ -1235,6 +1363,19 @@ impl<'a> Painter<'a> {
             SVGOpacity::Opacity(value) => value.clamp(0.0, 1.0),
             _ => 1.0,
         };
+        if let SVGPaintKind::PaintServer(url) = &svg.fill.kind
+            && let Some(url) = url.url()
+            && let Some((tile, items)) =
+                self.svg_pattern(element, url.as_str(), path.bounding_box(), viewport, depth)
+        {
+            self.items.push(Item::Pattern {
+                transform,
+                path: path.clone(),
+                rule: fill_rule(svg),
+                tile,
+                items,
+            });
+        }
         if let SVGPaintKind::PaintServer(url) = &svg.fill.kind
             && let Some(url) = url.url()
             && let Some((gradient, paint)) =
@@ -1420,11 +1561,7 @@ fn image_paint(image: StdArc<Pixmap>, repeat: bool) -> PaintType {
 }
 
 impl Snapshot {
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::too_many_lines
-    )]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn rasterize(
         &self,
         canvases: &mut crate::canvas::Canvases,
@@ -1433,154 +1570,42 @@ impl Snapshot {
         source: Rect,
         size: (f64, f64),
     ) -> Bitmap {
-        let space = profile.color_space();
         let width = size.0.ceil().clamp(1.0, MAX_RASTER_SIDE) as u16;
         let height = size.1.ceil().clamp(1.0, MAX_RASTER_SIDE) as u16;
         let scale = Affine::scale_non_uniform(
             f64::from(width) / source.width(),
             f64::from(height) / source.height(),
         ) * Affine::translate((-source.x0, -source.y0));
+        let mut raster = Raster {
+            canvases,
+            contexts,
+            profile,
+            space: profile.color_space(),
+        };
+        let pixmap = raster.render(&self.items, scale, (width, height));
+        Bitmap::new(pixmap, profile.clone())
+    }
+}
+
+struct Raster<'a> {
+    canvases: &'a mut crate::canvas::Canvases,
+    contexts: &'a HashMap<NodeId, (u32, bool)>,
+    profile: &'a StdArc<crate::canvas::Profile>,
+    space: ColorSpace,
+}
+
+impl Raster<'_> {
+    fn render(&mut self, items: &[Item], scale: Affine, (width, height): (u16, u16)) -> Pixmap {
         let mut render = RenderContext::new(width, height);
         let mut resources = Resources::new();
-        for item in &self.items {
-            match item {
-                Item::Fill {
-                    transform,
-                    path,
-                    rule,
-                    color,
-                } => {
-                    render.set_transform(scale * *transform);
-                    render.set_paint_transform(Affine::IDENTITY);
-                    render.set_fill_rule(*rule);
-                    render.set_paint(color.in_space(space));
-                    render.fill_path(path);
-                }
-                Item::Image {
-                    transform,
-                    rect,
-                    image,
-                    extend,
-                } => {
-                    let pixmap = image.pixmap_in(profile);
-                    let mapping = Affine::translate((rect.x0, rect.y0))
-                        * Affine::scale_non_uniform(
-                            rect.width() / f64::from(pixmap.width().max(1)),
-                            rect.height() / f64::from(pixmap.height().max(1)),
-                        );
-                    render.set_transform(scale * *transform);
-                    render.set_paint_transform(mapping);
-                    render.set_fill_rule(Fill::NonZero);
-                    render.set_paint(image_paint(pixmap, extend.is_some()));
-                    render.fill_rect(&extend.unwrap_or(*rect));
-                }
-                Item::Canvas {
-                    transform,
-                    rect,
-                    element,
-                    ..
-                } => {
-                    let Some(&(context, true)) = contexts.get(element) else {
-                        continue;
-                    };
-                    let Some(bitmap) = canvases.snapshot(context) else {
-                        continue;
-                    };
-                    let pixmap = bitmap.pixmap_in(profile);
-                    let mapping = Affine::translate((rect.x0, rect.y0))
-                        * Affine::scale_non_uniform(
-                            rect.width() / f64::from(pixmap.width().max(1)),
-                            rect.height() / f64::from(pixmap.height().max(1)),
-                        );
-                    render.set_transform(scale * *transform);
-                    render.set_paint_transform(mapping);
-                    render.set_fill_rule(Fill::NonZero);
-                    render.set_paint(image_paint(pixmap, false));
-                    render.fill_rect(rect);
-                }
-                Item::Glyphs {
-                    transform,
-                    font,
-                    size,
-                    coords,
-                    glyphs,
-                    color,
-                } => {
-                    render.set_transform(scale * *transform);
-                    render.set_paint_transform(Affine::IDENTITY);
-                    render.set_paint(color.in_space(space));
-                    let _ = render
-                        .glyph_run(&mut resources, font)
-                        .font_size(*size)
-                        .normalized_coords(coords)
-                        .hint(false)
-                        .fill_glyphs(glyphs.iter().copied());
-                }
-                Item::Push {
-                    transform,
-                    clip,
-                    alpha,
-                } => {
-                    render.set_transform(scale * *transform);
-                    render.set_fill_rule(Fill::NonZero);
-                    render.push_layer(clip.as_ref(), None, Some(*alpha), None, None);
-                }
-                Item::Pop => render.pop_layer(),
-                Item::Gradient {
-                    transform,
-                    path,
-                    rule,
-                    gradient,
-                    paint,
-                    alpha,
-                } => {
-                    render.set_transform(scale * *transform);
-                    render.set_paint_transform(*paint);
-                    render.set_fill_rule(*rule);
-                    render.set_paint(PaintType::Gradient(gradient.clone()));
-                    if *alpha < 1.0 {
-                        render.push_layer(None, None, Some(*alpha), None, None);
-                        render.fill_path(path);
-                        render.pop_layer();
-                    } else {
-                        render.fill_path(path);
-                    }
-                }
-                Item::PushMask {
-                    transform,
-                    area,
-                    tile,
-                    image,
-                } => {
-                    let mut layer = RenderContext::new(width, height);
-                    if let Some(image) = image {
-                        let mapping = Affine::translate((tile.x0, tile.y0))
-                            * Affine::scale_non_uniform(
-                                tile.width() / f64::from(image.width().max(1)),
-                                tile.height() / f64::from(image.height().max(1)),
-                            );
-                        layer.set_transform(scale * *transform);
-                        layer.set_paint_transform(mapping);
-                        layer.set_paint(image_paint(image.clone(), true));
-                        layer.fill_rect(area);
-                    }
-                    let mut alpha = Pixmap::new(width, height);
-                    layer.flush();
-                    layer.render_with(
-                        &mut alpha,
-                        &mut Resources::new(),
-                        RasterizerSettings {
-                            render_mode: RenderMode::OptimizeQuality,
-                            target_init: TargetInit::Clear(AlphaColor::TRANSPARENT),
-                            ..RasterizerSettings::default()
-                        },
-                    );
-                    render.set_transform(Affine::IDENTITY);
-                    render.push_layer(None, None, None, Some(Mask::new_alpha(&alpha)), None);
-                }
-                Item::Nested { .. } => {}
-            }
-        }
+        paint_items(
+            self,
+            items,
+            &mut render,
+            &mut resources,
+            scale,
+            (width, height),
+        );
         let mut pixmap = Pixmap::new(width, height);
         render.flush();
         render.render_with(
@@ -1592,7 +1617,192 @@ impl Snapshot {
                 ..RasterizerSettings::default()
             },
         );
-        Bitmap::new(pixmap, profile.clone())
+        pixmap
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::too_many_lines
+)]
+fn paint_items(
+    raster: &mut Raster<'_>,
+    items: &[Item],
+    render: &mut RenderContext,
+    resources: &mut Resources,
+    scale: Affine,
+    (width, height): (u16, u16),
+) {
+    for item in items {
+        match item {
+            Item::Fill {
+                transform,
+                path,
+                rule,
+                color,
+            } => {
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(Affine::IDENTITY);
+                render.set_fill_rule(*rule);
+                render.set_paint(color.in_space(raster.space));
+                render.fill_path(path);
+            }
+            Item::Image {
+                transform,
+                rect,
+                image,
+                extend,
+            } => {
+                let pixmap = image.pixmap_in(raster.profile);
+                let mapping = Affine::translate((rect.x0, rect.y0))
+                    * Affine::scale_non_uniform(
+                        rect.width() / f64::from(pixmap.width().max(1)),
+                        rect.height() / f64::from(pixmap.height().max(1)),
+                    );
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(mapping);
+                render.set_fill_rule(Fill::NonZero);
+                render.set_paint(image_paint(pixmap, extend.is_some()));
+                render.fill_rect(&extend.unwrap_or(*rect));
+            }
+            Item::Canvas {
+                transform,
+                rect,
+                element,
+                ..
+            } => {
+                let Some(&(context, true)) = raster.contexts.get(element) else {
+                    continue;
+                };
+                let Some(bitmap) = raster.canvases.snapshot(context) else {
+                    continue;
+                };
+                let pixmap = bitmap.pixmap_in(raster.profile);
+                let mapping = Affine::translate((rect.x0, rect.y0))
+                    * Affine::scale_non_uniform(
+                        rect.width() / f64::from(pixmap.width().max(1)),
+                        rect.height() / f64::from(pixmap.height().max(1)),
+                    );
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(mapping);
+                render.set_fill_rule(Fill::NonZero);
+                render.set_paint(image_paint(pixmap, false));
+                render.fill_rect(rect);
+            }
+            Item::Glyphs {
+                transform,
+                font,
+                size,
+                coords,
+                glyphs,
+                color,
+            } => {
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(Affine::IDENTITY);
+                render.set_paint(color.in_space(raster.space));
+                let _ = render
+                    .glyph_run(resources, font)
+                    .font_size(*size)
+                    .normalized_coords(coords)
+                    .hint(false)
+                    .fill_glyphs(glyphs.iter().copied());
+            }
+            Item::Push {
+                transform,
+                clip,
+                alpha,
+            } => {
+                render.set_transform(scale * *transform);
+                render.set_fill_rule(Fill::NonZero);
+                render.push_layer(clip.as_ref(), None, Some(*alpha), None, None);
+            }
+            Item::Pop => render.pop_layer(),
+            Item::Pattern {
+                transform,
+                path,
+                rule,
+                tile,
+                items,
+            } => {
+                let [a, b, c, d, _, _] = (scale * *transform).as_coeffs();
+                let density = (a * d - b * c).abs().sqrt().clamp(0.1, 8.0);
+                let tile_width = (tile.width() * density).ceil().clamp(1.0, 2048.0);
+                let tile_height = (tile.height() * density).ceil().clamp(1.0, 2048.0);
+                let pixmap = raster.render(
+                    items,
+                    Affine::scale_non_uniform(
+                        tile_width / tile.width(),
+                        tile_height / tile.height(),
+                    ) * Affine::translate((-tile.x0, -tile.y0)),
+                    (tile_width as u16, tile_height as u16),
+                );
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(
+                    Affine::translate((tile.x0, tile.y0))
+                        * Affine::scale_non_uniform(
+                            tile.width() / tile_width,
+                            tile.height() / tile_height,
+                        ),
+                );
+                render.set_fill_rule(*rule);
+                render.set_paint(image_paint(StdArc::new(pixmap), true));
+                render.fill_path(path);
+            }
+            Item::Gradient {
+                transform,
+                path,
+                rule,
+                gradient,
+                paint,
+                alpha,
+            } => {
+                render.set_transform(scale * *transform);
+                render.set_paint_transform(*paint);
+                render.set_fill_rule(*rule);
+                render.set_paint(PaintType::Gradient(gradient.clone()));
+                if *alpha < 1.0 {
+                    render.push_layer(None, None, Some(*alpha), None, None);
+                    render.fill_path(path);
+                    render.pop_layer();
+                } else {
+                    render.fill_path(path);
+                }
+            }
+            Item::PushMask {
+                transform,
+                area,
+                tile,
+                image,
+            } => {
+                let mut layer = RenderContext::new(width, height);
+                if let Some(image) = image {
+                    let mapping = Affine::translate((tile.x0, tile.y0))
+                        * Affine::scale_non_uniform(
+                            tile.width() / f64::from(image.width().max(1)),
+                            tile.height() / f64::from(image.height().max(1)),
+                        );
+                    layer.set_transform(scale * *transform);
+                    layer.set_paint_transform(mapping);
+                    layer.set_paint(image_paint(image.clone(), true));
+                    layer.fill_rect(area);
+                }
+                let mut alpha = Pixmap::new(width, height);
+                layer.flush();
+                layer.render_with(
+                    &mut alpha,
+                    &mut Resources::new(),
+                    RasterizerSettings {
+                        render_mode: RenderMode::OptimizeQuality,
+                        target_init: TargetInit::Clear(AlphaColor::TRANSPARENT),
+                        ..RasterizerSettings::default()
+                    },
+                );
+                render.set_transform(Affine::IDENTITY);
+                render.push_layer(None, None, None, Some(Mask::new_alpha(&alpha)), None);
+            }
+            Item::Nested { .. } => {}
+        }
     }
 }
 
@@ -1622,16 +1832,16 @@ impl Tree {
             .collect();
         for index in candidates {
             if let Some(canvas) = drawable_canvas_of(layout, index)
-                && layout.boxes[canvas].drawable == Drawable::Canvas
+                && layout.boxes[canvas].drawable.is_canvas()
             {
                 let item = &mut layout.boxes[index];
-                item.drawable = Drawable::Root;
+                item.drawable = item.drawable.with_root();
                 item.flags |= stylo_taffy::StyleFlags::SPAN_ABSOLUTE_CB
                     | stylo_taffy::StyleFlags::SPAN_FIXED_CB;
             }
         }
         for item in &mut layout.boxes {
-            if item.drawable == Drawable::Canvas {
+            if item.drawable.is_canvas() {
                 item.flags |= stylo_taffy::StyleFlags::SPAN_ABSOLUTE_CB
                     | stylo_taffy::StyleFlags::SPAN_FIXED_CB;
             }
@@ -1679,7 +1889,7 @@ impl Tree {
         } else {
             drawable_canvas_of(layout, root)
         }?;
-        if layout.boxes[canvas].drawable != Drawable::Canvas {
+        if !layout.boxes[canvas].drawable.is_canvas() {
             return None;
         }
         let fragments = self.fragments(layout, element);
@@ -1749,7 +1959,7 @@ impl Tree {
                 }
                 continue;
             };
-            if layout.boxes[index].drawable != Drawable::Root
+            if !layout.boxes[index].drawable.is_root()
                 || drawable_canvas_of(layout, index) != Some(canvas)
                 || self.is_inert_below(drawable, element)
             {
@@ -1841,9 +2051,7 @@ impl Tree {
         let mut stack = vec![root];
         while let Some(index) = stack.pop() {
             let item = &layout.boxes[index];
-            if item.drawable == Drawable::Canvas
-                && layout.principal.get(&item.element) == Some(&index)
-            {
+            if item.drawable.is_canvas() && layout.principal.get(&item.element) == Some(&index) {
                 found.push(item.element);
             }
             stack.extend(item.children.iter().rev().copied());
@@ -1865,16 +2073,14 @@ impl Tree {
         let Some(&start) = layout.principal.get(&canvas) else {
             return Vec::new();
         };
-        if layout.boxes[start].drawable != Drawable::Canvas {
+        if !layout.boxes[start].drawable.is_canvas() {
             return Vec::new();
         }
         let mut found = Vec::new();
         let mut stack: Vec<usize> = layout.boxes[start].children.iter().rev().copied().collect();
         while let Some(index) = stack.pop() {
             let item = &layout.boxes[index];
-            if item.drawable == Drawable::Root
-                && layout.principal.get(&item.element) == Some(&index)
-            {
+            if item.drawable.is_root() && layout.principal.get(&item.element) == Some(&index) {
                 found.push(item.element);
             }
             if item.kind != Kind::Replaced {
@@ -1904,7 +2110,7 @@ impl Tree {
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
         let &index = layout.principal.get(&element)?;
-        if layout.boxes[index].drawable != Drawable::Root {
+        if !layout.boxes[index].drawable.is_root() {
             return None;
         }
         let item = &layout.boxes[index];
