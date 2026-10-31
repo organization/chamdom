@@ -846,6 +846,11 @@ impl Tree {
             return Point::ZERO;
         };
         let area = content_box(&layout.boxes[container]);
+        let area = if is_scroll_container(&layout.boxes[container]) {
+            scrollable_overflow(layout, container).map_or(area, |overflow| overflow.union(area))
+        } else {
+            area
+        };
         let outer = border_box(item);
         let margin = item.layout.margin;
         let insets = item.style.get_position();
