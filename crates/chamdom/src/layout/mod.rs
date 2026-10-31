@@ -1,3 +1,5 @@
+mod anchor;
+pub(crate) use anchor::{AnchorMemory, BoxKey};
 pub(crate) mod caret;
 mod fonts;
 pub(crate) mod paint;
@@ -17,6 +19,7 @@ use parley::{
 use style::Atom;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
+use style::dom::TElement;
 use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::style_structs::Font;
 use style::properties::{ComputedValues, LonghandId, PropertyId};
@@ -33,6 +36,7 @@ use style::values::generics::length::GenericLengthPercentageOrAuto;
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Contain, Display, DisplayInside, DisplayOutside};
+use style_dom::ElementState;
 use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
@@ -142,6 +146,16 @@ struct LayoutBox {
     context: WritingMode,
     grid: Option<Box<DetailedGridInfo<Atom>>>,
     drawable: Drawable,
+    candidate: Option<OofCandidate>,
+    anchor_center: Point<Option<f32>>,
+    overflow_limit: Option<Rect<f32>>,
+    layer: Layer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    Document,
+    Top,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -165,6 +179,7 @@ pub(crate) struct DocumentLayout {
     sticky: bool,
     styles: HashMap<NodeId, Arc<ComputedValues>>,
     generated_styles: Generated,
+    anchored: HashMap<usize, anchor::Anchored>,
 }
 
 #[derive(Clone, Copy)]
@@ -612,6 +627,7 @@ impl Tree {
             let mut before_last = None;
             for _ in 0..CONTAINER_PASSES {
                 let (layout, sizes, scroll_states) = self.build_layout(document, root);
+                let anchored = layout.anchored_containers();
                 self.layouts.insert(document, Box::new(layout));
                 if self
                     .store
@@ -623,12 +639,20 @@ impl Tree {
                         .container_scroll_states
                         .get(&document)
                         .map_or(scroll_states.is_empty(), |old| *old == scroll_states)
+                    && self
+                        .store
+                        .container_fallbacks
+                        .get(&document)
+                        .map_or(anchored.is_empty(), |old| *old == anchored)
                 {
                     break;
                 }
-                let current = (sizes, scroll_states);
+                let current = (sizes, scroll_states, anchored);
                 if before_last.as_ref() == Some(&current) {
                     break;
+                }
+                if self.store.container_fallbacks.get(&document) != Some(&current.2) {
+                    self.store.bump_attribute_version();
                 }
                 before_last = Some((
                     self.store
@@ -638,6 +662,10 @@ impl Tree {
                     self.store
                         .container_scroll_states
                         .insert(document, current.1)
+                        .unwrap_or_default(),
+                    self.store
+                        .container_fallbacks
+                        .insert(document, current.2)
                         .unwrap_or_default(),
                 ));
                 if let Some(style) = self.styles.get_mut(&document) {
@@ -697,6 +725,7 @@ impl Tree {
             sticky: false,
             styles: HashMap::new(),
             generated_styles: HashMap::new(),
+            anchored: HashMap::new(),
         };
         layout.sticky = layout
             .boxes
@@ -720,7 +749,10 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
-            self.anchor_select_pickers(&mut layout, width, height);
+            layout.styles = std::mem::take(&mut styles);
+            let memory = std::mem::take(&mut self.anchor_memory);
+            self.anchor_memory = self.position_anchored(&mut layout, document, root_box, memory);
+            styles = std::mem::take(&mut layout.styles);
             for item in &layout.boxes {
                 layout.extent.width = layout
                     .extent
@@ -761,52 +793,6 @@ impl Tree {
         layout.styles = styles;
         layout.generated_styles = generated;
         (layout, sizes, scroll_states)
-    }
-
-    fn anchor_select_pickers(&self, layout: &mut DocumentLayout, width: f32, height: f32) {
-        let pickers: Vec<(NodeId, usize)> = layout
-            .principal
-            .iter()
-            .filter(|&(&node, &index)| {
-                layout.boxes[index].out_of_flow
-                    && !layout.boxes[index]
-                        .style
-                        .get_position()
-                        .position_area
-                        .is_none()
-                    && ElementRef::new(&self.store, node).is_some_and(ElementRef::is_select_picker)
-            })
-            .map(|(&node, &index)| (node, index))
-            .collect();
-        for (node, index) in pickers {
-            let Some(&anchor) = self
-                .shadow_host(self.root(node))
-                .and_then(|host| layout.principal.get(&host))
-            else {
-                continue;
-            };
-            let anchor = border_box(&layout.boxes[anchor]);
-            let size = layout.boxes[index].layout.size;
-            let y = if anchor.bottom + size.height > height && anchor.top >= size.height {
-                anchor.top - size.height
-            } else {
-                anchor.bottom
-            };
-            let x = if anchor.left + size.width > width && anchor.right >= size.width {
-                anchor.right - size.width
-            } else {
-                anchor.left
-            };
-            let location = layout.boxes[index].layout.location;
-            place(
-                &mut layout.boxes,
-                index,
-                Point {
-                    x: x - location.x,
-                    y: y - location.y,
-                },
-            );
-        }
     }
 
     fn is_element_scroller(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> bool {
@@ -936,16 +922,24 @@ impl Tree {
     }
 
     fn sticky_shift(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> Point<f32> {
-        if !layout.sticky {
+        if !layout.sticky && layout.anchored.is_empty() {
             return Point::ZERO;
         }
         std::iter::successors(Some(index), |&parent| layout.boxes[parent].parent).fold(
             Point::ZERO,
             |shift, box_index| {
-                let offset = self.sticky_offset(layout, document, box_index);
+                let sticky = if layout.sticky {
+                    self.sticky_offset(layout, document, box_index)
+                } else {
+                    Point::ZERO
+                };
+                let anchored = layout
+                    .anchored
+                    .get(&box_index)
+                    .map_or(Point::ZERO, |anchored| self.anchor_shift(anchored));
                 Point {
-                    x: shift.x + offset.x,
-                    y: shift.y + offset.y,
+                    x: shift.x + sticky.x + anchored.x,
+                    y: shift.y + sticky.y + anchored.y,
                 }
             },
         )
@@ -1258,6 +1252,14 @@ impl Tree {
             return;
         }
         let document = self.owner_document(element);
+        if self.layouts.get(&document).is_some_and(|layout| {
+            layout
+                .anchored
+                .values()
+                .any(|anchored| anchored.options > 1)
+        }) {
+            self.store.data_version = self.store.data_version.wrapping_add(1);
+        }
         if !self.layout_fresh(document) {
             return;
         }
@@ -1291,13 +1293,8 @@ impl Tree {
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
-        let principal = match pseudo.map(parse_pseudo) {
-            Some(Some(PseudoElement::Before)) => Some(*layout.generated.get(&(element, 0))?),
-            Some(Some(PseudoElement::After)) => Some(*layout.generated.get(&(element, 1))?),
-            Some(Some(PseudoElement::InterestButton)) => {
-                Some(*layout.generated.get(&(element, 2))?)
-            }
-            Some(_) => return None,
+        let principal = match pseudo {
+            Some(_) => Some(layout.box_of(element, pseudo)?),
             None => layout.principal.get(&element).copied(),
         };
         if pseudo.is_some()
@@ -1353,14 +1350,19 @@ impl Tree {
         })
     }
 
-    pub fn resolved_value(&mut self, element: NodeId, property: &str) -> Option<String> {
+    pub fn resolved_value(
+        &mut self,
+        element: NodeId,
+        property: &str,
+        pseudo: Option<&str>,
+    ) -> Option<String> {
         if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
             return None;
         }
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
-        let &index = layout.principal.get(&element)?;
+        let index = layout.box_of(element, pseudo)?;
         let item = &layout.boxes[index];
         let pixels = |value: f32| CSSPixelLength::new(value).to_css_string();
         let size = item.layout.size;
@@ -1540,7 +1542,17 @@ impl Tree {
             return Vec::new();
         };
         let item = &layout.boxes[root];
-        let shift = self.sticky_shift(layout, self.owner_document(element), root);
+        let mut shift = self.sticky_shift(layout, self.owner_document(element), root);
+        let basis = content_size(item);
+        for ancestor in std::iter::successors(Some(element), |&node| self.layout_parent(node))
+            .take_while(|&ancestor| ancestor != item.element)
+        {
+            if let Some(style) = layout.styles.get(&ancestor) {
+                let offset = relative_offset(style, basis);
+                shift.x += offset.x;
+                shift.y += offset.y;
+            }
+        }
         let shifted = |[x, y, width, height]: [f32; 4]| [x + shift.x, y + shift.y, width, height];
         let Some(text) = item.text.as_deref() else {
             if self.node_type(element) == NodeType::Element {
@@ -1871,6 +1883,19 @@ impl Tree {
     }
 }
 
+impl DocumentLayout {
+    fn box_of(&self, element: NodeId, pseudo: Option<&str>) -> Option<usize> {
+        let which = match pseudo.map(parse_pseudo) {
+            None => return self.principal.get(&element).copied(),
+            Some(Some(PseudoElement::Before)) => 0,
+            Some(Some(PseudoElement::After)) => 1,
+            Some(Some(PseudoElement::InterestButton)) => 2,
+            Some(_) => return None,
+        };
+        self.generated.get(&(element, which)).copied()
+    }
+}
+
 fn base_direction(style: &ComputedValues) -> BaseDirection {
     match style.get_inherited_box().direction {
         style::computed_values::direction::T::Rtl => BaseDirection::Rtl,
@@ -1916,6 +1941,26 @@ fn content_size(item: &LayoutBox) -> Size<f32> {
     Size {
         width: (item.layout.size.width - edges.width).max(0.0),
         height: (item.layout.size.height - edges.height).max(0.0),
+    }
+}
+
+fn relative_offset(style: &ComputedValues, basis: Size<f32>) -> Point<f32> {
+    if style.get_box().position != Position::Relative {
+        return Point::ZERO;
+    }
+    let position = style.get_position();
+    let resolve = |value: &Inset, basis: f32| match value {
+        Inset::LengthPercentage(value) => Some(value.resolve(CSSPixelLength::new(basis)).px()),
+        _ => None,
+    };
+    let axis = |start: &Inset, end: &Inset, basis: f32| {
+        resolve(start, basis)
+            .or_else(|| resolve(end, basis).map(|value| -value))
+            .unwrap_or(0.0)
+    };
+    Point {
+        x: axis(&position.left, &position.right, basis.width),
+        y: axis(&position.top, &position.bottom, basis.height),
     }
 }
 
@@ -2004,6 +2049,9 @@ fn grid_area(container: &LayoutBox, item: &LayoutBox, area: Rect<f32>) -> Option
 }
 
 fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
+    if let Some(anchored) = layout.anchored.get(&index) {
+        return anchored.area;
+    }
     let (width, height) = layout.key.viewport;
     let initial = Rect {
         left: 0.0,
@@ -2588,6 +2636,17 @@ impl Builder<'_> {
         kind: Kind,
     ) -> usize {
         let out_of_flow = !anonymous && is_out_of_flow(&style);
+        let layer = if out_of_flow
+            && style.pseudo().is_none()
+            && ElementRef::new(&self.tree.store, element).is_some_and(|record| {
+                record.state().intersects(
+                    ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN,
+                )
+            }) {
+            Layer::Top
+        } else {
+            Layer::Document
+        };
         let intrinsic = if kind == Kind::Replaced {
             replaced_size(self.tree, element, &style).unwrap_or(Size::ZERO)
         } else {
@@ -2621,6 +2680,10 @@ impl Builder<'_> {
             } else {
                 Drawable::None
             },
+            candidate: None,
+            anchor_center: Point { x: None, y: None },
+            overflow_limit: None,
+            layer,
         });
         self.boxes.len() - 1
     }
@@ -3170,6 +3233,16 @@ impl Pass<'_> {
         item.context.is_vertical() != item.style.writing_mode.is_vertical()
     }
 
+    fn reverses_block(&self, node: taffy::NodeId, mut output: LayoutOutput) -> LayoutOutput {
+        let item = &self.boxes[box_index(node)];
+        if item.context.block_start_physical_side()
+            != item.style.writing_mode.block_start_physical_side()
+        {
+            std::mem::swap(&mut output.top_margin, &mut output.bottom_margin);
+        }
+        output
+    }
+
     fn orthogonal_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
         let inputs = LayoutInput {
             axis: inputs.axis.transpose(),
@@ -3281,7 +3354,21 @@ impl Pass<'_> {
             Kind::Flow => compute_block_layout(self, node, inputs, block_context),
         };
         if inputs.run_mode == RunMode::PerformLayout {
+            let mut top_layer = Vec::new();
+            let candidates = output.oof_candidates.take();
+            for &candidate in &candidates {
+                let item = &mut self.boxes[box_index(candidate.node)];
+                item.candidate = Some(candidate);
+                if item.layer == Layer::Top && self.boxes[box_index(node)].parent.is_some() {
+                    top_layer.push(candidate);
+                } else {
+                    output.oof_candidates.push(candidate);
+                }
+            }
             compute_oof_layout(self, node, &mut output);
+            for candidate in top_layer {
+                output.oof_candidates.push(candidate);
+            }
         }
         output
     }
@@ -3463,9 +3550,25 @@ impl Pass<'_> {
                         ..child_inputs
                     },
                 );
+                let relative = if position == taffy::Position::Relative {
+                    let item = &self.boxes[child];
+                    let mode = item.context;
+                    let basis = mode.logical_size(child_parent.map(|size| size.unwrap_or(0.0)));
+                    let offset = relative_offset(&item.style, basis);
+                    match (mode.is_vertical(), mode.is_vertical_lr()) {
+                        (false, _) => offset,
+                        (true, true) => offset.transpose(),
+                        (true, false) => Point {
+                            x: offset.y,
+                            y: -offset.x,
+                        },
+                    }
+                } else {
+                    Point::ZERO
+                };
                 let location = Point {
-                    x: inset.left + inline_box.x + margin.left,
-                    y: inset.top + inline_box.y + margin.top,
+                    x: inset.left + inline_box.x + margin.left + relative.x,
+                    y: inset.top + inline_box.y + margin.top + relative.y,
                 };
                 child_output.oof_candidates.translate(location);
                 output
@@ -3572,11 +3675,12 @@ impl LayoutPartialTree for Pass<'_> {
         if self.is_orthogonal(node) {
             return self.orthogonal_layout(node, inputs);
         }
-        ensure_sufficient_stack(|| {
+        let output = ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, None)
             })
-        })
+        });
+        self.reverses_block(node, output)
     }
 }
 
@@ -3588,6 +3692,14 @@ impl LayoutContainingBlock for Pass<'_> {
 
     fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
         self.item_style(node)
+    }
+
+    fn get_oof_anchor_center(&self, node: taffy::NodeId) -> Point<Option<f32>> {
+        self.boxes[box_index(node)].anchor_center
+    }
+
+    fn get_oof_overflow_limit(&self, node: taffy::NodeId) -> Option<Rect<f32>> {
+        self.boxes[box_index(node)].overflow_limit
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
@@ -3643,11 +3755,12 @@ impl LayoutBlockContainer for Pass<'_> {
         if self.is_orthogonal(node) {
             return self.orthogonal_layout(node, inputs);
         }
-        ensure_sufficient_stack(|| {
+        let output = ensure_sufficient_stack(|| {
             compute_cached_layout(self, node, inputs, |tree, node, inputs| {
                 tree.dispatch(node, inputs, block_context)
             })
-        })
+        });
+        self.reverses_block(node, output)
     }
 }
 
