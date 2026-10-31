@@ -17,7 +17,13 @@ import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
+import {
+  type FetchedResource,
+  type NetworkFetcher,
+  fetchFollowingRedirects,
+  resourceBody,
+  resourceHeader,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
@@ -435,6 +441,7 @@ function navigateFrame(
         )
   const essence = contentType.split(';')[0].trim().toLowerCase()
   const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
+  const image = essence.startsWith('image/') && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = parsed !== undefined
   const document = typeof parsed === 'number' ? parsed : binding.createDocument(xml)
@@ -443,7 +450,7 @@ function navigateFrame(
     document,
     {
       url,
-      contentType: xml ? contentType : plain ? essence : 'text/html',
+      contentType: xml ? contentType : plain || image ? essence : 'text/html',
       encoding,
       readyState: 'loading',
       browsingContext: true,
@@ -471,7 +478,11 @@ function navigateFrame(
   if (!xml) {
     startParser(
       document,
-      plain ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>` : html,
+      plain
+        ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`
+        : image
+          ? `<body style="margin: 0"><img src="${url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">`
+          : html,
       R.runScripts,
     )
   }
@@ -484,6 +495,9 @@ const FRAME_TYPES: Record<string, string> = {
   xht: 'application/xhtml+xml',
   svg: 'image/svg+xml',
 }
+
+const resourceType = (result: Uint8Array | FetchedResource | null): string | undefined =>
+  result === null || result instanceof Uint8Array ? undefined : result.contentType
 
 function frameContentType(url: string): string {
   if (url.startsWith('about:')) {
@@ -552,7 +566,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     (result) =>
       signal.aborted ||
       !current() ||
-      navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
+      navigateFrame(R, url.href, resourceBody(result) ?? '', resourceType(result), {
         initiator,
         refresh: resourceHeader(result, 'refresh'),
       }),
