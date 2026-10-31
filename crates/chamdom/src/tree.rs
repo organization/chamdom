@@ -196,6 +196,7 @@ pub struct Store {
     free_shadow_roots: Vec<u32>,
     adopted: Vec<u32>,
     resources: Vec<u32>,
+    removed_frames: Vec<u32>,
     pub(crate) style_lock: SharedRwLock,
     pub(crate) data_version: u32,
     pub(crate) owner_version: AtomicU32,
@@ -257,6 +258,7 @@ impl Default for Tree {
             log: None,
             adopted: Vec::new(),
             resources: Vec::new(),
+            removed_frames: Vec::new(),
             style_lock: SharedRwLock::new(),
             data_version: 0,
             owner_version: AtomicU32::new(0),
@@ -669,6 +671,14 @@ impl Store {
         std::mem::take(&mut self.resources)
     }
 
+    pub(crate) fn record_removed_frame(&mut self, node: NodeId) {
+        self.removed_frames.push(node.get());
+    }
+
+    pub(crate) fn take_removed_frames(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.removed_frames)
+    }
+
     pub(crate) fn bump_frames_version(&self) {
         let version = &self.header[Header::FramesVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
@@ -678,7 +688,9 @@ impl Store {
         self.element(node).is_some_and(|element| {
             element.name.ns == ns!(html)
                 && (element.name.local == local_name!("iframe")
-                    || element.name.local == local_name!("frame"))
+                    || element.name.local == local_name!("frame")
+                    || element.name.local == local_name!("object")
+                    || element.name.local == local_name!("embed"))
         })
     }
 
@@ -788,6 +800,10 @@ impl Tree {
 
     pub fn take_resources(&mut self) -> Vec<u32> {
         self.store.take_resources()
+    }
+
+    pub fn take_removed_frames(&mut self) -> Vec<u32> {
+        self.store.take_removed_frames()
     }
 
     pub fn is_template_owner(&self, document: NodeId) -> bool {

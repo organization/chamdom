@@ -253,6 +253,9 @@ export function percentDecode(value: string): string {
 }
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
+  if (!hooks.allowedToNavigate(incumbentRealm(R), state.realm)) {
+    throw domException(R, 'SecurityError', 'The navigation is blocked by the sandbox.')
+  }
   if (url.protocol === 'javascript:' && state.realm.frame !== undefined) {
     hooks.navigateForm(state.document, '', url.href, undefined)
     return
@@ -267,7 +270,11 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
   const sameDocument = fragment && url.href.split('#')[0] === current.href.split('#')[0]
   const crossDocument = !sameDocument
   if (crossDocument && !R.urlOnlyNavigation) {
-    R.notImplemented?.(`navigation to ${url.href}`)
+    if (state.realm.frame !== undefined) {
+      hooks.navigateDocument(state.document, url.href)
+    } else {
+      R.notImplemented?.(`navigation to ${url.href}`)
+    }
     return
   }
   const data = runtime(state)
@@ -360,8 +367,13 @@ const Location = {
     }
     navigate(R, state, url, true)
   },
-  reload(R: Realm): void {
-    R.notImplemented?.('location.reload()')
+  reload(R: Realm, self: Platform): void {
+    const state = ownerWindow(self)
+    if (state.realm.frame === undefined) {
+      R.notImplemented?.('location.reload()')
+    } else if (documentURL(state).href !== 'about:blank') {
+      hooks.navigateDocument(state.document, documentURL(state).href)
+    }
   },
 }
 

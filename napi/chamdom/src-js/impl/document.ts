@@ -358,6 +358,21 @@ class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
 export const originOf = (document: number): string => documentState(document).origin ?? documentState(document).url
 
+export function sameOriginDomain(first: number, second: number): boolean {
+  if (first === second) {
+    return true
+  }
+  const [a, b] = [first, second].map((document) => new URL(originOf(document)))
+  if (a.origin === 'null' || b.origin === 'null') {
+    return originOf(first) === originOf(second)
+  }
+  const [domainA, domainB] = [documentState(first).domain, documentState(second).domain]
+  if (domainA !== undefined || domainB !== undefined) {
+    return domainA === domainB && a.protocol === b.protocol
+  }
+  return a.origin === b.origin
+}
+
 function createHTMLDocument(R: Realm, title: string | undefined, creator: number): number {
   const document = newDocument(R, false, { contentType: 'text/html', origin: originOf(creator) })
   mutations.append(R, binding.createDoctype(document, 'html', '', ''), document)

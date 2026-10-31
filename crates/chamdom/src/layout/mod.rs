@@ -275,10 +275,16 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
             height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
         },
-        local_name!("video")
-        | local_name!("iframe")
-        | local_name!("embed")
-        | local_name!("object") => attributes(300.0, 150.0),
+        local_name!("video") | local_name!("iframe") => attributes(300.0, 150.0),
+        local_name!("embed") | local_name!("object") => match tree.image_sizes.get(&element) {
+            Some(&natural) => concrete_size(
+                natural,
+                number_attribute(tree, element, &local_name!("width")),
+                number_attribute(tree, element, &local_name!("height")),
+            ),
+            None if record.name.local == local_name!("embed") => attributes(0.0, 0.0),
+            None => return None,
+        },
         local_name!("input") => {
             let kind = record
                 .attribute(&ns!(), &local_name!("type"))
