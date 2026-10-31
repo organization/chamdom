@@ -568,7 +568,7 @@ function innerInvoke(
     try {
       callUserObject(state.realm, listener.callback, 'handleEvent', state.currentTarget, [eventObject])
     } catch (error) {
-      reportException(state.realm, error)
+      reportException(callbackRealm(listener.callback as object) ?? state.realm, error)
     }
     state.flags &= ~PASSIVE
     if (windowState !== undefined) {
