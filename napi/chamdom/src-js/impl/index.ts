@@ -187,6 +187,7 @@ import {
   assignedSlot,
   fireSlotChanges,
   takeSignalSlots,
+  slotChildrenChanged,
   forgetShadowNodes,
   hasShadowRoots,
   refreshSlots,
@@ -345,6 +346,7 @@ hooks.shadowRootOf = (id) => binding.shadowRoot(id)
 hooks.registerParsedShadowRoots = registerParsedShadowRoots
 hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
+hooks.slotChildrenChanged = slotChildrenChanged
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
