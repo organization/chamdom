@@ -2,12 +2,12 @@ import { MIMEType } from 'node:util'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { delayLoad } from '../loader.ts'
+import { delayLoad, potentialCORS, resourceRequest } from '../loader.ts'
 import { NS_HTML, binding, elementLocalName, isConnected, namespaceOf } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
+import { cancelBody, resourceBody, resourceHeader } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { originOf, parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
@@ -56,8 +56,11 @@ const HAVE_METADATA = 1
 const HAVE_CURRENT_DATA = 2
 const HAVE_FUTURE_DATA = 3
 const HAVE_ENOUGH_DATA = 4
+const MEDIA_ERR_NETWORK = 2
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
 const TIMEUPDATE_INTERVAL = 250
+const PROGRESS_INTERVAL = 350
+const STALL_TIMEOUT = 3000
 
 interface Pending {
   resolve: (value: undefined) => void
@@ -114,6 +117,10 @@ export interface MediaState {
   resume: (() => void) | null
   release: (() => void) | null
   started: boolean
+  stalled: boolean
+  received: number
+  total: number
+  cancel: (() => void) | null
 }
 
 interface AvTrackState {
@@ -182,6 +189,10 @@ export function mediaState(self: Platform): MediaState {
       resume: null,
       release: null,
       started: false,
+      stalled: false,
+      received: 0,
+      total: 0,
+      cancel: null,
     }
     extra.media = state
   }
@@ -435,6 +446,7 @@ function seek(R: Realm, state: MediaState, time: number): void {
         return
       }
       setFlag(state, 'seeking', false)
+      advanceReadyState(R, state)
       timeMarchesOn(R, state, false)
       fireTimeupdate(R, state)
       queueEvent(R, state, 'seeked')
@@ -673,6 +685,16 @@ function loadResource(R: Realm, state: MediaState, source: URL | object, failed:
   const current = (): boolean => state.tasks === tasks
   state.fragmentStart = source instanceof URL ? fragmentStart(source.href) : 0
   const start = (): void => {
+    if (
+      source instanceof URL &&
+      /^https?:$/.test(source.protocol) &&
+      R.fetchStream !== undefined &&
+      R.loadSubresources &&
+      R.loadBinary === undefined
+    ) {
+      streamResource(R, state, source, failed)
+      return
+    }
     void fetchBytes(R, state.id, source).then(
       (bytes) => {
         if (!current()) {
@@ -683,7 +705,10 @@ function loadResource(R: Realm, state: MediaState, source: URL | object, failed:
           failed()
           return
         }
-        queueMediaTask(R, state, () => metadata(R, state, info))
+        queueMediaTask(R, state, () => {
+          metadata(R, state, info)
+          fetched(R, state)
+        })
       },
       () => current() && failed(),
     )
@@ -707,6 +732,122 @@ function loadResource(R: Realm, state: MediaState, source: URL | object, failed:
     return
   }
   start()
+}
+
+function streamResource(R: Realm, state: MediaState, url: URL, failed: () => void): void {
+  const tasks = state.tasks
+  const current = (): boolean => state.tasks === tasks
+  const controller = new AbortController()
+  state.cancel = () => controller.abort()
+  state.received = 0
+  state.total = 0
+  const signal = AbortSignal.any([R.requests.signal, controller.signal])
+  const document = ownerDocumentOf(state.id)
+  const cors = potentialCORS(getAttributeValue(state.id, 'crossorigin'))
+  const request = resourceRequest(document, url.href, '', undefined, undefined, cors)
+  let stall: ReturnType<typeof setTimeout> | undefined
+  const waitForData = (): void => {
+    clearTimeout(stall)
+    stall = setTimeout(
+      () =>
+        queueMediaTask(R, state, () => {
+          state.stalled = true
+          noteStateChange()
+          fire(R, target(state), 'stalled')
+        }),
+      STALL_TIMEOUT,
+    )
+  }
+  const read = async (body: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<void> => {
+    const chunks: Uint8Array[] = []
+    let probed = 0
+    let previous = ''
+    let info: number[] | null = null
+    let progressed = now()
+    waitForData()
+    try {
+      for await (const chunk of body) {
+        if (!current()) {
+          return
+        }
+        waitForData()
+        chunks.push(chunk)
+        state.received += chunk.length
+        if (info === null && state.received >= probed * 2) {
+          probed = state.received
+          const found = binding.mediaProbe(Buffer.concat(chunks))
+          if (found.length >= 5 && found.join() === previous) {
+            info = found
+            queueMediaTask(R, state, () => metadata(R, state, found))
+          }
+          previous = found.join()
+        }
+        if (info !== null) {
+          queueMediaTask(R, state, () => advanceReadyState(R, state))
+        }
+        if (now() - progressed >= PROGRESS_INTERVAL) {
+          progressed = now()
+          queueMediaTask(R, state, () => {
+            state.stalled = false
+            noteStateChange()
+            fire(R, target(state), 'progress')
+          })
+        }
+      }
+    } catch {
+      if (current()) {
+        if (info === null) {
+          failed()
+        } else {
+          networkError(R, state)
+        }
+      }
+      return
+    } finally {
+      clearTimeout(stall)
+    }
+    if (!current()) {
+      return
+    }
+    if (info === null) {
+      const found = binding.mediaProbe(Buffer.concat(chunks))
+      if (found.length < 5) {
+        failed()
+        return
+      }
+      queueMediaTask(R, state, () => metadata(R, state, found))
+    }
+    queueMediaTask(R, state, () => fetched(R, state))
+  }
+  void R.fetchStream!(url.href, wrap(state.id), signal, request).then(
+    (result) => {
+      if (!current()) {
+        if (result !== null) {
+          cancelBody(result.body)
+        }
+        return
+      }
+      if (result === null) {
+        failed()
+        return
+      }
+      state.total = Number(resourceHeader(result, 'content-length') ?? 0) || 0
+      const body = result.body instanceof Uint8Array ? [result.body] : (result.body as AsyncIterable<Uint8Array>)
+      return read(body)
+    },
+    () => current() && failed(),
+  )
+}
+
+function networkError(R: Realm, state: MediaState): void {
+  state.error = create(R, IFACE.MediaError, MediaErrorImpl, [
+    { code: MEDIA_ERR_NETWORK, message: 'The media resource could not be fetched.' },
+  ])
+  setFlag(state, 'networkState', NETWORK_IDLE)
+  queueMediaTask(R, state, () => {
+    delayLoadEvent(state, false)
+    fire(R, target(state), 'error')
+  })
 }
 
 function createAvTracks(R: Realm, state: MediaState, count: number, video: boolean): void {
@@ -806,20 +947,49 @@ function metadata(R: Realm, state: MediaState, info: number[]): void {
   if (!jumped && state.fragmentStart > 0) {
     seek(R, state, state.fragmentStart)
   }
+  advanceReadyState(R, state)
+}
+
+function fetched(R: Realm, state: MediaState): void {
   state.loaded = true
+  state.cancel = null
   advanceReadyState(R, state)
   queueMediaTask(R, state, () => {
+    state.stalled = false
+    noteStateChange()
     fire(R, target(state), 'progress')
     setFlag(state, 'networkState', NETWORK_IDLE)
     fire(R, target(state), 'suspend')
   })
 }
 
+function bufferedEnd(state: MediaState): number {
+  if (state.loaded) {
+    return endOf(state)
+  }
+  return state.total > 0 && Number.isFinite(state.duration)
+    ? state.duration * Math.min(1, state.received / state.total)
+    : 0
+}
+
+function dataReadyState(state: MediaState): number {
+  if (state.loaded) {
+    return HAVE_ENOUGH_DATA
+  }
+  // HACK: without decoding, the buffered range is the share of the bytes received, and a second ahead of the current position counts as future data.
+  const lead = bufferedEnd(state) - currentPosition(state)
+  return lead >= 1 ? HAVE_FUTURE_DATA : lead > 0 ? HAVE_CURRENT_DATA : HAVE_METADATA
+}
+
 export function advanceReadyState(R: Realm, state: MediaState): void {
-  if (!state.loaded || state.readyState === HAVE_NOTHING) {
+  if (state.readyState === HAVE_NOTHING) {
     return
   }
-  setReadyState(R, state, textTracksReady(state) ? HAVE_ENOUGH_DATA : HAVE_CURRENT_DATA)
+  setReadyState(
+    R,
+    state,
+    Math.min(dataReadyState(state), textTracksReady(state) ? HAVE_ENOUGH_DATA : HAVE_CURRENT_DATA),
+  )
 }
 
 function selectResource(R: Realm, state: MediaState): void {
@@ -945,7 +1115,7 @@ export function mediaFlags(id: number): {
     paused: state.paused,
     seeking: state.seeking,
     buffering,
-    stalled: false,
+    stalled: buffering && state.stalled,
     muted: isMuted(state),
   }
 }
@@ -1104,6 +1274,10 @@ function canPlayType(type: string): string {
 
 function load(R: Realm, state: MediaState): void {
   state.started = true
+  state.cancel?.()
+  state.cancel = null
+  state.stalled = false
+  noteStateChange()
   state.tasks++
   state.seeks++
   for (const settle of state.settles.splice(0)) {
@@ -1293,8 +1467,8 @@ const HTMLMediaElement = {
   get_preload: (_: Realm, self: Platform) => enumerated(idOfSelf(self), 'preload', PRELOAD, 'metadata', 'metadata'),
   set_preload: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'preload', value),
   get_buffered(R: Realm, self: Platform): object {
-    const state = self$(self)
-    return timeRanges(R, state.loaded && state.duration > 0 ? [[0, state.duration]] : [])
+    const end = bufferedEnd(self$(self))
+    return timeRanges(R, end > 0 ? [[0, end]] : [])
   },
   load: (R: Realm, self: Platform) => load(R, self$(self)),
   canPlayType: (_: Realm, _self: Platform, type: string) => canPlayType(type),
