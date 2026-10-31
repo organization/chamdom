@@ -26,7 +26,7 @@ pub use dom::{
     LOG_ADOPTED, LOG_INSERTED, LOG_MOVE_REMOVE, LOG_MOVED, LOG_RANGE_INSERT, LOG_RECORD, LOG_REMOVE,
 };
 pub use element::{Attribute, ElementRecord, qualified_name};
-pub use escape::{escape_attribute, escape_text};
+pub use escape::{character_reference, escape_attribute, escape_text};
 pub use html5ever::{LocalName, Namespace, Prefix, QualName};
 pub use layout::Metrics;
 pub use names::{

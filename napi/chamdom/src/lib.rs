@@ -1142,6 +1142,20 @@ pub fn register_font(
     )
 }
 
+#[napi(object)]
+pub struct CharacterReference {
+    pub length: u32,
+    pub value: String,
+}
+
+#[napi(catch_unwind)]
+pub fn character_reference(input: String) -> Option<CharacterReference> {
+    chamdom::character_reference(&input).map(|(length, value)| CharacterReference {
+        length: u32::try_from(length).unwrap_or(u32::MAX),
+        value,
+    })
+}
+
 #[napi(catch_unwind)]
 #[allow(clippy::cast_possible_truncation)]
 pub fn set_image_size(element: u32, natural: Option<Vec<f64>>) {
