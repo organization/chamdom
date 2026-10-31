@@ -351,6 +351,7 @@ const PSEUDOS = new Set([
   'backdrop',
   'selection',
   'file-selector-button',
+  'column',
 ])
 const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter'])
 
