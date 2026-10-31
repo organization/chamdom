@@ -19,6 +19,7 @@ use parley::{
 use style::Atom;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
+use style::dom::TElement;
 use style::logical_geometry::{PhysicalSide, WritingMode};
 use style::properties::{ComputedValues, LonghandId, PropertyId};
 use style::selector_parser::PseudoElement;
@@ -34,6 +35,7 @@ use style::values::generics::length::GenericLengthPercentageOrAuto;
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
 use style::values::specified::box_::{Contain, Display, DisplayInside, DisplayOutside};
+use style_dom::ElementState;
 use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
@@ -53,6 +55,7 @@ use self::table::TableWrapper;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
+use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
@@ -116,6 +119,13 @@ struct LayoutBox {
     candidate: Option<OofCandidate>,
     anchor_center: Point<Option<f32>>,
     overflow_limit: Option<Rect<f32>>,
+    layer: Layer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    Document,
+    Top,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2498,6 +2508,17 @@ impl Builder<'_> {
         kind: Kind,
     ) -> usize {
         let out_of_flow = !anonymous && is_out_of_flow(&style);
+        let layer = if out_of_flow
+            && style.pseudo().is_none()
+            && ElementRef::new(&self.tree.store, element).is_some_and(|record| {
+                record.state().intersects(
+                    ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN,
+                )
+            }) {
+            Layer::Top
+        } else {
+            Layer::Document
+        };
         let intrinsic = if kind == Kind::Replaced {
             replaced_size(self.tree, element, &style).unwrap_or(Size::ZERO)
         } else {
@@ -2534,6 +2555,7 @@ impl Builder<'_> {
             candidate: None,
             anchor_center: Point { x: None, y: None },
             overflow_limit: None,
+            layer,
         });
         self.boxes.len() - 1
     }
@@ -3217,10 +3239,21 @@ impl Pass<'_> {
             Kind::Flow => compute_block_layout(self, node, inputs, block_context),
         };
         if inputs.run_mode == RunMode::PerformLayout {
-            for candidate in &output.oof_candidates {
-                self.boxes[box_index(candidate.node)].candidate = Some(*candidate);
+            let mut top_layer = Vec::new();
+            let candidates = output.oof_candidates.take();
+            for &candidate in &candidates {
+                let item = &mut self.boxes[box_index(candidate.node)];
+                item.candidate = Some(candidate);
+                if item.layer == Layer::Top && self.boxes[box_index(node)].parent.is_some() {
+                    top_layer.push(candidate);
+                } else {
+                    output.oof_candidates.push(candidate);
+                }
             }
             compute_oof_layout(self, node, &mut output);
+            for candidate in top_layer {
+                output.oof_candidates.push(candidate);
+            }
         }
         output
     }
