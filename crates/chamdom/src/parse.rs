@@ -1199,12 +1199,18 @@ fn run_parser(builder: TreeBuilder<NodeId, Sink>, options: TokenizerOpts, html: 
 }
 
 impl Tree {
+    pub fn set_allow_declarative_shadow_roots(&mut self, document: NodeId, allow: bool) {
+        self.store
+            .document_mut(document)
+            .allow_declarative_shadow_roots = allow;
+    }
+
     pub fn set_safe_sanitizer(&mut self, sanitizer: Sanitizer) {
         self.safe_sanitizer = Some(Rc::new(sanitizer));
     }
 
     pub fn parse_html_document(&mut self, html: &str, scripting: bool) -> NodeId {
-        self.parse_html_document_with(html, scripting, None)
+        self.parse_html_document_with(html, scripting, None, true)
     }
 
     pub fn parse_html_document_with(
@@ -1212,10 +1218,14 @@ impl Tree {
         html: &str,
         scripting: bool,
         sanitizer: Option<Sanitizer>,
+        allow_shadow_roots: bool,
     ) -> NodeId {
         let log = self.suspend_mutation_log();
         let document = self.create_document(false);
-        let mut sink = Sink::new(self, document, true);
+        self.store
+            .document_mut(document)
+            .allow_declarative_shadow_roots = allow_shadow_roots;
+        let mut sink = Sink::new(self, document, allow_shadow_roots);
         sink.sanitizer = sanitizer;
         let options = options(scripting);
         run_parser(
@@ -1255,7 +1265,8 @@ impl Tree {
 
     pub fn open_parser(&mut self, document: NodeId, scripting: bool, locations: bool) {
         let options = options(scripting);
-        let mut sink = Sink::new(self, document, true);
+        let allow_shadow_roots = self.document(document).allow_declarative_shadow_roots;
+        let mut sink = Sink::new(self, document, allow_shadow_roots);
         *sink.tree.borrow_mut() = None;
         sink.locator = locations.then(Locator::new);
         let parser = DocumentParser {

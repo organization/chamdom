@@ -193,8 +193,11 @@ pub fn prescan_meta_charset(text: String) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn parse_html(html: String, scripting: bool) -> u32 {
-    with(|tree| tree.parse_html_document(&html, scripting).get())
+pub fn parse_html(html: String, scripting: bool, allow_shadow_roots: Option<bool>) -> u32 {
+    with(|tree| {
+        tree.parse_html_document_with(&html, scripting, None, allow_shadow_roots != Some(false))
+            .get()
+    })
 }
 
 #[napi(object)]
@@ -287,7 +290,7 @@ pub fn set_safe_sanitizer(config: SanitizerInput) {
 #[napi(catch_unwind)]
 pub fn parse_html_sanitized(html: String, config: Option<SanitizerInput>) -> u32 {
     with(|tree| {
-        tree.parse_html_document_with(&html, false, config.map(sanitizer))
+        tree.parse_html_document_with(&html, false, config.map(sanitizer), true)
             .get()
     })
 }
@@ -312,8 +315,18 @@ pub fn parse_fragment(
 }
 
 #[napi(catch_unwind)]
-pub fn open_parser(document: u32, scripting: bool, locations: Option<bool>) {
-    with(|tree| tree.open_parser(node(document), scripting, locations == Some(true)));
+pub fn open_parser(
+    document: u32,
+    scripting: bool,
+    locations: Option<bool>,
+    allow_shadow_roots: Option<bool>,
+) {
+    with(|tree| {
+        if let Some(allow) = allow_shadow_roots {
+            tree.set_allow_declarative_shadow_roots(node(document), allow);
+        }
+        tree.open_parser(node(document), scripting, locations == Some(true));
+    });
 }
 
 #[napi(object)]
