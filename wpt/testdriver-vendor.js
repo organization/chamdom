@@ -11,6 +11,15 @@
 
   const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
 
+  function inActiveChain(node) {
+    for (let active = document.activeElement; active !== null; active = active.shadowRoot?.activeElement ?? null) {
+      if (active === node) {
+        return true
+      }
+    }
+    return false
+  }
+
   function containsFocus(node) {
     let active = document.activeElement
     while (active?.shadowRoot?.activeElement) {
@@ -24,13 +33,13 @@
     return false
   }
 
-  function focusFrom(target) {
+  function focusFrom(target, keys = false) {
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
         continue
       }
       node.focus({ preventScroll: true })
-      if (node.matches(':focus-within') || containsFocus(node)) {
+      if (keys ? node.matches(':focus-within') || containsFocus(node) : inActiveChain(node)) {
         return
       }
     }
@@ -187,7 +196,7 @@
 
   internal.send_keys = async (element, keys) => {
     if (document.activeElement !== element) {
-      focusFrom(element)
+      focusFrom(element, true)
     }
     for (const char of keys) {
       keyDown(char)
