@@ -33,6 +33,7 @@ use style::values::computed::TimingFunction;
 use style::values::generics::easing::{BeforeFlag, TimingKeyword};
 use style::values::specified::TimingFunction as SpecifiedTimingFunction;
 use style::values::specified::TransitionBehavior;
+use style::values::specified::animation::TimelineRangeName;
 use style::values::specified::position::PositionTryFallbacksTryTactic;
 use style_traits::{ParsingMode, ToCss};
 
@@ -41,13 +42,12 @@ use crate::tree::{NodeId, Tree};
 
 pub(crate) type Key = (NodeId, Option<PseudoElement>);
 
-type KeyframeText = (f64, String, Option<Composite>, Vec<(String, String)>);
-
-type ValueGroup = (
+type KeyframeText = (
     f64,
-    TimingFunction,
+    Option<(usize, f64)>,
+    String,
     Option<Composite>,
-    Vec<(OwnedPropertyDeclarationId, AnimationValue)>,
+    Vec<(String, String)>,
 );
 
 type PseudoStyle = (Option<PseudoElement>, Arc<ComputedValues>);
@@ -318,6 +318,7 @@ pub fn animatable_property(name: &str) -> Option<String> {
 
 pub struct Keyframe {
     pub offset: f64,
+    pub range: Option<(usize, f64)>,
     pub easing: TimingFunction,
     pub composite: Option<Composite>,
     pub block: PropertyDeclarationBlock,
@@ -367,6 +368,7 @@ pub struct Animation {
     pub effect: Option<u32>,
     pub timeline: Option<(u32, f64)>,
     pub range: Option<(f64, f64)>,
+    pub named: Option<Box<[f64; 14]>>,
     pub removed: bool,
     pub start: Option<f64>,
     pub hold: Option<f64>,
@@ -575,10 +577,10 @@ fn apply_frames(
         if specific.is_empty() {
             continue;
         }
-        if !specific.iter().any(|frame| frame.0 == 0.0) {
+        if !specific.iter().any(|frame| frame.0 <= 0.0) {
             specific.insert(0, (0.0, &linear, Composite::Add, None));
         }
-        if !specific.iter().any(|frame| frame.0 == 1.0) {
+        if !specific.iter().any(|frame| frame.0 >= 1.0) {
             specific.push((1.0, &linear, Composite::Add, None));
         }
         let composited = |index: usize| -> AnimationValue {
@@ -741,6 +743,7 @@ impl Animations {
                 effect: None,
                 timeline: None,
                 range: None,
+                named: None,
                 removed: false,
                 start: None,
                 hold: None,
@@ -869,6 +872,16 @@ impl Animations {
         if let Some(document) = document {
             self.documents.insert(document);
         }
+        changed
+    }
+
+    pub fn set_animation_named_ranges(&mut self, id: u32, values: &[f64]) -> bool {
+        let Some(animation) = self.records.get_mut(&id) else {
+            return false;
+        };
+        let named = <[f64; 14]>::try_from(values).ok().map(Box::new);
+        let changed = animation.named != named;
+        animation.named = named;
         changed
     }
 
@@ -1309,6 +1322,7 @@ impl Animations {
                 effect: Some(effect),
                 timeline: Some((cx.document.get(), 0.0)),
                 range: None,
+                named: None,
                 removed: false,
                 start: None,
                 hold: Some(0.0),
@@ -1352,10 +1366,6 @@ impl Animations {
         } = &mut animation.kind
         {
             *current = index;
-            if *style_paused != paused {
-                *style_paused = paused;
-                self.changes.push(Change::PlayState { id, paused });
-            }
             let values = [
                 ui.animation_timeline_mod(index).to_css_string(),
                 ui.animation_range_start_mod(index).to_css_string(),
@@ -1364,6 +1374,10 @@ impl Animations {
             if *timeline != values {
                 timeline.clone_from(&values);
                 self.changes.push(Change::Timeline { id, values });
+            }
+            if *style_paused != paused {
+                *style_paused = paused;
+                self.changes.push(Change::PlayState { id, paused });
             }
         }
         let Some(effect) = animation
@@ -1463,7 +1477,15 @@ impl Animations {
             let Some(progress) = timing.progress else {
                 continue;
             };
-            let frames = Self::frames(cx, element, key.1.as_ref(), effect, base, parents);
+            let frames = Self::frames(
+                cx,
+                element,
+                key.1.as_ref(),
+                effect,
+                base,
+                parents,
+                animation.named.as_deref(),
+            );
             apply_frames(
                 &frames,
                 progress,
@@ -1475,7 +1497,7 @@ impl Animations {
         (!map.is_empty()).then(|| PropertyDeclarationBlock::from_animation_value_map(&map))
     }
 
-    #[allow(clippy::float_cmp)]
+    #[allow(clippy::too_many_arguments)]
     fn frames(
         cx: &Cx<'_>,
         element: ElementRef<'_>,
@@ -1483,22 +1505,44 @@ impl Animations {
         effect: &Effect,
         base: &ComputedValues,
         parents: (Option<&ComputedValues>, Option<&ComputedValues>),
+        named: Option<&[f64; 14]>,
+    ) -> Vec<Frame> {
+        let mut frames = Self::unsorted_frames(cx, element, pseudo, effect, base, parents, named);
+        frames.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        frames
+    }
+
+    #[allow(clippy::float_cmp, clippy::too_many_arguments)]
+    fn unsorted_frames(
+        cx: &Cx<'_>,
+        element: ElementRef<'_>,
+        pseudo: Option<&PseudoElement>,
+        effect: &Effect,
+        base: &ComputedValues,
+        parents: (Option<&ComputedValues>, Option<&ComputedValues>),
+        named: Option<&[f64; 14]>,
     ) -> Vec<Frame> {
         match &effect.keyframes {
             Keyframes::Script(keyframes) => keyframes
                 .iter()
-                .map(|keyframe| Frame {
-                    offset: keyframe.offset,
-                    easing: keyframe.easing.clone(),
-                    composite: keyframe.composite.unwrap_or(effect.composite),
-                    values: block_values(
-                        cx,
-                        element,
-                        pseudo,
-                        base,
-                        parents,
-                        animatable_block(keyframe.block.declarations().iter()),
-                    ),
+                .filter_map(|keyframe| {
+                    let offset = match keyframe.range {
+                        Some((index, fraction)) => timeline_offset(named, index, fraction)?,
+                        None => keyframe.offset,
+                    };
+                    Some(Frame {
+                        offset,
+                        easing: keyframe.easing.clone(),
+                        composite: keyframe.composite.unwrap_or(effect.composite),
+                        values: block_values(
+                            cx,
+                            element,
+                            pseudo,
+                            base,
+                            parents,
+                            animatable_block(keyframe.block.declarations().iter()),
+                        ),
+                    })
                 })
                 .collect(),
             Keyframes::Transition(frames) => vec![
@@ -1522,11 +1566,22 @@ impl Animations {
                 let guard = &cx.guards.author;
                 let mut groups: Vec<(f64, TimingFunction, Composite, PropertyDeclarationBlock)> =
                     Vec::new();
-                for step in &keyframes.steps {
+                for step in keyframes
+                    .steps
+                    .iter()
+                    .chain(&keyframes.steps_with_range_name)
+                {
                     let KeyframesStepValue::Declarations { block } = &step.value else {
                         continue;
                     };
-                    let offset = f64::from(step.start_offset.percentage.0);
+                    let percentage = f64::from(step.start_offset.percentage.0);
+                    let offset = match range_index(step.start_offset.range_name) {
+                        Some(index) => match timeline_offset(named, index, percentage) {
+                            Some(offset) => offset,
+                            None => continue,
+                        },
+                        None => percentage,
+                    };
                     let easing = step.get_animation_timing_function(guard).map_or_else(
                         || effect.css_easing.clone(),
                         |easing| easing.to_computed_value_without_context(),
@@ -1848,6 +1903,7 @@ impl Animations {
                 effect: Some(effect),
                 timeline: Some((cx.document.get(), 0.0)),
                 range: None,
+                named: None,
                 removed: false,
                 start: None,
                 hold: Some(0.0),
@@ -1901,7 +1957,15 @@ impl Animations {
             else {
                 continue;
             };
-            let frames = Self::frames(cx, element, key.1.as_ref(), candidate_effect, base, parents);
+            let frames = Self::frames(
+                cx,
+                element,
+                key.1.as_ref(),
+                candidate_effect,
+                base,
+                parents,
+                candidate.named.as_deref(),
+            );
             if other == id {
                 for frame in &frames {
                     for (property, _) in &frame.values {
@@ -1946,9 +2010,9 @@ impl Animations {
     pub fn keyframe_texts(
         &self,
         cx: Option<(&Cx<'_>, ElementRef<'_>, &ComputedValues, Parents<'_>)>,
-        effect: u32,
+        id: u32,
     ) -> Vec<KeyframeText> {
-        let Some(effect) = self.effects.get(&effect) else {
+        let Some(effect) = self.effects.get(&id) else {
             return Vec::new();
         };
         match &effect.keyframes {
@@ -1956,14 +2020,20 @@ impl Animations {
                 let Some((cx, element, base, parents)) = cx else {
                     return Vec::new();
                 };
-                css_keyframe_groups(cx, element, effect, name, base, parents)
+                let named = self
+                    .users
+                    .get(&id)
+                    .and_then(|animation| self.records.get(animation)?.named.as_deref());
+                css_keyframe_groups(cx, element, effect, name, base, parents, named)
                     .into_iter()
-                    .map(|(offset, easing, composite, values)| {
+                    .map(|group| {
                         (
-                            offset,
-                            easing.to_css_string(),
-                            composite,
-                            values
+                            group.offset,
+                            group.range,
+                            group.easing.to_css_string(),
+                            group.composite,
+                            group
+                                .values
                                 .iter()
                                 .map(|(property, value)| {
                                     (property_name(property), serialize_value(property, value))
@@ -1981,6 +2051,7 @@ impl Animations {
             .map(|(offset, value, easing)| {
                 (
                     offset,
+                    None,
                     easing,
                     None,
                     vec![(
@@ -2063,7 +2134,15 @@ pub(crate) fn recascade(
 
 type Parents<'a> = (Option<&'a ComputedValues>, Option<&'a ComputedValues>);
 
-#[allow(clippy::float_cmp)]
+struct KeyframeGroup {
+    offset: f64,
+    range: Option<(usize, f64)>,
+    easing: TimingFunction,
+    composite: Option<Composite>,
+    values: Vec<(OwnedPropertyDeclarationId, AnimationValue)>,
+}
+
+#[allow(clippy::float_cmp, clippy::too_many_lines)]
 fn css_keyframe_groups(
     cx: &Cx<'_>,
     element: ElementRef<'_>,
@@ -2071,19 +2150,26 @@ fn css_keyframe_groups(
     name: &Atom,
     base: &ComputedValues,
     parents: Parents<'_>,
-) -> Vec<ValueGroup> {
+    named: Option<&[f64; 14]>,
+) -> Vec<KeyframeGroup> {
     let Some(keyframes) = cx.stylist.lookup_keyframes(name, element) else {
         return Vec::new();
     };
     let pseudo = effect.target.and_then(|(_, pseudo)| pseudo);
     let guard = &cx.guards.author;
-    let mut groups: Vec<ValueGroup> = Vec::new();
+    let mut groups: Vec<KeyframeGroup> = Vec::new();
+    let mut ranged: Vec<KeyframeGroup> = Vec::new();
     let mut animated: Vec<OwnedPropertyDeclarationId> = Vec::new();
-    for step in &keyframes.steps {
+    for step in keyframes
+        .steps
+        .iter()
+        .chain(&keyframes.steps_with_range_name)
+    {
         let KeyframesStepValue::Declarations { block } = &step.value else {
             continue;
         };
-        let offset = f64::from(step.start_offset.percentage.0);
+        let percentage = f64::from(step.start_offset.percentage.0);
+        let range = range_index(step.start_offset.range_name).map(|index| (index, percentage));
         let easing = step.get_animation_timing_function(guard).map_or_else(
             || effect.css_easing.clone(),
             |easing| easing.to_computed_value_without_context(),
@@ -2104,32 +2190,69 @@ fn css_keyframe_groups(
                     }),
             ),
         );
+        for (property, _) in &values {
+            if !animated.contains(property) {
+                animated.push(property.clone());
+            }
+        }
+        if let Some((index, fraction)) = range {
+            let mut merged = Vec::new();
+            if let Some(position) = ranged.iter().position(|group| {
+                group.range == range && group.easing == easing && group.composite == composite
+            }) {
+                merged = ranged.remove(position).values;
+            }
+            for (property, value) in values {
+                merged.retain(|(other, _)| *other != property);
+                merged.push((property, value));
+            }
+            ranged.push(KeyframeGroup {
+                offset: timeline_offset(named, index, fraction).unwrap_or(f64::NAN),
+                range,
+                easing,
+                composite,
+                values: merged,
+            });
+            continue;
+        }
         let index = groups
             .iter()
-            .position(|group| group.0 == offset && group.1 == easing && group.2 == composite)
+            .position(|group| {
+                group.offset == percentage && group.easing == easing && group.composite == composite
+            })
             .unwrap_or_else(|| {
-                groups.push((offset, easing, composite, Vec::new()));
+                groups.push(KeyframeGroup {
+                    offset: percentage,
+                    range: None,
+                    easing,
+                    composite,
+                    values: Vec::new(),
+                });
                 groups.len() - 1
             });
         for (property, value) in values {
-            for group in groups.iter_mut().filter(|group| group.0 == offset) {
-                group.3.retain(|(other, _)| *other != property);
+            for group in groups.iter_mut().filter(|group| group.offset == percentage) {
+                group.values.retain(|(other, _)| *other != property);
             }
-            if !animated.contains(&property) {
-                animated.push(property.clone());
-            }
-            groups[index].3.push((property, value));
+            groups[index].values.push((property, value));
         }
     }
     if animated.is_empty() {
         return Vec::new();
     }
     for offset in [0.0, 1.0] {
+        let reaches = |group: &KeyframeGroup| {
+            if offset == 0.0 {
+                group.offset <= 0.0
+            } else {
+                group.offset >= 1.0
+            }
+        };
         let missing: Vec<(OwnedPropertyDeclarationId, AnimationValue)> = animated
             .iter()
             .filter(|property| {
-                !groups.iter().any(|group| {
-                    group.0 == offset && group.3.iter().any(|(other, _)| other == *property)
+                !groups.iter().chain(&ranged).any(|group| {
+                    reaches(group) && group.values.iter().any(|(other, _)| other == *property)
                 })
             })
             .filter_map(|property| {
@@ -2140,28 +2263,59 @@ fn css_keyframe_groups(
         if missing.is_empty() {
             continue;
         }
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|group| group.0 == offset && group.1 == effect.css_easing && group.2.is_none())
-        {
-            group.3.extend(missing);
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group.offset == offset && group.easing == effect.css_easing && group.composite.is_none()
+        }) {
+            group.values.extend(missing);
             continue;
         }
         let at = groups
             .iter()
-            .rposition(|group| group.0 <= offset)
+            .rposition(|group| group.offset <= offset)
             .map_or(0, |index| index + 1);
         groups.insert(
             at,
-            (
+            KeyframeGroup {
                 offset,
-                effect.css_easing.clone(),
-                Some(Composite::Replace),
-                missing,
-            ),
+                range: None,
+                easing: effect.css_easing.clone(),
+                composite: Some(Composite::Replace),
+                values: missing,
+            },
         );
     }
+    groups.extend(ranged);
     groups
+}
+
+const fn range_index(name: TimelineRangeName) -> Option<usize> {
+    match name {
+        TimelineRangeName::Cover => Some(0),
+        TimelineRangeName::Contain => Some(1),
+        TimelineRangeName::Entry => Some(2),
+        TimelineRangeName::Exit => Some(3),
+        TimelineRangeName::EntryCrossing => Some(4),
+        TimelineRangeName::ExitCrossing => Some(5),
+        TimelineRangeName::Scroll => Some(6),
+        TimelineRangeName::Normal | TimelineRangeName::None => None,
+    }
+}
+
+const RANGE_NAMES: [&str; 7] = [
+    "cover",
+    "contain",
+    "entry",
+    "exit",
+    "entry-crossing",
+    "exit-crossing",
+    "scroll",
+];
+
+fn timeline_offset(named: Option<&[f64; 14]>, index: usize, fraction: f64) -> Option<f64> {
+    let named = named?;
+    let (start, end) = (named[index * 2], named[index * 2 + 1]);
+    let offset = start + fraction * (end - start);
+    offset.is_finite().then_some(offset)
 }
 
 fn serialize_value(property: &OwnedPropertyDeclarationId, value: &AnimationValue) -> String {
@@ -2262,6 +2416,8 @@ pub struct AnimationChange {
 
 pub struct KeyframeInput {
     pub offset: f64,
+    pub range: String,
+    pub range_offset: f64,
     pub easing: String,
     pub composite: u32,
     pub properties: Vec<String>,
@@ -2270,6 +2426,8 @@ pub struct KeyframeInput {
 
 pub struct KeyframeOutput {
     pub offset: f64,
+    pub range: String,
+    pub range_offset: f64,
     pub easing: String,
     pub composite: u32,
     pub properties: Vec<String>,
@@ -2341,6 +2499,11 @@ impl Tree {
             (timeline != 0).then_some((timeline, origin)),
             range,
         );
+        self.animations_changed(changed);
+    }
+
+    pub fn animation_set_named_ranges(&mut self, id: u32, values: &[f64]) {
+        let changed = self.animations.set_animation_named_ranges(id, values);
         self.animations_changed(changed);
     }
 
@@ -2471,6 +2634,10 @@ impl Tree {
             .into_iter()
             .map(|keyframe| Keyframe {
                 offset: keyframe.offset,
+                range: RANGE_NAMES
+                    .iter()
+                    .position(|name| *name == keyframe.range)
+                    .map(|index| (index, keyframe.range_offset / 100.0)),
                 easing: parse_easing(&keyframe.easing).map_or_else(linear, |(easing, _)| easing),
                 composite: composite_from(keyframe.composite),
                 block: parse_keyframe_block(&keyframe.properties, &keyframe.values),
@@ -2497,10 +2664,13 @@ impl Tree {
         };
         texts
             .into_iter()
-            .map(|(offset, easing, composite, values)| {
+            .map(|(offset, range, easing, composite, values)| {
                 let (properties, values) = values.into_iter().unzip();
                 KeyframeOutput {
                     offset,
+                    range: range
+                        .map_or_else(String::new, |(index, _)| RANGE_NAMES[index].to_owned()),
+                    range_offset: range.map_or(f64::NAN, |(_, fraction)| fraction * 100.0),
                     easing,
                     composite: composite.map_or(3, |composite| composite as u32),
                     properties,
