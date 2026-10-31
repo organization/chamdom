@@ -550,7 +550,7 @@ select:is([multiple], [size]:not([size="0"], [size="1"])) {
 }
 
 [pseudo="picker(select)"] {
-  position: fixed;
+  position: absolute;
   width: fit-content;
   height: fit-content;
 }

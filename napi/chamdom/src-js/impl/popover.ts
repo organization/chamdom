@@ -1217,8 +1217,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     setNavigationStart(node)
     notePointerFocus(notCanceled)
   }
-  if (notCanceled && node !== 0 && selectDefaultAction(global, node, state.type, init)) {
-    return notCanceled
+  const selectAction = notCanceled && node !== 0 ? selectDefaultAction(global, node, state.type, init) : 'none'
+  if (selectAction !== 'none') {
+    return selectAction === 'handled'
   }
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
