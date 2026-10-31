@@ -1,3 +1,4 @@
+import { types } from 'node:util'
 import { Blob as HostBlob, File as HostFile } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { TextDecoderStream } from 'node:stream/web'
@@ -36,10 +37,16 @@ export const hostBlobOf = (value: object): HostBlob => {
 
 function toParts(parts: unknown[] | undefined): (HostBlob | ArrayBufferView | ArrayBuffer | string)[] {
   return (parts ?? []).map((part) => {
-    if (typeof part === 'object' && part !== null && !ArrayBuffer.isView(part) && !(part instanceof ArrayBuffer)) {
+    if (ArrayBuffer.isView(part)) {
+      return (part.buffer as ArrayBuffer).detached === true ? new Uint8Array() : part
+    }
+    if (types.isArrayBuffer(part)) {
+      return part.detached ? new Uint8Array() : part
+    }
+    if (typeof part === 'object' && part !== null) {
       return hostBlobOf(part)
     }
-    return part as ArrayBufferView | ArrayBuffer | string
+    return part as string
   })
 }
 
