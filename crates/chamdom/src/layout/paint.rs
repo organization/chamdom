@@ -221,6 +221,7 @@ pub(crate) struct Drawables {
     stacks: HashMap<NodeId, Vec<NodeId>>,
     images: HashMap<NodeId, (u32, bool)>,
     contexts: HashMap<NodeId, (u32, bool)>,
+    frames: HashMap<NodeId, (NodeId, bool)>,
     css_images: HashMap<String, Option<(StdArc<Pixmap>, bool)>>,
     scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
@@ -236,6 +237,8 @@ impl Drawables {
         }
         self.images.retain(|&node, _| live(node));
         self.contexts.retain(|&node, _| live(node));
+        self.frames
+            .retain(|&node, &mut (document, _)| live(node) && live(document));
     }
 
     fn insert(&mut self, snapshot: StdArc<Snapshot>) -> u32 {
@@ -377,9 +380,10 @@ struct Painter<'a> {
     items: Vec<Item>,
     missing: Vec<String>,
     canvases: Vec<NodeId>,
+    propagated: Option<usize>,
 }
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
     fn clip_of(&self, index: usize, context: usize) -> Option<Rect> {
         let boxes = &self.layout.boxes;
         let mut clip: Option<Rect> = None;
@@ -529,7 +533,9 @@ impl Painter<'_> {
         let corners = radii(style, outer);
         let background = style.get_background();
         let color = srgb(&style.resolve_color(&background.background_color));
-        self.fill(transform, shape_path(outer, corners), Fill::NonZero, color);
+        if self.propagated != Some(index) {
+            self.fill(transform, shape_path(outer, corners), Fill::NonZero, color);
+        }
         let images: Vec<String> = background
             .background_image
             .0
@@ -738,6 +744,54 @@ impl Painter<'_> {
         }
     }
 
+    fn frame(
+        &mut self,
+        document: NodeId,
+        layout: &'a DocumentLayout,
+        root: usize,
+        transform: Affine,
+        area: Rect,
+    ) {
+        self.items.push(Item::Push {
+            transform,
+            clip: Some(area.to_path(0.1)),
+            alpha: 1.0,
+        });
+        let transparent = |index: usize| {
+            let style = &layout.boxes[index].style;
+            style
+                .resolve_color(&style.get_background().background_color)
+                .is_transparent()
+        };
+        let propagated = if transparent(root) {
+            self.tree
+                .body(document)
+                .and_then(|body| layout.principal.get(&body).copied())
+                .filter(|&body| layout.boxes[body].parent == Some(root))
+        } else {
+            Some(root)
+        };
+        if let Some(source) = propagated {
+            let style = &layout.boxes[source].style;
+            let color = srgb(&style.resolve_color(&style.get_background().background_color));
+            self.fill(transform, area.to_path(0.1), Fill::NonZero, color);
+        }
+        let mut nested = Painter {
+            tree: self.tree,
+            layout,
+            root,
+            items: std::mem::take(&mut self.items),
+            missing: std::mem::take(&mut self.missing),
+            canvases: std::mem::take(&mut self.canvases),
+            propagated,
+        };
+        nested.context(root, transform * Affine::translate((area.x0, area.y0)));
+        self.items = nested.items;
+        self.missing = nested.missing;
+        self.canvases = nested.canvases;
+        self.items.push(Item::Pop);
+    }
+
     fn replaced(&mut self, index: usize, transform: Affine) {
         let item = &self.layout.boxes[index];
         if item.style.get_inherited_box().visibility != Visibility::Visible {
@@ -759,6 +813,15 @@ impl Painter<'_> {
                     image: bitmap.pixmap_in(&crate::canvas::Profile::srgb()),
                     extend: None,
                 });
+            }
+        } else if tree.is_html_element(element, &local_name!("iframe")) {
+            if let Some(&(document, true)) = tree.drawables.frames.get(&element)
+                && let Some(layout) = tree.layouts.get(&document)
+                && let Some(root) = tree
+                    .document_element(document)
+                    .and_then(|root| layout.principal.get(&root).copied())
+            {
+                self.frame(document, layout, root, transform, area);
             }
         } else if tree.is_html_element(element, &local_name!("canvas")) {
             self.items.push(Item::Canvas {
@@ -1204,6 +1267,18 @@ impl Tree {
             return None;
         }
         let document = self.owner_document(element);
+        let frames: Vec<NodeId> = self
+            .drawables
+            .frames
+            .values()
+            .filter(|(_, clean)| *clean)
+            .map(|&(frame, _)| frame)
+            .collect();
+        for frame in frames {
+            if frame != document && self.is_connected(frame) {
+                self.document_layout(frame);
+            }
+        }
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
         let &index = layout.principal.get(&element)?;
@@ -1219,6 +1294,7 @@ impl Tree {
             items: Vec::new(),
             missing: Vec::new(),
             canvases: Vec::new(),
+            propagated: None,
         };
         painter.context(
             index,
@@ -1334,6 +1410,13 @@ impl Tree {
         match context {
             Some(context) => self.drawables.contexts.insert(element, context),
             None => self.drawables.contexts.remove(&element),
+        };
+    }
+
+    pub fn set_drawable_frame(&mut self, element: NodeId, frame: Option<(NodeId, bool)>) {
+        match frame {
+            Some(frame) => self.drawables.frames.insert(element, frame),
+            None => self.drawables.frames.remove(&element),
         };
     }
 

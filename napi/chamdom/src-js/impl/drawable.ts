@@ -4,7 +4,7 @@ import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, isConnected, namespac
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { type FetchedResource, resourceBody } from '../redirects.ts'
 import { canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
 import { originOf } from './document.ts'
@@ -18,7 +18,7 @@ import { flatParent } from './popover.ts'
 import { enumeratedAttribute } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { hooks } from './hooks.ts'
-import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface Snapshot {
   handle: number
@@ -494,6 +494,31 @@ function liveCanvases(R: Realm): number[] {
     .map(({ id }) => id)
 }
 
+function sameOrigin(a: number, b: number): boolean {
+  try {
+    return new URL(originOf(a)).origin === new URL(originOf(b)).origin
+  } catch {
+    return false
+  }
+}
+
+function registerFrames(R: Realm, root: number, depth = 0): void {
+  if (depth > 8) {
+    return
+  }
+  forEachDescendant(root, (id) => {
+    if (kindOf(id) !== ELEMENT_NODE || namespaceOf(id) !== NS_HTML || elementLocalName(id) !== 'iframe') {
+      return
+    }
+    const view = hooks.contentWindow(id)
+    const document = view === null ? 0 : nodeId(hooks.windowDocument(view))
+    binding.drawableSetFrame(id, document, document !== 0 && sameOrigin(R.document, document))
+    if (document !== 0) {
+      registerFrames(R, document, depth + 1)
+    }
+  })
+}
+
 export const hasDrawableCanvases = (R: Realm): boolean => (drawableCanvases.get(R)?.size ?? 0) > 0
 
 export function paintCanvases(R: Realm): void {
@@ -518,6 +543,7 @@ export function paintCanvases(R: Realm): void {
     const next = new Map<number, Snapshot>()
     const changed: number[] = []
     let pending = false
+    registerFrames(R, canvas)
     for (const element of binding.canvasDrawables(canvas)) {
       const painted = binding.drawablePaint(element)
       if (painted === null) {
