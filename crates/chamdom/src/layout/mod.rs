@@ -341,27 +341,8 @@ impl Tree {
                 if element.name.local == local_name!("template") {
                     return Vec::new();
                 }
-                if element.name.local == local_name!("slot")
-                    && let Some(host) = self.shadow_host(self.root(node))
-                {
-                    let name = element
-                        .attribute(&ns!(), &local_name!("name"))
-                        .unwrap_or("");
-                    let assigned: Vec<NodeId> = self
-                        .children(host)
-                        .filter(|&child| match self.node_type(child) {
-                            NodeType::Element => {
-                                self.element(child)
-                                    .and_then(|record| {
-                                        record.attribute(&ns!(), &local_name!("slot"))
-                                    })
-                                    .unwrap_or("")
-                                    == name
-                            }
-                            NodeType::Text => name.is_empty(),
-                            _ => false,
-                        })
-                        .collect();
+                if element.name.local == local_name!("slot") {
+                    let assigned = self.store.assigned_nodes(node);
                     if !assigned.is_empty() {
                         return assigned;
                     }
@@ -387,25 +368,10 @@ impl Tree {
         if self.node_type(parent) != NodeType::Element {
             return self.shadow_host(parent).or(Some(parent));
         }
-        let Some(root) = self.shadow_root(parent) else {
+        if self.shadow_root(parent).is_none() {
             return Some(parent);
-        };
-        let name = match self.node_type(node) {
-            NodeType::Element => self
-                .element(node)
-                .and_then(|record| record.attribute(&ns!(), &local_name!("slot")))
-                .unwrap_or(""),
-            NodeType::Text => "",
-            _ => return None,
-        };
-        self.descendants(root).find(|&slot| {
-            self.is_html_element(slot, &local_name!("slot"))
-                && self
-                    .element(slot)
-                    .and_then(|record| record.attribute(&ns!(), &local_name!("name")))
-                    .unwrap_or("")
-                    == name
-        })
+        }
+        self.store.assigned_slot(node)
     }
 
     fn collect_styles(
