@@ -350,6 +350,7 @@ impl<'a> TElement for ElementRef<'a> {
             ElementState::DEFINED,
             self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
         );
+        state.set(ElementState::UNVISITED, self.is_link());
         state.remove(ElementState::LTR | ElementState::RTL | ElementState::HEADING_LEVEL_BITS);
         state.insert(self.direction_state() | self.heading_state());
         if self.0.name.ns != ns!(html)
