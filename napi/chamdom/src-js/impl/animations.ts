@@ -1691,7 +1691,13 @@ export function updateAnimations(R: Realm): void {
   }
   const set = liveOf(R)
   for (const state of states) {
-    if (state.owner === 0 && !needsFrames(state) && !relevant(state) && state.phase === IDLE) {
+    const finishedTransition = state.kind === CSS_TRANSITION && state.phase === AFTER && playState(state) === 'finished'
+    if (
+      (state.owner === 0 || finishedTransition) &&
+      !needsFrames(state) &&
+      !relevant(state) &&
+      (state.phase === IDLE || finishedTransition)
+    ) {
       set.delete(state)
     } else if (state.owner === 0 && playState(state) === 'idle' && state.phase === IDLE) {
       set.delete(state)
