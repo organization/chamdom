@@ -90,7 +90,7 @@ let statesVersion = 0
 
 export const formStatesVersion = (): number => statesVersion
 
-function controlState(id: number): ControlState {
+export function controlState(id: number): ControlState {
   statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
@@ -803,7 +803,7 @@ function settleSelectedness(select: number): void {
   }
 }
 
-const isOptionSelected = (option: number): boolean => {
+export const isOptionSelected = (option: number): boolean => {
   const select = selectOf(option)
   if (select !== 0) {
     settleSelectedness(select)

@@ -13,7 +13,7 @@ import {
   rendersAsDropDown,
   selectOf,
 } from './forms.ts'
-import { isPickerOpen, isSelectButton, selectPickerOf } from './picker.ts'
+import { isListBoxBase, isPickerOpen, isSelectButton, listBoxTabStop, selectPickerOf } from './picker.ts'
 import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
@@ -40,13 +40,15 @@ export function isFocusable(id: number): boolean {
       case 'a':
       case 'area':
         return getAttributeValue(id, 'href') !== null
-      case 'button':
-        return !isSelectButton(id)
       case 'option': {
         const select = selectOf(id)
-        return selectPickerOf(select) !== 0 && (isPickerOpen(select) || !rendersAsDropDown(select))
+        return (
+          selectPickerOf(select) !== 0 && !isDisabled(select) && (isPickerOpen(select) || !rendersAsDropDown(select))
+        )
       }
       case 'select':
+        return !isListBoxBase(id)
+      case 'button':
       case 'textarea':
       case 'iframe':
       case 'frame':
@@ -489,7 +491,10 @@ export function isInert(id: number): boolean {
     }
   }
   for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
-    if (kindOf(node) === ELEMENT_NODE && getAttributeValue(node, 'inert') !== null) {
+    if (
+      kindOf(node) === ELEMENT_NODE &&
+      (getAttributeValue(node, 'inert') !== null || (isSelectButton(node) && selectPickerOf(parentOf(node)) !== 0))
+    ) {
       return true
     }
     if (node === blocker) {
@@ -570,7 +575,8 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
     const scope = [...members.filter((id) => inPopover.has(id)), ...members.filter((id) => !inPopover.has(id))]
     const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
     for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
-      if (isFocusable(item) && !delegatesFocus(item)) {
+      const select = elementLocalName(item) === 'option' ? selectOf(item) : 0
+      if (isFocusable(item) && !delegatesFocus(item) && (select === 0 || listBoxTabStop(select) === item)) {
         order.push(item)
       }
       if (isOwner(item) && !seen.has(item)) {

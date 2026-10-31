@@ -5,18 +5,22 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
 import {
+  controlState,
   isDisabled,
   isHTML,
   isMultiple,
+  isOptionSelected,
   optionText,
   optionsOf,
   rendersAsDropDown,
   selectOf,
   selectOption,
   selectedOptionOf,
+  setSelected,
   setUserValidity,
   updateSelectedContents,
 } from './forms.ts'
+import { clientBox, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'
 import { childrenOf, firstElementChildOf, kindOf, parentOf } from './tree.ts'
@@ -33,13 +37,14 @@ interface Parts {
 const parts = new Map<number, Parts>()
 const owners = new Map<number, number>()
 
-export const isSelectPicker = (id: number): boolean => parts.get(owners.get(id) ?? 0)?.popover === id
+export const isSelectPicker = (id: number): boolean =>
+  parts.get(owners.get(id) ?? 0)?.popover === id && getAttributeValue(id, 'pseudo') !== null
 
 export const selectPickerOf = (select: number): number => parts.get(select)?.popover ?? 0
 
 export const isPickerOpen = (select: number): boolean => {
   const popover = parts.get(select)?.popover
-  return popover !== undefined && isShowing(popover)
+  return popover !== undefined && isShowing(popover) && rendersAsDropDown(select)
 }
 
 const usesBaseAppearance = (select: number): boolean => binding.computedValue(select, 'appearance') === 'base-select'
@@ -107,6 +112,17 @@ function syncSelect(select: number): boolean {
   if (binding.data(found.text) !== text) {
     binding.setData(found.text, text)
   }
+  const dropDown = rendersAsDropDown(select)
+  if (dropDown !== (getAttributeValue(found.popover, 'pseudo') !== null)) {
+    if (dropDown) {
+      binding.setAttribute(found.popover, 'pseudo', 'picker(select)')
+    } else {
+      if (isShowing(found.popover)) {
+        hidePopover(realmOfNode(select), found.popover, false, true, false, 0)
+      }
+      binding.removeAttribute(found.popover, 'pseudo')
+    }
+  }
   return created
 }
 
@@ -129,7 +145,8 @@ function ensurePicker(select: number): Parts {
 
 function focusOption(R: Realm, option: number): void {
   if (option !== 0) {
-    focus(R, option, {})
+    focus(R, option, { preventScroll: true })
+    scrollIntoView(R, option, { block: 'nearest', container: 'nearest' })
   }
 }
 
@@ -141,28 +158,19 @@ function initialOption(select: number): number {
   return options.includes(selected) ? selected : (options[0] ?? 0)
 }
 
-export function showSelectPicker(R: Realm, select: number, deferFocus = false): void {
+export function showSelectPicker(R: Realm, select: number): void {
   if (!isDropDownBase(select) || isDisabled(select) || isPickerOpen(select)) {
     return
   }
   const picker = ensurePicker(select)
   showPopover(R, picker.popover, false, select)
-  if (!isShowing(picker.popover)) {
-    return
-  }
-  picker.appearance = pickerAppearance(picker.popover)
-  if (deferFocus) {
-    queueMicrotask(() => {
-      if (isShowing(picker.popover)) {
-        focusOption(R, initialOption(select))
-      }
-    })
-  } else {
+  if (isShowing(picker.popover)) {
+    picker.appearance = pickerAppearance(picker.popover)
     focusOption(R, initialOption(select))
   }
 }
 
-export function hideSelectPicker(R: Realm, select: number): void {
+function hideSelectPicker(R: Realm, select: number): void {
   const popover = parts.get(select)?.popover
   if (popover !== undefined && isShowing(popover)) {
     hidePopover(R, popover, true, true, false, 0)
@@ -263,42 +271,70 @@ const VERTICAL_KEYS: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
 
 function stepKey(select: number, key: string): number {
   const mode = binding.computedValue(select, 'writing-mode') ?? ''
-  if (mode.startsWith('vertical') || mode.startsWith('sideways')) {
-    const step = VERTICAL_KEYS[key]
-    return step === undefined ? 0 : mode === 'vertical-rl' || mode === 'sideways-rl' ? -step : step
+  const step = VERTICAL_KEYS[key]
+  if (step !== undefined && (mode.startsWith('vertical') || mode.startsWith('sideways'))) {
+    return mode === 'vertical-rl' || mode === 'sideways-rl' ? -step : step
   }
   return NEXT_KEYS[key] ?? 0
 }
 
+let typed = { select: 0, text: '', time: 0 }
+
 function typeahead(select: number, from: number, key: string): number {
+  const now = performance.now()
+  const text = typed.select === select && now - typed.time < 1000 ? typed.text + key.toLowerCase() : key.toLowerCase()
+  typed = { select, text, time: now }
   const options = focusableOptions(select)
   const start = options.indexOf(from)
-  for (let offset = 1; offset <= options.length; offset++) {
+  for (let offset = text.length > 1 ? 0 : 1; offset <= options.length; offset++) {
     const option = options[(start + offset) % options.length]
-    if ((binding.textContent(option) ?? '').trim().toLowerCase().startsWith(key.toLowerCase())) {
+    if (optionText(option).toLowerCase().startsWith(text)) {
       return option
     }
   }
   return 0
 }
 
-function pickerKeydown(R: Realm, select: number, option: number, init: Record<string, unknown>): boolean {
+function pageTarget(select: number, options: number[], index: number, forward: boolean): number {
+  const container = clientBox(isPickerOpen(select) ? selectPickerOf(select) : select)
+  const visible = options.filter((option) => {
+    const box = clientBox(option)
+    return (
+      container !== null &&
+      box !== null &&
+      box.y >= container.y - 0.5 &&
+      box.y + box.height <= container.y + container.height + 0.5
+    )
+  })
+  const edge = forward ? visible.at(-1) : visible[0]
+  if (edge !== undefined && options.indexOf(edge) !== index) {
+    return edge
+  }
+  const step = Math.max(1, visible.length - 1)
+  return options[Math.min(options.length - 1, Math.max(0, index + (forward ? step : -step)))] ?? 0
+}
+
+function moveFocus(R: Realm, select: number, option: number, init: Record<string, unknown>): boolean {
   const key = String(init.key)
   const options = focusableOptions(select)
   const index = options.indexOf(option)
   const step = stepKey(select, key)
   if (step !== 0) {
     focusOption(R, options[index + step] ?? 0)
-    return true
-  }
-  if (key === 'Home' || key === 'End') {
+  } else if (key === 'Home' || key === 'End') {
     focusOption(R, (key === 'Home' ? options[0] : options.at(-1)) ?? 0)
-    return true
+  } else if (key === 'PageUp' || key === 'PageDown') {
+    focusOption(R, pageTarget(select, options, index, key === 'PageDown'))
+  } else if ([...key].length === 1 && init.ctrlKey !== true && init.metaKey !== true && init.altKey !== true) {
+    focusOption(R, typeahead(select, option, key))
+  } else {
+    return false
   }
-  if (key === 'PageDown' || key === 'PageUp') {
-    focusOption(R, (key === 'PageUp' ? options[0] : options.at(-1)) ?? 0)
-    return true
-  }
+  return true
+}
+
+function pickerKeydown(R: Realm, select: number, option: number, init: Record<string, unknown>): boolean {
+  const key = String(init.key)
   if (key === 'Enter' || key === ' ') {
     pickOption(R, select, option)
     return true
@@ -307,55 +343,123 @@ function pickerKeydown(R: Realm, select: number, option: number, init: Record<st
     hideSelectPicker(R, select)
     return false
   }
-  if ([...key].length === 1 && init.ctrlKey !== true && init.metaKey !== true && init.altKey !== true) {
-    focusOption(R, typeahead(select, option, key))
-    return true
-  }
-  return false
+  return moveFocus(R, select, option, init)
 }
 
 const OPEN_KEYS = new Set([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'])
 
-export function selectDefaultAction(R: Realm, node: number, type: string, init: Record<string, unknown>): boolean {
+export type SelectAction = 'none' | 'handled' | 'focused'
+
+export const isListBoxBase = (select: number): boolean =>
+  parts.has(select) && !rendersAsDropDown(select) && usesBaseAppearance(select)
+
+export function listBoxTabStop(select: number): number {
+  const options = focusableOptions(select)
+  return options.find(isOptionSelected) ?? options[0] ?? 0
+}
+
+function toggleOption(R: Realm, select: number, option: number, toggle: boolean): void {
+  if (isDisabled(select) || isDisabled(option)) {
+    return
+  }
+  if (toggle && isOptionSelected(option)) {
+    setSelected(option, false)
+    controlState(option).dirtySelected = true
+  } else if (isMultiple(select)) {
+    setSelected(option, true)
+    controlState(option).dirtySelected = true
+  } else {
+    selectOption(select, option)
+  }
+  sendSelectUpdateNotifications(R, select)
+}
+
+function listBoxAction(
+  R: Realm,
+  select: number,
+  node: number,
+  type: string,
+  init: Record<string, unknown>,
+): SelectAction {
+  const option = optionAt(node)
+  if (option === 0 || selectOf(option) !== select) {
+    return 'none'
+  }
+  if (type === 'mousedown') {
+    if ((init.button ?? 0) !== 0) {
+      return 'none'
+    }
+    toggleOption(R, select, option, isMultiple(select))
+    return 'handled'
+  }
+  if (type !== 'keydown') {
+    return 'none'
+  }
+  const key = String(init.key)
+  if (key === 'Enter' || key === ' ') {
+    toggleOption(R, select, option, true)
+    return 'handled'
+  }
+  return key !== 'Tab' && moveFocus(R, select, option, init) ? 'handled' : 'none'
+}
+
+export function selectDefaultAction(R: Realm, node: number, type: string, init: Record<string, unknown>): SelectAction {
   const select = owningSelect(node)
+  if (select !== 0 && isListBoxBase(select)) {
+    return listBoxAction(R, select, node, type, init)
+  }
   if (select === 0 || !isDropDownBase(select)) {
-    return false
+    return 'none'
   }
   if (type === 'mousedown') {
     if ((init.button ?? 0) !== 0 || !inButton(select, node) || isDisabled(select)) {
-      return false
+      return 'none'
     }
     if (isPickerOpen(select)) {
       hideSelectPicker(R, select)
-    } else {
-      showSelectPicker(R, select, true)
-      press = { select, x: Number(init.clientX ?? 0), y: Number(init.clientY ?? 0) }
+      return 'handled'
     }
-    return true
+    showSelectPicker(R, select)
+    press = { select, x: Number(init.clientX ?? 0), y: Number(init.clientY ?? 0) }
+    return isPickerOpen(select) ? 'focused' : 'handled'
   }
   if (type === 'mouseup') {
     const opened = press
     press = null
     const option = optionAt(node)
     if ((init.button ?? 0) !== 0 || option === 0 || selectOf(option) !== select || !isPickerOpen(select)) {
-      return false
+      return 'none'
     }
     if (opened?.select === select && opened.x === Number(init.clientX ?? 0) && opened.y === Number(init.clientY ?? 0)) {
-      return false
+      return 'none'
     }
     pickOption(R, select, option)
-    return true
+    return 'handled'
   }
   if (type !== 'keydown') {
-    return false
+    return 'none'
   }
+  const key = String(init.key)
   if (isPickerOpen(select)) {
-    const option = optionAt(node)
-    return option !== 0 && selectOf(option) === select && pickerKeydown(R, select, option, init)
+    const option = node === select ? 0 : optionAt(node)
+    if (option !== 0 && selectOf(option) === select) {
+      return pickerKeydown(R, select, option, init) ? 'handled' : 'none'
+    }
+    if (node !== select) {
+      return 'none'
+    }
+    if (stepKey(select, key) !== 0) {
+      focusOption(R, initialOption(select))
+    } else if (key === 'Enter' || key === ' ') {
+      hideSelectPicker(R, select)
+    } else {
+      return 'none'
+    }
+    return 'handled'
   }
-  if (node === select && OPEN_KEYS.has(String(init.key)) && !isDisabled(select)) {
+  if (node === select && OPEN_KEYS.has(key) && !isDisabled(select)) {
     showSelectPicker(R, select)
-    return true
+    return 'handled'
   }
-  return false
+  return 'none'
 }
