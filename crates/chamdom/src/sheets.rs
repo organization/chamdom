@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::ToCss as _;
@@ -25,6 +26,7 @@ use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
 use style::stylesheets::container_rule::ContainerCondition;
+use style::stylesheets::font_feature_values_rule::FFVDeclaration;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
 use style::stylesheets::scope_rule::ScopeBounds;
@@ -1271,26 +1273,30 @@ impl Tree {
             rules: &Locked<CssRules>,
             guard: &SharedRwLockReadGuard,
             handle: u32,
-            out: &mut Vec<(u32, String)>,
+            out: &mut HashMap<*const std::ffi::c_void, (u32, String)>,
         ) {
             for rule in &rules.read_with(guard).0 {
-                if matches!(rule, CssRule::FontFace(_)) {
-                    out.push((handle, rule.to_css_string(guard)));
+                if let CssRule::FontFace(face) = rule {
+                    out.insert(face.heap_ptr(), (handle, rule.to_css_string(guard)));
                 } else if let Some(children) = child_rules(rule, guard) {
                     visit(&children, guard, handle, out);
                 }
             }
         }
+        let effective = self.author_font_faces(document);
         let handles = self.collect_sheets(document);
         let guard = self.store.style_lock.read();
-        let mut out = Vec::new();
+        let mut faces = HashMap::new();
         for handle in handles {
             if let Some(record) = self.sheet(handle) {
                 let contents = record.sheet.0.contents.read_with(&guard);
-                visit(&contents.rules, &guard, handle, &mut out);
+                visit(&contents.rules, &guard, handle, &mut faces);
             }
         }
-        out
+        effective
+            .iter()
+            .filter_map(|rule| faces.remove(rule))
+            .collect()
     }
 
     pub fn rule_text(&self, handle: u32, key: usize) -> String {
@@ -1836,6 +1842,25 @@ impl Tree {
                             .map(ToCss::to_css_string)
                             .collect(),
                     ),
+                ]
+            }
+            CssRule::FontFeatureValues(rule) => {
+                fn block<T: ToCss>(declarations: &[FFVDeclaration<T>]) -> String {
+                    declarations
+                        .iter()
+                        .map(|item| format!("{}\u{2}{}", item.name, item.value.to_css_string()))
+                        .collect::<Vec<_>>()
+                        .join("\u{1}")
+                }
+                vec![
+                    rule.family_names.to_css_string(),
+                    block(&rule.annotation),
+                    block(&rule.ornaments),
+                    block(&rule.stylistic),
+                    block(&rule.swash),
+                    block(&rule.character_variant),
+                    block(&rule.styleset),
+                    block(&rule.historical_forms),
                 ]
             }
             CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],

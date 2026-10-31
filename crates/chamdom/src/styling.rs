@@ -716,6 +716,7 @@ impl FontMetricsProvider for DefaultFontMetrics {
     ) -> FontMetrics {
         FontMetrics {
             ascent: size * AHEM_ASCENT,
+            zero_advance_measure: Some(size),
             ..FontMetrics::default()
         }
     }
@@ -796,6 +797,7 @@ pub(crate) fn enable_preferences() {
                 FontFaceSourceFormatKeyword::Collection,
                 FontFaceSourceFormatKeyword::Opentype,
                 FontFaceSourceFormatKeyword::Truetype,
+                FontFaceSourceFormatKeyword::Woff,
             ]
             .into_iter()
             .fold(0, |formats, format| formats | 1 << format as u8)
@@ -949,7 +951,9 @@ pub fn parse_pseudo(text: &str) -> Option<PseudoElement> {
             _ => return None,
         }
     }
-    pseudo.filter(PseudoElement::names_one_element)
+    pseudo.filter(|pseudo| {
+        pseudo.names_one_element() && !matches!(pseudo, PseudoElement::UnknownWebkit(..))
+    })
 }
 
 pub fn pseudo_element_name(text: &str) -> Option<String> {
@@ -1322,6 +1326,17 @@ impl Tree {
                 parse_color_scheme(element.attribute(&ns!(), &local_name!("content"))?)
             })
             .map_or(0, |scheme| scheme.bits.bits())
+    }
+
+    pub(crate) fn author_font_faces(&mut self, document: NodeId) -> Vec<*const std::ffi::c_void> {
+        self.prepare_styles(document);
+        self.styles[&document]
+            .stylist
+            .iter_extra_data_origins()
+            .filter(|(_, origin)| *origin == Origin::Author)
+            .flat_map(|(data, _)| data.font_faces.iter())
+            .map(|(rule, _)| rule.heap_ptr())
+            .collect()
     }
 
     pub(crate) fn prepare_styles(&mut self, document: NodeId) {
@@ -1945,6 +1960,13 @@ impl Tree {
             ua_or_user: &ua,
         };
         let target = ElementRef::new(&self.store, element)?;
+        let writing_mode = primary.writing_mode;
+        let same_pseudo = |candidate: &PseudoElement| match (*candidate, pseudo) {
+            (PseudoElement::ScrollButton(rule), PseudoElement::ScrollButton(wanted)) => rule
+                .physical_side(writing_mode)
+                .is_none_or(|side| Some(side) == wanted.physical_side(writing_mode)),
+            _ => *candidate == pseudo,
+        };
         thread_state::enter(ThreadState::LAYOUT);
         let result = style
             .stylist
@@ -1955,7 +1977,7 @@ impl Tree {
                 RuleInclusion::All,
                 primary,
                 false,
-                Some(&|candidate: &PseudoElement| *candidate == pseudo),
+                Some(&same_pseudo),
             )
             .map(|computed| {
                 let cx = Cx {

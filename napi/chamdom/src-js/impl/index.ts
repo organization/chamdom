@@ -137,6 +137,8 @@ import {
   pictureChildRemoved,
 } from './image.ts'
 import { fontImplementations, forgetFonts } from './fonts.ts'
+import { typedOMImplementations } from './typed-om.ts'
+import { workletImplementations } from './worklet.ts'
 import { noteAttribute } from './states.ts'
 import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen.ts'
 import {
@@ -905,6 +907,8 @@ for (const group of [
   registryImplementations,
   embeddedImplementations,
   fontImplementations(),
+  typedOMImplementations,
+  workletImplementations,
   { OpaqueRange, HTMLInputElement: ValueRangeElement, HTMLTextAreaElement: ValueRangeElement },
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {

@@ -32,6 +32,15 @@ const fn generic_family(input: GenericFontFamily) -> GenericFamily {
         GenericFontFamily::Cursive => GenericFamily::Cursive,
         GenericFontFamily::Fantasy => GenericFamily::Fantasy,
         GenericFontFamily::SystemUi => GenericFamily::SystemUi,
+        GenericFontFamily::Math => GenericFamily::Math,
+        GenericFontFamily::UiSerif => GenericFamily::UiSerif,
+        GenericFontFamily::UiSansSerif => GenericFamily::UiSansSerif,
+        GenericFontFamily::UiMonospace => GenericFamily::UiMonospace,
+        GenericFontFamily::UiRounded => GenericFamily::UiRounded,
+        GenericFontFamily::FangSong => GenericFamily::FangSong,
+        GenericFontFamily::Kai | GenericFontFamily::KhmerMul | GenericFontFamily::Nastaliq => {
+            GenericFamily::Serif
+        }
     }
 }
 

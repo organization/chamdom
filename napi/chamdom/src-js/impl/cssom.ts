@@ -11,7 +11,7 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { descriptorStyle, fontFaceStyle, ruleStyle } from './style.ts'
+import { descriptorStyle, escapeIdentifier, fontFaceStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -73,6 +73,7 @@ const RULE_INTERFACES: Record<number, string> = {
   10: 'CSSNamespaceRule',
   11: 'CSSCounterStyleRule',
   12: 'CSSSupportsRule',
+  14: 'CSSFontFeatureValuesRule',
   16: 'CSSLayerBlockRule',
   17: 'CSSLayerStatementRule',
   18: 'CSSContainerRule',
@@ -393,6 +394,141 @@ const CSSMediaRule = {
 }
 
 const ruleNames = (self: Platform): string[] => binding.ruleNames(ruleState(self).sheet, ruleState(self).key)
+
+function replaceRule(R: Realm, self: Platform, text: string): void {
+  const state = ruleState(self)
+  const parent = state.parentRule === null ? 0 : ruleState(Platform.unwrap(state.parentRule)!).key
+  const list = entries(state.sheet, parent)
+  const index = list.findIndex((key, position) => position % 2 === 0 && key === state.key) / 2
+  if (index < 0) {
+    return
+  }
+  insert(R, state.sheet, parent, text, index)
+  check(R, binding.deleteRule(state.sheet, parent, index + 1))
+  const object = rules.get(`${state.sheet}:${state.key}`)
+  rules.delete(`${state.sheet}:${state.key}`)
+  state.key = entries(state.sheet, parent)[index * 2]
+  if (object !== undefined) {
+    rules.set(`${state.sheet}:${state.key}`, object)
+  }
+}
+
+const FEATURE_BLOCKS = [
+  'annotation',
+  'ornaments',
+  'stylistic',
+  'swash',
+  'character-variant',
+  'styleset',
+  'historical-forms',
+]
+
+const FEATURE_ARITY: [number, number][] = [
+  [1, 1],
+  [1, 1],
+  [1, 1],
+  [1, 1],
+  [1, 2],
+  [1, Infinity],
+  [1, 1],
+]
+
+type FeatureValues = [string, number[]][]
+
+interface FeatureMapState {
+  rule: Platform
+  block: number
+}
+
+class FeatureMapImpl extends StateImpl<FeatureMapState> {}
+
+const featureMapState = (self: Platform): FeatureMapState => StateImpl.state(self as FeatureMapImpl)
+
+function featureBlocks(rule: Platform): FeatureValues[] {
+  return ruleNames(rule)
+    .slice(1)
+    .map((text) =>
+      text === ''
+        ? []
+        : text.split('\u0001').map((entry): [string, number[]] => {
+            const [name, values] = entry.split('\u0002')
+            return [name, values.split(' ').map(Number)]
+          }),
+    )
+}
+
+function writeFeatureValues(R: Realm, rule: Platform, family: string, blocks: FeatureValues[]): void {
+  const body = blocks
+    .map((values, index) =>
+      values.length === 0
+        ? ''
+        : `@${FEATURE_BLOCKS[index]} { ${values.map(([name, numbers]) => `${escapeIdentifier(name)}: ${numbers.join(' ')};`).join(' ')} }`,
+    )
+    .join(' ')
+  replaceRule(R, rule, `@font-feature-values ${family} { ${body} }`)
+}
+
+function updateFeatureMap(R: Realm, self: Platform, update: (values: FeatureValues) => FeatureValues): void {
+  const { rule, block } = featureMapState(self)
+  const blocks = featureBlocks(rule)
+  blocks[block] = update(blocks[block])
+  writeFeatureValues(R, rule, ruleNames(rule)[0], blocks)
+}
+
+function featureMap(R: Realm, rule: Platform, block: number): object {
+  const state = ruleState(rule) as RuleState & { maps?: object[] }
+  state.maps ??= []
+  return (state.maps[block] ??= tie(create(R, IFACE.CSSFontFeatureValuesMap, FeatureMapImpl, [{ rule, block }]), rule))
+}
+
+const CSSFontFeatureValuesRule = {
+  get_fontFamily: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+  set_fontFamily(R: Realm, self: Platform, value: string): void {
+    try {
+      writeFeatureValues(R, self, value, featureBlocks(self))
+    } catch {}
+  },
+  ...Object.fromEntries(
+    FEATURE_BLOCKS.map((name, block) => [
+      `get_${name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())}`,
+      (R: Realm, self: Platform) => featureMap(R, self, block),
+    ]),
+  ),
+}
+
+const CSSFontFeatureValuesMap = {
+  pairs: (R: Realm, self: Platform) =>
+    featureBlocks(featureMapState(self).rule)[featureMapState(self).block].map(([name, values]) => [
+      name,
+      R.intrinsics.Array.from(values),
+    ]),
+  set(R: Realm, self: Platform, name: string, values: number | number[]): void {
+    const list = typeof values === 'number' ? [values] : [...values]
+    const [least, most] = FEATURE_ARITY[featureMapState(self).block]
+    if (list.length < least || list.length > most) {
+      throw domException(R, 'InvalidAccessError', `'${name}' takes ${least} to ${most} values.`)
+    }
+    updateFeatureMap(R, self, (entries) => {
+      const index = entries.findIndex(([key]) => key === name)
+      if (index === -1) {
+        return [...entries, [name, list]]
+      }
+      entries[index] = [name, list]
+      return entries
+    })
+  },
+  delete(R: Realm, self: Platform, name: string): boolean {
+    let found = false
+    updateFeatureMap(R, self, (entries) =>
+      entries.filter(([key]) => {
+        found ||= key === name
+        return key !== name
+      }),
+    )
+    return found
+  },
+  clear: (R: Realm, self: Platform) => updateFeatureMap(R, self, () => []),
+}
 
 const importInfo = (self: Platform) => binding.importInfo(ruleState(self).sheet, ruleState(self).key)
 
@@ -839,6 +975,8 @@ export const cssomImplementations = {
     get_style: CSSStyleRule.get_style,
   },
   CSSPropertyRule: {},
+  CSSFontFeatureValuesRule,
+  CSSFontFeatureValuesMap,
   CSSFontPaletteValuesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
     get_fontFamily: (_: Realm, self: Platform) => ruleNames(self)[1] ?? '',
