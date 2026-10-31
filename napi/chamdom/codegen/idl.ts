@@ -159,6 +159,14 @@ export function load(): Model {
   roots.push(...parse('typedef DOMString CSSOMString;'))
   roots.push(
     ...parse(`
+      [Exposed=Window] interface AnimationTimeline { readonly attribute double? currentTime; };
+      dictionary DocumentTimelineOptions { DOMHighResTimeStamp originTime = 0; };
+      [Exposed=Window] interface DocumentTimeline : AnimationTimeline { constructor(optional DocumentTimelineOptions options = {}); };
+      partial interface Document { readonly attribute DocumentTimeline timeline; };
+    `),
+  )
+  roots.push(
+    ...parse(`
       partial interface ShadowRoot { attribute DOMString? referenceTarget; };
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
