@@ -11,13 +11,26 @@
 
   const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
 
+  function containsFocus(node) {
+    let active = document.activeElement
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement
+    }
+    for (let current = active; current !== null; current = flatParent(current)) {
+      if (current === node) {
+        return true
+      }
+    }
+    return false
+  }
+
   function focusFrom(target) {
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
         continue
       }
       node.focus({ preventScroll: true })
-      if (node.matches(':focus') || node.matches(':focus-within')) {
+      if (node.matches(':focus-within') || containsFocus(node)) {
         return
       }
     }
