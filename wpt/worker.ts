@@ -98,7 +98,9 @@ async function fetchResource(
 
 const interceptor = requestInterceptor((request) => {
   const text = override(request.url)
-  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })
+  return text === undefined
+    ? undefined
+    : new Response(text, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })
 })
 
 interface Page {

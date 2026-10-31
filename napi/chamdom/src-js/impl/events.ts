@@ -1254,7 +1254,9 @@ const Touch: Record<string, unknown> = {
     const current = event === undefined ? null : (eventState(event).currentTarget as object | null)
     return current === null ? target : (retarget(target, current) ?? target)
   },
-  ...Object.fromEntries(TOUCH_ATTRIBUTES.map((name) => [`get_${name}`, (_: Realm, self: Platform) => touchState(self)[name]])),
+  ...Object.fromEntries(
+    TOUCH_ATTRIBUTES.map((name) => [`get_${name}`, (_: Realm, self: Platform) => touchState(self)[name]]),
+  ),
 }
 
 const TouchList = {

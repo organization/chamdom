@@ -322,6 +322,57 @@ fn keeps_ratio(tree: &Tree, element: NodeId, intrinsic: Size<f32>) -> bool {
         }
 }
 
+fn input_size(
+    tree: &Tree,
+    element: NodeId,
+    record: &ElementRecord,
+    font_size: f32,
+    line: f32,
+) -> Size<f32> {
+    let kind = record
+        .attribute(&ns!(), &local_name!("type"))
+        .map(str::to_ascii_lowercase);
+    match kind.as_deref() {
+        Some("checkbox" | "radio") => Size {
+            width: 13.0,
+            height: 13.0,
+        },
+        Some("range") => Size {
+            width: 129.0,
+            height: 16.0,
+        },
+        Some("color") => Size {
+            width: 50.0,
+            height: 27.0,
+        },
+        Some("image")
+            if tree.image_sizes.contains_key(&element)
+                || number_attribute(tree, element, &local_name!("width")).is_some()
+                || number_attribute(tree, element, &local_name!("height")).is_some() =>
+        {
+            concrete_size(
+                natural_size(tree, element),
+                number_attribute(tree, element, &local_name!("width")),
+                number_attribute(tree, element, &local_name!("height")),
+            )
+        }
+        Some("image") => {
+            let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
+            let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+            Size {
+                width: f32::from(length) * font_size * 0.55,
+                height: line,
+            }
+        }
+        _ => Size {
+            width: number_attribute(tree, element, &local_name!("size")).unwrap_or(20.0)
+                * font_size
+                * 0.55,
+            height: line,
+        },
+    }
+}
+
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
@@ -362,50 +413,7 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             None if record.name.local == local_name!("embed") => Size::ZERO,
             None => return None,
         },
-        local_name!("input") => {
-            let kind = record
-                .attribute(&ns!(), &local_name!("type"))
-                .map(str::to_ascii_lowercase);
-            match kind.as_deref() {
-                Some("checkbox" | "radio") => Size {
-                    width: 13.0,
-                    height: 13.0,
-                },
-                Some("range") => Size {
-                    width: 129.0,
-                    height: 16.0,
-                },
-                Some("color") => Size {
-                    width: 50.0,
-                    height: 27.0,
-                },
-                Some("image")
-                    if tree.image_sizes.contains_key(&element)
-                        || number_attribute(tree, element, &local_name!("width")).is_some()
-                        || number_attribute(tree, element, &local_name!("height")).is_some() =>
-                {
-                    concrete_size(
-                        natural_size(tree, element),
-                        number_attribute(tree, element, &local_name!("width")),
-                        number_attribute(tree, element, &local_name!("height")),
-                    )
-                }
-                Some("image") => {
-                    let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
-                    let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
-                    Size {
-                        width: f32::from(length) * font_size * 0.55,
-                        height: line,
-                    }
-                }
-                _ => Size {
-                    width: number_attribute(tree, element, &local_name!("size")).unwrap_or(20.0)
-                        * font_size
-                        * 0.55,
-                    height: line,
-                },
-            }
-        }
+        local_name!("input") => input_size(tree, element, record, font_size, line),
         local_name!("textarea") => Size {
             width: number_attribute(tree, element, &local_name!("cols")).unwrap_or(20.0)
                 * font_size
