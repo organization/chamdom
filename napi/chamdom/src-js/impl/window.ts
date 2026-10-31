@@ -776,11 +776,17 @@ const Window = {
   get_window: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_self: (_: Realm, self: Platform) => globalOf(windowState(self)),
   get_frames: (_: Realm, self: Platform) => globalOf(windowState(self)),
-  get_parent(_: Realm, self: Platform): object {
+  get_parent(_: Realm, self: Platform): object | null {
     const R = windowState(self).realm
+    if (windowState(self).closed) {
+      return null
+    }
     return R.frame === undefined ? globalOf(windowState(self)) : R.frame.parent.global
   },
   get_top(_: Realm, self: Platform): unknown {
+    if (windowState(self).closed) {
+      return null
+    }
     let R = windowState(self).realm
     while (R.frame !== undefined) {
       R = R.frame.parent
