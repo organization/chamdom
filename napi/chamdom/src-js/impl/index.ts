@@ -831,7 +831,14 @@ implementations.HTMLStyleElement = {
 implementations.HTMLLinkElement = {
   ...implementations.HTMLLinkElement,
   get_sheet: ownerSheet,
-  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['alternate', 'stylesheet']),
+  get_relList: (R: Realm, self: Platform) =>
+    tokenList(R, self, 'rel', ['alternate', 'expect', 'modulepreload', 'stylesheet']),
+}
+const linkRelList = {
+  get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['noopener', 'noreferrer', 'opener']),
+}
+for (const name of ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLFormElement']) {
+  implementations[name] = { ...implementations[name], ...linkRelList }
 }
 
 for (const [name, entry] of Object.entries(formImplementations)) {

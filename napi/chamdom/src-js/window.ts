@@ -915,14 +915,14 @@ function navigateNew(R: Realm, target: string, url: string, noopener: boolean, r
   return popup
 }
 
-hooks.navigateForm = (document, target, url, request) => {
+hooks.navigateForm = (document, target, url, request, noopener = false) => {
   const R = documentRealms[document]
   if (R === undefined || !isActive(R, document)) {
     return
   }
   const navigable = chooseNavigable(R, target)
   if (navigable === null) {
-    navigateNew(R, target, url, false, request)
+    navigateNew(R, target, url, noopener, request)
   } else if (hooks.allowedToNavigate(R, navigable)) {
     navigateRealm(R, navigable, url, request)
   }
