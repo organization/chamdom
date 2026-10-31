@@ -291,14 +291,35 @@ function offsetParent(id: number): number {
     return 0
   }
   const own = position(id)
-  if (own === 'fixed') {
+  const viewportFixed = (element: number): boolean =>
+    position(element) === 'fixed' && binding.containingBlock(element) === 0
+  if (viewportFixed(id)) {
     return 0
   }
+  const hidden = (ancestor: number): boolean => {
+    const root = rootOf(ancestor)
+    if (!isShadowRootId(root)) {
+      return false
+    }
+    for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
+      if (node === root) {
+        return false
+      }
+    }
+    return true
+  }
+  const flatTreeParent = (node: number): number => hooks.assignedSlot(node) || flatParent(node)
   for (
-    let ancestor = flatParent(id);
+    let ancestor = flatTreeParent(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-    ancestor = flatParent(ancestor)
+    ancestor = flatTreeParent(ancestor)
   ) {
+    if (hidden(ancestor)) {
+      if (viewportFixed(ancestor)) {
+        return 0
+      }
+      continue
+    }
     if (
       position(ancestor) !== 'static' ||
       ancestor === bodyOf(document) ||
