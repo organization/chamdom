@@ -1617,7 +1617,15 @@ function baseFontSize(element: number): number {
   return Number.isFinite(parsed) ? parsed : 10
 }
 
-function resolveSize(value: string, base: number): number | null {
+function baseLineHeight(element: number, size: number): number {
+  if (element === 0 || (read(element, KIND) & CONNECTED) === 0) {
+    return size * 1.2
+  }
+  const parsed = Number.parseFloat(binding.computedValue(element, 'line-height', undefined) ?? '')
+  return Number.isFinite(parsed) ? parsed : size * 1.2
+}
+
+function resolveSize(value: string, base: number, lineHeight = base * 1.2): number | null {
   const keyword = SIZE_KEYWORDS[value]
   if (keyword !== undefined) {
     return keyword
@@ -1646,6 +1654,12 @@ function resolveSize(value: string, base: number): number | null {
   if (unit === 'rem') {
     return number * 16
   }
+  if (unit === 'lh') {
+    return number * lineHeight
+  }
+  if (unit === 'rlh') {
+    return number * 16 * 1.2
+  }
   const factor = LENGTH_UNITS[unit]
   return factor === undefined ? null : number * factor
 }
@@ -1659,7 +1673,8 @@ function resolveFont(context: number, element: number, value: string): ResolvedF
     return null
   }
   const longhand = (name: string): string => binding.styleValue(context, block, name)
-  const size = resolveSize(longhand('font-size'), baseFontSize(element))
+  const base = baseFontSize(element)
+  const size = resolveSize(longhand('font-size'), base, baseLineHeight(element, base))
   if (size === null || !Number.isFinite(size)) {
     return null
   }
