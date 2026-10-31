@@ -36,7 +36,7 @@ use style::media_queries::{MediaList, MediaType};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
-    ComputedValues, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
+    ComputedValues, LonghandId, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
     parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
@@ -1708,14 +1708,18 @@ impl Tree {
         }
         match &id {
             PropertyId::NonCustom(property) => {
-                if let Some(longhand) = property.as_longhand() {
-                    return Some(
-                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)),
-                    );
-                }
-                let shorthand = property.as_shorthand()?;
+                let longhands: Vec<LonghandId> =
+                    match property.as_longhand() {
+                        Some(LonghandId::Size) => vec![LonghandId::Width, LonghandId::Height],
+                        Some(longhand) => {
+                            return Some(style.computed_value_to_string(
+                                PropertyDeclarationId::Longhand(longhand),
+                            ));
+                        }
+                        None => property.as_shorthand()?.longhands().collect(),
+                    };
                 let mut css = String::new();
-                for longhand in shorthand.longhands() {
+                for longhand in longhands {
                     let value =
                         style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand));
                     css.push_str(longhand.name());
