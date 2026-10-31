@@ -111,4 +111,5 @@ export const hooks = {
   planFormNavigation: (_document: number, _target: string): void => {},
   declarativeRefresh: (_document: number, _input: string, _meta: boolean): void => {},
   forgetFrames: (_R: Realm): void => {},
+  eventHandlerSet: (_target: object, _type: string): void => {},
 }

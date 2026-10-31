@@ -31,6 +31,8 @@ import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import {
+  type SerializedWithTransfer,
+  serializableInterfaces,
   structuredClone,
   structuredDeserializeWithTransfer,
   structuredSerializeWithTransfer,
@@ -888,12 +890,14 @@ const Window = {
       }
       let data: unknown = null
       let type = 'message'
+      receivedPorts.length = 0
       try {
         data = structuredDeserializeWithTransfer(R, serialized)
       } catch {
         type = 'messageerror'
       }
-      fire(R, globalOf(state), type, { data, origin, source, lastEventId: '', ports: [] }, IFACE.MessageEvent)
+      const ports = Object.freeze(receivedPorts.splice(0))
+      fire(R, globalOf(state), type, { data, origin, source, lastEventId: '', ports }, IFACE.MessageEvent)
     }, 0)
   },
   captureEvents: () => {},
@@ -1167,8 +1171,132 @@ const BroadcastChannel = {
   },
 }
 
+interface PortState {
+  realm: Realm
+  entangled: PortState | undefined
+  messages: SerializedWithTransfer[]
+  enabled: boolean
+  object: MessagePortImpl | undefined
+}
+
+class MessagePortImpl extends EventTargetStateImpl<PortState> {}
+class MessageChannelImpl extends StateImpl<{ port1: object; port2: object }> {}
+
+const portState = (self: Platform): PortState => EventTargetStateImpl.state(self as MessagePortImpl)
+
+const receivedPorts: object[] = []
+
+function createPort(R: Realm, state: PortState): object {
+  const object = create(R, IFACE.MessagePort, MessagePortImpl, [state])
+  state.realm = R
+  state.object = Platform.unwrap(object) as MessagePortImpl
+  return object
+}
+
+function deliverMessage(state: PortState): void {
+  queueTask(
+    state.realm,
+    () => {
+      const message = state.object === undefined ? undefined : state.messages.shift()
+      if (message === undefined) {
+        return
+      }
+      let data: unknown = null
+      let type = 'message'
+      receivedPorts.length = 0
+      try {
+        data = structuredDeserializeWithTransfer(state.realm, message)
+      } catch {
+        type = 'messageerror'
+      }
+      const ports = Object.freeze(receivedPorts.splice(0))
+      fire(
+        state.realm,
+        objectOf(state.object!),
+        type,
+        { data, origin: '', lastEventId: '', source: null, ports },
+        IFACE.MessageEvent,
+      )
+    },
+    0,
+  )
+}
+
+function startPort(state: PortState): void {
+  if (!state.enabled) {
+    state.enabled = true
+    state.messages.forEach(() => deliverMessage(state))
+  }
+}
+
+serializableInterfaces.set(IFACE.MessagePort, {
+  serialize(R: Realm): never {
+    throw domException(R, 'DataCloneError', 'A MessagePort can only be transferred.')
+  },
+  deserialize(R: Realm, data: unknown): object {
+    const port = createPort(R, data as PortState)
+    receivedPorts.push(port)
+    return port
+  },
+  isDetached: (value: Platform) => portState(value).object !== value,
+  transfer(_: Realm, value: Platform): PortState {
+    const state = portState(value)
+    state.object = undefined
+    state.enabled = false
+    return state
+  },
+})
+
+hooks.eventHandlerSet = (target, type) => {
+  if (type === 'message' && Platform.iface(target as Platform) === IFACE.MessagePort) {
+    startPort(EventTargetStateImpl.state(target as MessagePortImpl))
+  }
+}
+
+const MessageChannel = {
+  construct(R: Realm, newTarget: Function): object {
+    const first: PortState = { realm: R, entangled: undefined, messages: [], enabled: false, object: undefined }
+    const second: PortState = { ...first, messages: [], entangled: first }
+    first.entangled = second
+    const ports = { port1: createPort(R, first), port2: createPort(R, second) }
+    return create(R, IFACE.MessageChannel, MessageChannelImpl, [ports], newTarget)
+  },
+  get_port1: (_: Realm, self: Platform) => StateImpl.state(self as MessageChannelImpl).port1,
+  get_port2: (_: Realm, self: Platform) => StateImpl.state(self as MessageChannelImpl).port2,
+}
+
+const MessagePort = {
+  postMessage(R: Realm, self: Platform, message: unknown, options: unknown = []): void {
+    const state = portState(self)
+    const transfer = Array.isArray(options)
+      ? (options as object[])
+      : ((options as StructuredSerializeOptions | undefined)?.transfer ?? [])
+    if (transfer.some((item) => Platform.unwrap(item) === self)) {
+      throw domException(R, 'DataCloneError', 'A port cannot transfer itself.')
+    }
+    const serialized = structuredSerializeWithTransfer(R, message, transfer)
+    const target = state.entangled
+    if (target !== undefined) {
+      target.messages.push(serialized)
+      if (target.enabled) {
+        deliverMessage(target)
+      }
+    }
+  },
+  start: (_: Realm, self: Platform) => startPort(portState(self)),
+  close(_: Realm, self: Platform): void {
+    const state = portState(self)
+    if (state.entangled !== undefined) {
+      state.entangled.entangled = undefined
+      state.entangled = undefined
+    }
+  },
+}
+
 export const windowImplementations = {
   BroadcastChannel,
+  MessageChannel,
+  MessagePort,
   Window,
   Location,
   History,
