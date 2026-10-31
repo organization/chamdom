@@ -15,6 +15,7 @@ import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
+import { enableMutationLog } from './observers.ts'
 
 export function isFocusable(id: number): boolean {
   if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
@@ -202,7 +203,12 @@ function setFocus(R: Realm, document: number, target: number): void {
       return
     }
   }
+  if (target !== 0 && (read(target, KIND) & CONNECTED) === 0) {
+    withFocus.delete(document)
+    return
+  }
   if (target !== 0) {
+    enableMutationLog()
     state.activeElement = target
     focusContainers(document)
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
@@ -305,6 +311,14 @@ export function blur(R: Realm, id: number): void {
   const focused = focusedElement(document)
   if (focused === id || (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(id, focused))) {
     setFocus(R, document, 0)
+  }
+}
+
+export function focusRemoved(node: number): void {
+  const document = ownerDocumentOf(node)
+  const focused = focusedElement(document)
+  if (focused !== 0 && isShadowIncludingInclusiveAncestor(node, focused)) {
+    focusFixup(document, focused)
   }
 }
 
