@@ -43,12 +43,12 @@ enum Item {
         transform: Affine,
         path: BezPath,
         rule: Fill,
-        color: AlphaColor<Srgb>,
+        color: PaintColor,
     },
     Image {
         transform: Affine,
         rect: Rect,
-        image: StdArc<Pixmap>,
+        image: Bitmap,
         extend: Option<Rect>,
     },
     Canvas {
@@ -63,7 +63,15 @@ enum Item {
         size: f32,
         coords: Vec<i16>,
         glyphs: Vec<Glyph>,
-        color: AlphaColor<Srgb>,
+        color: PaintColor,
+    },
+    Gradient {
+        transform: Affine,
+        path: BezPath,
+        rule: Fill,
+        gradient: vello_cpu::peniko::Gradient,
+        paint: Affine,
+        alpha: f32,
     },
     Push {
         transform: Affine,
@@ -128,8 +136,13 @@ impl Snapshot {
             point(hasher, *transform * Point::new(area.x0, area.y0));
             point(hasher, *transform * Point::new(area.x1, area.y1));
         };
-        let color = |hasher: &mut DefaultHasher, color: &AlphaColor<Srgb>| {
-            color.premultiply().to_rgba8().to_u32().hash(hasher);
+        let color = |hasher: &mut DefaultHasher, color: &PaintColor| {
+            color
+                .in_space(ColorSpace::Srgb)
+                .premultiply()
+                .to_rgba8()
+                .to_u32()
+                .hash(hasher);
         };
         for item in &self.items {
             match item {
@@ -152,7 +165,7 @@ impl Snapshot {
                 } => {
                     1u8.hash(&mut hasher);
                     rect(&mut hasher, transform, area);
-                    StdArc::as_ptr(image).hash(&mut hasher);
+                    StdArc::as_ptr(&image.pixmap).hash(&mut hasher);
                     if let Some(extend) = extend {
                         rect(&mut hasher, transform, extend);
                     }
@@ -204,6 +217,23 @@ impl Snapshot {
                     alpha.to_bits().hash(&mut hasher);
                 }
                 Item::Pop => 5u8.hash(&mut hasher),
+                Item::Gradient {
+                    transform,
+                    path: shape,
+                    rule,
+                    gradient,
+                    paint,
+                    alpha,
+                } => {
+                    8u8.hash(&mut hasher);
+                    path(&mut hasher, transform, shape);
+                    matches!(rule, Fill::EvenOdd).hash(&mut hasher);
+                    format!("{gradient:?}").hash(&mut hasher);
+                    for value in paint.as_coeffs() {
+                        value.to_bits().hash(&mut hasher);
+                    }
+                    alpha.to_bits().hash(&mut hasher);
+                }
                 Item::PushMask {
                     transform,
                     area,
@@ -240,7 +270,7 @@ pub(crate) struct Drawables {
     contexts: HashMap<NodeId, (u32, bool)>,
     frames: HashMap<NodeId, (NodeId, bool)>,
     sources: HashMap<NodeId, String>,
-    css_images: HashMap<String, Option<(StdArc<Pixmap>, bool)>>,
+    css_images: HashMap<String, Option<(Bitmap, bool)>>,
     scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
 }
@@ -303,13 +333,33 @@ fn rect(area: taffy::Rect<f32>) -> Rect {
     )
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn srgb(color: &AbsoluteColor) -> AlphaColor<Srgb> {
-    let [red, green, blue, alpha] = color
-        .to_color_space(ColorSpace::Srgb)
-        .raw_components()
-        .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
-    AlphaColor::from_rgba8(red, green, blue, alpha)
+#[derive(Clone, Copy, PartialEq)]
+struct PaintColor(AbsoluteColor);
+
+impl PaintColor {
+    fn alpha(self) -> f32 {
+        self.0.alpha
+    }
+
+    fn multiply_alpha(self, factor: f32) -> Self {
+        let mut color = self.0;
+        color.alpha *= factor;
+        Self(color)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn in_space(self, space: ColorSpace) -> AlphaColor<Srgb> {
+        let [red, green, blue, alpha] = self
+            .0
+            .to_color_space(space)
+            .raw_components()
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
+        AlphaColor::from_rgba8(red, green, blue, alpha)
+    }
+}
+
+fn srgb(color: &AbsoluteColor) -> PaintColor {
+    PaintColor(*color)
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -387,6 +437,19 @@ fn inset_radii(
     )
 }
 
+fn svg_fraction(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.strip_suffix('%') {
+        Some(percent) => percent
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|value| value / 100.0),
+        None => text.parse::<f64>().ok(),
+    }
+    .filter(|value| value.is_finite())
+}
+
 fn svg_attributes(tree: &Tree, element: NodeId) -> HashMap<String, String> {
     let mut map = HashMap::new();
     if let Some(record) = tree.element(element) {
@@ -394,6 +457,14 @@ fn svg_attributes(tree: &Tree, element: NodeId) -> HashMap<String, String> {
             if attribute.name.ns == ns!() {
                 map.insert(attribute.name.local.to_string(), attribute.value.clone());
             }
+        }
+        if let Some(href) = record
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.ns == ns!(xlink) && &*attribute.name.local == "href")
+        {
+            map.entry("href".to_owned())
+                .or_insert_with(|| href.value.clone());
         }
     }
     map
@@ -582,7 +653,7 @@ impl<'a> Painter<'a> {
             .as_ref()
             .map(|url| (url, self.tree.drawables.css_images.get(url)))
         {
-            Some((_, Some(Some((image, true))))) => Some(image.clone()),
+            Some((_, Some(Some((image, true))))) => Some(image.pixmap.clone()),
             Some((url, None)) => {
                 self.missing.push(url.clone());
                 None
@@ -607,8 +678,8 @@ impl<'a> Painter<'a> {
         true
     }
 
-    fn fill(&mut self, transform: Affine, path: BezPath, rule: Fill, color: AlphaColor<Srgb>) {
-        if color.components[3] > 0.0 {
+    fn fill(&mut self, transform: Affine, path: BezPath, rule: Fill, color: PaintColor) {
+        if color.alpha() > 0.0 {
             self.items.push(Item::Fill {
                 transform,
                 path,
@@ -652,8 +723,8 @@ impl<'a> Painter<'a> {
                     let tile = Rect::new(
                         origin.x0,
                         origin.y0,
-                        origin.x0 + f64::from(image.width()),
-                        origin.y0 + f64::from(image.height()),
+                        origin.x0 + f64::from(image.pixmap.width()),
+                        origin.y0 + f64::from(image.pixmap.height()),
                     );
                     self.items.push(Item::Push {
                         transform,
@@ -732,7 +803,7 @@ impl<'a> Painter<'a> {
         transform: Affine,
         outer: Rect,
         inner: Rect,
-        colors: &[AlphaColor<Srgb>; 4],
+        colors: &[PaintColor; 4],
         visible: &impl Fn(usize) -> bool,
     ) {
         let corners = [
@@ -757,7 +828,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn text_color(&self, brush: u32, owner: &LayoutBox) -> Option<(AlphaColor<Srgb>, bool)> {
+    fn text_color(&self, brush: u32, owner: &LayoutBox) -> Option<(PaintColor, bool)> {
         let node = NodeId::new(brush)?;
         let styles = &self.layout.styles;
         let style = if self.tree.node_type(node) == NodeType::Text {
@@ -861,7 +932,7 @@ impl<'a> Painter<'a> {
                         y: top + glyph.y,
                     })
                     .collect();
-                if glyphs.is_empty() || color.components[3] <= 0.0 {
+                if glyphs.is_empty() || color.alpha() <= 0.0 {
                     continue;
                 }
                 let font_run = run.run();
@@ -921,100 +992,238 @@ impl<'a> Painter<'a> {
         if depth > 64 {
             return;
         }
-        let tree = self.tree;
-        let children: Vec<NodeId> = tree.children(parent).collect();
+        let children: Vec<NodeId> = self.tree.children(parent).collect();
         for child in children {
-            let Some(record) = tree.element(child) else {
-                continue;
-            };
-            if record.name.ns != ns!(svg) {
-                continue;
+            self.svg_element(child, transform, viewport, depth);
+        }
+    }
+
+    fn svg_element(
+        &mut self,
+        child: NodeId,
+        transform: Affine,
+        viewport: (f64, f64),
+        depth: usize,
+    ) {
+        let tree = self.tree;
+        let Some(record) = tree.element(child) else {
+            return;
+        };
+        if record.name.ns != ns!(svg) {
+            return;
+        }
+        let Some(style) = self.layout.styles.get(&child).cloned() else {
+            return;
+        };
+        if style.get_box().display.is_none() {
+            return;
+        }
+        let name = record.name.local.to_string();
+        if crate::canvas::svg::HIDDEN.contains(&name.as_str()) {
+            return;
+        }
+        let attributes = svg_attributes(tree, child);
+        let local = transform
+            * attributes
+                .get("transform")
+                .map_or(Affine::IDENTITY, |text| crate::canvas::svg::transform(text));
+        let opacity = style.get_effects().opacity;
+        if opacity <= 0.0 {
+            return;
+        }
+        if opacity < 1.0 {
+            self.items.push(Item::Push {
+                transform: local,
+                clip: None,
+                alpha: opacity,
+            });
+        }
+        let value = |key: &str, basis: f64| {
+            crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
+        };
+        match name.as_str() {
+            "g" | "a" | "switch" => self.svg_children(child, local, viewport, depth + 1),
+            "svg" => {
+                let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
+                self.svg_children(child, local * offset, viewport, depth + 1);
             }
-            let Some(style) = self.layout.styles.get(&child).cloned() else {
-                continue;
-            };
-            if style.get_box().display.is_none() {
-                continue;
-            }
-            let name = record.name.local.to_string();
-            if crate::canvas::svg::HIDDEN.contains(&name.as_str()) {
-                continue;
-            }
-            let attributes = svg_attributes(tree, child);
-            let local = transform
-                * attributes
-                    .get("transform")
-                    .map_or(Affine::IDENTITY, |text| crate::canvas::svg::transform(text));
-            let opacity = style.get_effects().opacity;
-            if opacity <= 0.0 {
-                continue;
-            }
-            if opacity < 1.0 {
-                self.items.push(Item::Push {
-                    transform: local,
-                    clip: None,
-                    alpha: opacity,
-                });
-            }
-            match name.as_str() {
-                "g" | "a" | "switch" => self.svg_children(child, local, viewport, depth + 1),
-                "svg" => {
-                    let x =
-                        crate::canvas::svg::length(attributes.get("x"), viewport.0).unwrap_or(0.0);
-                    let y =
-                        crate::canvas::svg::length(attributes.get("y"), viewport.1).unwrap_or(0.0);
-                    self.svg_children(
-                        child,
-                        local * Affine::translate((x, y)),
-                        viewport,
-                        depth + 1,
-                    );
+            "use" => {
+                let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
+                if depth < 16
+                    && let Some(target) = attributes
+                        .get("href")
+                        .and_then(|href| self.svg_reference(child, href))
+                    && target != child
+                {
+                    self.svg_element(target, local * offset, viewport, depth + 1);
                 }
-                "image" => {
-                    let value = |key: &str, basis: f64| {
-                        crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
-                    };
-                    if style.get_inherited_box().visibility == Visibility::Visible
-                        && let Some(&(handle, true)) = tree.drawables.images.get(&child)
-                        && let Some(bitmap) = tree.canvases.shared.image(handle)
-                    {
-                        let x = value("x", viewport.0);
-                        let y = value("y", viewport.1);
-                        let width = attributes
-                            .get("width")
-                            .map_or(f64::from(bitmap.pixmap.width()), |_| {
-                                value("width", viewport.0)
-                            });
-                        let height = attributes
-                            .get("height")
-                            .map_or(f64::from(bitmap.pixmap.height()), |_| {
-                                value("height", viewport.1)
-                            });
-                        self.items.push(Item::Image {
-                            transform: local,
-                            rect: Rect::new(x, y, x + width, y + height),
-                            image: bitmap.pixmap_in(&crate::canvas::Profile::srgb()),
-                            extend: None,
+            }
+            "image" => {
+                if style.get_inherited_box().visibility == Visibility::Visible
+                    && let Some(&(handle, true)) = tree.drawables.images.get(&child)
+                    && let Some(bitmap) = tree.canvases.shared.image(handle)
+                {
+                    let x = value("x", viewport.0);
+                    let y = value("y", viewport.1);
+                    let width = attributes
+                        .get("width")
+                        .map_or(f64::from(bitmap.pixmap.width()), |_| {
+                            value("width", viewport.0)
                         });
-                    }
-                }
-                _ => {
-                    if style.get_inherited_box().visibility == Visibility::Visible
-                        && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
-                    {
-                        self.svg_shape(&style, &path, local, viewport);
-                    }
+                    let height = attributes
+                        .get("height")
+                        .map_or(f64::from(bitmap.pixmap.height()), |_| {
+                            value("height", viewport.1)
+                        });
+                    self.items.push(Item::Image {
+                        transform: local,
+                        rect: Rect::new(x, y, x + width, y + height),
+                        image: bitmap.clone(),
+                        extend: None,
+                    });
                 }
             }
-            if opacity < 1.0 {
-                self.items.push(Item::Pop);
+            _ => {
+                if style.get_inherited_box().visibility == Visibility::Visible
+                    && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
+                {
+                    self.svg_shape(child, &style, &path, local, viewport);
+                }
             }
         }
+        if opacity < 1.0 {
+            self.items.push(Item::Pop);
+        }
+    }
+
+    fn svg_reference(&self, from: NodeId, reference: &str) -> Option<NodeId> {
+        let (document, id) = reference.split_once('#')?;
+        if !document.is_empty() && !document.starts_with("about:") && !document.contains("://") {
+            return None;
+        }
+        let tree = self.tree;
+        let root = tree.root(from);
+        tree.element_by_id(root, id)
+            .or_else(|| tree.element_by_id(tree.owner_document(from), id))
+    }
+
+    fn svg_stops(&self, element: NodeId) -> Vec<vello_cpu::peniko::ColorStop> {
+        use vello_cpu::peniko::ColorStop;
+        let tree = self.tree;
+        let mut stops = Vec::new();
+        for stop in tree.children(element) {
+            if !tree
+                .element(stop)
+                .is_some_and(|record| record.name.ns == ns!(svg) && &*record.name.local == "stop")
+            {
+                continue;
+            }
+            let Some(style) = self.layout.styles.get(&stop) else {
+                continue;
+            };
+            let stop_attributes = svg_attributes(tree, stop);
+            #[allow(clippy::cast_possible_truncation)]
+            let offset = stop_attributes
+                .get("offset")
+                .and_then(|text| svg_fraction(text))
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0) as f32;
+            let offset = stops
+                .last()
+                .map_or(offset, |last: &ColorStop| offset.max(last.offset));
+            let svg = style.get_svg();
+            let color = srgb(&style.resolve_color(&svg.stop_color))
+                .multiply_alpha(svg.stop_opacity.clamp(0.0, 1.0));
+            stops.push(ColorStop {
+                offset,
+                color: vello_cpu::color::DynamicColor::from_alpha_color(
+                    color.in_space(ColorSpace::Srgb),
+                ),
+            });
+        }
+        stops
+    }
+
+    fn svg_gradient(
+        &self,
+        from: NodeId,
+        url: &str,
+        bounds: Rect,
+    ) -> Option<(vello_cpu::peniko::Gradient, Affine)> {
+        use vello_cpu::peniko::{ColorStops, Gradient};
+        let tree = self.tree;
+        let element = self.svg_reference(from, url)?;
+        let root = self.layout.boxes[self.root].element;
+        if !tree
+            .inclusive_ancestors(element)
+            .any(|ancestor| ancestor == root)
+        {
+            return None;
+        }
+        let record = tree.element(element)?;
+        if record.name.ns != ns!(svg) {
+            return None;
+        }
+        let attributes = svg_attributes(tree, element);
+        let user_space = attributes
+            .get("gradientUnits")
+            .is_some_and(|units| units == "userSpaceOnUse");
+        let fraction = |key: &str, fallback: f64| -> f64 {
+            let text = attributes.get(key);
+            if user_space {
+                crate::canvas::svg::length(text, 1.0).unwrap_or(fallback)
+            } else {
+                text.and_then(|text| svg_fraction(text)).unwrap_or(fallback)
+            }
+        };
+        let gradient = match &*record.name.local {
+            "linearGradient" => Gradient::new_linear(
+                (fraction("x1", 0.0), fraction("y1", 0.0)),
+                (fraction("x2", 1.0), fraction("y2", 0.0)),
+            ),
+            "radialGradient" => {
+                let center = (fraction("cx", 0.5), fraction("cy", 0.5));
+                let focus = (
+                    attributes
+                        .get("fx")
+                        .map_or(center.0, |_| fraction("fx", center.0)),
+                    attributes
+                        .get("fy")
+                        .map_or(center.1, |_| fraction("fy", center.1)),
+                );
+                #[allow(clippy::cast_possible_truncation)]
+                Gradient::new_two_point_radial(focus, 0.0, center, fraction("r", 0.5) as f32)
+            }
+            _ => return None,
+        };
+        let stops = self.svg_stops(element);
+        if stops.is_empty() {
+            return None;
+        }
+        let mut gradient = gradient.with_extend(Extend::Pad);
+        gradient.stops = ColorStops::from(stops.as_slice());
+        let units = if user_space {
+            Affine::IDENTITY
+        } else {
+            Affine::new([
+                bounds.width(),
+                0.0,
+                0.0,
+                bounds.height(),
+                bounds.x0,
+                bounds.y0,
+            ])
+        };
+        let own = attributes
+            .get("gradientTransform")
+            .map_or(Affine::IDENTITY, |text| crate::canvas::svg::transform(text));
+        Some((gradient, units * own))
     }
 
     #[allow(clippy::cast_possible_truncation)]
     fn svg_shape(
         &mut self,
+        element: NodeId,
         style: &ComputedValues,
         path: &BezPath,
         transform: Affine,
@@ -1026,6 +1235,20 @@ impl<'a> Painter<'a> {
             SVGOpacity::Opacity(value) => value.clamp(0.0, 1.0),
             _ => 1.0,
         };
+        if let SVGPaintKind::PaintServer(url) = &svg.fill.kind
+            && let Some(url) = url.url()
+            && let Some((gradient, paint)) =
+                self.svg_gradient(element, url.as_str(), path.bounding_box())
+        {
+            self.items.push(Item::Gradient {
+                transform,
+                path: path.clone(),
+                rule: fill_rule(svg),
+                gradient,
+                paint,
+                alpha: opacity(&svg.fill_opacity),
+            });
+        }
         if let SVGPaintKind::Color(color) = &svg.fill.kind {
             let mut color = srgb(&style.resolve_color(color));
             color = color.multiply_alpha(opacity(&svg.fill_opacity));
@@ -1139,7 +1362,7 @@ impl<'a> Painter<'a> {
                 self.items.push(Item::Image {
                     transform,
                     rect: area,
-                    image: bitmap.pixmap_in(&crate::canvas::Profile::srgb()),
+                    image: bitmap.clone(),
                     extend: None,
                 });
             }
@@ -1206,9 +1429,11 @@ impl Snapshot {
         &self,
         canvases: &mut crate::canvas::Canvases,
         contexts: &HashMap<NodeId, (u32, bool)>,
+        profile: &StdArc<crate::canvas::Profile>,
         source: Rect,
         size: (f64, f64),
     ) -> Bitmap {
+        let space = profile.color_space();
         let width = size.0.ceil().clamp(1.0, MAX_RASTER_SIDE) as u16;
         let height = size.1.ceil().clamp(1.0, MAX_RASTER_SIDE) as u16;
         let scale = Affine::scale_non_uniform(
@@ -1228,7 +1453,7 @@ impl Snapshot {
                     render.set_transform(scale * *transform);
                     render.set_paint_transform(Affine::IDENTITY);
                     render.set_fill_rule(*rule);
-                    render.set_paint(*color);
+                    render.set_paint(color.in_space(space));
                     render.fill_path(path);
                 }
                 Item::Image {
@@ -1237,15 +1462,16 @@ impl Snapshot {
                     image,
                     extend,
                 } => {
+                    let pixmap = image.pixmap_in(profile);
                     let mapping = Affine::translate((rect.x0, rect.y0))
                         * Affine::scale_non_uniform(
-                            rect.width() / f64::from(image.width().max(1)),
-                            rect.height() / f64::from(image.height().max(1)),
+                            rect.width() / f64::from(pixmap.width().max(1)),
+                            rect.height() / f64::from(pixmap.height().max(1)),
                         );
                     render.set_transform(scale * *transform);
                     render.set_paint_transform(mapping);
                     render.set_fill_rule(Fill::NonZero);
-                    render.set_paint(image_paint(image.clone(), extend.is_some()));
+                    render.set_paint(image_paint(pixmap, extend.is_some()));
                     render.fill_rect(&extend.unwrap_or(*rect));
                 }
                 Item::Canvas {
@@ -1260,7 +1486,7 @@ impl Snapshot {
                     let Some(bitmap) = canvases.snapshot(context) else {
                         continue;
                     };
-                    let pixmap = bitmap.pixmap_in(&crate::canvas::Profile::srgb());
+                    let pixmap = bitmap.pixmap_in(profile);
                     let mapping = Affine::translate((rect.x0, rect.y0))
                         * Affine::scale_non_uniform(
                             rect.width() / f64::from(pixmap.width().max(1)),
@@ -1282,7 +1508,7 @@ impl Snapshot {
                 } => {
                     render.set_transform(scale * *transform);
                     render.set_paint_transform(Affine::IDENTITY);
-                    render.set_paint(*color);
+                    render.set_paint(color.in_space(space));
                     let _ = render
                         .glyph_run(&mut resources, font)
                         .font_size(*size)
@@ -1300,6 +1526,26 @@ impl Snapshot {
                     render.push_layer(clip.as_ref(), None, Some(*alpha), None, None);
                 }
                 Item::Pop => render.pop_layer(),
+                Item::Gradient {
+                    transform,
+                    path,
+                    rule,
+                    gradient,
+                    paint,
+                    alpha,
+                } => {
+                    render.set_transform(scale * *transform);
+                    render.set_paint_transform(*paint);
+                    render.set_fill_rule(*rule);
+                    render.set_paint(PaintType::Gradient(gradient.clone()));
+                    if *alpha < 1.0 {
+                        render.push_layer(None, None, Some(*alpha), None, None);
+                        render.fill_path(path);
+                        render.pop_layer();
+                    } else {
+                        render.fill_path(path);
+                    }
+                }
                 Item::PushMask {
                     transform,
                     area,
@@ -1346,7 +1592,7 @@ impl Snapshot {
                 ..RasterizerSettings::default()
             },
         );
-        Bitmap::new(pixmap, crate::canvas::Profile::srgb())
+        Bitmap::new(pixmap, profile.clone())
     }
 }
 
@@ -1732,7 +1978,20 @@ impl Tree {
             (destination.width() * transform_scale).min(MAX_RASTER_SIDE),
             (destination.height() * transform_scale).min(MAX_RASTER_SIDE),
         );
-        let bitmap = snapshot.rasterize(&mut self.canvases, &self.drawables.contexts, source, size);
+        let Some(profile) = self
+            .canvases
+            .context(context)
+            .map(|(context, _)| context.profile())
+        else {
+            return;
+        };
+        let bitmap = snapshot.rasterize(
+            &mut self.canvases,
+            &self.drawables.contexts,
+            &profile,
+            source,
+            size,
+        );
         let (width, height) = (
             f64::from(bitmap.pixmap.width()),
             f64::from(bitmap.pixmap.height()),
@@ -1804,10 +2063,7 @@ impl Tree {
     }
 
     pub fn set_css_image(&mut self, url: String, image: Option<(Bitmap, bool)>) {
-        self.drawables.css_images.insert(
-            url,
-            image.map(|(bitmap, clean)| (bitmap.pixmap_in(&crate::canvas::Profile::srgb()), clean)),
-        );
+        self.drawables.css_images.insert(url, image);
     }
 }
 

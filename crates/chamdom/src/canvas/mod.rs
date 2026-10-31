@@ -740,6 +740,10 @@ impl Context2D {
         }
     }
 
+    pub fn profile(&self) -> Arc<Profile> {
+        self.profile.clone()
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }
