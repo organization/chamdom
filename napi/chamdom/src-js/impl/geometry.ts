@@ -276,9 +276,25 @@ const position = (id: number): string => {
   return binding.computedValue(id, 'position') ?? 'static'
 }
 
+const EFFECTS = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdrop-filter']
+
+function containsAbsolute(id: number): boolean {
+  const value = (property: string): string => binding.computedValue(id, property) ?? 'none'
+  return (
+    EFFECTS.some((property) => value(property) !== 'none') ||
+    value('transform-style') === 'preserve-3d' ||
+    /\b(paint|layout|strict|content)\b/.test(value('contain')) ||
+    /\b(transform|translate|rotate|scale|perspective|filter)\b/.test(value('will-change'))
+  )
+}
+
+const TABLE_ROWS = new Set(['table-row', 'table-row-group', 'table-header-group', 'table-footer-group'])
+
 function offsetParent(id: number): number {
   const document = ownerDocumentOf(id)
-  if (metrics(id) === null || id === documentElementOf(document) || isHTML(id, 'body')) {
+  const boxless =
+    metrics(id) === null && !(TABLE_ROWS.has(binding.computedValue(id, 'display') ?? '') && binding.isBeingRendered(id))
+  if (boxless || id === documentElementOf(document) || isHTML(id, 'body')) {
     return 0
   }
   const own = position(id)
@@ -292,6 +308,7 @@ function offsetParent(id: number): number {
   ) {
     if (
       position(ancestor) !== 'static' ||
+      containsAbsolute(ancestor) ||
       ancestor === bodyOf(document) ||
       (own === 'static' && (isHTML(ancestor, 'td') || isHTML(ancestor, 'th') || isHTML(ancestor, 'table')))
     ) {
