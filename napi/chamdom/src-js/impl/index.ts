@@ -862,7 +862,7 @@ hooks.removedFromLog = (node, parent, previous, next) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
     noteRemovedNode(node)
-    focusRemoved(node)
+    focusRemoved(node, parent)
   }
   pictureChildRemoved(node, parent, next)
   mediaChildRemoved(node, parent, previous)

@@ -320,11 +320,15 @@ export function blur(R: Realm, id: number): void {
   }
 }
 
-export function focusRemoved(node: number): void {
-  const document = ownerDocumentOf(node)
-  const focused = focusedElement(document)
+export function focusRemoved(node: number, parent: number): void {
+  const document = ownerDocumentOf(parent)
+  const state = documentState(document)
+  const focused = state.activeElement
   if (focused !== 0 && isShadowIncludingInclusiveAncestor(node, focused)) {
     focusFixup(document, focused)
+    state.navigationStart = parent
+  } else if (state.navigationStart && isShadowIncludingInclusiveAncestor(node, state.navigationStart)) {
+    state.navigationStart = parent
   }
 }
 
@@ -566,6 +570,7 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
 }
 
 export function setNavigationStart(node: number): void {
+  enableMutationLog()
   documentState(ownerDocumentOf(node)).navigationStart = node
 }
 
