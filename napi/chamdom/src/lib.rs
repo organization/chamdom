@@ -1334,6 +1334,11 @@ pub fn take_resources() -> Uint32Array {
 }
 
 #[napi(catch_unwind)]
+pub fn take_removed_frames() -> Uint32Array {
+    Uint32Array::new(with(Tree::take_removed_frames))
+}
+
+#[napi(catch_unwind)]
 pub fn set_link_source(element: u32, source: Option<String>, url: Option<String>) {
     with(|tree| tree.set_link_source(node(element), source, url.as_deref()));
 }

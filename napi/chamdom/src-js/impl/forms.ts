@@ -27,7 +27,7 @@ import {
   nodeListIds,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { createEvent, dispatch, eventState, fire, reportException, windowObject } from './events.ts'
+import { createEvent, dispatch, eventState, fire } from './events.ts'
 import { documentState, parseURL } from './document.ts'
 import { File as HostFile } from 'node:buffer'
 
@@ -3044,38 +3044,16 @@ export const setLabelClick = (handler: (R: Realm, control: number, event: Platfo
 
 function followHyperlink(R: Realm, id: number): void {
   const href = getAttributeValue(id, 'href')
-  if (href === null || R.window === undefined) {
+  const document = ownerDocumentOf(id)
+  if (href === null || R.window === undefined || (isHTML(id, 'area') && (read(id, KIND) & CONNECTED) === 0)) {
     return
   }
-  const location = Reflect.get(windowObject(R.window), 'location') as { href: string }
-  try {
-    const url = new URL(href, location.href)
-    if (url.protocol === 'javascript:') {
-      if (R.runScripts) {
-        const code = decodeURIComponent(url.href.slice('javascript:'.length))
-        hooks.setTimeout(
-          R,
-          () => {
-            try {
-              R.evaluate(code)
-            } catch (error) {
-              reportException(R, error)
-            }
-          },
-          0,
-        )
-      }
-      return
-    }
-    const current = new URL(location.href)
-    if (url.href.includes('#') && url.href.split('#')[0] === current.href.split('#')[0]) {
-      location.href = url.href
-      return
-    }
-  } catch {
-    return
+  const url = parseURL(document, href)
+  if (url !== null && getAttributeValue(id, 'download') !== null) {
+    hooks.downloadHyperlink(document, url.href)
+  } else if (url !== null) {
+    hooks.followHyperlink(document, getAttributeValue(id, 'target') ?? baseTarget(document), url.href)
   }
-  R.notImplemented?.('navigation (except hash changes)')
 }
 
 export function cloneControlState(source: number, copy: number): void {

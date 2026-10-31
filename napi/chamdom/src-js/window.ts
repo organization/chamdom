@@ -12,8 +12,27 @@ import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { appendParserError } from './impl/parsing.ts'
-import { closeWindow, installNamedProperties, newRuntime, percentDecode } from './impl/window.ts'
-import { binding, elementLocalName, framesVersion } from './native.ts'
+import {
+  closeWindow,
+  hasTransientActivation,
+  installNamedProperties,
+  windowObject,
+  newRuntime,
+  percentDecode,
+} from './impl/window.ts'
+import {
+  CONNECTED,
+  ELEMENT_NODE,
+  KIND,
+  NS_HTML,
+  binding,
+  elementLocalName,
+  framesVersion,
+  namespaceOf,
+  read,
+} from './native.ts'
+import { forEachDescendant, kindOf, parentOf } from './impl/tree.ts'
+import { isBeingRendered } from './impl/html.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
@@ -30,7 +49,7 @@ import {
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
-import { deferUntilVisible, isLazy } from './impl/image.ts'
+import { deferUntilVisible, isLazy, svgNatural } from './impl/image.ts'
 
 export interface WindowOptions {
   url?: string
@@ -416,7 +435,9 @@ function navigateFrame(
   const source = ownerDocumentOf(element)
   const parent = documentState(source)
   const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
-  const sandboxFlags = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
+  const own = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
+  const sandboxFlags =
+    parent.sandbox === undefined ? own : (own?.filter((token) => parent.sandbox!.includes(token)) ?? parent.sandbox)
   const inherits = url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url)
   const origin = new URL(url).origin
   const { text: html, encoding } =
@@ -430,6 +451,7 @@ function navigateFrame(
         )
   const essence = contentType.split(';')[0].trim().toLowerCase()
   const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
+  const media = /^(image|video|audio)\//.test(essence) && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = parsed !== undefined
   const document = typeof parsed === 'number' ? parsed : binding.createDocument(xml)
@@ -438,7 +460,7 @@ function navigateFrame(
     document,
     {
       url,
-      contentType: xml ? contentType : plain ? essence : 'text/html',
+      contentType: xml ? contentType : plain || media ? essence : 'text/html',
       encoding,
       readyState: 'loading',
       browsingContext: true,
@@ -455,7 +477,16 @@ function navigateFrame(
     xml ? IFACE.XMLDocument : undefined,
   )
   R.document = document
+  R.runScripts = R.frame!.parent.runScripts && (sandboxFlags === undefined || sandboxFlags.includes('allow-scripts'))
   windowOf(R).document = document
+  if (isEmbedding(element)) {
+    const natural = essence === 'image/svg+xml' && typeof body !== 'string' ? svgNatural(body) : null
+    binding.setImageSize(element, [
+      natural?.width ?? Number.NaN,
+      natural?.height ?? Number.NaN,
+      natural?.ratio ?? Number.NaN,
+    ])
+  }
   resizeFrame(R)
   if (typeof parsed === 'string') {
     appendParserError(R, document, parsed)
@@ -464,9 +495,16 @@ function navigateFrame(
     hooks.declarativeRefresh(document, navigation.refresh, false)
   }
   if (!xml) {
+    const source = url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
     startParser(
       document,
-      plain ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>` : html,
+      plain
+        ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`
+        : media
+          ? essence.startsWith('image/')
+            ? `<body style="margin: 0px"><img src="${source}"></body>`
+            : `<body><video controls autoplay name="media"><source src="${source}" type="${essence}"></video></body>`
+          : html,
       R.runScripts,
     )
   }
@@ -544,13 +582,21 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
   }
   const signal = R.requests.signal
   void R.fetchResource(url.href, wrap(element), signal).then(
-    (result) =>
-      signal.aborted ||
-      !current() ||
-      navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
+    (result) => {
+      if (signal.aborted || !current()) {
+        return
+      }
+      if (/^[\t ]*attachment/i.test(resourceHeader(result, 'content-disposition') ?? '')) {
+        frame.release?.()
+        return
+      }
+      const fetched = result === null || result instanceof Uint8Array ? undefined : result
+      const final = fetched?.urls?.at(-1) ?? url.href
+      navigateFrame(R, final, resourceBody(result) ?? '', fetched?.contentType ?? frameContentType(final), {
         initiator,
         refresh: resourceHeader(result, 'refresh'),
-      }),
+      })
+    },
     () => {
       if (!signal.aborted) {
         fire(frame.parent, wrap(element)!, 'error')
@@ -657,6 +703,29 @@ hooks.declarativeRefresh = (document, input, meta) => {
   hooks.setTimeout(R, afterLoad, meta ? delay : 0)
 }
 
+const isAncestorRealm = (ancestor: Realm, R: Realm): boolean => {
+  for (let current = R.frame?.parent; current !== undefined; current = current.frame?.parent) {
+    if (current === ancestor) {
+      return true
+    }
+  }
+  return false
+}
+
+hooks.allowedToNavigate = (source, target) => {
+  const flags = documentState(source.document).sandbox
+  if (flags === undefined || source === target || isAncestorRealm(source, target)) {
+    return true
+  }
+  if (target.frame === undefined && isAncestorRealm(target, source)) {
+    return (
+      flags.includes('allow-top-navigation') ||
+      (flags.includes('allow-top-navigation-by-user-activation') && hasTransientActivation(source))
+    )
+  }
+  return false
+}
+
 function topRealm(R: Realm): Realm {
   let top = R
   while (top.frame !== undefined) {
@@ -688,14 +757,9 @@ function chooseNavigable(R: Realm, target: string): Realm | null {
   return null
 }
 
-hooks.navigateForm = (document, target, url, request) => {
-  const R = documentRealms[document]
-  if (R === undefined || !isActive(R, document)) {
-    return
-  }
-  const navigable = chooseNavigable(R, target)
-  if (navigable === null || navigable.frame === undefined) {
-    R.notImplemented?.(navigable === null ? 'opening a new window' : 'navigating a top-level window')
+function navigateRealm(R: Realm, navigable: Realm, url: string, request?: FormRequest): void {
+  if (navigable.frame === undefined) {
+    R.notImplemented?.('navigating a top-level window')
     return
   }
   if (url.startsWith('javascript:')) {
@@ -708,6 +772,52 @@ hooks.navigateForm = (document, target, url, request) => {
   } else if (navigable.frame.parent.loadSubresources || url.startsWith('data:')) {
     navigable.frame.release?.()
     loadFrame(navigable, new URL(url), request)
+  }
+}
+
+hooks.navigateForm = (document, target, url, request) => {
+  const R = documentRealms[document]
+  if (R === undefined || !isActive(R, document)) {
+    return
+  }
+  const navigable = chooseNavigable(R, target)
+  if (navigable === null) {
+    R.notImplemented?.('opening a new window')
+    return
+  }
+  if (hooks.allowedToNavigate(R, navigable)) {
+    navigateRealm(R, navigable, url, request)
+  }
+}
+
+hooks.navigateDocument = (document, url) => {
+  const R = documentRealms[document]
+  if (isActive(R, document)) {
+    navigateRealm(R, R, url)
+  }
+}
+
+hooks.followHyperlink = (document, target, url) => {
+  const R = documentRealms[document]
+  if (!isActive(R, document)) {
+    return
+  }
+  const navigable = chooseNavigable(R, target)
+  if (navigable === null) {
+    R.notImplemented?.('opening a new window')
+    return
+  }
+  if (!hooks.allowedToNavigate(R, navigable)) {
+    return
+  }
+  Reflect.set(Reflect.get(windowObject(navigable.window!), 'location') as object, 'href', url)
+}
+
+hooks.downloadHyperlink = (document, url) => {
+  const R = documentRealms[document]
+  const sandbox = documentState(document).sandbox
+  if (isActive(R, document) && (sandbox === undefined || sandbox.includes('allow-downloads'))) {
+    void R.fetchResource?.(url, null, R.requests.signal).catch(() => null)
   }
 }
 
@@ -808,7 +918,7 @@ function navigateToJavaScriptURL(
       R.context === undefined || !R.runScripts
         ? undefined
         : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
-    if (typeof result === 'string' && !windowOf(R).closed) {
+    if (typeof result === 'string' && !windowOf(R).closed && R.frame!.navigation === navigation) {
       navigateFrame(R, documentState(R.document).url, result, 'text/html')
     } else if (initial && !windowOf(R).closed) {
       fire(R.frame!.parent, wrap(R.frame!.element)!, 'load')
@@ -869,7 +979,7 @@ function openFrame(parent: Realm, element: number): Realm {
 const frameList = (R: Realm): Realm[] =>
   R.children.length === 0
     ? []
-    : Array.from(binding.querySelectorAll(R.document, 'iframe,frame') ?? [])
+    : Array.from(binding.querySelectorAll(R.document, 'iframe,frame,object,embed') ?? [])
         .map((element) => frames.get(element))
         .filter((child): child is Realm => child !== undefined && !windowOf(child).closed)
 
@@ -889,25 +999,303 @@ function refreshFrameIndices(R: Realm): void {
   }
 }
 
+interface Embedding {
+  token: number
+  shows?: 'loading' | 'navigable' | 'image' | 'fallback' | 'nothing'
+}
+
+interface EmbeddedResource {
+  body: Uint8Array
+  contentType?: string
+  url: string
+  status?: number
+}
+
+const embeddings = new Map<number, Embedding>()
+
+const isEmbedding = (element: number): boolean =>
+  elementLocalName(element) === 'object' || elementLocalName(element) === 'embed'
+
+function closeFrame(element: number, touched: Set<Realm>): void {
+  const child = frames.get(element)
+  if (child !== undefined) {
+    frames.delete(element)
+    closeWindow(windowOf(child))
+    touched.add(child.frame!.parent)
+  }
+}
+
+function blockedByAncestor(element: number): boolean {
+  for (let node = parentOf(element); node !== 0 && kindOf(node) === ELEMENT_NODE; node = parentOf(node)) {
+    const name = namespaceOf(node) === NS_HTML ? elementLocalName(node) : ''
+    if (name === 'audio' || name === 'video' || (name === 'object' && embeddings.get(node)?.shows !== 'fallback')) {
+      return true
+    }
+  }
+  return false
+}
+
+function queueEmbedding(element: number): void {
+  const state = embeddings.get(element)
+  const document = ownerDocumentOf(element)
+  const R = documentRealms[document]
+  if (state === undefined || !isActive(R, document)) {
+    return
+  }
+  const token = ++state.token
+  const release = delayLoad(document)
+  hooks.setTimeout(
+    R,
+    () => {
+      if (state.token === token && embeddings.get(element) === state && isActive(R, document)) {
+        ;(elementLocalName(element) === 'object' ? determineObject : setUpEmbed)(R, element, state, token)
+      }
+      release()
+    },
+    0,
+  )
+}
+
+function represent(R: Realm, element: number, state: Embedding, shows: NonNullable<Embedding['shows']>): void {
+  const fallback = state.shows === 'fallback'
+  state.shows = shows
+  if (shows !== 'navigable' && (shows !== 'loading' || elementLocalName(element) === 'object')) {
+    const touched = new Set<Realm>()
+    closeFrame(element, touched)
+    touched.forEach(refreshFrameIndices)
+  }
+  if (shows === 'fallback' || shows === 'nothing') {
+    binding.setImageSize(element, null)
+  }
+  if (elementLocalName(element) === 'object' && fallback !== (shows === 'fallback')) {
+    forEachDescendant(element, (id) => {
+      if (embeddings.has(id)) {
+        queueEmbedding(id)
+      }
+      return false
+    })
+  }
+}
+
+async function fetchEmbedded(R: Realm, element: number, url: URL): Promise<EmbeddedResource | null> {
+  if (url.protocol === 'about:') {
+    return url.href === 'about:blank' ? { body: new Uint8Array(), contentType: 'text/html', url: url.href } : null
+  }
+  if (url.protocol === 'data:') {
+    const decoded = decodeDataUrl(url.href)
+    return decoded === null ? null : { body: decoded.bytes, contentType: decoded.type, url: url.href }
+  }
+  if (url.protocol === 'javascript:' || !R.loadSubresources) {
+    return null
+  }
+  if (R.fetchResource === undefined) {
+    const bytes = R.loadBinary?.(url.href) ?? R.loadResource?.(url.href) ?? null
+    return bytes === null
+      ? null
+      : { body: typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes, url: url.href }
+  }
+  const result = await R.fetchResource(url.href, wrap(element), R.requests.signal).catch(() => null)
+  if (result === null || result instanceof Uint8Array) {
+    return result === null ? null : { body: result, url: url.href }
+  }
+  return {
+    body: result.body,
+    contentType: result.contentType,
+    url: result.urls?.at(-1) ?? url.href,
+    status: result.status,
+  }
+}
+
+const IMAGE_SIGNATURES: [string, number[]][] = [
+  ['image/png', [0x89, 0x50, 0x4e, 0x47]],
+  ['image/gif', [0x47, 0x49, 0x46, 0x38]],
+  ['image/jpeg', [0xff, 0xd8, 0xff]],
+  ['image/bmp', [0x42, 0x4d]],
+  ['image/x-icon', [0x00, 0x00, 0x01, 0x00]],
+]
+
+function sniffType(body: Uint8Array): string {
+  const ascii = (start: number, end: number): string => String.fromCharCode(...body.subarray(start, end))
+  for (const [type, signature] of IMAGE_SIGNATURES) {
+    if (signature.every((byte, index) => body[index] === byte)) {
+      return type
+    }
+  }
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  const text = asciiLowercase(ascii(0, 512).replace(/^[\t\n\f\r ]+/, ''))
+  if (/^<(!doctype html|html|head|script|iframe|h1|div|font|table|a|style|title|b|body|br|p|!--)[ >]/.test(text)) {
+    return 'text/html'
+  }
+  if (text.startsWith('<?xml')) {
+    return 'text/xml'
+  }
+  return body.some((byte) => byte < 0x09 || byte === 0x0b || (byte > 0x0d && byte < 0x20 && byte !== 0x1b))
+    ? 'application/octet-stream'
+    : 'text/plain'
+}
+
+const essenceOf = (type: string): string => asciiLowercase(type.split(';')[0].trim())
+
+function objectType(element: number, resource: EmbeddedResource): string | null {
+  const attribute = getAttributeValue(element, 'type')
+  if (resource.contentType !== undefined && resource.contentType !== '') {
+    const essence = essenceOf(resource.contentType)
+    const binary =
+      essence === 'application/octet-stream' || (essence === 'text/plain' && sniffType(resource.body) !== 'text/plain')
+    if (!binary) {
+      return resource.contentType
+    }
+    return attribute !== null && essenceOf(attribute).startsWith('image/') && !XML_TYPES.test(essenceOf(attribute))
+      ? attribute
+      : null
+  }
+  const tentative = attribute ?? sniffType(resource.body)
+  return essenceOf(tentative) === 'application/octet-stream' ? null : tentative
+}
+
+const NAVIGABLE_TYPES =
+  /^(text\/[!#$%&'*+.^_`|~0-9a-z-]+|application\/(xhtml\+xml|xml|json|[a-z0-9.+-]*\+xml)|image\/svg\+xml)$/
+
+function navigateEmbedded(R: Realm, element: number, state: Embedding, resource: EmbeddedResource, type: string): void {
+  let child = frames.get(element)
+  if (child === undefined || windowOf(child).closed) {
+    child = openFrame(R, element)
+    frames.set(element, child)
+    refreshFrameIndices(R)
+    resizeFrame(child)
+  }
+  represent(R, element, state, 'navigable')
+  if (/^about:blank(?:[?#]|$)/.test(resource.url)) {
+    binding.setImageSize(element, [Number.NaN, Number.NaN, Number.NaN])
+    const token = state.token
+    hooks.setTimeout(R, () => state.token === token && fire(R, wrap(element)!, 'load'), 0)
+    return
+  }
+  const frame = child.frame!
+  frame.navigation = (frame.navigation ?? 0) + 1
+  delayParentLoad(child, element)
+  navigateFrame(child, resource.url, resource.body, type)
+}
+
+function determineObject(R: Realm, element: number, state: Embedding, token: number): void {
+  const data = getAttributeValue(element, 'data')
+  if (
+    (read(element, KIND) & CONNECTED) === 0 ||
+    data === null ||
+    data === '' ||
+    blockedByAncestor(element) ||
+    !isBeingRendered(element)
+  ) {
+    represent(R, element, state, 'fallback')
+    return
+  }
+  const url = parseURL(ownerDocumentOf(element), data)
+  if (url === null) {
+    fire(R, wrap(element)!, 'error')
+    represent(R, element, state, 'fallback')
+    return
+  }
+  represent(R, element, state, 'loading')
+  const release = delayLoad(ownerDocumentOf(element))
+  void fetchEmbedded(R, element, url).then((resource) => {
+    try {
+      if (state.token !== token || embeddings.get(element) !== state) {
+        return
+      }
+      if (resource === null || (resource.status !== undefined && (resource.status < 200 || resource.status > 299))) {
+        fire(R, wrap(element)!, 'error')
+        represent(R, element, state, 'fallback')
+        return
+      }
+      const type = objectType(element, resource)
+      const essence = type === null ? '' : essenceOf(type)
+      if (essence.startsWith('image/') && !XML_TYPES.test(essence)) {
+        const decoded = binding.imageDecode(resource.body)
+        if (decoded.length < 3) {
+          represent(R, element, state, 'fallback')
+          return
+        }
+        binding.imageRelease(decoded[0])
+        represent(R, element, state, 'image')
+        binding.setImageSize(element, [decoded[1], decoded[2], decoded[2] > 0 ? decoded[1] / decoded[2] : Number.NaN])
+        hooks.setTimeout(R, () => state.token === token && fire(R, wrap(element)!, 'load'), 0)
+      } else if (type !== null && NAVIGABLE_TYPES.test(essence)) {
+        navigateEmbedded(R, element, state, resource, type)
+      } else {
+        represent(R, element, state, 'fallback')
+      }
+    } finally {
+      release()
+    }
+  })
+}
+
+function setUpEmbed(R: Realm, element: number, state: Embedding, token: number): void {
+  const src = getAttributeValue(element, 'src')
+  const type = getAttributeValue(element, 'type')
+  if (
+    (read(element, KIND) & CONNECTED) === 0 ||
+    src === null ||
+    src === '' ||
+    blockedByAncestor(element) ||
+    !isBeingRendered(element)
+  ) {
+    represent(R, element, state, 'nothing')
+    return
+  }
+  const url = parseURL(ownerDocumentOf(element), src)
+  if (url === null || url.protocol === 'javascript:') {
+    return
+  }
+  const release = delayLoad(ownerDocumentOf(element))
+  void fetchEmbedded(R, element, url).then((resource) => {
+    try {
+      if (state.token !== token || embeddings.get(element) !== state) {
+        return
+      }
+      if (resource === null) {
+        fire(R, wrap(element)!, 'load')
+        return
+      }
+      navigateEmbedded(R, element, state, resource, type ?? resource.contentType ?? sniffType(resource.body))
+    } finally {
+      release()
+    }
+  })
+}
+
 hooks.reconcileFrames = () => {
   const version = framesVersion()
   if (version === seenFrames) {
     return
   }
   seenFrames = version
-  const connected = new Set(binding.connectedFrames())
   const touched = new Set<Realm>()
+  for (const element of binding.takeRemovedFrames()) {
+    closeFrame(element, touched)
+    if (embeddings.delete(element)) {
+      binding.setImageSize(element, null)
+    }
+  }
+  const connected = new Set(binding.connectedFrames())
   const opened: Realm[] = []
-  for (const [element, child] of frames) {
+  for (const element of frames.keys()) {
     if (!connected.has(element)) {
-      frames.delete(element)
-      closeWindow(windowOf(child))
-      touched.add(child.frame!.parent)
+      closeFrame(element, touched)
     }
   }
   for (const element of connected) {
     const document = ownerDocumentOf(element)
     const parent = documentRealms[document]
+    if (isEmbedding(element)) {
+      if (!embeddings.has(element) && namespaceOf(element) === NS_HTML && isActive(parent, document)) {
+        embeddings.set(element, { token: 0 })
+        queueEmbedding(element)
+      }
+      continue
+    }
     if (frames.has(element) || !isActive(parent, document)) {
       continue
     }
@@ -936,6 +1324,10 @@ hooks.contentWindow = (element) => {
 }
 
 hooks.frameAttributeChanged = (element) => {
+  if (embeddings.has(element)) {
+    queueEmbedding(element)
+    return
+  }
   const child = frames.get(element)
   if (child !== undefined) {
     processFrameAttributes(element, child, false)
