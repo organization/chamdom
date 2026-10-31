@@ -204,6 +204,13 @@ impl<'a> ElementRef<'a> {
     }
 
     fn is_link(self) -> bool {
+        if self.0.name.ns == ns!(svg) && self.0.name.local == local_name!("a") {
+            return self.has_attribute(&local_name!("href"))
+                || self
+                    .0
+                    .attribute(&ns!(xlink), &local_name!("href"))
+                    .is_some();
+        }
         (self.is_html(&local_name!("a")) || self.is_html(&local_name!("area")))
             && self.has_attribute(&local_name!("href"))
     }
@@ -354,6 +361,41 @@ impl<'a> ElementRef<'a> {
                 });
         }
         self.contained_text_auto_directionality(false)
+    }
+
+    pub(crate) fn has_slotted_state(self) -> ElementState {
+        let store = self.store();
+        let has_slotted = self.shadow_host_of_slot().is_some()
+            && store.assigned_nodes.get(&self.node()).is_some_and(|nodes| {
+                nodes.iter().any(|&node| {
+                    Self::new(store, node).is_none_or(|element| {
+                        element.shadow_host_of_slot().is_none()
+                            || !element.has_slotted_state().is_empty()
+                    })
+                })
+            });
+        if has_slotted {
+            ElementState::HAS_SLOTTED
+        } else {
+            ElementState::empty()
+        }
+    }
+
+    fn any_slotted_element(self, matches: &mut impl FnMut(Self) -> bool) -> bool {
+        let store = self.store();
+        self.shadow_host_of_slot().is_some()
+            && store.assigned_nodes.get(&self.node()).is_some_and(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(|&node| Self::new(store, node))
+                    .any(|element| {
+                        if element.shadow_host_of_slot().is_some() {
+                            element.any_slotted_element(matches)
+                        } else {
+                            matches(element)
+                        }
+                    })
+            })
     }
 
     fn shadow_host_of_slot(self) -> Option<Self> {
@@ -525,6 +567,17 @@ impl Element for ElementRef<'_> {
             .find_map(|child| Self::new(store, child))
     }
 
+    fn any_flattened_slotted_element<F: FnMut(Self) -> bool>(&self, mut matches: F) -> bool {
+        self.any_slotted_element(&mut matches)
+    }
+
+    fn shadow_root_first_element_child(&self) -> Option<Self> {
+        let store = self.store();
+        store
+            .children(self.0.shadow_root?)
+            .find_map(|child| Self::new(store, child))
+    }
+
     fn is_html_element_in_html_document(&self) -> bool {
         self.0.name.ns == ns!(html)
             && !self
@@ -565,16 +618,23 @@ impl Element for ElementRef<'_> {
         pseudo_class: &NonTSPseudoClass,
         _: &mut MatchingContext<SelectorImpl>,
     ) -> bool {
+        let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
         match pseudo_class {
             NonTSPseudoClass::Dir(direction) => {
                 let flag = direction.element_state();
                 return !flag.is_empty() && self.direction_state().contains(flag);
             }
             NonTSPseudoClass::Heading(levels) => return levels.matches_state(self.heading_state()),
+            NonTSPseudoClass::HasSlotted => return !self.has_slotted_state().is_empty(),
             NonTSPseudoClass::CustomState(state) => return self.has_custom_state(&state.0),
+            NonTSPseudoClass::Paused | NonTSPseudoClass::Playing => {
+                let paused = state & STATE_KNOWN == 0 || state & ElementState::PAUSED.bits() != 0;
+                return (self.is_html(&local_name!("audio"))
+                    || self.is_html(&local_name!("video")))
+                    && paused == matches!(pseudo_class, NonTSPseudoClass::Paused);
+            }
             _ => {}
         }
-        let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
         if state & STATE_KNOWN != 0 {
             let flag = pseudo_class.state_flag();
             if !flag.is_empty()
@@ -647,6 +707,13 @@ impl Element for ElementRef<'_> {
             .classes()
             .iter()
             .any(|class| case_sensitivity.eq_atom(class, name))
+    }
+
+    fn has_class_prefix(&self, prefix: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
+        self.0
+            .classes()
+            .iter()
+            .any(|class| case_sensitivity.class_has_prefix(class, prefix))
     }
 
     fn has_custom_state(&self, name: &AtomIdent) -> bool {

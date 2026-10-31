@@ -262,11 +262,9 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     return
   }
   const current = documentURL(state)
-  const sameDocument =
-    url.hash !== '' &&
-    url.href.slice(0, url.href.length - url.hash.length) ===
-      current.href.slice(0, current.href.length - current.hash.length)
-  const crossDocument = !sameDocument && !(url.href === current.href && url.hash !== '')
+  const fragment = url.href.includes('#')
+  const sameDocument = fragment && url.href.split('#')[0] === current.href.split('#')[0]
+  const crossDocument = !sameDocument
   if (crossDocument && !R.urlOnlyNavigation) {
     R.notImplemented?.(`navigation to ${url.href}`)
     return
@@ -307,13 +305,16 @@ const setURLPart =
     const url = documentURL(state)
     if (part === 'hash') {
       const fragment = value.startsWith('#') ? value.slice(1) : value
-      url.hash = fragment
-      if (documentURL(state).hash === url.hash) {
-        return
+      const next = new URL(`${url.href.split('#')[0]}#`)
+      if (fragment !== '') {
+        next.hash = fragment
       }
-    } else {
-      url[part] = value
+      if (next.href !== url.href) {
+        navigate(R, state, next, false)
+      }
+      return
     }
+    url[part] = value
     navigate(R, state, url, false)
   }
 
