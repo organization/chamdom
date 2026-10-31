@@ -71,3 +71,109 @@ export async function fetchFollowingRedirects(
   }
   throw new TypeError(`Too many redirects for ${url}`)
 }
+
+const REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+])
+
+export const referrerPolicy = (value: string | null | undefined): string => {
+  const policy = value?.toLowerCase() ?? ''
+  return REFERRER_POLICIES.has(policy) ? policy : ''
+}
+
+export function referrerPolicyHeader(value: string | undefined): string {
+  let policy = ''
+  for (const token of value?.split(',') ?? []) {
+    policy = referrerPolicy(token.trim()) || policy
+  }
+  return policy
+}
+
+const trustworthy = (url: URL): boolean =>
+  url.protocol === 'https:' ||
+  url.protocol === 'wss:' ||
+  url.protocol === 'file:' ||
+  url.hostname === 'localhost' ||
+  url.hostname.endsWith('.localhost') ||
+  url.hostname === '[::1]' ||
+  url.hostname.startsWith('127.')
+
+export function referrerFor(source: string, target: string, policy: string): string {
+  let referrer: URL
+  let request: URL
+  try {
+    referrer = new URL(source)
+    request = new URL(target)
+  } catch {
+    return ''
+  }
+  if (referrer.protocol === 'about:' || referrer.protocol === 'blob:' || referrer.protocol === 'data:') {
+    return ''
+  }
+  referrer.username = ''
+  referrer.password = ''
+  referrer.hash = ''
+  const origin = `${referrer.origin}/`
+  const full = referrer.href.length > 4096 ? origin : referrer.href
+  const sameOrigin = referrer.origin === request.origin
+  const downgrade = trustworthy(referrer) && !trustworthy(request)
+  switch (policy || 'strict-origin-when-cross-origin') {
+    case 'no-referrer':
+      return ''
+    case 'origin':
+      return origin
+    case 'unsafe-url':
+      return full
+    case 'strict-origin':
+      return downgrade ? '' : origin
+    case 'same-origin':
+      return sameOrigin ? full : ''
+    case 'origin-when-cross-origin':
+      return sameOrigin ? full : origin
+    case 'no-referrer-when-downgrade':
+      return downgrade ? '' : full
+    default:
+      return sameOrigin ? full : downgrade ? '' : origin
+  }
+}
+
+const httpOrigin = (url: string): string | null => {
+  const parsed = new URL(url)
+  return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null
+}
+
+export function crossOriginHop(result: Uint8Array | FetchedResource, url: string, origin: string): boolean {
+  const urls = result instanceof Uint8Array ? [url] : (result.urls ?? [url])
+  return urls.some((hop) => {
+    const hopOrigin = httpOrigin(hop)
+    return hopOrigin !== null && hopOrigin !== origin
+  })
+}
+
+export function corsAllowed(
+  result: Uint8Array | FetchedResource,
+  url: string,
+  origin: string,
+  credentials: boolean,
+): boolean {
+  if (result instanceof Uint8Array || result.headers === undefined || !crossOriginHop(result, url, origin)) {
+    return true
+  }
+  const urls = result.urls ?? [url]
+  const tainted = urls.slice(0, -1).some((hop) => httpOrigin(hop) !== origin)
+  const allowed = resourceHeader(result, 'access-control-allow-origin')?.trim()
+  if (allowed === '*') {
+    return !credentials
+  }
+  return (
+    allowed === (tainted ? 'null' : origin) &&
+    (!credentials || resourceHeader(result, 'access-control-allow-credentials')?.trim() === 'true')
+  )
+}

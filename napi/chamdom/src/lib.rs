@@ -186,6 +186,16 @@ pub fn set_default_language(document: u32, language: String) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_scripting(document: u32, scripting: bool) {
+    with(|tree| tree.set_scripting(node(document), scripting));
+}
+
+#[napi(catch_unwind)]
+pub fn set_declarative_shadow_roots(document: u32, allow: bool) {
+    with(|tree| tree.set_declarative_shadow_roots(node(document), allow));
+}
+
+#[napi(catch_unwind)]
 pub fn prescan_meta_charset(text: String) -> Option<String> {
     chamdom::prescan_meta_charset(&text, |label| {
         encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
@@ -435,6 +445,14 @@ pub fn parser_step(document: u32, written_only: bool) -> i32 {
             ParserStep::Finished => -1,
         },
     )
+}
+
+#[napi(catch_unwind)]
+pub fn speculative_parse(document: u32, context: u32) -> u32 {
+    with(|tree| {
+        tree.speculative_parse(node(document), node(context))
+            .map_or(0, NodeId::get)
+    })
 }
 
 #[napi(catch_unwind)]

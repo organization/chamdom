@@ -408,7 +408,7 @@ function sourceSet(id: number): { url: string; density: number }[] {
   return []
 }
 
-function selectSource(id: number): { url: string; density: number } | null {
+export function selectSource(id: number): { url: string; density: number } | null {
   if (isSVGImage(id)) {
     const url = getAttributeValue(id, 'href') ?? binding.getAttributeNs(id, XLINK, 'href')
     return url === null ? null : { url, density: 1 }

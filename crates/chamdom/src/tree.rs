@@ -155,6 +155,8 @@ pub struct DocumentRecord {
     pub screen: Option<(f32, f32)>,
     pub preferences: Preferences,
     pub default_language: Option<String>,
+    pub scripting: bool,
+    pub declarative_shadow_roots: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -661,7 +663,8 @@ impl Store {
                     )))
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
-                        || element.name.local == local_name!("style")))
+                        || element.name.local == local_name!("style")
+                        || element.name.local == local_name!("image")))
         })
     }
 
@@ -674,6 +677,15 @@ impl Store {
 
     pub(crate) fn record_resource(&mut self, node: NodeId) {
         self.resources.push(node.get());
+        self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
+    }
+
+    pub(crate) fn forget_resources_of(&mut self, document: NodeId) {
+        let mut resources = std::mem::take(&mut self.resources);
+        resources.retain(|&id| {
+            NodeId::new(id).is_some_and(|node| self.owner_document(node) != document)
+        });
+        self.resources = resources;
         self.header[Header::ResourceCount as usize].store(to_u32(self.resources.len()), Relaxed);
     }
 

@@ -5,7 +5,7 @@ import { openElementsParsed } from './impl/dialog.ts'
 import { baseURL, documentState, originOf, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
-import { fire } from './impl/events.ts'
+import { fire, trackRejections } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
 import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
 import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
@@ -17,20 +17,28 @@ import { binding, elementLocalName, framesVersion } from './native.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
+import {
+  type FetchedResource,
+  type NetworkFetcher,
+  fetchFollowingRedirects,
+  resourceBody,
+  resourceHeader,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
+  consumingPreloads,
   delayLoad,
   loadDocument,
   runScript,
   startParser,
   syncResources,
   whenLoaded,
+  withoutPreloads,
   type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
-import { deferUntilVisible, isLazy } from './impl/image.ts'
+import { deferUntilVisible, isLazy, scriptingEnabled } from './impl/image.ts'
 
 export interface WindowOptions {
   url?: string
@@ -135,12 +143,20 @@ const JS_GLOBALS = [
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
 
+function frameAllowsScripts(element: number): boolean {
+  const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  return (
+    (sandbox === null || asciiLowercase(sandbox).split(/[\t\n\f\r ]+/).includes('allow-scripts')) &&
+    scriptingEnabled(element)
+  )
+}
+
 const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
   fetchResource === undefined
     ? undefined
-    : (url, element, signal) => {
+    : (url, element, signal, request) => {
         if (!url.startsWith('blob:')) {
-          return fetchResource(url, element, signal)
+          return fetchResource(url, element, signal, request)
         }
         const blob = resolveObjectURL(url)
         return blob === undefined
@@ -247,6 +263,8 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   } else {
     document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
   }
+  binding.setScripting(document, runScripts && (frame === undefined || frameAllowsScripts(frame.element)))
+  binding.setDeclarativeShadowRoots(document, true)
   if (streaming && !xml) {
     startParser(document, html, runScripts, locations)
   } else if (!xml) {
@@ -274,7 +292,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = blobResources(options.fetchResource)
+  R.fetchResource = consumingPreloads(R, blobResources(withoutPreloads(options.fetchResource)))
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
@@ -303,6 +321,9 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   state.global = global
   R.global = global
   R.window = windowImpl
+  if (R.context !== undefined) {
+    trackRejections()
+  }
   if (!streaming && !xml) {
     openElementsParsed(document, html)
   }
@@ -329,6 +350,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     ReadableStream,
     WritableStream,
     TransformStream,
+    crypto: globalThis.crypto,
     ...fetchGlobals(R),
   }
   if (R.context === undefined) {
@@ -430,6 +452,7 @@ function navigateFrame(
         )
   const essence = contentType.split(';')[0].trim().toLowerCase()
   const plain = essence.startsWith('text/') && essence !== 'text/html' && !XML_TYPES.test(essence)
+  const image = essence.startsWith('image/') && !XML_TYPES.test(essence)
   const parsed = XML_TYPES.test(contentType) ? binding.parseXml(html) : undefined
   const xml = parsed !== undefined
   const document = typeof parsed === 'number' ? parsed : binding.createDocument(xml)
@@ -438,7 +461,7 @@ function navigateFrame(
     document,
     {
       url,
-      contentType: xml ? contentType : plain ? essence : 'text/html',
+      contentType: xml ? contentType : plain || image ? essence : 'text/html',
       encoding,
       readyState: 'loading',
       browsingContext: true,
@@ -456,6 +479,9 @@ function navigateFrame(
   )
   R.document = document
   windowOf(R).document = document
+  const scripting = frameAllowsScripts(element)
+  binding.setScripting(document, scripting)
+  binding.setDeclarativeShadowRoots(document, true)
   resizeFrame(R)
   if (typeof parsed === 'string') {
     appendParserError(R, document, parsed)
@@ -466,8 +492,12 @@ function navigateFrame(
   if (!xml) {
     startParser(
       document,
-      plain ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>` : html,
-      R.runScripts,
+      plain
+        ? `<pre>\n${html.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</pre>`
+        : image
+          ? `<body style="margin: 0"><img src="${url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">`
+          : html,
+      scripting,
     )
   }
   loadDocument(R)
@@ -479,6 +509,9 @@ const FRAME_TYPES: Record<string, string> = {
   xht: 'application/xhtml+xml',
   svg: 'image/svg+xml',
 }
+
+const resourceType = (result: Uint8Array | FetchedResource | null): string | undefined =>
+  result === null || result instanceof Uint8Array ? undefined : result.contentType
 
 function frameContentType(url: string): string {
   if (url.startsWith('about:')) {
@@ -547,7 +580,7 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
     (result) =>
       signal.aborted ||
       !current() ||
-      navigateFrame(R, url.href, resourceBody(result) ?? '', undefined, {
+      navigateFrame(R, url.href, resourceBody(result) ?? '', resourceType(result), {
         initiator,
         refresh: resourceHeader(result, 'refresh'),
       }),

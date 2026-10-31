@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 
 import { baseURL } from './impl/document.ts'
+import { getAttributeValue } from './impl/element.ts'
 import { reportException, withIncumbent } from './impl/events.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { asciiLowercase } from './impl/node.ts'
-import { JAVASCRIPT_TYPES } from './loader.ts'
+import { JAVASCRIPT_TYPES, documentOrigin, resourceRequest } from './loader.ts'
 import type { Realm } from './realm.ts'
+import { type FetchedResource, corsAllowed, referrerPolicy, referrerPolicyHeader, resourceHeader } from './redirects.ts'
 import { wrap } from './wrap.ts'
 
 export const modulesSupported = typeof vm.SourceTextModule === 'function'
@@ -15,9 +17,15 @@ type ModuleType = 'javascript' | 'json' | 'css' | 'text'
 type ImportAttributes = Partial<Record<string, string>>
 type SpecifierMap = Map<string, URL | null>
 
+interface FetchOptions {
+  referrerPolicy: string
+  credentials: boolean
+}
+
 export interface ModuleScript {
   realm: Realm
   baseURL: string
+  options: FetchOptions
   record: vm.Module | null
   parseError: unknown
   errorToRethrow: unknown
@@ -274,9 +282,31 @@ interface ModuleResponse {
   body: Uint8Array
   contentType: string | undefined
   url: string
+  result?: Uint8Array | FetchedResource
 }
 
-async function fetchResponse(R: Realm, url: string, element: number): Promise<ModuleResponse | null> {
+const ACCEPT: Partial<Record<ModuleType, string>> = {
+  css: 'text/css,*/*;q=0.1',
+  json: 'application/json,*/*;q=0.5',
+  text: 'text/plain,*/*;q=0.5',
+}
+
+const elementOptions = (element: number): FetchOptions =>
+  element === 0
+    ? { referrerPolicy: '', credentials: false }
+    : {
+        referrerPolicy: referrerPolicy(getAttributeValue(element, 'referrerpolicy')),
+        credentials: asciiLowercase(getAttributeValue(element, 'crossorigin') ?? '') === 'use-credentials',
+      }
+
+async function fetchResponse(
+  R: Realm,
+  url: string,
+  type: ModuleType,
+  element: number,
+  options: FetchOptions,
+  referrer: string | undefined,
+): Promise<ModuleResponse | null> {
   if (url.startsWith('data:')) {
     const decoded = decodeDataUrl(url)
     return decoded === null ? null : { body: decoded.bytes, contentType: decoded.type, url }
@@ -289,13 +319,14 @@ async function fetchResponse(R: Realm, url: string, element: number): Promise<Mo
     return text === null ? null : { body: new TextEncoder().encode(text), contentType: undefined, url }
   }
   const signal = R.requests.signal
-  const result = await R.fetchResource(url, element === 0 ? null : wrap(element), signal).catch(() => null)
-  if (result === null || signal.aborted) {
+  const request = resourceRequest(R.document, url, options.referrerPolicy, referrer, ACCEPT[type], true)
+  const result = await R.fetchResource(url, element === 0 ? null : wrap(element), signal, request).catch(() => null)
+  if (result === null || signal.aborted || !corsAllowed(result, url, documentOrigin(R.document), options.credentials)) {
     return null
   }
   return result instanceof Uint8Array
-    ? { body: result, contentType: undefined, url }
-    : { body: result.body, contentType: result.contentType, url: result.urls?.at(-1) ?? url }
+    ? { body: result, contentType: undefined, url, result }
+    : { body: result.body, contentType: result.contentType, url: result.urls?.at(-1) ?? url, result }
 }
 
 function resolveFunction(R: Realm, base: string): Function {
@@ -306,13 +337,13 @@ function resolveFunction(R: Realm, base: string): Function {
   return state.resolveFunction!((specifier) => resolveSpecifier(R, base, specifier).href)
 }
 
-function syntheticValue(R: Realm, type: ModuleType, source: string): unknown {
+function syntheticValue(R: Realm, type: ModuleType, source: string, url: string): unknown {
   switch (type) {
     case 'json':
       return R.intrinsics.JSON.parse(source)
     case 'css': {
       const Sheet = R.exposed.CSSStyleSheet as typeof CSSStyleSheet
-      const sheet = new Sheet()
+      const sheet = new Sheet({ baseURL: url })
       Sheet.prototype.replaceSync.call(sheet, source)
       return sheet
     }
@@ -336,10 +367,18 @@ function moduleRequests(R: Realm, record: vm.SourceTextModule, base: string): [s
   })
 }
 
-function createModuleScript(R: Realm, type: ModuleType, source: string, url: string, lineOffset = 0): ModuleScript {
+function createModuleScript(
+  R: Realm,
+  type: ModuleType,
+  source: string,
+  url: string,
+  options: FetchOptions,
+  lineOffset = 0,
+): ModuleScript {
   const script: ModuleScript = {
     realm: R,
     baseURL: url,
+    options,
     record: null,
     parseError: null,
     errorToRethrow: null,
@@ -356,12 +395,13 @@ function createModuleScript(R: Realm, type: ModuleType, source: string, url: str
           meta.url = url
           ;(meta as { resolve?: Function }).resolve = resolveFunction(R, url)
         },
-        importModuleDynamically: (specifier, _referrer, attributes) => importModule(R, url, specifier, attributes),
+        importModuleDynamically: (specifier, _referrer, attributes) =>
+          importModule(R, url, specifier, attributes, options, url),
       })
       script.requests = moduleRequests(R, record, url)
       script.record = record
     } else {
-      const value = syntheticValue(R, type, source)
+      const value = syntheticValue(R, type, source, url)
       script.record = new vm.SyntheticModule(
         ['default'],
         function (this: vm.SyntheticModule) {
@@ -400,13 +440,15 @@ function fetchSingle(
   url: string,
   type: ModuleType,
   element: number,
+  options: FetchOptions,
+  referrer: string | undefined,
   integrity = integrityFor(R, url),
 ): Promise<ModuleScript | null> {
   const map = stateOf(R).map
   const key = `${type} ${url}`
   let entry = map.get(key)
   if (entry === undefined) {
-    const fetched = fetchResponse(R, url, element).then((response) => {
+    const fetched = fetchResponse(R, url, type, element, options, referrer).then((response) => {
       if (
         response === null ||
         !allowsMIMEType(type, response.contentType) ||
@@ -417,7 +459,9 @@ function fetchSingle(
         }
         return null
       }
-      return createModuleScript(R, type, new TextDecoder().decode(response.body), response.url)
+      const policy = response.result === undefined ? '' : resourceHeader(response.result, 'referrer-policy')
+      const descendants = { ...options, referrerPolicy: referrerPolicyHeader(policy) || options.referrerPolicy }
+      return createModuleScript(R, type, new TextDecoder().decode(response.body), response.url, descendants)
     })
     entry = fetched
     map.set(key, entry)
@@ -435,7 +479,9 @@ async function fetchDescendants(
   element: number,
 ): Promise<boolean> {
   const requests = unlinked(script) ? script.requests : []
-  const children = await Promise.all(requests.map(([url, type]) => fetchSingle(R, url, type, element)))
+  const children = await Promise.all(
+    requests.map(([url, type]) => fetchSingle(R, url, type, element, script.options, script.baseURL)),
+  )
   if (children.includes(null)) {
     return false
   }
@@ -511,8 +557,8 @@ export const fetchExternalModule = (
   integrity: string | null,
   element: number,
 ): Promise<ModuleScript | null> =>
-  fetchSingle(R, url, 'javascript', element, integrity ?? undefined).then((script) =>
-    linkModuleScript(R, script, element),
+  fetchSingle(R, url, 'javascript', element, elementOptions(element), undefined, integrity ?? undefined).then(
+    (script) => linkModuleScript(R, script, element),
   )
 
 const PRELOAD_TYPES: Record<string, ModuleType> = {
@@ -535,7 +581,9 @@ export function fetchModulePreload(
   element: number,
 ): Promise<ModuleScript | null> | null {
   const type = PRELOAD_TYPES[asciiLowercase(as ?? '')]
-  return type === undefined ? null : fetchSingle(R, url, type, element, integrity ?? undefined)
+  return type === undefined
+    ? null
+    : fetchSingle(R, url, type, element, elementOptions(element), undefined, integrity ?? undefined)
 }
 
 export const fetchInlineModule = (
@@ -545,7 +593,20 @@ export const fetchInlineModule = (
   lineOffset: number,
   element: number,
 ): Promise<ModuleScript | null> =>
-  linkModuleScript(R, createModuleScript(R, 'javascript', source, base, lineOffset), element)
+  linkModuleScript(R, createModuleScript(R, 'javascript', source, base, elementOptions(element), lineOffset), element)
+
+const activeBases: string[] = []
+
+export const activeScriptBase = (): string | undefined => activeBases.at(-1)
+
+export function withActiveBase<T>(base: string, run: () => T): T {
+  activeBases.push(base)
+  try {
+    return run()
+  } finally {
+    activeBases.pop()
+  }
+}
 
 export function runModuleScript(script: ModuleScript): void {
   const R = script.realm
@@ -556,7 +617,7 @@ export function runModuleScript(script: ModuleScript): void {
   const record = script.record!
   let evaluation: Promise<void>
   try {
-    evaluation = withIncumbent(R, () => record.evaluate())
+    evaluation = withActiveBase(script.baseURL, () => withIncumbent(R, () => record.evaluate()))
   } catch (error) {
     reportException(R, error)
     return
@@ -574,13 +635,15 @@ async function importModule(
   base: string,
   specifier: string,
   attributes: ImportAttributes,
+  options: FetchOptions,
+  referrer: string | undefined,
 ): Promise<vm.Module> {
   const type = moduleType(attributes)
   if (type === null || Object.keys(attributes).some((key) => key !== 'type')) {
     throw new R.intrinsics.TypeError('Unsupported import attributes.')
   }
   const url = resolveSpecifier(R, base, specifier).href
-  const script = await fetchSingle(R, url, type, 0)
+  const script = await fetchSingle(R, url, type, 0, options, referrer)
   const outcome = script === null ? null : await loadGraph(R, script, 0)
   if (outcome === null) {
     throw new R.intrinsics.TypeError(`Failed to fetch dynamically imported module: ${url}`)
@@ -593,11 +656,12 @@ async function importModule(
 }
 
 const dynamicImport =
-  (realm: () => Realm, base?: string) => (specifier: string, _referrer: unknown, attributes: ImportAttributes) =>
-    importModule(realm(), base ?? baseURL(realm().document), specifier, attributes)
+  (realm: () => Realm, base?: string, element = 0) =>
+  (specifier: string, _referrer: unknown, attributes: ImportAttributes) =>
+    importModule(realm(), base ?? baseURL(realm().document), specifier, attributes, elementOptions(element), base)
 
-export const scriptOptions = (R: Realm, base?: string): vm.RunningCodeOptions =>
-  modulesSupported ? { importModuleDynamically: dynamicImport(() => R, base) } : {}
+export const scriptOptions = (R: Realm, base?: string, element = 0): vm.RunningCodeOptions =>
+  modulesSupported ? { importModuleDynamically: dynamicImport(() => R, base, element) } : {}
 
 export const contextOptions = (realm: () => Realm): vm.CreateContextOptions =>
   modulesSupported ? { importModuleDynamically: dynamicImport(realm) } : {}
