@@ -13,6 +13,7 @@ import { processMutationLog } from './impl/observers.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted } from './impl/image.ts'
+import { noteDrawableCanvas } from './impl/drawable.ts'
 import { mediaConnected } from './impl/embedded.ts'
 import {
   type ModuleScript,
@@ -1194,6 +1195,8 @@ export function syncResources(): void {
       }
     } else if (name === 'img') {
       imageInserted(id)
+    } else if (name === 'canvas') {
+      noteDrawableCanvas(id)
     } else if (name === 'selectedcontent') {
       selectedContentConnected(id)
     } else if (name === 'audio' || name === 'video' || name === 'source') {

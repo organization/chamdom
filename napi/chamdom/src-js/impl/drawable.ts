@@ -1,0 +1,539 @@
+import { IFACE } from '../generated/ids.ts'
+import { domException } from '../errors.ts'
+import { ELEMENT_NODE, NS_HTML, binding, elementLocalName, isConnected, namespaceOf } from '../native.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
+import { Platform, create } from '../platform.ts'
+import type { Realm } from '../realm.ts'
+import { documentRealms, ownerDocumentOf, wrap } from '../wrap.ts'
+import { type FetchedResource, resourceBody } from '../redirects.ts'
+import { canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
+import { originOf } from './document.ts'
+import { getAttributeValue } from './element.ts'
+import { createEvent, eventState, fire } from './events.ts'
+import { decodeDataUrl } from './fetch.ts'
+import { metrics } from './geometry.ts'
+import { type MatrixInit, type MatrixState, createMatrix, fixup, initValues, multiply } from './matrix.ts'
+import { idOfSelf } from './node.ts'
+import { flatParent } from './popover.ts'
+import { enumeratedAttribute } from './reflect.ts'
+import { scheduleRendering } from './rendering.ts'
+import { hooks } from './hooks.ts'
+import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
+
+interface Snapshot {
+  handle: number
+  width: number
+  height: number
+  fingerprint: number
+  canvases: number[]
+}
+
+interface CanvasPaintState {
+  realm: Realm
+  requested: boolean
+  snapshots: Map<number, Snapshot>
+}
+
+interface ElementImageState {
+  canvas: number
+  element: number
+  handle: number
+  width: number
+  height: number
+}
+
+class ElementImageImpl extends StateImpl<ElementImageState> {}
+
+const paintStates = new Map<number, CanvasPaintState>()
+const drawableCanvases = new Map<Realm, Set<number>>()
+const transforms = new Map<number, MatrixState>()
+const released = new FinalizationRegistry<number>((handle) => binding.snapshotRelease(handle))
+const loadingImages = new Set<string>()
+
+const isCanvas = (id: number): boolean =>
+  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'canvas'
+
+const isDrawableCanvas = (id: number): boolean => getAttributeValue(id, 'content')?.toLowerCase() === 'drawable'
+
+function paintStateOf(R: Realm, canvas: number): CanvasPaintState {
+  let state = paintStates.get(canvas)
+  if (state === undefined) {
+    state = { realm: R, requested: false, snapshots: new Map() }
+    paintStates.set(canvas, state)
+  }
+  return state
+}
+
+function nearestCanvas(element: number): number {
+  for (let node = flatParent(element); node !== 0; node = flatParent(node)) {
+    if (isCanvas(node)) {
+      return node
+    }
+  }
+  return 0
+}
+
+function assertDrawable(R: Realm, canvas: number, element: number): void {
+  if (
+    !isDrawableCanvas(canvas) ||
+    !isConnected(element) ||
+    getAttributeValue(element, 'drawable') === null ||
+    nearestCanvas(element) !== canvas
+  ) {
+    throw domException(R, 'InvalidStateError', 'The element is not a drawable child of this canvas.')
+  }
+}
+
+const elementImageState = (value: object): ElementImageState | null => {
+  const impl = Platform.unwrap(value)
+  return impl !== null && Platform.iface(impl) === IFACE.ElementImage ? StateImpl.state(impl as ElementImageImpl) : null
+}
+
+const nodeOf = (value: object): number => {
+  const impl = Platform.unwrap(value)
+  return impl !== null && NodeImpl.isNode(impl) ? NodeImpl.id(impl as NodeImpl) : 0
+}
+
+function latestSnapshot(R: Realm, canvas: number, element: number): Snapshot {
+  assertDrawable(R, canvas, element)
+  const snapshot = paintStates.get(canvas)?.snapshots.get(element)
+  if (snapshot === undefined) {
+    throw domException(R, 'InvalidStateError', 'The element has not been painted.')
+  }
+  return snapshot
+}
+
+function imageSource(R: Realm, canvas: number, value: object): ElementImageState {
+  const image = elementImageState(value)
+  if (image !== null) {
+    if (image.handle === 0) {
+      throw domException(R, 'InvalidStateError', 'The ElementImage has been closed.')
+    }
+    if (image.canvas !== canvas) {
+      throw domException(R, 'InvalidStateError', 'The ElementImage belongs to a different canvas.')
+    }
+    return image
+  }
+  const element = nodeOf(value)
+  if (canvas === 0) {
+    throw domException(R, 'InvalidStateError', 'An OffscreenCanvas can only draw an ElementImage.')
+  }
+  const snapshot = latestSnapshot(R, canvas, element)
+  return { canvas, element, handle: snapshot.handle, width: snapshot.width, height: snapshot.height }
+}
+
+function gridScale(R: Realm, canvas: number): [number, number] {
+  if (canvas === 0) {
+    return [1, 1]
+  }
+  const found = metrics(canvas)
+  if (found === null) {
+    throw domException(R, 'InvalidStateError', 'The canvas is not being rendered.')
+  }
+  const width = found.width - found.border[1] - found.border[3] - found.padding[1] - found.padding[3]
+  const height = found.height - found.border[0] - found.border[2] - found.padding[0] - found.padding[2]
+  return [width > 0 ? canvasWidth(canvas) / width : 1, height > 0 ? canvasHeight(canvas) / height : 1]
+}
+
+function defaultSize(R: Realm, canvas: number, value: object): object {
+  if (canvas !== 0 && !isDrawableCanvas(canvas)) {
+    throw domException(R, 'InvalidStateError', 'The canvas does not have drawable content.')
+  }
+  const image = imageSource(R, canvas, value)
+  const [x, y] = gridScale(R, canvas)
+  return { width: image.width * x, height: image.height * y }
+}
+
+function setGeometry(
+  R: Realm,
+  canvas: number,
+  element: number,
+  options: { preserveHitTestOrder?: boolean; canvasClip?: Record<string, number>; canvasTransform?: MatrixInit },
+): void {
+  if (options.canvasTransform !== undefined) {
+    const state = initValues(fixup(R, options.canvasTransform))
+    transforms.set(element, state)
+    binding.drawableSetTransform(element, new Float64Array(state.m))
+  } else if (!transforms.has(element)) {
+    binding.drawableSetTransform(element, new Float64Array(initValues({}).m))
+  }
+  if (options.canvasClip !== undefined) {
+    const clip = options.canvasClip
+    binding.drawableSetClip(
+      element,
+      new Float64Array(normalize(clip.x ?? 0, clip.y ?? 0, clip.width ?? 0, clip.height ?? 0)),
+    )
+  }
+  binding.drawableRaise(canvas, element, options.preserveHitTestOrder === true)
+}
+
+function clearGeometry(canvas: number, element: number): void {
+  transforms.delete(element)
+  binding.drawableSetTransform(element, null)
+  binding.drawableSetClip(element, null)
+  binding.drawableRemove(canvas, element)
+}
+
+function geometryTarget(R: Realm, canvas: number, value: object): number {
+  const image = elementImageState(value)
+  const element = image !== null ? image.element : nodeOf(value)
+  assertDrawable(R, canvas, element)
+  return element
+}
+
+function captureElementImage(R: Realm, canvas: number, element: number): object {
+  const snapshot = latestSnapshot(R, canvas, element)
+  const handle = binding.snapshotClone(snapshot.handle)
+  const state: ElementImageState = { canvas, element, handle, width: snapshot.width, height: snapshot.height }
+  const object = create(R, IFACE.ElementImage, ElementImageImpl, [state])
+  released.register(object, handle, state)
+  return object
+}
+
+const HTMLCanvasElement = {
+  ...enumeratedAttribute('content', 'content', ['fallback', 'drawable'], 'fallback', 'fallback'),
+  requestPaint(R: Realm, self: Platform): void {
+    paintStateOf(R, idOfSelf(self)).requested = true
+    scheduleRendering(R)
+  },
+  captureElementImage(R: Realm, self: Platform, element: object): object {
+    return captureElementImage(R, idOfSelf(self), nodeOf(element))
+  },
+  updateElementGeometry(R: Realm, self: Platform, element: object, options: Record<string, unknown> = {}): void {
+    const canvas = idOfSelf(self)
+    setGeometry(R, canvas, geometryTarget(R, canvas, element), options)
+  },
+  clearElementGeometry(R: Realm, self: Platform, element: object): void {
+    const canvas = idOfSelf(self)
+    clearGeometry(canvas, geometryTarget(R, canvas, element))
+  },
+  getElementTransform(R: Realm, self: Platform, element: object): object {
+    const target = nodeOf(element)
+    assertDrawable(R, idOfSelf(self), target)
+    const state = transforms.get(target)
+    return createMatrix(R, state === undefined ? initValues({}) : { m: [...state.m], is2D: state.is2D })
+  },
+  getElementImageDefaultSize(R: Realm, self: Platform, element: object): object {
+    return defaultSize(R, idOfSelf(self), element)
+  },
+}
+
+const placeholderOf = (self: Platform): number => offscreenState(self).placeholder ?? 0
+
+const OffscreenCanvas = {
+  updateElementGeometry(R: Realm, self: Platform, element: object, options: Record<string, unknown> = {}): void {
+    const canvas = placeholderOf(self)
+    if (canvas === 0 || elementImageState(element) === null) {
+      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no placeholder canvas.')
+    }
+    setGeometry(R, canvas, geometryTarget(R, canvas, element), options)
+  },
+  clearElementGeometry(R: Realm, self: Platform, element: object): void {
+    const canvas = placeholderOf(self)
+    if (canvas === 0 || elementImageState(element) === null) {
+      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no placeholder canvas.')
+    }
+    clearGeometry(canvas, geometryTarget(R, canvas, element))
+  },
+  getElementImageDefaultSize(R: Realm, self: Platform, element: object): object {
+    if (elementImageState(element) === null) {
+      throw domException(R, 'InvalidStateError', 'An OffscreenCanvas can only size an ElementImage.')
+    }
+    return defaultSize(R, placeholderOf(self), element)
+  },
+}
+
+function normalize(x: number, y: number, width: number, height: number): [number, number, number, number] {
+  return [width < 0 ? x + width : x, height < 0 ? y + height : y, Math.abs(width), Math.abs(height)]
+}
+
+function drawElementImage(R: Realm, self: Platform, element: object, ...rest: unknown[]): void {
+  const state = contextState(self)
+  const values = rest.filter((value) => typeof value === 'number')
+  const options = rest.find((value) => typeof value === 'object' && value !== null) as
+    | { preserveElementGeometry?: boolean }
+    | undefined
+  const canvas = state.element !== 0 ? state.element : placeholderOf(Platform.unwrap(state.canvas)!)
+  const offscreen = state.element === 0
+  if (offscreen && elementImageState(element) === null) {
+    throw domException(R, 'InvalidStateError', 'An OffscreenCanvas can only draw an ElementImage.')
+  }
+  if (!offscreen && !isDrawableCanvas(canvas)) {
+    throw domException(R, 'InvalidStateError', 'The canvas does not have drawable content.')
+  }
+  const image = imageSource(R, canvas, element)
+  const [scaleX, scaleY] = canvas === 0 ? [1, 1] : gridScale(R, canvas)
+  const width = image.width * scaleX
+  const height = image.height * scaleY
+  let [sx, sy, sw, sh, dx, dy, dw, dh] = [0, 0, width, height, 0, 0, width, height]
+  if (values.length === 2) {
+    ;[dx, dy] = values
+  } else if (values.length === 4) {
+    ;[dx, dy, dw, dh] = values
+  } else if (values.length === 6) {
+    ;[sx, sy, sw, sh, dx, dy] = values
+    ;[dw, dh] = [sw, sh]
+  } else {
+    ;[sx, sy, sw, sh, dx, dy, dw, dh] = values
+  }
+  if (![sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isFinite)) {
+    return
+  }
+  ;[sx, sy, sw, sh] = normalize(sx, sy, sw, sh)
+  ;[dx, dy, dw, dh] = normalize(dx, dy, dw, dh)
+  if (sw === 0 || sh === 0) {
+    return
+  }
+  if (dw !== 0 && dh !== 0) {
+    binding.canvasDrawSnapshot(
+      state.handle,
+      image.handle,
+      new Float64Array([sx / scaleX, sy / scaleY, sw / scaleX, sh / scaleY, dx, dy, dw, dh]),
+    )
+  }
+  if (options?.preserveElementGeometry === true || canvas === 0) {
+    return
+  }
+  const current = new Float64Array(6)
+  binding.canvasGetTransform(state.handle, current)
+  const [a, b, c, d, e, f] = current
+  const matrix = [
+    [1 / scaleX, 0, 0, 0, 0, 1 / scaleY, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1],
+    [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, dy, 0, 1],
+    [dw / sw, 0, 0, 0, 0, dh / sh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -sx, -sy, 0, 1],
+    [scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  ].reduce((left, right) => multiply(left, right))
+  if (isConnected(image.element) && nearestCanvas(image.element) === canvas) {
+    transforms.set(image.element, { m: matrix, is2D: true })
+    binding.drawableSetTransform(image.element, new Float64Array(matrix))
+    binding.drawableSetClip(image.element, new Float64Array([sx / scaleX, sy / scaleY, sw / scaleX, sh / scaleY]))
+    binding.drawableRaise(canvas, image.element, false)
+  }
+}
+
+const ElementImage = {
+  close(_: Realm, self: Platform): void {
+    const state = StateImpl.state(self as ElementImageImpl)
+    if (state.handle !== 0) {
+      released.unregister(state)
+      binding.snapshotRelease(state.handle)
+      state.handle = 0
+    }
+  },
+}
+
+const frozen = (name: string) => (_: Realm, self: Platform) => {
+  const init = eventState(self).init
+  const key = `$${name}`
+  if (!Object.hasOwn(init, key)) {
+    init[key] = Object.freeze([...((init[name] as object[] | undefined) ?? [])])
+  }
+  return init[key]
+}
+
+const eventConstructor =
+  (iface: number) =>
+  (R: Realm, newTarget: Function, type: string, init: Record<string, unknown>): object =>
+    createEvent(R, iface, type, init, newTarget)
+
+function loadCssImages(R: Realm, document: number, urls: string[]): void {
+  const origin = new URL(originOf(document)).origin
+  for (const url of urls) {
+    if (loadingImages.has(url)) {
+      continue
+    }
+    const finish = (bytes: Uint8Array | null, clean: boolean): void => {
+      loadingImages.delete(url)
+      const decoded = bytes === null ? [] : binding.imageDecode(bytes)
+      binding.drawableSetCssImage(url, decoded[0] ?? 0, clean)
+      if (decoded[0] !== undefined) {
+        binding.imageRelease(decoded[0])
+      }
+      scheduleRendering(R)
+    }
+    const sameOrigin = (target: string): boolean => /^(?:data|blob):/i.test(target) || new URL(target).origin === origin
+    loadingImages.add(url)
+    if (url.startsWith('data:')) {
+      finish(decodeDataUrl(url)?.bytes ?? null, true)
+    } else if (R.fetchResource !== undefined) {
+      void R.fetchResource(url, wrap(document), R.requests.signal).then(
+        (result: Uint8Array | FetchedResource | null) => {
+          const urlsSeen = result instanceof Uint8Array || result === null ? [url] : (result.urls ?? [url])
+          finish(resourceBody(result), urlsSeen.every(sameOrigin))
+        },
+        () => finish(null, false),
+      )
+    } else {
+      finish(R.loadBinary?.(url) ?? null, sameOrigin(url))
+    }
+  }
+}
+
+function treePath(id: number): number[] {
+  const path: number[] = []
+  for (let node = id; node !== 0;) {
+    const parent = parentOf(node)
+    if (parent === 0) {
+      if (!isShadowRootId(node)) {
+        break
+      }
+      path.push(-1)
+      node = hooks.shadowHost(node)
+      continue
+    }
+    path.push(indexOf(node))
+    node = parent
+  }
+  return path.reverse()
+}
+
+function treeOrder(a: number[], b: number[]): number {
+  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+    if (a[index] !== b[index]) {
+      return a[index] - b[index]
+    }
+  }
+  return a.length - b.length
+}
+
+export function noteDrawableCanvas(id: number): void {
+  if (!isCanvas(id) || !isDrawableCanvas(id) || !isConnected(id)) {
+    return
+  }
+  const R = documentRealms[ownerDocumentOf(id)]
+  if (R === undefined) {
+    return
+  }
+  let canvases = drawableCanvases.get(R)
+  if (canvases === undefined) {
+    canvases = new Set()
+    drawableCanvases.set(R, canvases)
+  }
+  canvases.add(id)
+  scheduleRendering(R)
+}
+
+function liveCanvases(R: Realm): number[] {
+  const canvases = drawableCanvases.get(R)
+  if (canvases === undefined) {
+    return []
+  }
+  for (const id of canvases) {
+    if (!isCanvas(id) || !isConnected(id) || ownerDocumentOf(id) !== R.document) {
+      canvases.delete(id)
+    }
+  }
+  return [...canvases]
+    .map((id) => ({ id, path: treePath(id) }))
+    .sort((a, b) => treeOrder(a.path, b.path))
+    .map(({ id }) => id)
+}
+
+export const hasDrawableCanvases = (R: Realm): boolean => (drawableCanvases.get(R)?.size ?? 0) > 0
+
+export function paintCanvases(R: Realm): void {
+  const document = R.document
+  const canvases = liveCanvases(R)
+  if (canvases.length === 0) {
+    return
+  }
+  const events: { canvas: number; changed: number[] }[] = []
+  const repainted = new Set<number>()
+  let waiting = false
+  for (const canvas of canvases.reverse()) {
+    const state = paintStateOf(R, canvas)
+    if (!isDrawableCanvas(canvas)) {
+      for (const snapshot of state.snapshots.values()) {
+        binding.snapshotRelease(snapshot.handle)
+      }
+      state.snapshots.clear()
+      state.requested = false
+      continue
+    }
+    const next = new Map<number, Snapshot>()
+    const changed: number[] = []
+    let pending = false
+    for (const element of binding.canvasDrawables(canvas)) {
+      const painted = binding.drawablePaint(element)
+      if (painted === null) {
+        continue
+      }
+      if (painted.missing.length > 0) {
+        loadCssImages(R, document, painted.missing)
+        pending = true
+      }
+      const previous = state.snapshots.get(element)
+      if (
+        previous === undefined ||
+        previous.fingerprint !== painted.fingerprint ||
+        painted.canvases.some((nested) => repainted.has(nested))
+      ) {
+        changed.push(element)
+      }
+      next.set(element, painted)
+    }
+    if (pending) {
+      for (const snapshot of next.values()) {
+        binding.snapshotRelease(snapshot.handle)
+      }
+      waiting = true
+      continue
+    }
+    const removed = [...state.snapshots.keys()].some((element) => !next.has(element))
+    for (const snapshot of state.snapshots.values()) {
+      binding.snapshotRelease(snapshot.handle)
+    }
+    state.snapshots = next
+    if (changed.length > 0 || removed || state.requested) {
+      events.push({ canvas, changed })
+      repainted.add(canvas)
+    }
+    state.requested = false
+  }
+  if (waiting) {
+    scheduleRendering(R)
+  }
+  for (const { canvas, changed } of events) {
+    const target = wrap(canvas)
+    if (target !== null) {
+      fire(R, target, 'paint', { changedElements: changed.map((id) => wrap(id)) }, IFACE.CanvasPaintEvent)
+    }
+  }
+}
+
+export function forgetDrawables(ids: Uint32Array): void {
+  for (const id of ids) {
+    for (const canvases of drawableCanvases.values()) {
+      canvases.delete(id)
+    }
+    const state = paintStates.get(id)
+    if (state !== undefined) {
+      for (const snapshot of state.snapshots.values()) {
+        binding.snapshotRelease(snapshot.handle)
+      }
+      paintStates.delete(id)
+    }
+    transforms.delete(id)
+  }
+}
+
+export const isElementImage = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && elementImageState(value) !== null
+
+export const drawableImplementations = (): Record<string, Record<string, unknown>> => ({
+  HTMLCanvasElement,
+  OffscreenCanvas,
+  CanvasRenderingContext2D: { drawElementImage },
+  OffscreenCanvasRenderingContext2D: { drawElementImage },
+  ElementImage,
+  CanvasPaintEvent: {
+    construct: eventConstructor(IFACE.CanvasPaintEvent),
+    get_changedElements: frozen('changedElements'),
+  },
+  ElementGeometryUpdateEvent: {
+    construct: eventConstructor(IFACE.ElementGeometryUpdateEvent),
+    get_elements: frozen('elements'),
+  },
+})

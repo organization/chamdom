@@ -509,6 +509,30 @@ impl<'a> TElement for ElementRef<'a> {
         false
     }
 
+    fn is_drawable_canvas(&self) -> bool {
+        self.0.name.ns == ns!(html)
+            && self.0.name.local == local_name!("canvas")
+            && crate::tree::is_drawable_content(self.0.attribute(&ns!(), &local_name!("content")))
+    }
+
+    fn is_drawable_element(&self) -> bool {
+        if self
+            .0
+            .attribute(&ns!(), &html5ever::LocalName::from("drawable"))
+            .is_none()
+        {
+            return false;
+        }
+        let mut current = self.traversal_parent();
+        while let Some(ancestor) = current {
+            if ancestor.0.name.ns == ns!(html) && ancestor.0.name.local == local_name!("canvas") {
+                return ancestor.is_drawable_canvas();
+            }
+            current = ancestor.traversal_parent();
+        }
+        false
+    }
+
     fn set_may_have_animations(&self) {}
 
     fn may_have_animations(&self) -> bool {
