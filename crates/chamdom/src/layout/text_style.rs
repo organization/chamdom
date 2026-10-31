@@ -63,7 +63,7 @@ pub(crate) const fn alignment(input: TextAlignKeyword) -> Alignment {
         TextAlignKeyword::Left | TextAlignKeyword::MozLeft => Alignment::Left,
         TextAlignKeyword::Right | TextAlignKeyword::MozRight => Alignment::Right,
         TextAlignKeyword::Center | TextAlignKeyword::MozCenter => Alignment::Center,
-        TextAlignKeyword::Justify => Alignment::Justify,
+        TextAlignKeyword::Justify | TextAlignKeyword::JustifyAll => Alignment::Justify,
         TextAlignKeyword::End => Alignment::End,
     }
 }
@@ -148,7 +148,10 @@ pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'stati
         word_spacing: text.word_spacing.resolve(Length::new(font_size)).px(),
         letter_spacing: text.letter_spacing.0.resolve(Length::new(font_size)).px(),
         word_break: match text.word_break {
-            StyloWordBreak::Normal | StyloWordBreak::BreakWord => WordBreak::Normal,
+            StyloWordBreak::Normal
+            | StyloWordBreak::BreakWord
+            | StyloWordBreak::Manual
+            | StyloWordBreak::AutoPhrase => WordBreak::Normal,
             StyloWordBreak::BreakAll => WordBreak::BreakAll,
             StyloWordBreak::KeepAll => WordBreak::KeepAll,
         },
