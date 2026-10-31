@@ -1058,7 +1058,7 @@ export function documentOpen(R: Realm, document: number): void {
     eraseEventListeners(R.window)
   }
   mutations.replaceAll(R, 0, document)
-  binding.openParser(document, R.runScripts)
+  binding.openParser(document, R.runScripts, false, state.browsingContext)
   sessions.set(state, {
     nesting: 0,
     pending: 0,

@@ -1290,9 +1290,15 @@ impl Tree {
         fragment
     }
 
-    pub fn open_parser(&mut self, document: NodeId, scripting: bool, locations: bool) {
-        let options = options(scripting);
-        let mut sink = Sink::new(self, document, true);
+    pub fn open_parser(
+        &mut self,
+        document: NodeId,
+        scripting: bool,
+        locations: bool,
+        allow_shadow_roots: bool,
+    ) {
+        let options = options(scripting && self.document(document).scripting);
+        let mut sink = Sink::new(self, document, allow_shadow_roots);
         *sink.tree.borrow_mut() = None;
         sink.locator = locations.then(Locator::new);
         let parser = DocumentParser {
