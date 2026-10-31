@@ -364,6 +364,7 @@ const longhands = (): string[] =>
     (property) =>
       property[3].length === 0 &&
       property[5] === '' &&
+      property[0] !== 'all' &&
       !property[0].startsWith('-') &&
       supportedProperties().has(property[0]),
   ).map((property) => property[0]))
