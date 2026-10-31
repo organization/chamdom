@@ -12,7 +12,9 @@ use chamdom::{
     Sanitizer, SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
 };
 use napi::Either;
-use napi::bindgen_prelude::{Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array};
+use napi::bindgen_prelude::{
+    BigInt, Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array,
+};
 use napi_derive::napi;
 
 thread_local! {
@@ -991,9 +993,8 @@ pub fn style_remove(context: u32, inline: u32, css: String, name: String) -> Opt
 }
 
 #[napi(catch_unwind)]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn set_element_state(element: u32, state: f64) {
-    with(|tree| tree.set_element_state(node(element), state as u64));
+pub fn set_element_state(element: u32, state: BigInt) {
+    with(|tree| tree.set_element_state(node(element), state.get_u64().1));
 }
 
 #[napi(catch_unwind)]

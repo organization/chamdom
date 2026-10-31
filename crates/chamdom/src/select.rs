@@ -590,6 +590,7 @@ impl Element for ElementRef<'_> {
         pseudo_class: &NonTSPseudoClass,
         _: &mut MatchingContext<SelectorImpl>,
     ) -> bool {
+        let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
         match pseudo_class {
             NonTSPseudoClass::Dir(direction) => {
                 let flag = direction.element_state();
@@ -598,9 +599,14 @@ impl Element for ElementRef<'_> {
             NonTSPseudoClass::Heading(levels) => return levels.matches_state(self.heading_state()),
             NonTSPseudoClass::HasSlotted => return !self.has_slotted_state().is_empty(),
             NonTSPseudoClass::CustomState(state) => return self.has_custom_state(&state.0),
+            NonTSPseudoClass::Paused | NonTSPseudoClass::Playing => {
+                let paused = state & STATE_KNOWN == 0 || state & ElementState::PAUSED.bits() != 0;
+                return (self.is_html(&local_name!("audio"))
+                    || self.is_html(&local_name!("video")))
+                    && paused == matches!(pseudo_class, NonTSPseudoClass::Paused);
+            }
             _ => {}
         }
-        let state = self.0.state.load(std::sync::atomic::Ordering::Relaxed);
         if state & STATE_KNOWN != 0 {
             let flag = pseudo_class.state_flag();
             if !flag.is_empty()
