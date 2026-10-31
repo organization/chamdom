@@ -42,9 +42,13 @@ Each worker runs in `wpt/worker.ts`:
 
 - Fetches test pages from `wptserve` over HTTP, or over HTTPS if the file name contains `.https.`.
 - For `.any.js` and `.window.js` files, requests the corresponding generated `.any.html` or `.window.html` endpoint.
-- Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option, passing the response headers along with the body; `XMLHttpRequest` and `fetch()` connect to the network directly.
+- Opens each test in an 800 by 600 window, the size wptrunner uses.
+- Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option. It sends the request headers that chamdom passes (`Referer`, `Accept` and `Origin`) on every hop of a redirect, and returns the response status and headers along with the body; `XMLHttpRequest` and `fetch()` connect to the network directly.
 - Runs with `--experimental-vm-modules` in `NODE_OPTIONS`, so module scripts, dynamic `import()` and import maps work.
-- Intercepts and replaces two harness files: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `action_sequence`, `get_computed_role` and `get_computed_label`. The click, key and pointer actions dispatch trusted events, which is how `:hover`, `:active`, `:focus-visible` and user activation get tested.
+- Intercepts and replaces two harness files, served as `text/javascript; charset=utf-8`: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `action_sequence`, `get_computed_role` and `get_computed_label`. The click, key and pointer actions dispatch trusted events, which is how `:hover`, `:active`, `:focus-visible` and user activation get tested.
+- A click or a pointer press focuses the nearest focusable flat tree ancestor of its target. When nothing there is focusable, the focused element is blurred, so focus moves to the body.
+- `send_keys` and `action_sequence` start after the calling script continues, and `click`, `send_keys` and `action_sequence` resolve only after the tasks their events queued have run, as a WebDriver round trip would allow. Keys include Home, End, Page Up and Page Down.
+- Wheel actions find their target through frames, keep a wheel transaction on one target, and scroll the nearest scroller that can move. Touch pointers send `touchstart`, `touchmove` and `touchend` and scroll the same way. Touch and wheel events whose listeners are all passive are not cancelable. A touch drag or a wheel sequence is one scroll gesture: scroll snapping waits until it ends. The driver reaches the documents of cross-origin frames, as WebDriver can.
 
 ## Expectations and alternate engines
 
