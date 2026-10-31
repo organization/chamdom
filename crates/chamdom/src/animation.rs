@@ -417,6 +417,7 @@ pub struct Animations {
     sequence: u64,
     generation: u64,
     targets: HashMap<Key, Vec<u32>>,
+    users: HashMap<u32, u32>,
     indexed: HashMap<u32, Key>,
     css: HashMap<Key, Vec<u32>>,
     transitions: HashMap<Key, Vec<u32>>,
@@ -712,13 +713,7 @@ impl Animations {
     }
 
     fn reindex_effect(&mut self, effect: u32) {
-        let ids: Vec<u32> = self
-            .records
-            .iter()
-            .filter(|(_, animation)| animation.effect == Some(effect))
-            .map(|(&id, _)| id)
-            .collect();
-        for id in ids {
+        if let Some(&id) = self.users.get(&effect) {
             self.reindex(id);
         }
     }
@@ -739,10 +734,12 @@ impl Animations {
             }
         }
         if let Some(effect) = animation.effect
-            && !self
-                .records
-                .values()
-                .any(|other| other.effect == Some(effect))
+            && self.users.get(&effect) == Some(&id)
+        {
+            self.users.remove(&effect);
+        }
+        if let Some(effect) = animation.effect
+            && !self.users.contains_key(&effect)
             && matches!(
                 self.effects.get(&effect).map(|effect| &effect.keyframes),
                 Some(Keyframes::Css(_) | Keyframes::Transition(_))
@@ -753,11 +750,7 @@ impl Animations {
     }
 
     pub fn drop_effect(&mut self, id: u32) {
-        if !self
-            .records
-            .values()
-            .any(|animation| animation.effect == Some(id))
-        {
+        if !self.users.contains_key(&id) {
             self.effects.remove(&id);
         }
     }
@@ -769,7 +762,14 @@ impl Animations {
         if animation.effect == effect {
             return false;
         }
-        animation.effect = effect;
+        if let Some(old) = std::mem::replace(&mut animation.effect, effect)
+            && self.users.get(&old) == Some(&id)
+        {
+            self.users.remove(&old);
+        }
+        if let Some(effect) = effect {
+            self.users.insert(effect, id);
+        }
         self.reindex(id);
         true
     }
@@ -1112,6 +1112,7 @@ impl Animations {
                 sequence,
             },
         );
+        self.users.insert(effect, id);
         self.reindex(id);
         self.changes.push(Change::Animation {
             id,
@@ -1622,6 +1623,7 @@ impl Animations {
                 sequence,
             },
         );
+        self.users.insert(effect, id);
         self.reindex(id);
         self.changes.push(Change::Transition {
             id,
