@@ -1279,7 +1279,7 @@ impl Tree {
     ) -> NodeId {
         let log = self.suspend_mutation_log();
         let owner = self.owner_document(context);
-        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment);
+        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment, true);
         run_parser(builder, options, html);
         let fragment = self.create_document_fragment(owner);
         if let Some(root) = self.document_element(scratch) {
@@ -1318,6 +1318,7 @@ impl Tree {
         context: NodeId,
         scripting: bool,
         fragment: FragmentOptions,
+        shared_contents: bool,
     ) -> (TreeBuilder<NodeId, Sink>, NodeId, TokenizerOpts) {
         let owner = self.owner_document(context);
         let scratch = self.create_document(false);
@@ -1327,6 +1328,10 @@ impl Tree {
             .element(context)
             .and_then(|element| element.template_contents)
             .map_or(owner, |contents| self.owner_document(contents));
+        if shared_contents {
+            let template_owner = self.template_owner(target);
+            self.store.document_mut(scratch).template_owner = Some(template_owner);
+        }
         let scripting = scripting || self.document(target).scripting;
         let options = options(scripting);
         let form = self.inclusive_ancestors(context).find(|&node| {
@@ -1358,7 +1363,7 @@ impl Tree {
         scripting: bool,
         fragment: FragmentOptions,
     ) -> NodeId {
-        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment);
+        let (builder, scratch, options) = self.fragment_builder(context, scripting, fragment, true);
         if let Some(root) = self.document_element(scratch) {
             builder
                 .sink
@@ -1409,7 +1414,7 @@ impl Tree {
             allow_shadow_roots: true,
             ..FragmentOptions::default()
         };
-        let (builder, scratch, options) = self.fragment_builder(context, true, fragment);
+        let (builder, scratch, options) = self.fragment_builder(context, true, fragment, false);
         run_parser(builder, options, &html);
         self.store.forget_resources_of(scratch);
         self.resume_mutation_log(log);

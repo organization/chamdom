@@ -145,7 +145,7 @@ impl Tree {
         )
     }
 
-    fn template_owner(&mut self, document: NodeId) -> NodeId {
+    pub(crate) fn template_owner(&mut self, document: NodeId) -> NodeId {
         if let Some(owner) = self.document(document).template_owner {
             return owner;
         }
