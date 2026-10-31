@@ -809,30 +809,31 @@ impl Tree {
         }
     }
 
+    fn is_element_scroller(&self, layout: &DocumentLayout, document: NodeId, index: usize) -> bool {
+        let item = &layout.boxes[index];
+        item.parent.is_some()
+            && is_scroll_container(item)
+            && (Some(item.element) != self.body(document)
+                || self
+                    .document_element(document)
+                    .and_then(|html| layout.principal.get(&html))
+                    .is_some_and(|&root| {
+                        let root = &layout.boxes[root];
+                        let overflow = TaffyStyloStyle::new(&*root.style, root.flags).overflow();
+                        overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
+                    }))
+    }
+
     fn scrollport(
         &self,
         layout: &DocumentLayout,
         document: NodeId,
         index: usize,
     ) -> (usize, Rect<f32>) {
-        let html = self.document_element(document);
-        let body = self.body(document);
-        let viewport_overflows = html
-            .and_then(|html| layout.principal.get(&html))
-            .is_some_and(|&root| {
-                let root = &layout.boxes[root];
-                let overflow = TaffyStyloStyle::new(&*root.style, root.flags).overflow();
-                overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
-            });
         let scroller = std::iter::successors(layout.boxes[index].parent, |&parent| {
             layout.boxes[parent].parent
         })
-        .find(|&ancestor| {
-            let item = &layout.boxes[ancestor];
-            item.parent.is_some()
-                && is_scroll_container(item)
-                && (Some(item.element) != body || viewport_overflows)
-        });
+        .find(|&ancestor| self.is_element_scroller(layout, document, ancestor));
         let offset = |element: Option<NodeId>| {
             element
                 .and_then(|element| self.store.scroll_positions.get(&element))
@@ -852,7 +853,7 @@ impl Tree {
             );
         }
         let (width, height) = layout.key.viewport;
-        let [x, y] = offset(html);
+        let [x, y] = offset(self.document_element(document));
         (
             usize::MAX,
             Rect {
@@ -877,6 +878,11 @@ impl Tree {
             return Point::ZERO;
         };
         let area = content_box(&layout.boxes[container]);
+        let area = if is_scroll_container(&layout.boxes[container]) {
+            scrollable_overflow(layout, container).map_or(area, |overflow| overflow.union(area))
+        } else {
+            area
+        };
         let outer = border_box(item);
         let margin = item.layout.margin;
         let insets = item.style.get_position();
@@ -1650,50 +1656,122 @@ impl Tree {
             },
             None => (x, y),
         };
+        let document = self.owner_document(layout.boxes[context].element);
         let mut negative = Vec::new();
-        let mut flow = Vec::new();
-        let mut positioned = Vec::new();
+        let mut positioned: Vec<(usize, f32, f32, Option<usize>)> = Vec::new();
         let mut positive = Vec::new();
-        let mut stack: Vec<usize> = paint_children(layout, context).rev().collect();
-        while let Some(index) = stack.pop() {
+        let mut flows: Vec<Vec<(usize, f32, f32)>> = vec![Vec::new()];
+        let mut stack: Vec<(usize, f32, f32, usize)> = self
+            .hit_children(layout, document, context, x, y)
+            .into_iter()
+            .map(|(index, x, y)| (index, x, y, 0))
+            .collect();
+        while let Some((index, x, y, owner)) = stack.pop() {
             if layout.boxes[index].drawable.is_root() {
                 continue;
             }
             let style = &layout.boxes[index].style;
-            let z = z_index(style);
             if creates_stacking_context(style) {
-                let z = z.unwrap_or(0);
+                let z = z_index(style).unwrap_or(0);
                 match z.cmp(&0) {
-                    Ordering::Less => negative.push((z, index)),
-                    Ordering::Equal => positioned.push(index),
-                    Ordering::Greater => positive.push((z, index)),
+                    Ordering::Less => negative.push((z, (index, x, y))),
+                    Ordering::Equal => positioned.push((index, x, y, None)),
+                    Ordering::Greater => positive.push((z, (index, x, y))),
                 }
                 continue;
             }
-            if style.get_box().position != Position::Static {
-                positioned.push(index);
-                continue;
-            }
-            flow.push(index);
-            stack.extend(paint_children(layout, index).rev());
+            let owner = if style.get_box().position == Position::Static {
+                flows[owner].push((index, x, y));
+                owner
+            } else {
+                flows.push(Vec::new());
+                positioned.push((index, x, y, Some(flows.len() - 1)));
+                flows.len() - 1
+            };
+            stack.extend(
+                self.hit_children(layout, document, index, x, y)
+                    .into_iter()
+                    .map(|(index, x, y)| (index, x, y, owner)),
+            );
         }
         negative.sort_by_key(|&(z, _)| z);
         positive.sort_by_key(|&(z, _)| z);
-        for index in positive
+        for &(index, x, y, flow) in positive
             .iter()
             .rev()
-            .map(|&(_, index)| index)
-            .chain(positioned.iter().rev().copied())
+            .map(|&(_, (index, x, y))| (index, x, y, None))
+            .collect::<Vec<_>>()
+            .iter()
+            .chain(positioned.iter().rev())
         {
-            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+            if let Some(flow) = flow {
+                for &(index, x, y) in flows[flow].iter().rev() {
+                    self.hit_box(layout, index, x, y, hits);
+                }
+                self.hit_box(layout, index, x, y, hits);
+            } else {
+                ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
+            }
         }
-        for &index in flow.iter().rev() {
+        for &(index, x, y) in flows[0].iter().rev() {
             self.hit_box(layout, index, x, y, hits);
         }
-        for &(_, index) in negative.iter().rev() {
+        for &(_, (index, x, y)) in negative.iter().rev() {
             ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
         }
         self.hit_box(layout, context, x, y, hits);
+    }
+
+    fn hit_children(
+        &self,
+        layout: &DocumentLayout,
+        document: NodeId,
+        index: usize,
+        x: f32,
+        y: f32,
+    ) -> Vec<(usize, f32, f32)> {
+        let item = &layout.boxes[index];
+        let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
+        let scroller = self.is_element_scroller(layout, document, index);
+        let port = padding_box(item);
+        let clipped = |overflow: Overflow, value: f32, start: f32, end: f32| {
+            (overflow == Overflow::Clip || (scroller && overflow != Overflow::Visible))
+                && !(value >= start && value < end)
+        };
+        if clipped(overflow.x, x, port.left, port.right)
+            || clipped(overflow.y, y, port.top, port.bottom)
+        {
+            return Vec::new();
+        }
+        let scroll = |element: Option<NodeId>| {
+            element
+                .and_then(|element| self.store.scroll_positions.get(&element))
+                .map_or([0.0; 2], |&(offset, _)| offset)
+        };
+        let [left, top] = if scroller {
+            scroll(Some(item.element))
+        } else {
+            [0.0; 2]
+        };
+        let fixed_root = item.parent.is_none()
+            && !TaffyStyloStyle::new(&*item.style, item.flags)
+                .is_containing_block()
+                .fixed;
+        let viewport = scroll(self.document_element(document));
+        paint_children(layout, index)
+            .rev()
+            .map(|child| {
+                let stuck = self.sticky_offset(layout, document, child);
+                let [left, top] = if fixed_root
+                    && layout.boxes[child].style.get_box().position == Position::Fixed
+                {
+                    [-viewport[0], -viewport[1]]
+                } else {
+                    [left, top]
+                };
+                (child, x + left - stuck.x, y + top - stuck.y)
+            })
+            .collect()
     }
 
     fn hit_box(
@@ -1711,6 +1789,7 @@ impl Tree {
             && x < item.origin.x + size.width
             && y < item.origin.y + size.height;
         if !inside
+            || paint::outside_border_radius(item, x, y)
             || item.style.get_inherited_box().visibility != Visibility::Visible
             || item.style.get_inherited_ui().pointer_events
                 == style::computed_values::pointer_events::T::None
