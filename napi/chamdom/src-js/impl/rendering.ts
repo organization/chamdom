@@ -6,7 +6,7 @@ import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
-import { fire, reportException } from './events.ts'
+import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
 import { metrics, rect, viewportRect } from './geometry.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -316,7 +316,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
       try {
         Reflect.apply(state.callback, observer, [entries, observer])
       } catch (error) {
-        reportException(R, error)
+        reportException(callbackRealm(state.callback) ?? R, error)
       }
     }
     if (closed(R)) {
@@ -639,7 +639,7 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
           try {
             Reflect.apply(state.callback, observer, [entries, observer])
           } catch (error) {
-            reportException(R, error)
+            reportException(callbackRealm(state.callback) ?? R, error)
           }
         }
       },
