@@ -11,6 +11,7 @@ import { createCollection } from './collections.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { userActivationOf } from './popover.ts'
+import { revokeRealmURLs } from './file.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
 import { checkSandboxedOrigin, documentState, originOf, parseURL, syncDocumentBase } from './document.ts'
 import {
@@ -200,6 +201,7 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 
 export function closeWindow(state: WindowState): void {
   state.closed = true
+  revokeRealmURLs(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
   const data = runtime(state)
