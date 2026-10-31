@@ -122,6 +122,16 @@ export function toBytes(input: unknown): Uint8Array | undefined {
   return undefined
 }
 
+export function decodeSubresource(bytes: Uint8Array, contentType: string | undefined, fallback: string): string {
+  const transport = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(contentType ?? '')?.[1]
+  const encoding =
+    bomEncoding(bytes) ?? (transport === undefined ? undefined : encodingName(transport)) ?? encodingName(fallback)
+  if (encoding === 'replacement') {
+    return bytes.length === 0 ? '' : '�'
+  }
+  return new TextDecoder(encoding ?? 'UTF-8').decode(bytes)
+}
+
 export function decode(
   bytes: Uint8Array,
   contentType: string,

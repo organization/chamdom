@@ -10,7 +10,8 @@ import { implementations } from './impl/index.ts'
 import type { WindowImpl } from './objects.ts'
 import { contextOptions, scriptOptions } from './modules.ts'
 import { realmsByPrototype } from './platform.ts'
-import type { FetchedResource, NetworkFetcher } from './redirects.ts'
+import type { ResourceFetcher } from './loader.ts'
+import type { NetworkFetcher } from './redirects.ts'
 
 export type CSSError = { sheetText: string; cause: SyntaxError } | { url: string; base: string; cause: TypeError }
 
@@ -32,9 +33,7 @@ export interface Realm {
   children: Realm[]
   loadResource: ((url: string) => string | null) | undefined
   loadBinary: ((url: string) => Uint8Array | null) | undefined
-  fetchResource:
-    | ((url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | FetchedResource | null>)
-    | undefined
+  fetchResource: ResourceFetcher | undefined
   fetchNetwork: NetworkFetcher | undefined
   requests: AbortController
   loadSubresources: boolean
