@@ -507,9 +507,7 @@ const PreferenceManager = Object.fromEntries(
 
 function setOverride(R: Realm, state: PreferenceState, value: string | null): void {
   state.override = value
-  if (state.name === 'colorScheme') {
-    binding.setPrefersDark(windowState(state.window).document, value === 'dark')
-  }
+  binding.setPreference(windowState(state.window).document, state.name, value ?? PREFERENCES[state.name][0])
   fire(R, state.self!, 'change', {})
 }
 
