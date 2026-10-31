@@ -9,6 +9,7 @@ use parley::PositionedLayoutItem;
 use style::color::{AbsoluteColor, ColorSpace};
 use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
+use style::selector_parser::PseudoElement;
 use style::values::computed::{BorderStyle, Image as StyloImage};
 use taffy::{CoreStyle, Overflow};
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -911,6 +912,7 @@ impl<'a> Painter<'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn text(&mut self, index: usize, transform: Affine) {
         let item = &self.layout.boxes[index];
         let Some(text) = item.text.as_deref() else {
@@ -921,7 +923,9 @@ impl<'a> Painter<'a> {
         }
         let area = content_box(item);
         let (left, top) = (area.left, area.top);
-        let first_line = self.first_line_style(index);
+        let first_line = self.first_line_style_of(index, PseudoElement::FirstLine, None);
+        let mut first_letter =
+            self.first_line_style_of(index, PseudoElement::FirstLetter, first_line.as_deref());
         for (number, line) in text.lines().enumerate() {
             let line_style = first_line.as_ref().filter(|_| number == 0);
             if let Some(style) = line_style {
@@ -970,7 +974,7 @@ impl<'a> Painter<'a> {
                 {
                     color = srgb(&style.get_inherited_text().color);
                 }
-                let glyphs: Vec<Glyph> = run
+                let mut glyphs: Vec<Glyph> = run
                     .positioned_glyphs()
                     .map(|glyph| Glyph {
                         id: glyph.id,
@@ -978,10 +982,56 @@ impl<'a> Painter<'a> {
                         y: top + glyph.y,
                     })
                     .collect();
+                let font_run = run.run();
+                if let Some(style) = first_letter.take()
+                    && !glyphs.is_empty()
+                {
+                    let letter = glyphs.remove(0);
+                    let advance = run
+                        .positioned_glyphs()
+                        .next()
+                        .map_or(0.0, |glyph| glyph.advance);
+                    let metrics = font_run.font_metrics();
+                    let [x, y, width, height] = text_rect(
+                        item,
+                        letter.x - left,
+                        run.baseline() - metrics.ascent,
+                        advance,
+                        metrics.ascent + metrics.descent,
+                    );
+                    let background =
+                        srgb(&style.resolve_color(&style.get_background().background_color));
+                    self.fill(
+                        transform,
+                        Rect::new(
+                            f64::from(x),
+                            f64::from(y),
+                            f64::from(x + width),
+                            f64::from(y + height),
+                        )
+                        .to_path(0.1),
+                        Fill::NonZero,
+                        background,
+                    );
+                    let letter_color = srgb(&style.get_inherited_text().color);
+                    if letter_color.alpha() > 0.0 {
+                        self.items.push(Item::Glyphs {
+                            transform,
+                            font: font_run.font().clone(),
+                            size: font_run.font_size(),
+                            coords: font_run
+                                .normalized_coords()
+                                .iter()
+                                .map(|coord| coord.to_bits())
+                                .collect(),
+                            glyphs: vec![letter],
+                            color: letter_color,
+                        });
+                    }
+                }
                 if glyphs.is_empty() || color.alpha() <= 0.0 {
                     continue;
                 }
-                let font_run = run.run();
                 self.items.push(Item::Glyphs {
                     transform,
                     font: font_run.font().clone(),
@@ -1421,7 +1471,12 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn first_line_style(&self, index: usize) -> Option<style::servo_arc::Arc<ComputedValues>> {
+    fn first_line_style_of(
+        &self,
+        index: usize,
+        pseudo: PseudoElement,
+        parent: Option<&ComputedValues>,
+    ) -> Option<style::servo_arc::Arc<ComputedValues>> {
         let layout = self.layout;
         let item = &layout.boxes[index];
         let element = item.element;
@@ -1430,11 +1485,8 @@ impl<'a> Painter<'a> {
             return None;
         }
         let primary = layout.styles.get(&element)?;
-        self.tree.pseudo_style(
-            element,
-            style::selector_parser::PseudoElement::FirstLine,
-            primary,
-        )
+        self.tree
+            .pseudo_style(element, pseudo, parent.unwrap_or(primary))
     }
 
     fn frame(
