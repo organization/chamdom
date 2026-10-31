@@ -337,13 +337,13 @@ function resolveFunction(R: Realm, base: string): Function {
   return state.resolveFunction!((specifier) => resolveSpecifier(R, base, specifier).href)
 }
 
-function syntheticValue(R: Realm, type: ModuleType, source: string): unknown {
+function syntheticValue(R: Realm, type: ModuleType, source: string, url: string): unknown {
   switch (type) {
     case 'json':
       return R.intrinsics.JSON.parse(source)
     case 'css': {
       const Sheet = R.exposed.CSSStyleSheet as typeof CSSStyleSheet
-      const sheet = new Sheet()
+      const sheet = new Sheet({ baseURL: url })
       Sheet.prototype.replaceSync.call(sheet, source)
       return sheet
     }
@@ -401,7 +401,7 @@ function createModuleScript(
       script.requests = moduleRequests(R, record, url)
       script.record = record
     } else {
-      const value = syntheticValue(R, type, source)
+      const value = syntheticValue(R, type, source, url)
       script.record = new vm.SyntheticModule(
         ['default'],
         function (this: vm.SyntheticModule) {
