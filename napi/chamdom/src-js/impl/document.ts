@@ -650,6 +650,8 @@ export const Document = {
       (id) => (isHTML(id, 'a') || isHTML(id, 'area')) && getAttributeValue(id, 'href') !== null,
     ),
   get_forms: (R: Realm, self: Platform) => namedElements(R, self, 'forms', (id) => isHTML(id, 'form')),
+  get_anchors: (R: Realm, self: Platform) =>
+    namedElements(R, self, 'anchors', (id) => isHTML(id, 'a') && getAttributeValue(id, 'name') !== null),
   get_scripts: (R: Realm, self: Platform) => namedElements(R, self, 'scripts', (id) => isHTML(id, 'script')),
   getElementsByName(R: Realm, self: Platform, name: string): object {
     return hooks.nodeListOf(
