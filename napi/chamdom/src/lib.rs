@@ -191,6 +191,11 @@ pub fn set_scripting(document: u32, scripting: bool) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_declarative_shadow_roots(document: u32, allow: bool) {
+    with(|tree| tree.set_declarative_shadow_roots(node(document), allow));
+}
+
+#[napi(catch_unwind)]
 pub fn prescan_meta_charset(text: String) -> Option<String> {
     chamdom::prescan_meta_charset(&text, |label| {
         encoding_rs::Encoding::for_label(label.as_bytes()).is_some()
@@ -317,20 +322,8 @@ pub fn parse_fragment(
 }
 
 #[napi(catch_unwind)]
-pub fn open_parser(
-    document: u32,
-    scripting: bool,
-    locations: Option<bool>,
-    allow_shadow_roots: Option<bool>,
-) {
-    with(|tree| {
-        tree.open_parser(
-            node(document),
-            scripting,
-            locations == Some(true),
-            allow_shadow_roots != Some(false),
-        );
-    });
+pub fn open_parser(document: u32, scripting: bool, locations: Option<bool>) {
+    with(|tree| tree.open_parser(node(document), scripting, locations == Some(true)));
 }
 
 #[napi(object)]

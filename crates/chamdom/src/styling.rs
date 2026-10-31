@@ -1381,6 +1381,10 @@ impl Tree {
         self.store.document_mut(document).scripting = scripting;
     }
 
+    pub fn set_declarative_shadow_roots(&mut self, document: NodeId, allow: bool) {
+        self.store.document_mut(document).declarative_shadow_roots = allow;
+    }
+
     pub fn set_default_language(&mut self, document: NodeId, language: &str) {
         self.store.document_mut(document).default_language = Some(language.to_owned());
         if let Some(style) = self.styles.get_mut(&document) {
