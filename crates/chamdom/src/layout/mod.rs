@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use euclid::default::Transform3D;
-use html5ever::{local_name, ns};
+use html5ever::{LocalName, local_name, ns};
 use parley::{
     AlignmentOptions, BaseDirection, InlineBox, InlineBoxKind, Layout as TextLayout,
     PositionedLayoutItem, StyleProperty, WhiteSpaceCollapse,
@@ -99,6 +99,7 @@ struct LayoutBox {
     text: Option<Box<TextLayout<u32>>>,
     intrinsic: Size<f32>,
     fills_width: bool,
+    keeps_ratio: bool,
     cache: Cache,
     layout: Layout,
     origin: Point<f32>,
@@ -241,44 +242,89 @@ fn concrete_size(natural: NaturalSize, width: Option<f32>, height: Option<f32>) 
     }
 }
 
+fn svg_natural_size(tree: &Tree, element: NodeId) -> NaturalSize {
+    let width = number_attribute(tree, element, &local_name!("width"));
+    let height = number_attribute(tree, element, &local_name!("height"));
+    let view_box = tree
+        .element(element)
+        .and_then(|record| record.attribute(&ns!(), &LocalName::from("viewBox")))
+        .map(|text| {
+            text.split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|part| !part.is_empty())
+                .filter_map(|part| part.parse::<f32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0)
+        .map(|values| values[2] / values[3]);
+    let ratio = view_box.or_else(|| {
+        width
+            .zip(height)
+            .filter(|&(_, height)| height > 0.0)
+            .map(|(width, height)| width / height)
+    });
+    NaturalSize {
+        width,
+        height,
+        ratio,
+    }
+}
+
+fn is_outer_svg(tree: &Tree, element: NodeId) -> bool {
+    tree.element(element)
+        .is_some_and(|record| record.name.ns == ns!(svg) && record.name.local == local_name!("svg"))
+        && tree
+            .parent(element)
+            .and_then(|parent| tree.element(parent))
+            .is_none_or(|parent| parent.name.ns != ns!(svg))
+}
+
 fn fills_width(tree: &Tree, element: NodeId) -> bool {
-    tree.is_html_element(element, &local_name!("img"))
-        && matches!(
-            natural_size(tree, element),
-            NaturalSize {
-                width: None,
-                height: None,
-                ratio: Some(_),
-            }
-        )
-        && number_attribute(tree, element, &local_name!("width")).is_none()
+    let natural = if is_outer_svg(tree, element) {
+        svg_natural_size(tree, element)
+    } else if tree.is_html_element(element, &local_name!("img")) {
+        natural_size(tree, element)
+    } else {
+        return false;
+    };
+    matches!(
+        natural,
+        NaturalSize {
+            width: None,
+            height: None,
+            ratio: Some(_),
+        }
+    ) && number_attribute(tree, element, &local_name!("width")).is_none()
         && number_attribute(tree, element, &local_name!("height")).is_none()
+}
+
+fn keeps_ratio(tree: &Tree, element: NodeId, intrinsic: Size<f32>) -> bool {
+    intrinsic.width > 0.0
+        && intrinsic.height > 0.0
+        && if is_outer_svg(tree, element) {
+            svg_natural_size(tree, element).ratio.is_some()
+        } else {
+            tree.is_html_element(element, &local_name!("img"))
+                || tree.is_html_element(element, &local_name!("canvas"))
+        }
 }
 
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
     let line = text_style::line_height(style);
-    let attributes = |width: f32, height: f32| Size {
-        width: number_attribute(tree, element, &local_name!("width")).unwrap_or(width),
-        height: number_attribute(tree, element, &local_name!("height")).unwrap_or(height),
-    };
     if record.name.ns == ns!(svg) {
         let parent_is_svg = tree
             .parent(element)
             .and_then(|parent| tree.element(parent))
             .is_some_and(|parent| parent.name.ns == ns!(svg));
-        return (!parent_is_svg).then(|| attributes(300.0, 150.0));
+        return (!parent_is_svg)
+            .then(|| concrete_size(svg_natural_size(tree, element), None, None));
     }
     if record.name.ns != ns!(html) {
         return None;
     }
     Some(match record.name.local {
-        local_name!("img") => concrete_size(
-            natural_size(tree, element),
-            number_attribute(tree, element, &local_name!("width")),
-            number_attribute(tree, element, &local_name!("height")),
-        ),
+        local_name!("img") => concrete_size(natural_size(tree, element), None, None),
         local_name!("canvas") => Size {
             width: integer_attribute(tree, element, &local_name!("width")).unwrap_or(300.0),
             height: integer_attribute(tree, element, &local_name!("height")).unwrap_or(150.0),
@@ -290,7 +336,10 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         local_name!("video")
         | local_name!("iframe")
         | local_name!("embed")
-        | local_name!("object") => attributes(300.0, 150.0),
+        | local_name!("object") => Size {
+            width: 300.0,
+            height: 150.0,
+        },
         local_name!("input") => {
             let kind = record
                 .attribute(&ns!(), &local_name!("type"))
@@ -311,7 +360,10 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
                 Some("image") => {
                     let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
                     let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
-                    attributes(f32::from(length) * font_size * 0.55, line)
+                    Size {
+                        width: f32::from(length) * font_size * 0.55,
+                        height: line,
+                    }
                 }
                 _ => Size {
                     width: number_attribute(tree, element, &local_name!("size")).unwrap_or(20.0)
@@ -1425,6 +1477,9 @@ fn resolved_inset(layout: &DocumentLayout, index: usize, side: PhysicalSide) -> 
 }
 
 fn is_scroll_container(item: &LayoutBox) -> bool {
+    if item.kind == Kind::Replaced {
+        return false;
+    }
     let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
     overflow.x.is_scroll_container() || overflow.y.is_scroll_container()
 }
@@ -1867,6 +1922,7 @@ impl Builder<'_> {
             text: None,
             intrinsic,
             fills_width: kind == Kind::Replaced && fills_width(self.tree, element),
+            keeps_ratio: kind == Kind::Replaced && keeps_ratio(self.tree, element, intrinsic),
             cache: Cache::new(),
             layout: Layout::default(),
             origin: Point::ZERO,
@@ -2448,14 +2504,23 @@ impl Pass<'_> {
                 let item = &self.boxes[box_index(node)];
                 let intrinsic = item.style.writing_mode.logical_size(item.intrinsic);
                 let fills_width = item.fills_width;
+                let keeps_ratio = item.keeps_ratio;
                 let style = self.style(node);
                 compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
-                    match (known.width, available.width) {
-                        (None, AvailableSpace::Definite(width)) if fills_width => Size {
+                    match (known.width, known.height, available.width) {
+                        (None, _, AvailableSpace::Definite(width)) if fills_width => Size {
                             width,
                             height: known
                                 .height
                                 .unwrap_or(width * intrinsic.height / intrinsic.width),
+                        },
+                        (Some(width), None, _) if keeps_ratio => Size {
+                            width,
+                            height: width * intrinsic.height / intrinsic.width,
+                        },
+                        (None, Some(height), _) if keeps_ratio => Size {
+                            width: height * intrinsic.width / intrinsic.height,
+                            height,
                         },
                         _ => Size {
                             width: known.width.unwrap_or(intrinsic.width),
