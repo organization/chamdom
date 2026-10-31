@@ -157,12 +157,8 @@ impl Timing {
     }
 }
 
-pub fn computed_timing(timing: &Timing, local: Option<f64>, rate: f64) -> ComputedTiming {
-    computed_timing_with(timing, local, rate, false)
-}
-
 #[allow(clippy::float_cmp)]
-pub fn computed_timing_with(
+pub fn computed_timing(
     timing: &Timing,
     local: Option<f64>,
     rate: f64,
@@ -974,16 +970,26 @@ impl Animations {
         Some((time - start) * animation.rate)
     }
 
+    fn at_boundary(&self, animation: &Animation) -> bool {
+        animation.range.is_some()
+            && animation.timeline.is_some_and(|(timeline, _)| {
+                self.timelines
+                    .get(&timeline)
+                    .is_some_and(|&time| (time - 100.0).abs() < EPSILON || time.abs() < EPSILON)
+            })
+    }
+
     fn sample(&self, animation: &Animation, effect: &Effect, inclusive: bool) -> ComputedTiming {
         let local = self.current_time(animation);
+        let inclusive = inclusive || self.at_boundary(animation);
         match animation.range {
-            Some((start, end)) => computed_timing_with(
+            Some((start, end)) => computed_timing(
                 &effect.timing.normalized(end - start),
                 local,
                 animation.rate,
                 inclusive,
             ),
-            None => computed_timing_with(&effect.timing, local, animation.rate, inclusive),
+            None => computed_timing(&effect.timing, local, animation.rate, inclusive),
         }
     }
 
@@ -1081,10 +1087,11 @@ impl Animations {
         local: Option<f64>,
         rate: f64,
         length: Option<f64>,
+        inclusive: bool,
     ) -> Option<(ComputedTiming, Timing)> {
         let timing = &self.effects.get(&effect)?.timing;
         let timing = length.map_or_else(|| timing.clone(), |length| timing.normalized(length));
-        Some((computed_timing(&timing, local, rate), timing))
+        Some((computed_timing(&timing, local, rate, inclusive), timing))
     }
 
     fn is_active(&self, key: &Key) -> bool {
@@ -1290,10 +1297,11 @@ impl Animations {
         }
         for ((index, name), existing) in names.into_iter().zip(matched) {
             let paused = ui.animation_play_state_mod(index) == AnimationPlayState::Paused;
-            let id = match existing {
-                Some(id) => id,
-                None => self.create_css_animation(cx, key, &name, index, paused),
-            };
+            let id = existing.unwrap_or_else(|| {
+                let timeline = ui.animation_timeline_mod(index).to_css_string();
+                let attached = timeline == "auto" || timeline == "none";
+                self.create_css_animation(cx, key, &name, index, paused, attached)
+            });
             self.update_css_animation(id, base, index, paused);
             current.push(id);
         }
@@ -1312,6 +1320,7 @@ impl Animations {
         name: &Atom,
         index: usize,
         paused: bool,
+        attached: bool,
     ) -> u32 {
         let effect = self.create_effect();
         let id = self.new_id();
@@ -1329,7 +1338,7 @@ impl Animations {
                 named: None,
                 removed: false,
                 start: None,
-                hold: Some(0.0),
+                hold: attached.then_some(0.0),
                 rate: 1.0,
                 kind: Kind::Animation {
                     name: name.clone(),
@@ -2194,8 +2203,10 @@ fn css_keyframe_groups(
                     }),
             ),
         );
+        let resolved =
+            range.is_none_or(|(index, fraction)| timeline_offset(named, index, fraction).is_some());
         for (property, _) in &values {
-            if !animated.contains(property) {
+            if resolved && !animated.contains(property) {
                 animated.push(property.clone());
             }
         }
@@ -2241,7 +2252,7 @@ fn css_keyframe_groups(
             groups[index].values.push((property, value));
         }
     }
-    if animated.is_empty() {
+    if animated.is_empty() && ranged.iter().all(|group| group.values.is_empty()) {
         return Vec::new();
     }
     for offset in [0.0, 1.0] {
@@ -2287,6 +2298,9 @@ fn css_keyframe_groups(
                 values: missing,
             },
         );
+    }
+    if ranged.iter().all(|group| !group.offset.is_nan()) {
+        ranged.sort_by(|a, b| a.offset.total_cmp(&b.offset));
     }
     groups.extend(ranged);
     groups
@@ -2620,10 +2634,17 @@ impl Tree {
         ))
     }
 
-    pub fn effect_computed_timing(&self, id: u32, local: f64, rate: f64, length: f64) -> Vec<f64> {
+    pub fn effect_computed_timing(
+        &self,
+        id: u32,
+        local: f64,
+        rate: f64,
+        length: f64,
+        inclusive: bool,
+    ) -> Vec<f64> {
         let Some((timing, specified)) =
             self.animations
-                .computed(id, nullable(local), rate, nullable(length))
+                .computed(id, nullable(local), rate, nullable(length), inclusive)
         else {
             return Vec::new();
         };

@@ -232,6 +232,12 @@ export function load(): Model {
   const require = createRequire(import.meta.url)
   const folder = dirname(require.resolve('@webref/idl/package.json'))
   const roots = SPECS.flatMap((spec) => parse(readFileSync(join(folder, `${spec}.idl`), 'utf8')))
+  for (const root of roots) {
+    if (root.type === 'dictionary' && root.name === 'ViewTimelineOptions') {
+      root.members = root.members.filter((member) => member.name !== 'inset')
+    }
+  }
+  roots.push(...parse('partial dictionary ViewTimelineOptions { any inset = "auto"; };'))
   const fetchTypedefs = parse(readFileSync(join(folder, 'fetch.idl'), 'utf8')).filter(
     (root) => root.type === 'typedef' && root.name === 'XMLHttpRequestBodyInit',
   )

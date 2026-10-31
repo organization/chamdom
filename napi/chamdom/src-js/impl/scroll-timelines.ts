@@ -366,7 +366,9 @@ function takeSnapshot(state: ProgressState): Snapshot | null {
   const max = port.max[axis]
   const offset = port.offset[axis]
   if (!state.view) {
-    return max > 0 ? { offset, start: 0, end: max, ranges: new Map([['scroll', [0, max]]]) } : null
+    return max > 0
+      ? { offset, start: 0, end: max, ranges: new Map([...RANGE_NAMES].map((name) => [name, [0, max]])) }
+      : null
   }
   const box = metrics(state.subject)
   if (box === null) {
@@ -376,8 +378,10 @@ function takeSnapshot(state: ProgressState): Snapshot | null {
   const edge = axis === 0 ? box.x : box.y
   const position = port.fromEnd[axis] ? port.origin[axis + 2] - (edge + size) : edge - port.origin[axis]
   const client = port.client[axis]
-  const start = resolveInset(state.inset[0], source, axis === 0 ? 'left' : 'top', client)
-  const end = resolveInset(state.inset[1], source, axis === 0 ? 'right' : 'bottom', client)
+  const sides = axis === 0 ? ['left', 'right'] : ['top', 'bottom']
+  const [startSide, endSide] = port.fromEnd[axis] ? [sides[1], sides[0]] : sides
+  const start = resolveInset(state.inset[0], source, startSide, client)
+  const end = resolveInset(state.inset[1], source, endSide, client)
   const coverStart = position - client + end
   const coverEnd = position + size - start
   const crossingEntry = position + size - client + end
@@ -549,13 +553,19 @@ export function unresolvedTimeline(R: Realm): object {
 
 function namedTimeline(R: Realm, owner: number, name: string): object {
   let scope = 0
+  let found: [number, 'scroll' | 'view'] | null = null
   for (let node = owner; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+    const own = declares(node, name)
+    if (own !== null) {
+      found = [node, own]
+      break
+    }
     if (scopes(node, name)) {
       scope = node
       break
     }
   }
-  const found = lastDeclaring(scope === 0 ? ownerDocumentOf(owner) : scope, name)
+  found ??= lastDeclaring(scope === 0 ? ownerDocumentOf(owner) : scope, name)
   if (found === null) {
     return unresolvedTimeline(R)
   }

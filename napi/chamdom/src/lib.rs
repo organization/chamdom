@@ -1870,9 +1870,15 @@ pub fn effect_timing(id: u32) -> Option<Vec<Either<f64, String>>> {
 }
 
 #[napi(catch_unwind)]
-pub fn effect_computed_timing(id: u32, local: f64, rate: f64, length: f64) -> Float64Array {
+pub fn effect_computed_timing(
+    id: u32,
+    local: f64,
+    rate: f64,
+    length: f64,
+    inclusive: bool,
+) -> Float64Array {
     Float64Array::new(with(|tree| {
-        tree.effect_computed_timing(id, local, rate, length)
+        tree.effect_computed_timing(id, local, rate, length, inclusive)
     }))
 }
 
