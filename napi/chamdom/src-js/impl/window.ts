@@ -143,8 +143,7 @@ function namedProperty(R: Realm, name: string): object | undefined {
   const quoted = cssString(name)
   const selector = `[id=${quoted}],:is(embed,form,img,object)[name=${quoted}]`
   const named = (id: number): boolean => isHTMLElement(id) || getAttributeValue(id, 'id') === name
-  const found = binding.querySelectorAll(document, selector)
-  const matches = found === null ? [] : Array.from(found).filter(named)
+  const matches = binding.namedCandidates(document, name).filter((id) => binding.matches(id, selector) === 1 && named(id))
   if (matches.length === 0) {
     return undefined
   }
@@ -294,6 +293,9 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     data.index++
   }
   setDocumentURL(state, url)
+  if (sameDocument) {
+    hooks.scrollToFragment(R, state.document, url.hash.slice(1))
+  }
   if (oldURL !== url.href && !crossDocument) {
     queueMicrotask(() => {
       fire(R, globalOf(state), 'hashchange', { oldURL, newURL: url.href }, IFACE.HashChangeEvent)

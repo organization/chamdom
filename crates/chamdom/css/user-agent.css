@@ -149,10 +149,6 @@ link:link[rel~=help], link:visited[rel~=help] { cursor: help; }
   outline: auto;
 }
 
-a:focus, area:focus {
-  outline: thin dotted;
-}
-
 mark { background: Mark; color: MarkText; }
 
 abbr[title], acronym[title] { text-decoration: dotted underline; }

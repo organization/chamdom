@@ -223,6 +223,7 @@ function readLog(log: Uint32Array, length: number): void {
           }
         }
         addTransientObservers(node, parent)
+        hooks.slotChildrenChanged(parent)
         if (!moving) {
           hooks.removedFromLog(node, parent, log[i + 4], log[i + 5])
         }
@@ -230,10 +231,12 @@ function readLog(log: Uint32Array, length: number): void {
         break
       }
       case LOG_MOVED:
+        hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.movedFromLog(log[i + 1])
         i += 2
         break
       case LOG_INSERTED:
+        hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.insertedFromLog(log[i + 1])
         i += 2
         break
@@ -306,8 +309,14 @@ function addTransientObservers(node: number, parent: number): void {
           registrations.set(node, list)
           observedTargets++
         }
-        list.push({ observer: registered.observer, options: registered.options, source: registered })
+        list.push({
+          observer: registered.observer,
+          options: registered.options,
+          source: registered.source ?? registered,
+        })
         observerState(registered.observer).nodes.add(node)
+        pending.add(registered.observer)
+        queueObserverMicrotask()
       }
     }
   }

@@ -208,8 +208,11 @@ pub fn prescan_meta_charset(text: String) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn parse_html(html: String, scripting: bool) -> u32 {
-    with(|tree| tree.parse_html_document(&html, scripting).get())
+pub fn parse_html(html: String, scripting: bool, allow_shadow_roots: Option<bool>) -> u32 {
+    with(|tree| {
+        tree.parse_html_document_with(&html, scripting, None, allow_shadow_roots != Some(false))
+            .get()
+    })
 }
 
 #[napi(object)]
@@ -302,7 +305,7 @@ pub fn set_safe_sanitizer(config: SanitizerInput) {
 #[napi(catch_unwind)]
 pub fn parse_html_sanitized(html: String, config: Option<SanitizerInput>) -> u32 {
     with(|tree| {
-        tree.parse_html_document_with(&html, false, config.map(sanitizer))
+        tree.parse_html_document_with(&html, false, config.map(sanitizer), true)
             .get()
     })
 }
@@ -725,8 +728,23 @@ pub fn doctype(target: u32) -> Vec<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn template_source(document: u32) -> u32 {
+    with(|tree| found(tree.document(node(document)).template_source))
+}
+
+#[napi(catch_unwind)]
 pub fn element_by_id(root: u32, id: String) -> u32 {
     with(|tree| found(tree.element_by_id(node(root), &id)))
+}
+
+#[napi(catch_unwind)]
+pub fn named_candidates(document: u32, name: String) -> Vec<u32> {
+    with(|tree| {
+        tree.named_candidates(node(document), &name)
+            .into_iter()
+            .map(NodeId::get)
+            .collect()
+    })
 }
 
 fn select<R>(
@@ -1130,6 +1148,29 @@ pub fn layout_text_rects(text: u32, start: u32, end: u32) -> Vec<f64> {
             .map(|&value| f64::from(value))
             .collect()
     })
+}
+
+#[napi(catch_unwind)]
+pub fn control_text_rects(
+    element: u32,
+    value: String,
+    start: u32,
+    end: u32,
+    wrap: bool,
+) -> Vec<f64> {
+    with(|tree| {
+        tree.control_text_rects(node(element), &value, start, end, wrap)
+            .iter()
+            .flatten()
+            .map(|&value| f64::from(value))
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn control_index_at(element: u32, value: String, x: f64, y: f64, wrap: bool) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    with(|tree| tree.control_index_at(node(element), &value, x as f32, y as f32, wrap))
 }
 
 #[napi(object)]

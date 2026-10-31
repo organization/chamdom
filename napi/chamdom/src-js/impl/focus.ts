@@ -1,5 +1,5 @@
 import { IFACE } from '../generated/ids.ts'
-import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, elementLocalName, namespaceOf, read } from '../native.ts'
+import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { hooks } from './hooks.ts'
@@ -33,11 +33,16 @@ import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, par
 import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
 
+const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
+
 export function isFocusable(id: number): boolean {
   if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
     return false
   }
   if (!isBeingRendered(id) || isDisabled(id)) {
+    return false
+  }
+  if (isSlot(id) && binding.computedValue(id, 'display') === 'contents') {
     return false
   }
   if (getAttributeValue(id, 'tabindex') !== null && /^[\t\n\f\r ]*[-+]?\d/.test(getAttributeValue(id, 'tabindex')!)) {
@@ -134,6 +139,13 @@ function focusContainers(document: number): void {
     }
     state.activeElement = frame.element
     withFocus.add(parent)
+    if (
+      previous !== 0 &&
+      namespaceOf(previous) === NS_HTML &&
+      ['iframe', 'frame'].includes(elementLocalName(previous))
+    ) {
+      blurFrameContents(previous)
+    }
     if (previous !== 0) {
       fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
       handleInterestChange(frame.parent, previous, false, true)
@@ -218,6 +230,9 @@ function setFocus(R: Realm, document: number, target: number): void {
     withFocus.add(document)
   }
   if (old === target) {
+    if (target !== 0) {
+      focusContainers(document)
+    }
     return
   }
   if (old !== 0) {
@@ -349,7 +364,10 @@ export function focus(R: Realm, id: number, options: unknown): void {
 export function blur(R: Realm, id: number): void {
   const document = ownerDocumentOf(id)
   const focused = focusedElement(document)
-  if (focused === id || (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(id, focused))) {
+  if (
+    focused === id ||
+    (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(hooks.shadowRootOf(id), focused))
+  ) {
     setFocus(R, document, 0)
   }
 }
@@ -523,8 +541,6 @@ export function isInert(id: number): boolean {
   return false
 }
 
-const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
-
 function flatTreeElements(document: number): number[] {
   const elements: number[] = []
   const visit = (node: number): void => {
@@ -549,9 +565,134 @@ function flatTreeElements(document: number): number[] {
   return elements
 }
 
-function sequentialFocusOrder(document: number, elements: number[]): number[] {
+const READING_FLOW_DISPLAYS: Record<string, string[]> = {
+  flex: ['flex-visual', 'flex-flow', 'source-order'],
+  'inline-flex': ['flex-visual', 'flex-flow', 'source-order'],
+  grid: ['grid-rows', 'grid-columns', 'grid-order', 'source-order'],
+  'inline-grid': ['grid-rows', 'grid-columns', 'grid-order', 'source-order'],
+  block: ['source-order'],
+  'inline-block': ['source-order'],
+  'flow-root': ['source-order'],
+  'list-item': ['source-order'],
+}
+
+function readingFlowScopes(positions: Map<number, number>) {
+  const modes = new Map<number, string>()
+  const containers = new Map<number, number>()
+  const value = (id: number, property: string): string => binding.computedValue(id, property) ?? ''
+  const flowParent = (id: number): number => {
+    const slot = hooks.assignedSlot(id)
+    if (slot !== 0) {
+      return slot
+    }
+    const parent = parentOf(id)
+    return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+  }
+  const modeOf = (id: number): string => {
+    let mode = modes.get(id)
+    if (mode === undefined) {
+      const flow = kindOf(id) === ELEMENT_NODE ? value(id, 'reading-flow') : ''
+      mode = flow !== '' && flow !== 'normal' && READING_FLOW_DISPLAYS[value(id, 'display')]?.includes(flow) ? flow : ''
+      modes.set(id, mode)
+    }
+    return mode
+  }
+  const isContents = (id: number): boolean => value(id, 'display') === 'contents'
+  const containerOf = (id: number): number => {
+    let container = containers.get(id)
+    if (container === undefined) {
+      const parent = flowParent(id)
+      container =
+        parent === 0 || kindOf(parent) !== ELEMENT_NODE
+          ? 0
+          : modeOf(parent) !== ''
+            ? parent
+            : isContents(parent)
+              ? containerOf(parent)
+              : 0
+      containers.set(id, container)
+    }
+    return container
+  }
+  const isFlowOwner = (id: number): boolean => modeOf(id) !== '' || containerOf(id) !== 0
+  const transparent = (id: number): boolean => isSlot(id) && isContents(id) && containerOf(id) !== 0
+  const ownerParent = (id: number): number => {
+    let parent = flowParent(id)
+    while (parent !== 0 && kindOf(parent) === ELEMENT_NODE && transparent(parent)) {
+      parent = flowParent(parent)
+    }
+    return parent
+  }
+  const ordersFlow = (id: number): boolean => modeOf(id) !== '' || (containerOf(id) !== 0 && isContents(id))
+  const keys = new Map<number, number[]>()
+  const compare = (a: number[], b: number[]): number => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      if (a[i] !== b[i]) {
+        return a[i] < b[i] ? -1 : 1
+      }
+    }
+    return a.length - b.length
+  }
+  const keyOf = (id: number, members: (owner: number) => number[]): number[] => {
+    let key = keys.get(id)
+    if (key !== undefined) {
+      return key
+    }
+    const index = positions.get(id) ?? 0
+    const container = containerOf(id)
+    if (isContents(id)) {
+      key = members(id)
+        .map((member) => keyOf(member, members))
+        .reduce<number[] | undefined>(
+          (min, next) => (min === undefined || compare(next, min) < 0 ? next : min),
+          undefined,
+        )
+      key ??= [2, 0, index]
+    } else if (value(id, 'position') === 'absolute' || value(id, 'position') === 'fixed') {
+      key = [1, Number(value(id, 'reading-order')) || 0, index]
+    } else {
+      const readingOrder = Number(value(id, 'reading-order')) || 0
+      const order = Number(value(id, 'order')) || 0
+      const mode = modeOf(container)
+      if (mode === 'grid-order') {
+        key = [0, readingOrder, order, index]
+      } else if (mode === 'flex-flow') {
+        const reversed = value(container, 'flex-direction').endsWith('-reverse') ? -1 : 1
+        key = [0, readingOrder, order * reversed, index * reversed]
+      } else if (mode === 'source-order') {
+        key = [0, readingOrder, index]
+      } else {
+        const box = hooks.borderBox(id) ?? [0, 0, 0, 0]
+        const writing = value(container, 'writing-mode')
+        const rtl = value(container, 'direction') === 'rtl'
+        const vertical = writing.startsWith('vertical') || writing.startsWith('sideways')
+        const [blockStart, inlineStart, blockEnd, inlineEnd] = vertical
+          ? [box[0], box[1], box[0] + box[2], box[1] + box[3]]
+          : [box[1], box[0], box[1] + box[3], box[0] + box[2]]
+        const block = writing.endsWith('-rl') ? -blockEnd : blockStart
+        const inline = rtl ? -inlineEnd : inlineStart
+        key =
+          mode === 'grid-columns' ? [0, readingOrder, inline, block, index] : [0, readingOrder, block, inline, index]
+      }
+    }
+    keys.set(id, key)
+    return key
+  }
+  return {
+    ownerParent,
+    isFlowOwner: (id: number) => isFlowOwner(id) && !transparent(id),
+    ordersFlow,
+    sort: (ids: number[], members: (owner: number) => number[]) =>
+      ids.sort((a, b) => compare(keyOf(a, members), keyOf(b, members))),
+  }
+}
+
+function focusScopes(document: number, elements: number[]) {
   const triggers = new Set(showingPopovers().map(popoverTrigger))
-  const isOwner = (id: number): boolean => hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id)
+  const positions = new Map(elements.map((id, index) => [id, index]))
+  const flow = readingFlowScopes(positions)
+  const isOwner = (id: number): boolean =>
+    hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id) || flow.isFlowOwner(id)
   const owners = new Map<number, number>()
   const inPopover = new Set<number>()
   const ownerOf = (id: number): number => {
@@ -560,15 +701,22 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
       return owner
     }
     const parent = parentOf(id)
-    if (parent === 0) {
+    const flowParent = flow.ownerParent(id)
+    if (flowParent !== 0 && kindOf(flowParent) === ELEMENT_NODE && flow.isFlowOwner(flowParent)) {
+      owner = flowParent
+    } else if (parent === 0) {
       owner = 0
     } else if (kindOf(parent) === ELEMENT_NODE && hooks.shadowRootOf(parent) !== 0) {
       owner = hooks.assignedSlot(id)
     } else if (isShadowRootId(parent)) {
       owner = hooks.shadowHost(parent)
+    } else if (isSlot(parent) && isShadowRootId(rootOf(parent))) {
+      owner = [...childrenOf(hooks.shadowHost(rootOf(parent)))].some((child) => hooks.assignedSlot(child) === parent)
+        ? 0
+        : parent
     } else if (parent === documentElementOf(document) || kindOf(parent) !== ELEMENT_NODE) {
       owner = document
-    } else if (popoverTrigger(id) !== 0) {
+    } else if (popoverTrigger(id) !== 0 && !isInclusiveAncestor(id, popoverTrigger(id))) {
       owner = popoverTrigger(id)
       inPopover.add(id)
     } else {
@@ -580,32 +728,112 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
     owners.set(id, owner)
     return owner
   }
-  const scopes = new Map<number, number[]>()
+  const members = new Map<number, number[]>()
   for (const id of elements) {
     const owner = ownerOf(id)
-    if ((isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0) {
-      scopes.set(owner, [...(scopes.get(owner) ?? []), id])
+    members.set(owner, [...(members.get(owner) ?? []), id])
+  }
+  const orders = new Map<number, number[]>()
+  const membersOf = (owner: number): number[] => members.get(owner) ?? []
+  const ordered = (owner: number): number[] => {
+    let order = orders.get(owner)
+    if (order === undefined) {
+      const listed = membersOf(owner).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0)
+      if (flow.ordersFlow(owner)) {
+        order = flow.sort(listed, membersOf)
+      } else {
+        const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))]
+        const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
+        order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]
+      }
+      orders.set(owner, order)
+    }
+    return order
+  }
+  return { isOwner, ownerOf: (id: number) => ownerOf(id) || document, ordered }
+}
+
+function sequentialCandidate(document: number, elements: number[], start: number, backward: boolean): number {
+  const { isOwner, ownerOf, ordered } = focusScopes(document, elements)
+  const position = new Map(elements.map((id, index) => [id, index]))
+  const tabStop = (id: number): boolean => {
+    const select = elementLocalName(id) === 'option' ? selectOf(id) : 0
+    return select === 0 || !isListBoxBase(select) || listBoxTabStop(select) === id
+  }
+  const suitable = (id: number): boolean =>
+    (id === start || (isRadioNavigationTarget(id) && tabStop(id))) && isFocusable(id) && !delegatesFocus(id)
+  const step = backward ? -1 : 1
+  const visiting = new Set<number>()
+  const search = (owner: number, from: number): number => {
+    if (visiting.has(owner)) {
+      return 0
+    }
+    const items = ordered(owner)
+    let index = items.indexOf(from)
+    if (from === 0) {
+      index = backward ? items.length : -1
+    } else if (index === -1) {
+      const at = position.get(from) ?? -1
+      let nearest = -1
+      items.forEach((id, candidate) => {
+        const place = position.get(id)!
+        if (
+          (backward ? place < at : place > at) &&
+          (nearest === -1 || place > position.get(items[nearest])! === backward)
+        ) {
+          nearest = candidate
+        }
+      })
+      if (nearest === -1) {
+        return 0
+      }
+      index = nearest - step
+    }
+    visiting.add(owner)
+    try {
+      for (let i = index + step; i >= 0 && i < items.length; i += step) {
+        const item = items[i]
+        if (!backward && suitable(item)) {
+          return item
+        }
+        const inner = isOwner(item) ? search(item, 0) : 0
+        if (inner !== 0) {
+          return inner
+        }
+        if (backward && suitable(item)) {
+          return item
+        }
+      }
+      return 0
+    } finally {
+      visiting.delete(owner)
     }
   }
-  const order: number[] = []
-  const flatten = (owner: number, seen: Set<number>): void => {
-    seen.add(owner)
-    const members = scopes.get(owner) ?? []
-    const scope = [...members.filter((id) => inPopover.has(id)), ...members.filter((id) => !inPopover.has(id))]
-    const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
-    for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
-      const select = elementLocalName(item) === 'option' ? selectOf(item) : 0
-      const listBox = select !== 0 && isListBoxBase(select)
-      if (isFocusable(item) && !delegatesFocus(item) && (!listBox || listBoxTabStop(select) === item)) {
-        order.push(item)
-      }
-      if (isOwner(item) && !seen.has(item)) {
-        flatten(item, seen)
-      }
+  if (start === 0) {
+    return search(document, 0)
+  }
+  if (!backward && isOwner(start)) {
+    const inner = search(start, 0)
+    if (inner !== 0) {
+      return inner
     }
   }
-  flatten(document, new Set())
-  return order
+  let current = start
+  const climbed = new Set<number>()
+  for (let scope = ownerOf(start); ; scope = ownerOf(scope)) {
+    const found = search(scope, current)
+    if (found !== 0) {
+      return found
+    }
+    if (scope === document || climbed.has(scope)) {
+      return 0
+    }
+    climbed.add(scope)
+    if (backward && suitable(scope) && ordered(ownerOf(scope)).includes(scope)) {
+      return scope
+    }
+    current = scope
+  }
 }
 
 export function setNavigationStart(node: number): void {
@@ -621,22 +849,51 @@ export function navigateSequentially(R: Realm, document: number, backward: boole
     marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
       ? marked
       : focused
-  const order = sequentialFocusOrder(document, elements).filter((id) => id === start || isRadioNavigationTarget(id))
-  let index = order.indexOf(start)
-  if (start === 0) {
-    index = backward ? order.length : -1
-  } else if (index === -1) {
-    const position = elements.indexOf(start)
-    let after = order.findIndex((id) => elements.indexOf(id) > position)
-    if (after === -1) {
-      after = order.length
-    }
-    index = backward ? after : after - 1
-  }
-  const next = order[index + (backward ? -1 : 1)]
-  if (next !== undefined) {
-    focus(R, next, {})
+  const next = navigableCandidate(document, elements, start, backward)
+  if (next !== 0) {
+    focus(realmOfNode(next), next, {})
   } else if (focused !== 0) {
     blur(R, focused)
+  }
+}
+
+function navigableCandidate(document: number, elements: number[], start: number, backward: boolean): number {
+  let from = start
+  for (;;) {
+    const candidate = sequentialCandidate(document, elements, from, backward)
+    if (candidate === 0) {
+      const frame = frameOf(document)
+      if (frame === undefined) {
+        return 0
+      }
+      const parent = ownerDocumentOf(frame.element)
+      return navigableCandidate(parent, flatTreeElements(parent), frame.element, backward)
+    }
+    const inner = contentDocument(candidate)
+    if (inner === 0 || documentElementOf(inner) === 0) {
+      return candidate
+    }
+    const nested = innerCandidate(inner, backward)
+    if (nested !== 0) {
+      return nested
+    }
+    from = candidate
+  }
+}
+
+function innerCandidate(document: number, backward: boolean): number {
+  const elements = flatTreeElements(document)
+  let from = 0
+  for (;;) {
+    const candidate = sequentialCandidate(document, elements, from, backward)
+    const inner = candidate === 0 ? 0 : contentDocument(candidate)
+    if (candidate === 0 || inner === 0 || documentElementOf(inner) === 0) {
+      return candidate
+    }
+    const nested = innerCandidate(inner, backward)
+    if (nested !== 0) {
+      return nested
+    }
+    from = candidate
   }
 }
