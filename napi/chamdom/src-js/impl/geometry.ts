@@ -12,6 +12,7 @@ import {
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
+import { serializableInterfaces } from '../structured-clone.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
@@ -1230,6 +1231,22 @@ const rectQuad = (x: number, y: number, width: number, height: number): PointIni
   { x: x + width, y: y + height },
   { x, y: y + height },
 ]
+
+for (const iface of [IFACE.DOMRectReadOnly, IFACE.DOMRect]) {
+  serializableInterfaces.set(iface, {
+    serialize: (_: Realm, value: Platform) => ({ ...rectState(value) }),
+    deserialize(R: Realm, data: unknown): object {
+      const { x, y, width, height } = data as RectState
+      return rect(R, x, y, width, height, iface)
+    },
+  })
+}
+
+serializableInterfaces.set(IFACE.DOMQuad, {
+  serialize: (_: Realm, value: Platform) =>
+    StateImpl.state(value as QuadImpl).points.map((point) => ({ ...pointValues(point) })),
+  deserialize: (R: Realm, data: unknown) => quad(R, data as PointInit[]),
+})
 
 const DOMQuad = {
   construct: (R: Realm, newTarget: Function, p1?: PointInit, p2?: PointInit, p3?: PointInit, p4?: PointInit) =>
