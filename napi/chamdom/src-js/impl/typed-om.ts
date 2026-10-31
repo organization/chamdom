@@ -91,7 +91,16 @@ const KNOWN_UNITS = new Set(UNITS.map(asciiLowercase))
 const valueState = (self: Platform): ValueState => StateImpl.state(self as CSSStyleValueImpl)
 const mapState = (self: Platform): MapState => StateImpl.state(self as StylePropertyMapImpl)
 
-const unitValue = (R: Realm, value: number, unit: string, newTarget?: Function): object => {
+export const numericParts = (value: unknown): { value: number; unit: string } | null => {
+  const self = value !== null && typeof value === 'object' ? Platform.unwrap(value) : null
+  if (self === null || Platform.iface(self) !== IFACE.CSSUnitValue) {
+    return null
+  }
+  const state = valueState(self) as { value: number; unit: string }
+  return { value: state.value, unit: state.unit }
+}
+
+export const unitValue = (R: Realm, value: number, unit: string, newTarget?: Function): object => {
   const lowered = asciiLowercase(unit)
   if (!KNOWN_UNITS.has(lowered)) {
     throw typeError(R, `'${unit}' is not a valid unit.`)

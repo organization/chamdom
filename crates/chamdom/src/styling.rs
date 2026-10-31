@@ -282,7 +282,7 @@ impl<'a> Iterator for Children<'a> {
 }
 
 impl<'a> ElementRef<'a> {
-    fn as_node_ref(self) -> NodeRef<'a> {
+    pub(crate) fn as_node_ref(self) -> NodeRef<'a> {
         NodeRef::new(self.0.store(), self.0.node())
     }
 }
