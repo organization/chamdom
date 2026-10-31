@@ -1204,10 +1204,16 @@ const isEmbedding = (element: number): boolean =>
 
 function closeFrame(element: number, touched: Set<Realm>): void {
   const child = frames.get(element)
-  if (child !== undefined) {
-    frames.delete(element)
-    closeWindow(windowOf(child))
-    touched.add(child.frame!.parent)
+  if (child === undefined) {
+    return
+  }
+  frames.delete(element)
+  closeWindow(windowOf(child))
+  touched.add(child.frame!.parent)
+  for (const [nested, realm] of frames) {
+    if (realm.frame!.parent === child) {
+      closeFrame(nested, touched)
+    }
   }
 }
 
@@ -1533,6 +1539,12 @@ hooks.forgetFrames = (R) => {
       frames.delete(element)
     }
   }
+  for (const element of embeddings.keys()) {
+    if (documentRealms[ownerDocumentOf(element)] === R) {
+      embeddings.delete(element)
+    }
+  }
+  auxiliaries.delete(R)
 }
 
 hooks.frames = frameList
