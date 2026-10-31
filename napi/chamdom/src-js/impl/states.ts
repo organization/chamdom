@@ -24,7 +24,9 @@ const MODAL = 2 ** 40
 const POPOVER_OPEN = 2 ** 47
 const FULLSCREEN = 2 ** 9
 const PAUSED = 2n ** 52n
+const SEEKING = 2n ** 53n
 const BUFFERING = 2n ** 54n
+const STALLED = 2n ** 55n
 const MUTED = 2n ** 56n
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress,audio,video'
@@ -63,8 +65,14 @@ const STATE_ATTRIBUTES = new Set([
 let stateChanges = 0
 
 function mediaBits(id: number): bigint {
-  const { paused, buffering, muted } = mediaFlags(id)
-  return (paused ? PAUSED : 0n) + (buffering ? BUFFERING : 0n) + (muted ? MUTED : 0n)
+  const { paused, seeking, buffering, stalled, muted } = mediaFlags(id)
+  return (
+    (paused ? PAUSED : 0n) +
+    (seeking ? SEEKING : 0n) +
+    (buffering ? BUFFERING : 0n) +
+    (stalled ? STALLED : 0n) +
+    (muted ? MUTED : 0n)
+  )
 }
 
 export function noteAttribute(localName: string): void {
