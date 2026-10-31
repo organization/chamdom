@@ -525,6 +525,13 @@ impl Element for ElementRef<'_> {
             .find_map(|child| Self::new(store, child))
     }
 
+    fn shadow_root_first_element_child(&self) -> Option<Self> {
+        let store = self.store();
+        store
+            .children(self.0.shadow_root?)
+            .find_map(|child| Self::new(store, child))
+    }
+
     fn is_html_element_in_html_document(&self) -> bool {
         self.0.name.ns == ns!(html)
             && !self
