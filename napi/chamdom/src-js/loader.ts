@@ -1185,7 +1185,7 @@ export function syncResources(): void {
       continue
     }
     const name = elementLocalName(id)
-    if ((kind & CONNECTED) === 0 && name !== 'img') {
+    if ((kind & CONNECTED) === 0 && name !== 'img' && name !== 'image') {
       continue
     }
     if (name === 'link') {
@@ -1193,7 +1193,7 @@ export function syncResources(): void {
         links.add(id)
         loadLink(id)
       }
-    } else if (name === 'img') {
+    } else if (name === 'img' || name === 'image') {
       imageInserted(id)
     } else if (name === 'canvas') {
       noteDrawableCanvas(id)
