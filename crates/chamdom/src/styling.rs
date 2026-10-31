@@ -626,15 +626,20 @@ impl<'a> TElement for ElementRef<'a> {
 #[derive(Debug)]
 struct DefaultFontMetrics;
 
+const AHEM_ASCENT: f32 = 0.8;
+
 impl FontMetricsProvider for DefaultFontMetrics {
     fn query_font_metrics(
         &self,
         _: bool,
         _: &Font,
-        _: CSSPixelLength,
+        size: CSSPixelLength,
         _: QueryFontMetricsFlags,
     ) -> FontMetrics {
-        FontMetrics::default()
+        FontMetrics {
+            ascent: size * AHEM_ASCENT,
+            ..FontMetrics::default()
+        }
     }
 
     fn base_size_for_generic(&self, generic: GenericFontFamily) -> Length {
