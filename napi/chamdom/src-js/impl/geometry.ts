@@ -1062,10 +1062,11 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
     hits.push(blocker)
   }
   for (const id of hits) {
-    const area = imageMapAreaAt(id, pageX, pageY)
-    for (const hit of area === 0 ? [...svgHits(id, pageX, pageY), id] : [area, id]) {
+    const shift = scrollShift(id)
+    const area = imageMapAreaAt(id, x + shift.x, y + shift.y)
+    for (const hit of area === 0 ? [...svgHits(id, x + shift.x, y + shift.y), id] : [area, id]) {
       const element = retarget(wrap(hit), target)!
-      if (!result.includes(element)) {
+      if (result[result.length - 1] !== element) {
         result.push(element)
         if (!all) {
           return result
