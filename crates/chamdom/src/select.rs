@@ -374,6 +374,23 @@ impl<'a> ElementRef<'a> {
         }
     }
 
+    fn any_slotted_element(self, matches: &mut impl FnMut(Self) -> bool) -> bool {
+        let store = self.store();
+        self.shadow_host_of_slot().is_some()
+            && store.assigned_nodes.get(&self.node()).is_some_and(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(|&node| Self::new(store, node))
+                    .any(|element| {
+                        if element.shadow_host_of_slot().is_some() {
+                            element.any_slotted_element(matches)
+                        } else {
+                            matches(element)
+                        }
+                    })
+            })
+    }
+
     fn shadow_host_of_slot(self) -> Option<Self> {
         let store = self.store();
         let root = store.root(self.node());
@@ -541,6 +558,10 @@ impl Element for ElementRef<'_> {
         store
             .children(self.node())
             .find_map(|child| Self::new(store, child))
+    }
+
+    fn any_flattened_slotted_element<F: FnMut(Self) -> bool>(&self, mut matches: F) -> bool {
+        self.any_slotted_element(&mut matches)
     }
 
     fn shadow_root_first_element_child(&self) -> Option<Self> {
