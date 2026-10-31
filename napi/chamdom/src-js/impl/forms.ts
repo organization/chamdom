@@ -54,8 +54,11 @@ import {
   rootOf,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
-import { consumeUserActivation, hasTransientActivation, queueTask, sameOriginWithTop } from './window.ts'
-import { isBeingRendered } from './html.ts'
+import { queueTask, sameOriginWithTop } from './window.ts'
+import { consumeUserActivation, hasTransientActivation } from './popover.ts'
+import { showSelectPicker } from './picker.ts'
+import { isBeingRendered, isEditingHost } from './html.ts'
+import { imageDimension } from './image.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
@@ -88,7 +91,7 @@ let statesVersion = 0
 
 export const formStatesVersion = (): number => statesVersion
 
-function controlState(id: number): ControlState {
+export function controlState(id: number): ControlState {
   statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
@@ -555,6 +558,19 @@ function radioGroup(id: number, self = false): number[] {
   return group
 }
 
+export function radiosInserted(root: number): void {
+  if (kindOf(root) !== ELEMENT_NODE) {
+    return
+  }
+  const radios = isHTML(root, 'input') ? [root] : (binding.querySelectorAll(root, 'input[type=radio i]') ?? [])
+  for (const id of radios) {
+    const changed = (read(id, KIND) & CONNECTED) !== 0 || formOwner(id) !== 0
+    if (changed && inputType(id) === 'radio' && isChecked(id)) {
+      setChecked(id, true, peekState(id)?.dirtyChecked ?? false)
+    }
+  }
+}
+
 export function setChecked(id: number, checked: boolean, dirty: boolean): void {
   const state = controlState(id)
   state.checked = checked
@@ -563,6 +579,7 @@ export function setChecked(id: number, checked: boolean, dirty: boolean): void {
     state.dirtyChecked = true
   }
   if (checked && inputType(id) === 'radio') {
+    enableMutationLog()
     for (const other of radioGroup(id)) {
       const otherState = controlState(other)
       otherState.checked = false
@@ -614,8 +631,15 @@ export function isDisabled(id: number): boolean {
     return true
   }
   if (isHTML(id, 'option')) {
-    const parent = parentOf(id)
-    return parent !== 0 && isHTML(parent, 'optgroup') && getAttributeValue(parent, 'disabled') !== null
+    for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
+      if (isHTML(ancestor, 'select', 'hr', 'datalist', 'option')) {
+        return false
+      }
+      if (isHTML(ancestor, 'optgroup')) {
+        return getAttributeValue(ancestor, 'disabled') !== null
+      }
+    }
+    return false
   }
   for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'fieldset') && getAttributeValue(ancestor, 'disabled') !== null) {
@@ -718,7 +742,8 @@ function optionsOf(select: number): number[] {
       options.push(node)
     }
     const skip =
-      isHTML(node, 'select', 'hr', 'option', 'datalist') || (isHTML(node, 'optgroup') && optgroupBetween(node, select))
+      isHTML(node, 'select', 'hr', 'option', 'datalist', 'selectedcontent') ||
+      (isHTML(node, 'optgroup') && optgroupBetween(node, select))
     node = skip ? followingSkippingChildren(node, select) : following(node, select)
   }
   return options
@@ -733,8 +758,7 @@ function optgroupBetween(node: number, select: number): boolean {
   return false
 }
 
-function selectOf(option: number): number {
-  let optgroups = 0
+function selectOf(option: number, optgroups = 0): number {
   for (let ancestor = parentOf(option); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'select')) {
       return ancestor
@@ -746,9 +770,9 @@ function selectOf(option: number): number {
   return 0
 }
 
-const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
+export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
 
-const displaySize = (select: number): number => {
+export const displaySize = (select: number): number => {
   const size = getAttributeValue(select, 'size')
   const parsed = size === null ? Number.NaN : Number.parseInt(size, 10)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
@@ -757,6 +781,9 @@ const displaySize = (select: number): number => {
 export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1
 
 function setSelected(option: number, selected: boolean): void {
+  if (selected) {
+    enableMutationLog()
+  }
   const state = controlState(option)
   if (state.selected !== selected || !state.selectedSet) {
     bumpAttributeVersion()
@@ -801,7 +828,7 @@ function settleSelectedness(select: number): void {
   }
 }
 
-const isOptionSelected = (option: number): boolean => {
+export const isOptionSelected = (option: number): boolean => {
   const select = selectOf(option)
   if (select !== 0) {
     settleSelectedness(select)
@@ -809,7 +836,7 @@ const isOptionSelected = (option: number): boolean => {
   return optionSelected(option)
 }
 
-function selectOption(select: number, target: number): void {
+export function selectOption(select: number, target: number): void {
   settleSelectedness(select)
   for (const option of optionsOf(select)) {
     if (option === target) {
@@ -821,7 +848,7 @@ function selectOption(select: number, target: number): void {
   }
 }
 
-function optionText(id: number): string {
+export function optionText(id: number): string {
   let text = ''
   for (let node = following(id, id); node !== 0; node = following(node, id)) {
     if (kindOf(node) === TEXT_NODE) {
@@ -847,6 +874,10 @@ const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? op
 function selectValue(select: number): string {
   const option = optionsOf(select).find(isOptionSelected)
   return option === undefined ? '' : optionValue(option)
+}
+
+export function selectedOptionOf(select: number): number {
+  return optionsOf(select).find(isOptionSelected) ?? 0
 }
 
 function selectedIndex(select: number): number {
@@ -885,7 +916,7 @@ const selectedContentsOf = (select: number): number[] =>
     (id) => isHTML(id, 'selectedcontent') && selectedContentSelect(id) === select,
   )
 
-function updateSelectedContents(R: Realm, select: number): void {
+export function updateSelectedContents(R: Realm, select: number): void {
   pendingSelects.delete(select)
   if (isMultiple(select)) {
     return
@@ -1043,6 +1074,21 @@ export function flushSelectedContent(R: Realm): void {
     optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
   )
   const changed = new Map<number, boolean>()
+  const winners = new Map<number, number>()
+  for (const option of batches.flat()) {
+    const select = isHTML(option, 'option') ? selectOf(option) : 0
+    if (select !== 0 && !isMultiple(select) && optionSelected(option)) {
+      winners.set(select, option)
+    }
+  }
+  for (const [select, winner] of winners) {
+    for (const other of optionsOf(select)) {
+      if (other !== winner && optionSelected(other)) {
+        setSelected(other, false)
+        changed.set(select, true)
+      }
+    }
+  }
   roots.forEach((root, index) => {
     const later = roots.slice(index + 1)
     for (const option of batches[index]) {
@@ -1431,8 +1477,8 @@ const submitterAttributes = {
     setAttributeValue(R, idOfSelf(self), 'formmethod', value),
 }
 
-const imageDimension = (self: Platform, name: string): number =>
-  inputType(idOfSelf(self)) === 'image' ? reflect.unsignedLong(self, name, 0, false, undefined) : 0
+const inputImageDimension = (self: Platform, name: 'width' | 'height'): number =>
+  inputType(idOfSelf(self)) === 'image' ? imageDimension(idOfSelf(self), name) : 0
 
 export const validityStateOf = (R: Realm, id: number, owner: object): object =>
   tie(create(R, IFACE.ValidityState, ValidityStateImpl, [{ element: id }]), owner)
@@ -1719,8 +1765,8 @@ const HTMLInputElement = {
     return candidate !== 0 && isHTML(candidate, 'datalist') ? wrap(retarget(candidate, id)) : null
   },
   showPicker: (R: Realm, self: Platform) => showPicker(R, idOfSelf(self)),
-  get_width: (_: Realm, self: Platform) => imageDimension(self, 'width'),
-  get_height: (_: Realm, self: Platform) => imageDimension(self, 'height'),
+  get_width: (_: Realm, self: Platform) => inputImageDimension(self, 'width'),
+  get_height: (_: Realm, self: Platform) => inputImageDimension(self, 'height'),
   get_size: (_: Realm, self: Platform) => reflect.unsignedLong(self, 'size', 20, true, undefined),
   set_size: (R: Realm, self: Platform, value: number) =>
     reflect.setUnsignedLong(R, self, 'size', value, 20, true, false),
@@ -1801,14 +1847,26 @@ const HTMLTextAreaElement = {
 
 class OptionsCollectionImpl extends HTMLCollectionImpl {}
 
+function isListedOption(id: number, select: number): boolean {
+  if (!isHTML(id, 'option') || selectOf(id) !== select) {
+    return false
+  }
+  for (let ancestor = parentOf(id); ancestor !== select; ancestor = parentOf(ancestor)) {
+    if (isHTML(ancestor, 'selectedcontent')) {
+      return false
+    }
+  }
+  return true
+}
+
 function optionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select, {
+  return createCollection(R, select, (id) => isListedOption(id, select), {
     iface: IFACE.HTMLOptionsCollection,
   })
 }
 
 function selectedOptionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isHTML(id, 'option') && selectOf(id) === select && isOptionSelected(id), {
+  return createCollection(R, select, (id) => isListedOption(id, select) && isOptionSelected(id), {
     attributeSensitive: true,
   })
 }
@@ -2230,6 +2288,30 @@ export function resetForm(R: Realm, form: number): void {
   }
 }
 
+const pastNames = new Map<number, Map<string, number>>()
+
+function pastNamesOf(form: number): Map<string, number> {
+  let names = pastNames.get(form)
+  if (names === undefined) {
+    names = new Map()
+    pastNames.set(form, names)
+  }
+  for (const [name, element] of names) {
+    if (formOwner(element) !== form) {
+      names.delete(name)
+    }
+  }
+  return names
+}
+
+export function forgetPastNames(ids: Iterable<number>): void {
+  if (pastNames.size !== 0) {
+    for (const id of ids) {
+      pastNames.delete(id)
+    }
+  }
+}
+
 const HTMLFormElement = {
   get_elements(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl)
@@ -2244,10 +2326,22 @@ const HTMLFormElement = {
     )
     return index < ids.length ? wrap(ids[index]) : null
   },
-  namedGetter: (R: Realm, self: Platform, name: string): object | null =>
-    HTMLFormControlsCollection.namedItem(R, Platform.unwrap(HTMLFormElement.get_elements(R, self))!, name),
+  namedGetter(R: Realm, self: Platform, name: string): object | null {
+    const form = idOfSelf(self)
+    const found = HTMLFormControlsCollection.namedItem(R, Platform.unwrap(HTMLFormElement.get_elements(R, self))!, name)
+    const past = pastNamesOf(form)
+    if (found === null) {
+      const element = past.get(name) ?? 0
+      return element !== 0 ? wrap(element) : null
+    }
+    const element = nodeId(found)
+    if (element !== 0) {
+      past.set(name, element)
+    }
+    return found
+  },
   supportedPropertyNames(R: Realm, self: Platform): string[] {
-    const names: string[] = []
+    const names: string[] = [...pastNamesOf(idOfSelf(self)).keys()]
     const ids = collectionIds(
       StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
     )
@@ -2450,6 +2544,42 @@ const RadioNodeList = {
   },
 }
 
+const BLOCKS_IMPLICIT_SUBMISSION = new Set([
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'number',
+])
+
+export function implicitSubmission(R: Realm, id: number): boolean {
+  const form = isHTML(id, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(id)) ? formOwner(id) : 0
+  if (form === 0) {
+    return false
+  }
+  const button = submittableElements(form).find(isSubmitButton)
+  if (button !== undefined) {
+    if (!isDisabled(button)) {
+      hooks.click(R, button)
+    }
+    return true
+  }
+  const blocking = submittableElements(form).filter(
+    (field) => isHTML(field, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(field)),
+  )
+  if (blocking.length <= 1) {
+    submitForm(R, form, form, false)
+  }
+  return true
+}
+
 export const isSubmitButton = (id: number): boolean =>
   (isHTML(id, 'button') && buttonType(id) === 'submit') ||
   (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
@@ -2524,6 +2654,19 @@ function wrappedTextareaValue(id: number): string {
     .join('\n')
 }
 
+const DIRNAME_TYPES = new Set([
+  'hidden',
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'submit',
+  'reset',
+  'button',
+])
+
 function constructEntryList(R: Realm, form: number, submitter: number, encoding = 'UTF-8'): Entry[] | null {
   if (constructing.has(form)) {
     return null
@@ -2596,8 +2739,8 @@ function constructEntryList(R: Realm, form: number, submitter: number, encoding 
       entries.push([name, inputValue(field)])
     }
     const dirname = getAttributeValue(field, 'dirname')
-    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || type === 'text' || type === 'search')) {
-      entries.push([dirname, 'ltr'])
+    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || DIRNAME_TYPES.has(type))) {
+      entries.push([dirname, binding.matches(field, ':dir(rtl)') === 1 ? 'rtl' : 'ltr'])
     }
   }
   for (const entry of entries) {
@@ -2728,7 +2871,7 @@ export function stateBits(id: number): number {
     isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
     isFormAssociatedCustomElement(id)
   ) {
-    const select = isHTML(id, 'option', 'optgroup') ? selectOf(id) : 0
+    const select = isHTML(id, 'option') ? selectOf(id) : isHTML(id, 'optgroup') ? selectOf(id, 1) : 0
     bits += isDisabled(id) || (select !== 0 && isDisabled(select)) ? STATE.disabled : STATE.enabled
   }
   let mutable = false
@@ -2737,7 +2880,7 @@ export function stateBits(id: number): number {
     if ((type === 'checkbox' || type === 'radio') && isChecked(id)) {
       bits += STATE.checked
     }
-    if (type === 'checkbox' && peekState(id)?.indeterminate === true) {
+    if (type === 'checkbox' && peekState(id)?.indeterminate === true && getAttributeValue(id, 'switch') === null) {
       bits += STATE.indeterminate
     }
     if (type === 'radio' && !isChecked(id) && !radioGroup(id).some(isChecked)) {
@@ -2961,7 +3104,9 @@ function showPicker(R: Realm, id: number): void {
   if (isHTML(id, 'select') && skippedOrNotRendered(id)) {
     throw domException(R, 'NotSupportedError', 'The select element is not being rendered.')
   }
-  showPickerIfApplicable(id)
+  if (showPickerIfApplicable(id) && isHTML(id, 'select')) {
+    showSelectPicker(R, id)
+  }
 }
 
 export function activationBehavior(R: Realm, id: number, event: Platform): boolean {
@@ -3029,7 +3174,7 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
     }
     return true
   }
-  if (isHTML(id, 'a', 'area')) {
+  if (isHTML(id, 'a', 'area') && !isEditingHost(id)) {
     followHyperlink(R, id)
     return true
   }
@@ -3130,10 +3275,11 @@ function inputTypeChanged(R: Realm, id: number): void {
 export function controlAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
   if (localName === 'type' && isHTML(id, 'input')) {
     inputTypeChanged(R, id)
-  } else if ((localName === 'alpha' || localName === 'colorspace') && isHTML(id, 'input')) {
+  } else if (['alpha', 'colorspace', 'multiple'].includes(localName) && isHTML(id, 'input')) {
     const state = peekState(id)
-    if (state !== undefined && state.dirtyValue && inputType(id) === 'color') {
-      state.value = sanitize('color', state.value, id)
+    const type = inputType(id)
+    if (state !== undefined && state.dirtyValue && type === (localName === 'multiple' ? 'email' : 'color')) {
+      state.value = sanitize(type, state.value, id)
     }
   } else if (localName === 'name' || localName === 'form') {
     if (isHTML(id, 'input') && inputType(id) === 'radio' && isChecked(id)) {
@@ -3164,7 +3310,13 @@ export function controlAttributeChanged(R: Realm, id: number, localName: string,
       }
     }
   } else if ((localName === 'size' || localName === 'multiple') && isHTML(id, 'select')) {
-    resetSelectedness(R, id, localName === 'multiple', () => {})
+    resetSelectedness(R, id, localName === 'multiple', () => {
+      if (localName === 'multiple' && value === null) {
+        for (const option of optionsOf(id).filter(optionSelected).slice(1)) {
+          setSelected(option, false)
+        }
+      }
+    })
   } else if (localName === 'disabled' && isHTML(id, 'option', 'optgroup')) {
     const select = isHTML(id, 'option') ? selectOf(id) : isHTML(parentOf(id), 'select') ? parentOf(id) : 0
     if (select !== 0) {

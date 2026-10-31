@@ -25,7 +25,7 @@ use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::computed::position::Inset;
 use style::values::computed::transform::{Matrix3D, TransformOperation};
-use style::values::computed::{ContainerType, TransformBox};
+use style::values::computed::{Appearance, ContainerType, TransformBox};
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
@@ -47,6 +47,7 @@ use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
+use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
@@ -248,6 +249,16 @@ fn fills_width(tree: &Tree, element: NodeId) -> bool {
         && number_attribute(tree, element, &local_name!("height")).is_none()
 }
 
+fn display_size(tree: &Tree, element: NodeId) -> f32 {
+    let multiple = tree
+        .element(element)
+        .is_some_and(|record| record.attribute(&ns!(), &local_name!("multiple")).is_some());
+    let rows = unsigned_attribute(tree, element, &local_name!("size"))
+        .filter(|&size| size > 0)
+        .unwrap_or(if multiple { 4 } else { 1 });
+    f32::from(u16::try_from(rows).unwrap_or(u16::MAX))
+}
+
 fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option<Size<f32>> {
     let record = tree.element(element)?;
     let font_size = style.get_font().font_size.used_size.0.px();
@@ -263,7 +274,10 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             .is_some_and(|parent| parent.name.ns == ns!(svg));
         return (!parent_is_svg).then(|| attributes(300.0, 150.0));
     }
-    if record.name.ns != ns!(html) {
+    if record.name.ns != ns!(html)
+        || (record.name.local == local_name!("select")
+            && style.get_box().appearance == Appearance::BaseSelect)
+    {
         return None;
     }
     Some(match record.name.local {
@@ -305,6 +319,17 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
                     width: 50.0,
                     height: 27.0,
                 },
+                Some("image")
+                    if tree.image_sizes.contains_key(&element)
+                        || number_attribute(tree, element, &local_name!("width")).is_some()
+                        || number_attribute(tree, element, &local_name!("height")).is_some() =>
+                {
+                    concrete_size(
+                        natural_size(tree, element),
+                        number_attribute(tree, element, &local_name!("width")),
+                        number_attribute(tree, element, &local_name!("height")),
+                    )
+                }
                 Some("image") => {
                     let label = record.attribute(&ns!(), &local_name!("alt")).unwrap_or("");
                     let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
@@ -326,7 +351,7 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
         },
         local_name!("select") => Size {
             width: font_size * 4.0 + 20.0,
-            height: line,
+            height: line * display_size(tree, element),
         },
         local_name!("meter") => Size {
             width: 80.0,
@@ -392,27 +417,8 @@ impl Tree {
                 if element.name.local == local_name!("template") {
                     return Vec::new();
                 }
-                if element.name.local == local_name!("slot")
-                    && let Some(host) = self.shadow_host(self.root(node))
-                {
-                    let name = element
-                        .attribute(&ns!(), &local_name!("name"))
-                        .unwrap_or("");
-                    let assigned: Vec<NodeId> = self
-                        .children(host)
-                        .filter(|&child| match self.node_type(child) {
-                            NodeType::Element => {
-                                self.element(child)
-                                    .and_then(|record| {
-                                        record.attribute(&ns!(), &local_name!("slot"))
-                                    })
-                                    .unwrap_or("")
-                                    == name
-                            }
-                            NodeType::Text => name.is_empty(),
-                            _ => false,
-                        })
-                        .collect();
+                if element.name.local == local_name!("slot") {
+                    let assigned = self.store.assigned_nodes(node);
                     if !assigned.is_empty() {
                         return assigned;
                     }
@@ -438,25 +444,10 @@ impl Tree {
         if self.node_type(parent) != NodeType::Element {
             return self.shadow_host(parent).or(Some(parent));
         }
-        let Some(root) = self.shadow_root(parent) else {
+        if self.shadow_root(parent).is_none() {
             return Some(parent);
-        };
-        let name = match self.node_type(node) {
-            NodeType::Element => self
-                .element(node)
-                .and_then(|record| record.attribute(&ns!(), &local_name!("slot")))
-                .unwrap_or(""),
-            NodeType::Text => "",
-            _ => return None,
-        };
-        self.descendants(root).find(|&slot| {
-            self.is_html_element(slot, &local_name!("slot"))
-                && self
-                    .element(slot)
-                    .and_then(|record| record.attribute(&ns!(), &local_name!("name")))
-                    .unwrap_or("")
-                    == name
-        })
+        }
+        self.store.assigned_slot(node)
     }
 
     fn collect_styles(
@@ -550,6 +541,7 @@ impl Tree {
     }
 
     #[allow(clippy::type_complexity)]
+    #[allow(clippy::too_many_lines)]
     fn build_layout(
         &mut self,
         document: NodeId,
@@ -610,6 +602,7 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
+            self.anchor_select_pickers(&mut layout, width, height);
             for item in &layout.boxes {
                 layout.extent.width = layout
                     .extent
@@ -659,6 +652,52 @@ impl Tree {
             })
             .collect();
         (layout, sizes, scroll_states)
+    }
+
+    fn anchor_select_pickers(&self, layout: &mut DocumentLayout, width: f32, height: f32) {
+        let pickers: Vec<(NodeId, usize)> = layout
+            .principal
+            .iter()
+            .filter(|&(&node, &index)| {
+                layout.boxes[index].out_of_flow
+                    && !layout.boxes[index]
+                        .style
+                        .get_position()
+                        .position_area
+                        .is_none()
+                    && ElementRef::new(&self.store, node).is_some_and(ElementRef::is_select_picker)
+            })
+            .map(|(&node, &index)| (node, index))
+            .collect();
+        for (node, index) in pickers {
+            let Some(&anchor) = self
+                .shadow_host(self.root(node))
+                .and_then(|host| layout.principal.get(&host))
+            else {
+                continue;
+            };
+            let anchor = border_box(&layout.boxes[anchor]);
+            let size = layout.boxes[index].layout.size;
+            let y = if anchor.bottom + size.height > height && anchor.top >= size.height {
+                anchor.top - size.height
+            } else {
+                anchor.bottom
+            };
+            let x = if anchor.left + size.width > width && anchor.right >= size.width {
+                anchor.right - size.width
+            } else {
+                anchor.left
+            };
+            let location = layout.boxes[index].layout.location;
+            place(
+                &mut layout.boxes,
+                index,
+                Point {
+                    x: x - location.x,
+                    y: y - location.y,
+                },
+            );
+        }
     }
 
     fn scroll_state(
@@ -2599,7 +2638,7 @@ impl Pass<'_> {
                     width: (inline_box.width - margin.left - margin.right).max(0.0),
                     height: (inline_box.height - margin.top - margin.bottom).max(0.0),
                 };
-                let child_output = self.compute_child_layout(
+                let mut child_output = self.compute_child_layout(
                     node,
                     LayoutInput {
                         known_dimensions: known.map(Some),
@@ -2607,14 +2646,19 @@ impl Pass<'_> {
                         ..child_inputs
                     },
                 );
+                let location = Point {
+                    x: inset.left + inline_box.x + margin.left,
+                    y: inset.top + inline_box.y + margin.top,
+                };
+                child_output.oof_candidates.translate(location);
+                output
+                    .oof_candidates
+                    .append(&mut child_output.oof_candidates);
                 self.set_unrounded_layout(
                     node,
                     &Layout {
                         order,
-                        location: Point {
-                            x: inset.left + inline_box.x + margin.left,
-                            y: inset.top + inline_box.y + margin.top,
-                        },
+                        location,
                         size: child_output.size,
                         scrollable_overflow_rect: child_output.scrollable_overflow_rect,
                         scrollbar_size: Size::ZERO,

@@ -532,3 +532,152 @@ slot {
 *::selection {
   background: rgba(176, 214, 255, 1.0);
 }
+
+option, optgroup {
+  display: block;
+}
+
+optgroup {
+  font-weight: bolder;
+}
+
+select {
+  -moz-default-appearance: menulist;
+}
+
+select:is([multiple], [size]:not([size="0"], [size="1"])) {
+  -moz-default-appearance: listbox;
+}
+
+[pseudo="picker(select)"] {
+  position: absolute;
+  width: fit-content;
+  height: fit-content;
+}
+
+[pseudo="picker(select)"]:not(:popover-open) {
+  display: none;
+}
+
+@appearance-base {
+  select {
+    font: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    text-shadow: inherit;
+    color: inherit;
+    background-color: transparent;
+    border: 1px solid currentColor;
+    border-radius: 0;
+    padding: 0;
+    user-select: none;
+    box-sizing: border-box;
+  }
+
+  select:enabled:hover {
+    background-color: color-mix(currentColor 10%, transparent);
+  }
+
+  select:enabled:active {
+    background-color: color-mix(currentColor 20%, transparent);
+    border-color: currentColor;
+  }
+
+  select:disabled {
+    background-color: transparent;
+    border-color: currentColor;
+    color: color-mix(currentColor 50%, transparent);
+    cursor: not-allowed;
+  }
+
+  select option:enabled:hover {
+    background-color: color-mix(currentColor 10%, transparent);
+  }
+
+  select option:enabled:active {
+    background-color: color-mix(currentColor 20%, transparent);
+  }
+
+  select option:disabled {
+    color: color-mix(currentColor 50%, transparent);
+  }
+
+  select option {
+    min-inline-size: 24px;
+    min-block-size: max(24px, 1lh);
+    padding-inline: 0.5em;
+    padding-block: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    white-space: nowrap;
+  }
+
+  select option::checkmark {
+    content: '\2713' / '';
+  }
+
+  select option:not(:checked)::checkmark {
+    visibility: hidden;
+  }
+
+  select optgroup {
+    display: block;
+    font-weight: bolder;
+  }
+
+  select optgroup option {
+    font-weight: normal;
+  }
+
+  select optgroup legend {
+    padding-inline: 0.5em;
+    min-block-size: 1lh;
+  }
+
+  select:not([multiple], [size]:not([size="0"], [size="1"])) {
+    border-radius: 0.5em;
+    padding-block: 0.25em;
+    padding-inline: 0.5em;
+    min-block-size: max(24px, 1lh);
+    min-inline-size: 24px;
+    display: inline-flex;
+    gap: 0.5em;
+    field-sizing: content !important;
+  }
+
+  select > button:first-child {
+    all: unset;
+    display: contents;
+  }
+
+  select::picker(select) {
+    box-sizing: border-box;
+    border: 1px solid;
+    padding: 0;
+    color: CanvasText;
+    background-color: Canvas;
+    margin: 0;
+    inset: auto;
+    min-inline-size: anchor-size(self-inline);
+    max-block-size: stretch;
+    overflow: auto;
+    position-area: self-block-end span-self-inline-end;
+    position-try-order: most-block-size;
+    position-try-fallbacks: self-block-start span-self-inline-end, self-block-end span-self-inline-start,
+      self-block-start span-self-inline-start;
+  }
+
+  select::picker-icon {
+    content: counter(fake-counter-name, disclosure-open);
+    display: block;
+    margin-inline-start: auto;
+  }
+
+  select:is([multiple], [size]:not([size="0"], [size="1"])) {
+    overflow: auto;
+    display: inline-block;
+    block-size: calc(max(24px, 1lh) * attr(size type(<integer>), 4));
+  }
+}

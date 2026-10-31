@@ -78,6 +78,15 @@ impl Tree {
             self.store.shadow_record_mut(existing).declarative = false;
             return Ok(existing);
         }
+        Ok(self.new_shadow_root(host, init, declarative))
+    }
+
+    pub fn attach_user_agent_shadow(&mut self, host: NodeId, init: ShadowRootInit) -> NodeId {
+        self.shadow_root(host)
+            .unwrap_or_else(|| self.new_shadow_root(host, init, false))
+    }
+
+    fn new_shadow_root(&mut self, host: NodeId, init: ShadowRootInit, declarative: bool) -> NodeId {
         let document = self.owner_document(host);
         let root = self.store.allocate(
             NodeType::DocumentFragment as u32 | Flags::SHADOW_ROOT,
@@ -94,7 +103,7 @@ impl Tree {
         if self.is_connected(host) {
             self.store.set_flag(root, Flags::CONNECTED, true);
         }
-        Ok(root)
+        root
     }
 
     pub fn shadow_root(&self, host: NodeId) -> Option<NodeId> {
