@@ -138,6 +138,8 @@ function openWindow(page: Page, report: (window: object) => void): { close(): vo
     contentType: page.contentType,
     runScripts: true,
     fetchResource,
+    width: 800,
+    height: 600,
     console: { ...console, log() {}, info() {}, warn() {}, error() {}, debug() {} } as Console,
     beforeLoad: report,
   })
