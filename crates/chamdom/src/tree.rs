@@ -157,6 +157,7 @@ pub struct DocumentRecord {
     pub screen: Option<(f32, f32)>,
     pub preferences: Preferences,
     pub default_language: Option<String>,
+    pub page_color_schemes: u8,
     pub fallback_base: Option<UrlExtraData>,
     pub base_override: Option<UrlExtraData>,
     pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
