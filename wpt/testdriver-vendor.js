@@ -197,6 +197,140 @@
 
   const pointers = new Map()
 
+  const userScrollable = (overflow) => overflow === 'auto' || overflow === 'scroll'
+
+  function canScroll(element, overflowX, overflowY, deltaX, deltaY) {
+    const room = (overflow, delta, offset, size, client) =>
+      delta !== 0 && userScrollable(overflow) && (delta > 0 ? offset < size - client : offset > 0)
+    return (
+      room(overflowX, deltaX, Math.abs(element.scrollLeft), element.scrollWidth, element.clientWidth) ||
+      room(overflowY, deltaY, element.scrollTop, element.scrollHeight, element.clientHeight)
+    )
+  }
+
+  function userScroll(target, deltaX, deltaY) {
+    const doc = target.ownerDocument ?? target
+    const view = doc.defaultView
+    const root = doc.documentElement
+    for (let node = target; node !== null; node = flatParent(node)) {
+      if (node.nodeType !== Node.ELEMENT_NODE || node === root || node === doc.body) {
+        continue
+      }
+      const style = view.getComputedStyle(node)
+      if (canScroll(node, style.overflowX, style.overflowY, deltaX, deltaY)) {
+        node.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' })
+        return
+      }
+    }
+    let style = view.getComputedStyle(root)
+    if (style.overflowX === 'visible' && style.overflowY === 'visible' && doc.body !== null) {
+      style = view.getComputedStyle(doc.body)
+    }
+    const viewport = (overflow) => (overflow === 'visible' ? 'auto' : overflow)
+    const scroller = doc.scrollingElement ?? root
+    if (canScroll(scroller, viewport(style.overflowX), viewport(style.overflowY), deltaX, deltaY)) {
+      view.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' })
+    } else if (view.frameElement !== null && view !== window) {
+      userScroll(view.frameElement, deltaX, deltaY)
+    }
+  }
+
+  function frameHitTest(x, y) {
+    let target = hitTest(x, y)
+    while (target !== null && (target.localName === 'iframe' || target.localName === 'frame')) {
+      const inner = target.contentDocument
+      if (inner === null || inner.documentElement === null) {
+        break
+      }
+      const rect = target.getBoundingClientRect()
+      const style = getComputedStyle(target)
+      x -= rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
+      y -= rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)
+      target = inner.elementFromPoint(x, y) ?? inner.documentElement
+    }
+    return [target, x, y]
+  }
+
+  function transactionEnded(transaction) {
+    const target = transaction.target
+    if (!target.isConnected) {
+      return true
+    }
+    const removed = transaction.observer
+      .takeRecords()
+      .some((record) => [...record.removedNodes].some((node) => node.contains(target)))
+    const display = target.ownerDocument.defaultView.getComputedStyle(target).display
+    return removed || display === 'none' || display === 'contents'
+  }
+
+  function wheelAction(action, transaction) {
+    let x = action.x ?? 0
+    let y = action.y ?? 0
+    if (action.origin !== undefined && action.origin !== 'viewport') {
+      const rect = action.origin.getBoundingClientRect()
+      x += Math.round(rect.x + rect.width / 2)
+      y += Math.round(rect.y + rect.height / 2)
+    }
+    const [hit, clientX, clientY] = frameHitTest(x, y)
+    if (transaction.target !== null && transactionEnded(transaction)) {
+      transaction.observer.disconnect()
+      transaction.target = null
+    }
+    if (transaction.target === null) {
+      transaction.target = hit ?? document.documentElement
+      transaction.observer = new MutationObserver(() => {})
+      transaction.observer.observe(transaction.target.ownerDocument, { childList: true, subtree: true })
+    }
+    const target = transaction.target
+    const view = target.ownerDocument.defaultView
+    const deltaX = action.deltaX ?? 0
+    const deltaY = action.deltaY ?? 0
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view,
+      clientX,
+      clientY,
+      deltaX,
+      deltaY,
+      deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+      ...modifiers,
+    }
+    if (send(target, new view.WheelEvent('wheel', init))) {
+      userScroll(target, deltaX, deltaY)
+    }
+  }
+
+  function touchEvent(type, state, pressed) {
+    const touch = new Touch({
+      identifier: state.touchId,
+      target: state.touchTarget,
+      clientX: state.x,
+      clientY: state.y,
+      pageX: state.x + window.scrollX,
+      pageY: state.y + window.scrollY,
+      screenX: state.x,
+      screenY: state.y,
+    })
+    const touches = pressed ? [touch] : []
+    return send(
+      state.touchTarget,
+      new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        touches,
+        targetTouches: touches,
+        changedTouches: [touch],
+        ...modifiers,
+      }),
+    )
+  }
+
+  let nextTouchId = 0
+
   function commonAncestor(a, b) {
     for (let node = a; node !== null; node = flatParent(node)) {
       for (let other = b; other !== null; other = flatParent(other)) {
@@ -212,7 +346,17 @@
     const key = pointerType === 'mouse' ? pointerType : id
     let state = pointers.get(key)
     if (state === undefined) {
-      state = { x: 0, y: 0, buttons: 0, down: null, over: null, clicked: null, clicks: 0 }
+      state = {
+        x: 0,
+        y: 0,
+        buttons: 0,
+        down: null,
+        over: null,
+        clicked: null,
+        clicks: 0,
+        touchTarget: null,
+        touchId: 0,
+      }
       pointers.set(key, state)
     }
     const at = () => hitTest(state.x, state.y) ?? document.documentElement
@@ -240,8 +384,14 @@
         x += Math.round(rect.x + rect.width / 2)
         y += Math.round(rect.y + rect.height / 2)
       }
+      const [fromX, fromY] = [state.x, state.y]
       state.x = x
       state.y = y
+      if (pointerType === 'touch' && state.touchTarget !== null && state.touchTarget.isConnected) {
+        if (touchEvent('touchmove', state, true)) {
+          userScroll(state.touchTarget, fromX - x, fromY - y)
+        }
+      }
       const target = at()
       if (target !== state.over) {
         if (state.over !== null && state.over.isConnected) {
@@ -259,6 +409,11 @@
       state.buttons |= 1 << (action.button ?? 0)
       state.down = target
       pointer('pointerdown', target, init(action.button ?? 0))
+      if (pointerType === 'touch') {
+        state.touchTarget = target
+        state.touchId = nextTouchId++
+        touchEvent('touchstart', state, true)
+      }
       if (send(target, new MouseEvent('mousedown', { ...init(action.button ?? 0), detail: 1 }))) {
         focusFrom(target)
       }
@@ -267,6 +422,10 @@
       const button = action.button ?? 0
       state.buttons &= ~(1 << button)
       pointer('pointerup', target, init(button))
+      if (pointerType === 'touch' && state.touchTarget !== null) {
+        touchEvent('touchend', state, false)
+        state.touchTarget = null
+      }
       send(target, new MouseEvent('mouseup', { ...init(button), detail: 1 }))
       if (state.down !== null) {
         const clicked = commonAncestor(state.down, target)
@@ -284,31 +443,12 @@
     }
   }
 
-  function scrolls(source) {
-    if (source.type === 'wheel') {
-      return source.actions.some((action) => action.type === 'scroll')
-    }
-    if (source.type !== 'pointer' || source.parameters?.pointerType !== 'touch') {
-      return false
-    }
-    let pressed = false
-    for (const action of source.actions) {
-      if (action.type === 'pointerMove' && pressed) {
-        return true
-      }
-      pressed = action.type === 'pointerDown' || (pressed && action.type !== 'pointerUp')
-    }
-    return false
-  }
-
   internal.action_sequence = async (sources) => {
-    if (sources.some(scrolls)) {
-      throw new Error('action_sequence() cannot scroll with wheel or touch input')
-    }
     for (const state of pointers.values()) {
       state.clicked = null
     }
     const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
+    const transactions = new Map(sources.map((source) => [source, { target: null, observer: null }]))
     for (let tick = 0; tick < ticks; tick++) {
       for (const source of sources) {
         const action = source.actions[tick]
@@ -323,8 +463,13 @@
           }
         } else if (source.type === 'pointer') {
           pointerAction(source.id, source.parameters?.pointerType ?? 'mouse', action)
+        } else if (source.type === 'wheel' && action.type === 'scroll') {
+          wheelAction(action, transactions.get(source))
         }
       }
+    }
+    for (const transaction of transactions.values()) {
+      transaction.observer?.disconnect()
     }
   }
 })()
