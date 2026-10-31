@@ -7,7 +7,7 @@ import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { fire, reportException } from './events.ts'
-import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
+import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isInert } from './focus.ts'
 import { metrics, rect, viewportRect } from './geometry.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
@@ -192,7 +192,7 @@ function updateRendering(R: Realm): void {
   const document = R.document
   syncStates(document)
   const focused = focusedElement(document)
-  if (focused !== 0 && ownerDocumentOf(focused) === document && !isBeingRendered(focused)) {
+  if (focused !== 0 && ownerDocumentOf(focused) === document && (!isBeingRendered(focused) || isInert(focused))) {
     blur(R, focused)
   }
   if (rendering.resize.size > 0) {
