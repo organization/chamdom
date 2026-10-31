@@ -1,6 +1,7 @@
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
+use style::Atom;
 
-use crate::element::Attribute;
+use crate::element::{Attribute, ElementRecord};
 use crate::ensure_sufficient_stack;
 use crate::names::{
     NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
@@ -265,11 +266,38 @@ impl Tree {
     }
 
     pub fn element_by_id(&self, root: NodeId, id: &str) -> Option<NodeId> {
+        if self.is_connected(root) {
+            let id = Atom::from(id);
+            let mut found = self.store.named.get(&id)?.iter().copied().filter(|&node| {
+                node != root
+                    && self.element(node).and_then(ElementRecord::id) == Some(&id)
+                    && self.is_inclusive_ancestor(root, node)
+            });
+            let first = found.next()?;
+            if found.all(|other| other == first) {
+                return Some(first);
+            }
+        }
         self.descendants(root).find(|&node| {
             self.element(node)
                 .and_then(|element| element.id())
                 .is_some_and(|own| &**own == id)
         })
+    }
+
+    pub fn named_candidates(&self, document: NodeId, name: &str) -> Vec<NodeId> {
+        let mut found: Vec<NodeId> = self
+            .store
+            .named
+            .get(&Atom::from(name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&node| self.root(node) == document)
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     pub fn ensure_pre_insert_validity(
@@ -793,11 +821,17 @@ impl Tree {
     fn set_connected(&mut self, node: NodeId, connected: bool) {
         let mut frames = false;
         let mut resources = Vec::new();
+        let mut named = Vec::new();
         let mut visit = |store: &Store, descendant: NodeId| {
             store.set_flag(descendant, Flags::CONNECTED, connected);
             frames |= store.is_frame(descendant);
             if connected && store.is_resource(descendant) {
                 resources.push(descendant);
+            }
+            if (connected && store.named_keys(descendant) != [None, None])
+                || (!connected && store.is_named_indexed(descendant))
+            {
+                named.push(descendant);
             }
         };
         if self.store.shadow_roots.is_empty() {
@@ -814,6 +848,9 @@ impl Tree {
         }
         for resource in resources {
             self.store.record_resource(resource);
+        }
+        for element in named {
+            self.store.index_named(element, connected);
         }
     }
 

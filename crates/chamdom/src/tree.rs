@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::iter;
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
@@ -8,6 +9,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
+use style::Atom;
 use style::servo::media_features::PrefersContrast;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::container_rule::ContainerScrollState;
@@ -201,6 +203,8 @@ pub struct Store {
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
     pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
     pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
+    pub(crate) named: HashMap<Atom, Vec<NodeId>>,
+    named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
 }
 
 pub struct Tree {
@@ -262,6 +266,8 @@ impl Default for Tree {
             container_sizes: HashMap::new(),
             container_scroll_states: HashMap::new(),
             scroll_positions: HashMap::new(),
+            named: HashMap::new(),
+            named_keys: HashMap::new(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
@@ -614,10 +620,54 @@ impl Store {
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
     }
 
-    pub(crate) fn attribute_changed(&self, element: NodeId) {
+    pub(crate) fn attribute_changed(&mut self, element: NodeId) {
         self.bump_attribute_version();
+        if self.is_connected(element) {
+            self.index_named(element, true);
+        }
         if self.owns_sheet(element) {
             self.owner_version.fetch_add(1, Relaxed);
+        }
+    }
+
+    pub(crate) fn named_keys(&self, node: NodeId) -> [Option<Atom>; 2] {
+        self.element(node).map_or([None, None], |element| {
+            let name = element
+                .attribute(&ns!(), &local_name!("name"))
+                .filter(|name| !name.is_empty());
+            [element.id().cloned(), name.map(Atom::from)]
+        })
+    }
+
+    pub(crate) fn is_named_indexed(&self, node: NodeId) -> bool {
+        self.named_keys.contains_key(&node)
+    }
+
+    pub(crate) fn index_named(&mut self, node: NodeId, connected: bool) {
+        let keys = if connected {
+            self.named_keys(node)
+        } else {
+            [None, None]
+        };
+        let old = if keys == [None, None] {
+            self.named_keys.remove(&node)
+        } else {
+            self.named_keys.insert(node, keys.clone())
+        }
+        .unwrap_or_default();
+        if old == keys {
+            return;
+        }
+        for key in old.into_iter().flatten() {
+            if let Entry::Occupied(mut entry) = self.named.entry(key) {
+                entry.get_mut().retain(|&other| other != node);
+                if entry.get().is_empty() {
+                    entry.remove();
+                }
+            }
+        }
+        for key in keys.into_iter().flatten() {
+            self.named.entry(key).or_default().push(node);
         }
     }
 
@@ -713,6 +763,7 @@ impl Store {
         let data = self.get(node, Field::Data);
         match self.node_type(node) {
             NodeType::Element => {
+                self.index_named(node, false);
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
                 self.control_values.remove(&node);
