@@ -61,6 +61,7 @@
     )
 
   internal.click = async (element, coords) => {
+    await null
     const target = hitTest(coords.x, coords.y) ?? element
     const init = {
       bubbles: true,
