@@ -1,4 +1,5 @@
 import { availableParallelism } from 'node:os'
+import vm from 'node:vm'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
@@ -29,6 +30,7 @@ import { metrics, performScroll } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
+import { activeScriptBase, scriptOptions } from '../modules.ts'
 import {
   structuredClone,
   structuredDeserializeWithTransfer,
@@ -67,7 +69,7 @@ const runtime = (state: WindowState): WindowRuntime => state.runtime as WindowRu
 
 const globalOf = (state: WindowState): object => state.global as object
 
-function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[]): void {
+function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[], base?: string): void {
   if (state.closed) {
     return
   }
@@ -76,7 +78,7 @@ function runTimer(R: Realm, state: WindowState, handler: unknown, args: unknown[
       if (typeof handler === 'function') {
         Reflect.apply(handler, undefined, args)
       } else if (R.context !== undefined) {
-        R.evaluate(`${handler as string}`)
+        vm.runInContext(`${handler as string}`, R.context, scriptOptions(R, base))
       }
     })
   } catch (error) {
@@ -99,12 +101,13 @@ function timerInitialization(
   const timers = runtime(state).timers
   const id = ++runtime(state).nextTimer
   const delay = Math.max(0, timeout | 0)
+  const base = typeof handler === 'function' ? undefined : activeScriptBase()
   const timer: Timer = {
     handle: repeat
-      ? setInterval(() => runTimer(R, state, handler, args), delay)
+      ? setInterval(() => runTimer(R, state, handler, args, base), delay)
       : setTimeout(() => {
           timers.delete(id)
-          runTimer(R, state, handler, args)
+          runTimer(R, state, handler, args, base)
         }, delay),
     repeat,
   }

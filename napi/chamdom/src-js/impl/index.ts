@@ -931,7 +931,7 @@ function errorLocation(error: unknown): [string, number, number] {
   return match === null ? ['', 0, 0] : [match[1], Number(match[2]), Number(match[3])]
 }
 
-hooks.reportException = (R, error) => {
+hooks.reportException = (R, error, muted) => {
   const output = (R.global.console as Console | undefined) ?? console
   if (R.window === undefined || reporting) {
     output.error(error)
@@ -944,11 +944,14 @@ hooks.reportException = (R, error) => {
         ? String((error as { message: unknown }).message)
         : String(error)
     const [filename, lineno, colno] = errorLocation(error)
+    const init = muted
+      ? { message: 'Script error.', filename: '', lineno: 0, colno: 0, error: null }
+      : { message, filename, lineno, colno, error }
     const event = createEvent(
       R,
       IFACE.ErrorEvent,
       'error',
-      { bubbles: false, cancelable: true, composed: false, message, filename, lineno, colno, error },
+      { bubbles: false, cancelable: true, composed: false, ...init },
       undefined,
       true,
     )

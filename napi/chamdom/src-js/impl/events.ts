@@ -649,8 +649,54 @@ export function callUserObject(
   return withIncumbent(callbackRealm(method), () => Reflect.apply(method, callback, args))
 }
 
-export function reportException(R: Realm, error: unknown): void {
-  hooks.reportException(R, error)
+export function reportException(R: Realm, error: unknown, muted = false): void {
+  hooks.reportException(R, error, muted)
+}
+
+const outstandingRejections = new WeakMap<Promise<unknown>, unknown>()
+let trackingRejections = false
+
+function rejectionRealm(promise: Promise<unknown>): Realm | undefined {
+  const R = callbackRealm(promise)
+  return R?.window !== undefined && !EventTargetStateImpl.state(R.window).closed ? R : undefined
+}
+
+const nodeThrowsOnUnhandled = (): boolean =>
+  ![...process.execArgv, ...(process.env.NODE_OPTIONS ?? '').split(/\s+/)].some(
+    (arg) => arg.startsWith('--unhandled-rejections') && arg !== '--unhandled-rejections=throw',
+  )
+
+export function trackRejections(): void {
+  if (trackingRejections) {
+    return
+  }
+  trackingRejections = true
+  process.on('unhandledRejection', (reason, promise) => {
+    const R = rejectionRealm(promise)
+    if (R === undefined) {
+      if (process.listenerCount('unhandledRejection') === 1 && nodeThrowsOnUnhandled()) {
+        throw reason
+      }
+      return
+    }
+    outstandingRejections.set(promise, reason)
+    const init = { cancelable: true, promise, reason }
+    if (fire(R, windowObject(R.window!), 'unhandledrejection', init, IFACE.PromiseRejectionEvent)) {
+      ;((R.global.console as Console | undefined) ?? console).error(reason)
+    }
+  })
+  process.on('rejectionHandled', (promise) => {
+    const R = rejectionRealm(promise)
+    if (R !== undefined && outstandingRejections.has(promise)) {
+      const reason = outstandingRejections.get(promise)
+      outstandingRejections.delete(promise)
+      hooks.setTimeout(
+        R,
+        () => fire(R, windowObject(R.window!), 'rejectionhandled', { promise, reason }, IFACE.PromiseRejectionEvent),
+        0,
+      )
+    }
+  })
 }
 
 export function fire(

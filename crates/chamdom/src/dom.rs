@@ -1202,7 +1202,12 @@ impl Tree {
                 }
                 copy
             }
-            NodeType::Document => self.create_document(self.is_xml_document(node)),
+            NodeType::Document => {
+                let copy = self.create_document(self.is_xml_document(node));
+                let allow = self.document(node).declarative_shadow_roots;
+                self.store.document_mut(copy).declarative_shadow_roots = allow;
+                copy
+            }
             NodeType::DocumentType => {
                 let doctype = self.doctype(node);
                 let (name, public_id, system_id) = (

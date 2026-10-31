@@ -57,14 +57,20 @@ interface Fetched {
   urls: string[]
 }
 
-async function fetchResource(url: string, element: object | null, signal: AbortSignal): Promise<Fetched | null> {
+async function fetchResource(
+  url: string,
+  element: object | null,
+  signal: AbortSignal,
+  request?: { headers: Record<string, string> },
+): Promise<Fetched | null> {
   const text = override(url)
   if (text !== undefined) {
-    return { body: new TextEncoder().encode(text), contentType: 'text/javascript', urls: [url] }
+    return { body: new TextEncoder().encode(text), contentType: 'text/javascript; charset=utf-8', urls: [url] }
   }
   try {
     const urls = [url]
-    let response = await fetch(url, { signal, redirect: 'manual' })
+    const headers = request?.headers
+    let response = await fetch(url, { signal, redirect: 'manual', headers })
     for (
       let location = response.headers.get('location');
       response.status >= 300 && response.status < 400 && location !== null && urls.length <= 20;
@@ -72,7 +78,7 @@ async function fetchResource(url: string, element: object | null, signal: AbortS
     ) {
       await response.body?.cancel()
       urls.push(new URL(location, urls.at(-1)).href)
-      response = await fetch(urls.at(-1)!, { signal, redirect: 'manual' })
+      response = await fetch(urls.at(-1)!, { signal, redirect: 'manual', headers })
     }
     const body = new Uint8Array(await response.arrayBuffer())
     if (!response.ok && !isFrame(element)) {
@@ -86,7 +92,7 @@ async function fetchResource(url: string, element: object | null, signal: AbortS
 
 const interceptor = requestInterceptor((request) => {
   const text = override(request.url)
-  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript' } })
+  return text === undefined ? undefined : new Response(text, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })
 })
 
 interface Page {
