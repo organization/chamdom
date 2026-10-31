@@ -240,6 +240,7 @@ pub struct Tree {
     pub(crate) is_values: HashMap<NodeId, String>,
     pub(crate) animations: Box<crate::animation::Animations>,
     pub(crate) animated_sheets: (u32, HashSet<NodeId>),
+    pub(crate) drawables: crate::layout::paint::Drawables,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -307,8 +308,13 @@ impl Default for Tree {
             is_values: HashMap::new(),
             animations: Box::default(),
             animated_sheets: (u32::MAX, HashSet::new()),
+            drawables: crate::layout::paint::Drawables::default(),
         }
     }
+}
+
+pub(crate) fn is_drawable_content(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.eq_ignore_ascii_case("drawable"))
 }
 
 impl Store {
@@ -706,6 +712,7 @@ impl Store {
                     || element.name.local == local_name!("audio")
                     || element.name.local == local_name!("video")
                     || element.name.local == local_name!("source")
+                    || element.name.local == local_name!("canvas")
                     || matches!(
                         &*element.name.local,
                         "camera" | "geolocation" | "install" | "microphone" | "usermedia"
@@ -911,6 +918,8 @@ impl Tree {
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.drawables
+            .retain(|node| store.get(node, Field::Kind) != 0);
         self.is_values
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.sheet_lists.retain(|&root, _| live(store, root));
