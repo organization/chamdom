@@ -89,6 +89,7 @@ import {
   documentOpen,
   documentWrite,
   forgetResources,
+  linkDisabledRemoved,
   loadLink,
   scriptAsync,
   scriptSourceSet,
@@ -411,6 +412,9 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
     hooks.frameResized(id)
   }
   if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
+    if (localName === 'disabled' && value === null) {
+      linkDisabledRemoved(id)
+    }
     loadLink(id, true)
   }
   canvasAttributeChanged(id, localName)
