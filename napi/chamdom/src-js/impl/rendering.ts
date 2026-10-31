@@ -7,12 +7,11 @@ import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
 import { fire, reportException } from './events.ts'
-import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates } from './focus.ts'
+import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
 import { metrics, rect, viewportRect } from './geometry.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
 import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
-import { isBeingRendered } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
@@ -194,7 +193,7 @@ function updateRendering(R: Realm): void {
   updateSelectPickers(R)
   syncStates(document)
   const focused = focusedElement(document)
-  if (focused !== 0 && ownerDocumentOf(focused) === document && !isBeingRendered(focused)) {
+  if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
     blur(R, focused)
   }
   if (rendering.resize.size > 0) {
