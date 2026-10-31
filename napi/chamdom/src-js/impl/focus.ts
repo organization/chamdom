@@ -1,5 +1,5 @@
 import { IFACE } from '../generated/ids.ts'
-import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, elementLocalName, namespaceOf, read } from '../native.ts'
+import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { hooks } from './hooks.ts'
@@ -17,11 +17,16 @@ import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, par
 import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
 
+const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
+
 export function isFocusable(id: number): boolean {
   if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0 || isInert(id)) {
     return false
   }
   if (!isBeingRendered(id) || isDisabled(id)) {
+    return false
+  }
+  if (isSlot(id) && binding.computedValue(id, 'display') === 'contents') {
     return false
   }
   if (getAttributeValue(id, 'tabindex') !== null && /^[\t\n\f\r ]*[-+]?\d/.test(getAttributeValue(id, 'tabindex')!)) {
@@ -486,8 +491,6 @@ export function isInert(id: number): boolean {
   return false
 }
 
-const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
-
 function flatTreeElements(document: number): number[] {
   const elements: number[] = []
   const visit = (node: number): void => {
@@ -512,7 +515,7 @@ function flatTreeElements(document: number): number[] {
   return elements
 }
 
-function sequentialFocusOrder(document: number, elements: number[]): number[] {
+function focusScopes(document: number, elements: number[]) {
   const triggers = new Set(showingPopovers().map(popoverTrigger))
   const isOwner = (id: number): boolean => hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id)
   const owners = new Map<number, number>()
@@ -529,6 +532,10 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
       owner = hooks.assignedSlot(id)
     } else if (isShadowRootId(parent)) {
       owner = hooks.shadowHost(parent)
+    } else if (isSlot(parent) && isShadowRootId(rootOf(parent))) {
+      owner = [...childrenOf(hooks.shadowHost(rootOf(parent)))].some((child) => hooks.assignedSlot(child) === parent)
+        ? 0
+        : parent
     } else if (parent === documentElementOf(document) || kindOf(parent) !== ELEMENT_NODE) {
       owner = document
     } else if (popoverTrigger(id) !== 0) {
@@ -543,30 +550,101 @@ function sequentialFocusOrder(document: number, elements: number[]): number[] {
     owners.set(id, owner)
     return owner
   }
-  const scopes = new Map<number, number[]>()
+  const members = new Map<number, number[]>()
   for (const id of elements) {
     const owner = ownerOf(id)
-    if ((isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0) {
-      scopes.set(owner, [...(scopes.get(owner) ?? []), id])
+    members.set(owner, [...(members.get(owner) ?? []), id])
+  }
+  const orders = new Map<number, number[]>()
+  const ordered = (owner: number): number[] => {
+    let order = orders.get(owner)
+    if (order === undefined) {
+      const listed = (members.get(owner) ?? []).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0)
+      const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))]
+      const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
+      order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]
+      orders.set(owner, order)
+    }
+    return order
+  }
+  return { isOwner, ownerOf: (id: number) => ownerOf(id) || document, ordered }
+}
+
+function sequentialCandidate(document: number, elements: number[], start: number, backward: boolean): number {
+  const { isOwner, ownerOf, ordered } = focusScopes(document, elements)
+  const position = new Map(elements.map((id, index) => [id, index]))
+  const suitable = (id: number): boolean =>
+    (id === start || isRadioNavigationTarget(id)) && isFocusable(id) && !delegatesFocus(id)
+  const step = backward ? -1 : 1
+  const visiting = new Set<number>()
+  const search = (owner: number, from: number): number => {
+    if (visiting.has(owner)) {
+      return 0
+    }
+    const items = ordered(owner)
+    let index = items.indexOf(from)
+    if (from === 0) {
+      index = backward ? items.length : -1
+    } else if (index === -1) {
+      const at = position.get(from) ?? -1
+      let nearest = -1
+      items.forEach((id, candidate) => {
+        const place = position.get(id)!
+        if (
+          (backward ? place < at : place > at) &&
+          (nearest === -1 || place > position.get(items[nearest])! === backward)
+        ) {
+          nearest = candidate
+        }
+      })
+      if (nearest === -1) {
+        return 0
+      }
+      index = nearest - step
+    }
+    visiting.add(owner)
+    try {
+      for (let i = index + step; i >= 0 && i < items.length; i += step) {
+        const item = items[i]
+        if (!backward && suitable(item)) {
+          return item
+        }
+        const inner = isOwner(item) ? search(item, 0) : 0
+        if (inner !== 0) {
+          return inner
+        }
+        if (backward && suitable(item)) {
+          return item
+        }
+      }
+      return 0
+    } finally {
+      visiting.delete(owner)
     }
   }
-  const order: number[] = []
-  const flatten = (owner: number, seen: Set<number>): void => {
-    seen.add(owner)
-    const members = scopes.get(owner) ?? []
-    const scope = [...members.filter((id) => inPopover.has(id)), ...members.filter((id) => !inPopover.has(id))]
-    const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
-    for (const item of [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]) {
-      if (isFocusable(item) && !delegatesFocus(item)) {
-        order.push(item)
-      }
-      if (isOwner(item) && !seen.has(item)) {
-        flatten(item, seen)
-      }
+  if (start === 0) {
+    return search(document, 0)
+  }
+  if (!backward && isOwner(start)) {
+    const inner = search(start, 0)
+    if (inner !== 0) {
+      return inner
     }
   }
-  flatten(document, new Set())
-  return order
+  let current = start
+  for (let scope = ownerOf(start); ; scope = ownerOf(scope)) {
+    const found = search(scope, current)
+    if (found !== 0) {
+      return found
+    }
+    if (scope === document) {
+      return 0
+    }
+    if (backward && suitable(scope) && ordered(ownerOf(scope)).includes(scope)) {
+      return scope
+    }
+    current = scope
+  }
 }
 
 export function setNavigationStart(node: number): void {
@@ -582,20 +660,8 @@ export function navigateSequentially(R: Realm, document: number, backward: boole
     marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
       ? marked
       : focused
-  const order = sequentialFocusOrder(document, elements).filter((id) => id === start || isRadioNavigationTarget(id))
-  let index = order.indexOf(start)
-  if (start === 0) {
-    index = backward ? order.length : -1
-  } else if (index === -1) {
-    const position = elements.indexOf(start)
-    let after = order.findIndex((id) => elements.indexOf(id) > position)
-    if (after === -1) {
-      after = order.length
-    }
-    index = backward ? after : after - 1
-  }
-  const next = order[index + (backward ? -1 : 1)]
-  if (next !== undefined) {
+  const next = sequentialCandidate(document, elements, start, backward)
+  if (next !== 0) {
     focus(R, next, {})
   } else if (focused !== 0) {
     blur(R, focused)
