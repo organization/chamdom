@@ -332,7 +332,7 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
 }
 
 impl Tree {
-    fn layout_children(&self, node: NodeId) -> Vec<NodeId> {
+    pub(crate) fn layout_children(&self, node: NodeId) -> Vec<NodeId> {
         if let Some(element) = self.element(node) {
             if let Some(root) = element.shadow_root {
                 return self.children(root).collect();

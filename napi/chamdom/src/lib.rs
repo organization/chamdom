@@ -1624,3 +1624,184 @@ pub fn serialize_xml_children(target: u32, require_well_formed: bool) -> Either<
         },
     )
 }
+
+#[napi(object)]
+pub struct KeyframeData {
+    pub offset: f64,
+    pub easing: String,
+    pub composite: u32,
+    pub properties: Vec<String>,
+    pub values: Vec<String>,
+}
+
+#[napi(object)]
+pub struct AnimationChangeData {
+    pub kind: u32,
+    pub id: u32,
+    pub effect: u32,
+    pub element: u32,
+    pub pseudo: Option<String>,
+    pub name: String,
+    pub paused: bool,
+}
+
+#[napi(catch_unwind)]
+pub fn parse_easing(text: String) -> Option<String> {
+    chamdom::parse_easing(&text).map(|(_, text)| text)
+}
+
+#[napi(catch_unwind)]
+pub fn animatable_property(name: String) -> Option<String> {
+    chamdom::animatable_property(&name)
+}
+
+#[napi(catch_unwind)]
+pub fn animation_create() -> u32 {
+    with(Tree::animation_create)
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_effect(id: u32, effect: u32) {
+    with(|tree| tree.animation_set_effect(id, (effect != 0).then_some(effect)));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_timeline(id: u32, document: u32, origin: f64) {
+    with(|tree| tree.animation_set_timeline(id, optional(document), origin));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_timing(id: u32, start: f64, hold: f64, rate: f64) {
+    with(|tree| tree.animation_set_timing(id, start, hold, rate));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_disown(id: u32) {
+    with(|tree| tree.animation_disown(id));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_drop(id: u32) {
+    with(|tree| tree.animation_drop(id));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_commit_values(id: u32) -> Option<Vec<String>> {
+    with(|tree| tree.animation_commit_values(id)).map(|values| {
+        values
+            .into_iter()
+            .flat_map(|(name, value)| [name, value])
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn effect_create() -> u32 {
+    with(Tree::effect_create)
+}
+
+#[napi(catch_unwind)]
+pub fn effect_drop(id: u32) {
+    with(|tree| tree.effect_drop(id));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_set_target(id: u32, element: u32, pseudo: Option<String>) {
+    with(|tree| tree.effect_set_target(id, optional(element), pseudo.as_deref()));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_set_timing(id: u32, values: Vec<f64>, easing: String, overridden: u32) {
+    with(|tree| tree.effect_set_timing(id, &values, &easing, overridden));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_timing(id: u32) -> Option<Vec<Either<f64, String>>> {
+    with(|tree| tree.effect_timing(id)).map(|(values, easing)| {
+        values
+            .into_iter()
+            .map(Either::A)
+            .chain([Either::B(easing)])
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn effect_computed_timing(id: u32, local: f64, rate: f64) -> Float64Array {
+    Float64Array::new(with(|tree| tree.effect_computed_timing(id, local, rate)))
+}
+
+#[napi(catch_unwind)]
+pub fn effect_set_composite(id: u32, composite: u32) {
+    with(|tree| tree.effect_set_composite(id, composite));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_set_keyframes(id: u32, keyframes: Vec<KeyframeData>) {
+    let keyframes = keyframes
+        .into_iter()
+        .map(|keyframe| chamdom::KeyframeInput {
+            offset: keyframe.offset,
+            easing: keyframe.easing,
+            composite: keyframe.composite,
+            properties: keyframe.properties,
+            values: keyframe.values,
+        })
+        .collect();
+    with(|tree| tree.effect_set_keyframes(id, keyframes));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_keyframes(id: u32) -> Vec<KeyframeData> {
+    with(|tree| tree.effect_keyframes(id))
+        .into_iter()
+        .map(|keyframe| KeyframeData {
+            offset: keyframe.offset,
+            easing: keyframe.easing,
+            composite: 3,
+            properties: keyframe.properties,
+            values: keyframe.values,
+        })
+        .collect()
+}
+
+#[napi(catch_unwind)]
+pub fn has_animation_changes() -> bool {
+    with(|tree| tree.has_animation_changes())
+}
+
+#[napi(catch_unwind)]
+pub fn take_animation_changes() -> Vec<AnimationChangeData> {
+    with(Tree::take_animation_changes)
+        .into_iter()
+        .map(|change| AnimationChangeData {
+            kind: change.kind,
+            id: change.id,
+            effect: change.effect,
+            element: change.element,
+            pseudo: change.pseudo,
+            name: change.name,
+            paused: change.paused,
+        })
+        .collect()
+}
+
+#[napi(catch_unwind)]
+pub fn set_timeline_time(document: u32, time: f64) {
+    with(|tree| tree.set_timeline_time(node(document), time));
+}
+
+#[napi(catch_unwind)]
+pub fn flush_animations(document: u32) {
+    with(|tree| tree.flush_animations(node(document)));
+}
+
+#[napi(catch_unwind)]
+pub fn may_animate(document: u32) -> bool {
+    with(|tree| tree.may_animate(node(document)))
+}
+
+#[napi(catch_unwind)]
+pub fn note_may_animate(document: u32) {
+    with(|tree| tree.note_may_animate(node(document)));
+}
