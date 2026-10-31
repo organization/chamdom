@@ -1125,6 +1125,29 @@ pub fn layout_text_rects(text: u32, start: u32, end: u32) -> Vec<f64> {
     })
 }
 
+#[napi(catch_unwind)]
+pub fn control_text_rects(
+    element: u32,
+    value: String,
+    start: u32,
+    end: u32,
+    wrap: bool,
+) -> Vec<f64> {
+    with(|tree| {
+        tree.control_text_rects(node(element), &value, start, end, wrap)
+            .iter()
+            .flatten()
+            .map(|&value| f64::from(value))
+            .collect()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn control_index_at(element: u32, value: String, x: f64, y: f64, wrap: bool) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    with(|tree| tree.control_index_at(node(element), &value, x as f32, y as f32, wrap))
+}
+
 #[napi(object)]
 pub struct PendingImport {
     pub id: u32,

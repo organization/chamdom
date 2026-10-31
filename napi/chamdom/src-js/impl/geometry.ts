@@ -30,6 +30,7 @@ import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
 import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, comparePoints, nodeLength } from './range.ts'
+import { isOpaqueRange, opaqueRangeText, textEntryValue } from './opaque-range.ts'
 
 export interface RectState {
   x: number
@@ -1055,7 +1056,21 @@ function textRects(id: number, start: number, end: number): RectState[] {
   return rects
 }
 
+function controlRects(element: number, value: string, start: number, end: number): RectState[] {
+  syncStates(element)
+  const values = binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea'))
+  const rects: RectState[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(viewportRect(element, values[index], values[index + 1], values[index + 2], values[index + 3]))
+  }
+  return rects
+}
+
 function rangeRects(self: Platform): RectState[] {
+  if (isOpaqueRange(self)) {
+    const text = opaqueRangeText(self)
+    return text === null ? [] : controlRects(text.element, text.value, text.start, text.end)
+  }
   const { start, startOffset, end, endOffset } = StateImpl.state(self as RangeImpl)
   if (!isConnected(start)) {
     return []
@@ -1096,7 +1111,12 @@ const Range = {
   },
   getClientRects: (R: Realm, self: Platform) =>
     create(R, IFACE.DOMRectList, RectListImpl, [
-      { rects: rangeRects(self).map((box) => rect(R, box.x, box.y, box.width, box.height)) },
+      {
+        rects: (isOpaqueRange(self) && opaqueRangeText(self)?.start === opaqueRangeText(self)?.end
+          ? []
+          : rangeRects(self)
+        ).map((box) => rect(R, box.x, box.y, box.width, box.height)),
+      },
     ]),
 }
 
@@ -1133,6 +1153,11 @@ function caretPositionFromPoint(
     offset = 0
     if (node === undefined) {
       return null
+    }
+    const value = kindOf(node) === ELEMENT_NODE && namespaceOf(node) === NS_HTML ? textEntryValue(node) : null
+    if (value !== null) {
+      const shift = scrollShift(node)
+      offset = binding.controlIndexAt(node, value, x + shift.x, y + shift.y, isHTML(node, 'textarea'))
     }
   }
   const exposed = new Set((options?.shadowRoots ?? []).map(nodeId))
