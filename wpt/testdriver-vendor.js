@@ -60,6 +60,8 @@
       new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', ...init, isPrimary: true, width: 1, height: 1 }),
     )
 
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
   internal.click = async (element, coords) => {
     await null
     const target = hitTest(coords.x, coords.y) ?? element
@@ -81,6 +83,7 @@
     pointer('pointerup', target, init)
     send(target, new MouseEvent('mouseup', { ...init, detail: 1 }))
     send(target, new PointerEvent('click', { ...init, detail: 1, pointerId: 1, pointerType: 'mouse' }))
+    await settle()
   }
 
   const KEYS = {
@@ -95,6 +98,10 @@
     '': 'ArrowRight',
     '': 'ArrowDown',
     '': 'Delete',
+    '': 'PageUp',
+    '': 'PageDown',
+    '': 'End',
+    '': 'Home',
   }
 
   function insert(target, text) {
@@ -193,6 +200,7 @@
       keyDown(char)
       keyUp(char)
     }
+    await settle()
   }
 
   const pointers = new Map()
@@ -326,5 +334,6 @@
         }
       }
     }
+    await settle()
   }
 })()
