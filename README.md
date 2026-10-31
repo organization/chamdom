@@ -11,15 +11,17 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 - DOM, events (including touch events), ranges, traversal, mutation observers, shadow DOM, custom elements and observables
 - HTML parser and serializer, including `setHTML` with the default sanitizer and the streaming insertion methods
 - Forms and the customizable `select`, dialogs, popovers, interest invokers (`interestfor`), the permission elements, `details` and the Fullscreen API
-- Sequential focus navigation across shadow trees, slots and frames, following `reading-flow` and `reading-order`
+- Sequential focus navigation across shadow trees, slots and frames, following `reading-flow` and `reading-order`, with keyboard-focusable scroll containers
 - CSSOM, `getComputedStyle`, a minimal CSS Typed OM, `@scope`, `@layer` and container queries, including `scroll-state()`
-- CSS animations, CSS transitions and Web Animations
+- CSS animations, CSS transitions, Web Animations and scroll-driven animations
+- CSS anchor positioning, including `position-area`, `position-try-fallbacks` and `anchored()` container queries
 - Geometry from layout: `getBoundingClientRect`, `getBoxQuads`, `offset*`, `client*`, `scroll*`, `elementFromPoint`, `caretPositionFromPoint`, `innerText`, with sticky positioning, scroll snapping and SVG geometry
 - `ResizeObserver` and `IntersectionObserver`
 - Canvas 2D in sRGB and Display P3 with 8-bit or float16 storage, including filters, layers, `getImageData`, `toDataURL`, `ImageBitmap`, `transferControlToOffscreen` and HTML-in-canvas (`drawElementImage` and the `paint` event)
 - Image loading and `FontFace`, including WOFF fonts
 - Media elements that read WebM, MP4, Ogg, WAV, FLAC and MP3 headers and play on a clock without decoding, with text tracks and WebVTT
 - Frame navigation, `window.open`, `<object>` and `<embed>` documents, `BroadcastChannel` and `MessageChannel`
+- Resource loading that streams bodies and runs CORS checks, credentials modes and redirects in chamdom
 - `XMLHttpRequest`, `localStorage` and `sessionStorage`
 - Optional script execution in an isolated `vm` context, with module scripts and import maps when Node runs with `--experimental-vm-modules`
 - `<link rel=preload>`, and speculative fetches of later resources while the parser waits for a script
@@ -42,7 +44,7 @@ console.log(greeting.textContent, greeting.getBoundingClientRect().width) // Hel
 closeWindow(window)
 ```
 
-`createWindow` also takes options for running scripts, loading subresources, cookies and storage. They are listed in [docs/design/compat.md](docs/design/compat.md#resource-loading-options).
+`createWindow` also takes options for running scripts, loading subresources, cookies, storage and fonts. They are listed in [docs/design/compat.md](docs/design/compat.md#resource-loading-options).
 
 ### Test environments
 
@@ -73,7 +75,7 @@ console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
 
 ## Status
 
-As of 2026-10-31, 235,363 of 237,310 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
+As of 2026-10-31, 235,572 of 237,310 web platform test subtests pass in 9,153 test files. The test suites of these libraries run against chamdom:
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
@@ -86,16 +88,16 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 
 ## Limitations
 
-- Only the Ahem test font is bundled and system fonts are off, so every glyph is 1em wide. Text sizes are the same on every machine but differ from browsers.
+- Text uses the machine's fonts by default, so text sizes differ between machines. `createWindow({ fonts })` takes `system`, `faces` (font files) and `generic` (generic family names mapped to family names), and the Vitest and Jest environments take the same option. The `@chamdom/fonts-liberation` package maps `sans-serif`, `serif` and `monospace` to fonts with the metrics of Arial, Times New Roman and Courier New; with `fonts: { ...liberation, system: false }`, as the WPT runner uses, sizes are the same everywhere, and characters that Liberation lacks, such as CJK, draw as its missing-glyph box.
 - Bun has not been tested. A WebAssembly fallback build for `wasm32-wasi` exists and is described in [docs/design/wasm.md](docs/design/wasm.md).
 - Running scripts is not a security boundary. Page scripts run in a `node:vm` context, and a script can reach Node.js from there, for example through a function constructor. XMLHttpRequest in a page can read `file:` URLs. Only run pages you trust.
 - `:hover` and `:active` follow only trusted pointer input, which the WPT runner sends through its WebDriver stand-in. Events dispatched from scripts, including those from user-event, do not change them.
 - Module scripts need Node's `--experimental-vm-modules` flag. Without it, `<script type=module>` does not run and `import()` rejects.
 - Restyle and relayout redo the whole document instead of the changed parts.
 - Canvas filters that reference SVG filters with `url()` draw without a filter.
-- Media elements have no frames or sound. They fetch the whole resource at once, so there is no streaming or `stalled` event, and text tracks load without CORS.
+- Media elements have no frames or sound. They read the resource as it arrives and fire `progress` and `stalled`, but the buffered range and ready state are estimated from the share of bytes received.
 - The window that `createWindow` returns only navigates within its document. Frames and windows from `window.open` navigate to other documents.
-- Anchor positioning is missing, apart from placing the select picker.
+- Anchor positioning does not handle multicolumn fragments, inline anchors or right-to-left and vertical viewport scrolling, and `position-visibility` does not hide boxes.
 
 ## License
 

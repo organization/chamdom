@@ -7,7 +7,7 @@ This note describes how chamdom checks out, serves, and runs web-platform-tests 
 `scripts/fetch-wpt.sh` manages the local checkout of the test suite:
 
 - Creates a sparse, blobless clone of `web-platform-tests` in `third_party/wpt` at a pinned revision set by `WPT_REVISION` (default: `cfddf189bbfee915fcc42e97592e4dfd5085e02d`).
-- Checks out only the directories that run, helper files loaded by those tests (such as `/html/resources/`, `/css/css-transitions/support/`, and a few media files), every `css/<spec>/parsing/` folder, and `/tools/` for the local server.
+- Checks out only the directories that run, helper files loaded by those tests (such as `/html/resources/`, `/css/css-transitions/support/`, and a few media files), every `css/<spec>/parsing/` folder, and `/tools/` for the local server. It also checks out `web-animations`, `css/css-animations`, `css/css-transitions`, `scroll-animations` and `css/css-anchor-position`, which are not in the default run and can be passed to `run.ts` by name.
 
 ## Test selection and test runner
 
@@ -42,13 +42,15 @@ Each worker runs in `wpt/worker.ts`:
 
 - Fetches test pages from `wptserve` over HTTP, or over HTTPS if the file name contains `.https.`.
 - For `.any.js` and `.window.js` files, requests the corresponding generated `.any.html` or `.window.html` endpoint.
-- Opens each test in an 800 by 600 window, the size wptrunner uses.
-- Loads scripts, stylesheets, images, and frames through the window's `fetchResource` option. It sends the request headers that chamdom passes (`Referer`, `Accept` and `Origin`) on every hop of a redirect, and returns the response status and headers along with the body; `XMLHttpRequest` and `fetch()` connect to the network directly.
+- Opens each test in an 800 by 600 window, the size wptrunner uses, with the fonts from `@chamdom/fonts-liberation` and system fonts off. WPT's Docker image installs the same Liberation fonts.
+- Loads scripts, stylesheets, images, media, tracks and frames through the window's `fetchResource` option. It sends the request headers that chamdom passes (`Referer`, `Accept` and `Origin`), returns each undici response as soon as its headers arrive with the body as a stream, and returns redirects without following them, so chamdom follows them and checks CORS on each hop; `XMLHttpRequest` and `fetch()` connect to the network directly.
+- Gives each test its own jsdom `CookieJar`, shared by the window's `cookies` option and the loader. The loader sends and stores cookies only when chamdom asks for credentials.
 - Runs with `--experimental-vm-modules` in `NODE_OPTIONS`, so module scripts, dynamic `import()` and import maps work.
 - Intercepts and replaces two harness files, served as `text/javascript; charset=utf-8`: `/resources/testharnessreport.js` to report test results back to the runner, and `/resources/testdriver-vendor.js` to provide implementations for `test_driver.click`, `send_keys`, `action_sequence`, `get_computed_role` and `get_computed_label`. The click, key and pointer actions dispatch trusted events, which is how `:hover`, `:active`, `:focus-visible` and user activation get tested.
-- A click or a pointer press focuses the nearest focusable flat tree ancestor of its target. When nothing there is focusable, the focused element is blurred, so focus moves to the body.
+- A click or a pointer press focuses the nearest flat tree ancestor of its target that a click can focus, so scroll containers are skipped. When there is none, the focused element is blurred, so focus moves to the body. A click sends `pointermove` and `mousemove` before it presses.
+- Pointer actions and clicks hit test through frames of any origin and dispatch to the element inside the frame with frame-relative coordinates. An action whose origin is an element starts from the center of the element's visible part, as WebDriver does. chamdom itself sends the boundary events (`pointerover`, `pointerenter`, `pointerout`, `pointerleave` and the mouse ones) when trusted pointer or mouse input reaches a different element, across shadow trees and frames and following pointer capture.
 - `send_keys` and `action_sequence` start after the calling script continues, and `click`, `send_keys` and `action_sequence` resolve only after the tasks their events queued have run, as a WebDriver round trip would allow. Keys include Home, End, Page Up and Page Down.
-- Wheel actions find their target through frames, keep a wheel transaction on one target, and scroll the nearest scroller that can move. Touch pointers send `touchstart`, `touchmove` and `touchend` and scroll the same way. Touch and wheel events whose listeners are all passive are not cancelable. A touch drag or a wheel sequence is one scroll gesture: scroll snapping waits until it ends. The driver reaches the documents of cross-origin frames, as WebDriver can.
+- Wheel actions find their target through frames, keep a wheel transaction on one target, and scroll the nearest scroller that can move. Touch pointers send `touchstart`, `touchmove` and `touchend` to the element first touched, scroll the same way, send `pointercancel` when a drag turns into a scroll, and follow `touch-action`. A user scroll does not chain past a scroll container whose `overscroll-behavior` is not `auto`. Typing skips read-only controls and controls that do not take text, and a trusted click on a label forwards a trusted click with the same pointer properties. Touch and wheel events whose listeners are all passive are not cancelable. A touch drag or a wheel sequence is one scroll gesture: scroll snapping waits until it ends. The driver reaches the documents of cross-origin frames, as WebDriver can.
 
 ## Expectations and alternate engines
 

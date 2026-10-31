@@ -55,7 +55,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Text
 
 - The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element and `lh` relative to its line height, and serializes the font without `line-height`.
-- Parley shapes the text with the shared font context, which maps every generic family to Ahem and also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
+- Parley shapes the text with the font collection of the canvas's window: system fonts by default, or the window's `fonts` option, with `sans-serif` appended as the last family. The collection also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
 - Text is laid out with the context's `direction` as its bidi base direction.
 - The alphabetic, hanging and ideographic baselines come from the font's BASE table, and the em box is the ascent and descent scaled to sum to 1em. Without a BASE table the hanging baseline sits at 0.8 of the ascent and the ideographic baseline at the descent. `maxWidth` scales the text horizontally around the anchor, and `fontKerning: "none"` turns kerning off.
 - `measureText` returns the advance width, the ink bounds from skrifa's glyph metrics, and the font's ascent and descent.
@@ -77,7 +77,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## HTML-in-canvas
 
 - A canvas with `content=drawable` keeps its own size. Its children are laid out in block flow inside its content box. Its direct children are blockified and forced to `position: static` by Stylo's `StyleAdjuster`. Drawable elements get `isolation: isolate` and become the containing block of absolutely and fixed positioned descendants.
-- The paint step runs in the rendering update after `IntersectionObserver`. For each drawable element, it builds a display list: backgrounds, borders, border radius, text, images, transforms, opacity, overflow clips, masks, SVG and iframes. It compares a fingerprint of the list with the previous one.
+- The paint step runs in the rendering update after `IntersectionObserver`. For each drawable element, it builds a display list: backgrounds, borders, border radius, text, images, transforms, opacity, overflow clips, masks, SVG and iframes. It compares a fingerprint of the list with the previous one. The list includes the scroll offsets of scroll containers and the offsets of sticky boxes, so scrolling inside a drawable element fires `paint`.
 - `CanvasPaintEvent` goes to child frames first, and within a document in reverse tree order. When a nested canvas is painted again, the outer canvas that holds it counts as changed too. `requestPaint()`, or an attribute change in a document that has drawable canvases, schedules a rendering update.
 - `drawElementImage()`, `captureElementImage()` and `ElementImage` rasterize the snapshot in the target canvas color space, including Display P3, and draw it through the same path as `drawImage`. The default size is the CSS size times the canvas grid scale. Drawing updates `canvasTransform` and `canvasClip` automatically.
 - `updateElementGeometry()` computes transforms in CSS pixels. The drawable element border box is placed at the canvas content origin and its CSS transform applies first. `getBoundingClientRect` and hit testing use the result. Hit testing only inspects the ordered list that the canvas keeps.
@@ -99,7 +99,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Fonts
 
 - `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and registering a face again replaces the earlier font.
-- Registered fonts are shared by the whole process, not kept per document.
+- Registered fonts are shared by all windows on the same JavaScript thread, not kept per document.
 - `document.fonts.ready` resolves when no font load is pending.
 
 ## Not implemented
@@ -120,6 +120,6 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Tests
 
-The WPT runner includes `html/canvas`: 4,514 of 4,776 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 202 of 203, `fill-and-stroke-styles` 248 of 257 and `text` 176 of 188. In `element/manual/` and `offscreen/manual/`, the `draw-element-image` tests for HTML-in-canvas pass 230 of 279 subtests in 156 files.
+The WPT runner includes `html/canvas`: 4,532 of 4,776 subtests pass in 2,365 files. In `element/`, `compositing` passes 98 of 98 subtests, `shadows` 59 of 59, `canvas-host` 66 of 66, `filters` 12 of 12, `layers` 25 of 25, `path-objects` 202 of 203, `fill-and-stroke-styles` 248 of 257 and `text` 183 of 188. In `element/manual/` and `offscreen/manual/`, the `draw-element-image` tests for HTML-in-canvas pass 234 of 279 subtests in 156 files.
 
 Very wide strokes on segments shorter than the line width differ from browsers: kurbo joins the inner side of a corner with a straight line between the offset ends, while Skia goes through the corner point.

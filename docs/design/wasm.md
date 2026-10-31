@@ -12,7 +12,7 @@ Tested on 2026-10-28 on macOS arm64 with Node 26.11.1, Rust 1.99.1 and @napi-rs/
 - No WASI SDK is needed. Nothing in the dependency tree needs a C compiler, so `rust-lld` links the module.
 - A clean release build takes about 1m 22s. `chamdom.wasm32-wasi.wasm` is 7.6 MB.
 - Node prints `ExperimentalWarning: WASI is an experimental feature`.
-- Stylo, fonts and threads behave as before: no style thread pool starts, only the bundled Ahem font is registered, and nothing in chamdom spawns threads.
+- Stylo and threads behave as before: no style thread pool starts, and nothing in chamdom spawns threads. There are no system fonts, so `sans-serif` falls back to the bundled Ahem font unless the `fonts` option gives `faces`.
 
 ## How pages reach JS
 
