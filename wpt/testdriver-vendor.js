@@ -28,7 +28,7 @@
     return false
   }
 
-  function focusFrom(target) {
+  function focusFrom(target, click) {
     const before = deepActiveElement()
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
@@ -36,11 +36,14 @@
       }
       node.focus({ preventScroll: true })
       const after = deepActiveElement()
-      if (after === node || (containsFocus(node) && (after !== before || node.shadowRoot?.delegatesFocus))) {
+      if (
+        after === node ||
+        (containsFocus(node) && (!click || after !== before || node.shadowRoot?.delegatesFocus))
+      ) {
         return
       }
     }
-    deepActiveElement()?.blur()
+    ;(click ? deepActiveElement() : document.activeElement)?.blur()
   }
 
   const contains = (element, x, y) => {
@@ -82,7 +85,7 @@
     send(target, new MouseEvent('mouseover', init))
     pointer('pointerdown', target, { ...init, buttons: 1 })
     if (send(target, new MouseEvent('mousedown', { ...init, buttons: 1, detail: 1 }))) {
-      focusFrom(target)
+      focusFrom(target, true)
     }
     pointer('pointerup', target, init)
     send(target, new MouseEvent('mouseup', { ...init, detail: 1 }))
@@ -266,7 +269,7 @@
       state.down = target
       pointer('pointerdown', target, init(action.button ?? 0))
       if (send(target, new MouseEvent('mousedown', { ...init(action.button ?? 0), detail: 1 }))) {
-        focusFrom(target)
+        focusFrom(target, true)
       }
     } else if (action.type === 'pointerUp') {
       const target = at()
