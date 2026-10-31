@@ -1485,6 +1485,13 @@ impl Tree {
         y: f32,
         hits: &mut Vec<NodeId>,
     ) {
+        let (x, y) = match box_transform(&layout.boxes[context]) {
+            Some(matrix) => match untransform(&matrix, x, y) {
+                Some(point) => point,
+                None => return,
+            },
+            None => (x, y),
+        };
         let mut negative = Vec::new();
         let mut flow = Vec::new();
         let mut positioned = Vec::new();
@@ -2209,9 +2216,32 @@ fn z_index(style: &ComputedValues) -> Option<i32> {
 }
 
 fn creates_stacking_context(style: &ComputedValues) -> bool {
-    (style.get_box().position != Position::Static && z_index(style).is_some())
+    let box_style = style.get_box();
+    (box_style.position != Position::Static && z_index(style).is_some())
         || style.get_effects().opacity < 1.0
-        || !style.get_box().transform.0.is_empty()
+        || !box_style.transform.0.is_empty()
+        || box_style.rotate != GenericRotate::None
+        || box_style.scale != GenericScale::None
+        || box_style.translate != GenericTranslate::None
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn untransform(matrix: &Transform3D<f64>, x: f32, y: f32) -> Option<(f32, f32)> {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let a = matrix.m11 - x * matrix.m14;
+    let b = matrix.m21 - x * matrix.m24;
+    let c = matrix.m12 - y * matrix.m14;
+    let d = matrix.m22 - y * matrix.m24;
+    let e = x * matrix.m44 - matrix.m41;
+    let f = y * matrix.m44 - matrix.m42;
+    let det = a * d - b * c;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    Some((
+        ((e * d - b * f) / det) as f32,
+        ((a * f - e * c) / det) as f32,
+    ))
 }
 
 fn to_physical(item: &mut LayoutBox, container_width: f32) {
