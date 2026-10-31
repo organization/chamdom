@@ -720,7 +720,7 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
 
 export function startParser(document: number, html: string, scripting: boolean, locations = false): void {
   noteMarkup(html)
-  binding.openParser(document, scripting, locations)
+  binding.openParser(document, scripting, locations, true)
   binding.parserAppend(document, html)
   binding.closeParser(document)
 }

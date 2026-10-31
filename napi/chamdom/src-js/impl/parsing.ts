@@ -127,7 +127,7 @@ export const DOMParser = {
   parseFromString(R: Realm, self: Platform, markup: string, type: string): object {
     const url = documentState(nodeId(StateImpl.state(self as DOMParserImpl).document)).url
     if (type === 'text/html') {
-      const document = binding.parseHtml(markup, false)
+      const document = binding.parseHtml(markup, false, false)
       registerDocument(R, document, { contentType: 'text/html', url })
       hooks.registerParsedShadowRoots(document)
       openElementsParsed(document, markup)
