@@ -212,6 +212,7 @@ function assertNoLayers(R: Realm, handle: number | undefined): void {
 }
 
 export function forgetCanvases(ids: Uint32Array): void {
+  forgetPlaceholders(ids)
   if (contextHandles.size === 0) {
     return
   }
@@ -292,14 +293,88 @@ function pngBytes(id: number): Uint8Array {
   }
 }
 
+const placeholders = new Map<number, { realm: Realm; state: OffscreenState }>()
+
+export function commitPlaceholders(R: Realm): void {
+  for (const [id, { realm, state }] of placeholders) {
+    if (realm !== R || state.detached) {
+      continue
+    }
+    if (canvasWidth(id) !== state.width) {
+      setAttributeValue(R, id, 'width', String(state.width))
+    }
+    if (canvasHeight(id) !== state.height) {
+      setAttributeValue(R, id, 'height', String(state.height))
+    }
+    if (state.handle === 0 || state.width === 0 || state.height === 0) {
+      continue
+    }
+    let target = contextHandles.get(id)
+    if (target === undefined) {
+      target = binding.canvasCreate(state.width, state.height, 0)
+      contextHandles.set(id, target)
+      binding.drawableSetContext(id, target, true)
+    }
+    const image = binding.imageFromCanvas(state.handle)
+    binding.canvasClearBitmap(target)
+    const { width, height } = state
+    binding.canvasDrawImage(target, image, new Float64Array([0, 0, width, height, 0, 0, width, height]))
+    binding.imageRelease(image)
+    if (tainted.has(state.handle)) {
+      taint(target)
+    } else {
+      untaint(target)
+    }
+  }
+}
+
+export function forgetPlaceholders(ids: Uint32Array): void {
+  if (placeholders.size === 0) {
+    return
+  }
+  for (const id of ids) {
+    placeholders.delete(id)
+  }
+}
+
+function assertNotPlaceholder(R: Realm, self: Platform): void {
+  if (NodeImpl.extra(self as NodeImpl).offscreen !== undefined) {
+    throw domException(R, 'InvalidStateError', 'The canvas has transferred its control to an OffscreenCanvas.')
+  }
+}
+
 const HTMLCanvasElement = {
   get_width: (_: Realm, self: Platform) => canvasWidth(idOfSelf(self)),
-  set_width: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 300 : value)),
+  set_width(R: Realm, self: Platform, value: number): void {
+    assertNotPlaceholder(R, self)
+    setAttributeValue(R, idOfSelf(self), 'width', String(value > 0x7fffffff ? 300 : value))
+  },
   get_height: (_: Realm, self: Platform) => canvasHeight(idOfSelf(self)),
-  set_height: (R: Realm, self: Platform, value: number) =>
-    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value)),
+  set_height(R: Realm, self: Platform, value: number): void {
+    assertNotPlaceholder(R, self)
+    setAttributeValue(R, idOfSelf(self), 'height', String(value > 0x7fffffff ? 150 : value))
+  },
+  transferControlToOffscreen(R: Realm, self: Platform): object {
+    const extra = NodeImpl.extra(self as NodeImpl)
+    if (extra.context2d !== undefined || extra.bitmapContext !== undefined || extra.offscreen !== undefined) {
+      throw domException(R, 'InvalidStateError', 'The canvas already has a rendering context.')
+    }
+    const id = idOfSelf(self)
+    const state: OffscreenState = {
+      width: canvasWidth(id),
+      height: canvasHeight(id),
+      context: null,
+      handle: 0,
+      detached: false,
+      placeholder: id,
+    }
+    const offscreen = create(R, IFACE.OffscreenCanvas, OffscreenImpl, [state])
+    extra.offscreen = offscreen
+    placeholders.set(id, { realm: R, state })
+    return offscreen
+  },
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
+    assertNotPlaceholder(R, self)
     const extra = NodeImpl.extra(self as NodeImpl)
     const id = idOfSelf(self)
     if (contextId === 'bitmaprenderer') {
