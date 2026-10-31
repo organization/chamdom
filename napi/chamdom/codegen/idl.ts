@@ -44,6 +44,7 @@ export const SPECS = [
   'fullscreen',
   'observable',
   'orientation-event',
+  'webvtt',
 ]
 
 const streamingMethods = (positions: string[]): string =>
@@ -198,6 +199,7 @@ export function load(): Model {
       };
       partial interface HTMLInputElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
       partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
+      partial interface HTMLMediaElement { [SameObject, PutForwards=value] readonly attribute DOMTokenList controlsList; };
     `),
   )
   roots.push(...parse(CANVAS_TEXT))
