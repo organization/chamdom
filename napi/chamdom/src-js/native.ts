@@ -1,4 +1,6 @@
-import * as loaded from '../binding.js'
+import { type NativeBinding, loadBinding } from './load-binding.ts'
+
+const { binding: loaded, target } = loadBinding()
 
 const wellFormed = (value: unknown): unknown =>
   typeof value === 'function'
@@ -11,10 +13,10 @@ const wellFormed = (value: unknown): unknown =>
     : value
 
 // HACK: emnapi's napi_get_value_string_utf8 joins a lone surrogate with the next code unit; V8 gives U+FFFD.
-export const binding: typeof loaded =
-  loaded.__napiBindingTarget === 'native'
+export const binding: NativeBinding =
+  target === 'native'
     ? loaded
-    : (Object.fromEntries(Object.entries(loaded).map(([name, value]) => [name, wellFormed(value)])) as typeof loaded)
+    : (Object.fromEntries(Object.entries(loaded).map(([name, value]) => [name, wellFormed(value)])) as NativeBinding)
 
 export const PARENT = 0
 export const FIRST_CHILD = 1
