@@ -313,10 +313,11 @@ const HTMLCanvasElement = {
     if (contextId !== '2d' || extra.bitmapContext !== undefined) {
       return null
     }
+    const settings = contextSettings(R, options)
     if (extra.context2d !== undefined) {
       return extra.context2d as object
     }
-    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), contextSettings(R, options))
+    const context = createContext(R, proxyOf(self), id, canvasWidth(id), canvasHeight(id), settings)
     extra.context2d = context
     return context
   },
