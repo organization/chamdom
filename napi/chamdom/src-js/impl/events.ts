@@ -874,6 +874,7 @@ const EVENT_INTERFACES = [
   'BeforeUnloadEvent',
   'CommandEvent',
   'InterestEvent',
+  'InstallResultEvent',
   'FormDataEvent',
   'TrackEvent',
   'MediaQueryListEvent',
