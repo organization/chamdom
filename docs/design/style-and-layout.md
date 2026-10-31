@@ -22,6 +22,8 @@ Other additions include `hyphenate-limit-lines`, `ruby-merge`, `ruby-overhang`, 
 
 The fork also adds interest invokers behind `layout.css.interest-invokers.enabled`: `interest-delay-start`, `interest-delay-end`, the `interest-delay` shorthand, `:interest-source`, `:interest-target` and `::interest-button`. `::permission-icon` parses, and the capability elements (`<geolocation>`, `<usermedia>`, `<camera>`, `<microphone>` and `<install>`) get the restricted styles their spec requires through `TElement::is_capability_element`. It adds the `reading-flow` and `reading-order` properties, the six `mask-border-*` longhands, which `mask` resets, and, in the servo build, makes `line-clamp` a shorthand for `max-lines`, `block-ellipsis` and `continue`. `background-position-x` and `-y` take `x-start`, `x-end`, `y-start` and `y-end`.
 
+For anchor positioning, the servo build resolves `anchor()` and `anchor-size()` and position options, and adds `anchored()` container queries, `container-type: anchored`, `position-anchor: match-parent` and `named-feature(anchor-position-follows-transforms)`. Its `FontMetricsProvider` reports the normal line height.
+
 Smaller additions are `:current` after `::search-text`, `counter()` in the alternative text of `content`, `@historical-forms` and `@swash` in `@font-feature-values`, the `math`, `ui-*` and other new generic font families, `calc()` that mixes angles and percentages in `conic-gradient` color stops, and keyframe selectors with math functions that resolve without an element. A cycle between `revert-rule` and `revert-layer` computes to `unset`. `outline` serializes its width, style and color in that order (CSS UI 4, csswg 7700), and transform function names serialize in lower case (csswg 11556). The servo build parses the SVG `pointer-events` values, such as `visiblePainted`, `fill`, `stroke`, `all` and `bounding-box`. The embedder sets the page's supported color schemes from `<meta name=color-scheme>`. The direct children of a drawable canvas are blockified and forced to `position: static`, and drawable elements get `isolation: isolate`, through `ComputedValueFlags::IS_DRAWABLE_CANVAS` and `StyleAdjuster`.
 
 ### Stylesheets and CSSOM
@@ -68,7 +70,7 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 - When a connected `select` computes `appearance: base-select`, JavaScript attaches a closed user agent shadow root with a button slot, a fallback text `div` and a popover `div` with `pseudo="picker(select)"` that holds a slot. Rust tells Stylo that this `div` implements `::picker(select)`, so author rules apply to it.
 - The first `button` child is assigned to the button slot and the other children to the picker slot.
 - The base appearance rules are in `servo.css` inside `@appearance-base`, which Stylo applies only to `base-select` selects and their descendants.
-- The picker opens as an auto popover in the top layer, and the `select` matches `:open` while it is open. Layout places the picker below the `select`, or above it when there is no room below. There is no general anchor positioning.
+- The picker opens as an auto popover in the top layer, and the `select` matches `:open` while it is open. Anchor positioning places it with its user agent `position-area`, below the `select` or above it when there is more room there.
 - Keyboard and mouse handling follows Chromium. A native `select` stays a replaced element, and a list box is `size` rows tall. Each rendering update checks the `MediaQueryList` objects of the window again and fires `change` at those whose result changed.
 
 ## Layout
@@ -78,7 +80,7 @@ Layout runs on the first geometry query and is cached until the tree, attributes
 ### Box tree
 
 - The box tree is built from the flat tree: shadow roots replace their host's children, slots take their assigned nodes, `display: contents` elements are flattened and `display: none` elements are dropped.
-- taffy lays the boxes out through its low-level traits, reading Stylo styles through stylo_taffy 0.3.0-beta.4 without copying them. taffy 0.15.0 is copied into `vendor/taffy` with two changes: `align-content: stretch` falls back to unsafe `flex-start` when the content overflows, and `Contain::FORMATTING_CONTEXT` lets size and inline-size containers establish an independent formatting context, which the vendored stylo_taffy sets.
+- taffy lays the boxes out through its low-level traits, reading Stylo styles through stylo_taffy 0.3.0-beta.4 without copying them. taffy 0.15.0 is copied into `vendor/taffy` with four changes: `align-content: stretch` falls back to unsafe `flex-start` when the content overflows, `Contain::FORMATTING_CONTEXT` lets size and inline-size containers establish an independent formatting context, which the vendored stylo_taffy sets, and two hooks on the containing block give anchor positioning the anchor center and the overflow limit. The vendored stylo_taffy also maps `anchor-center` to `center`.
 - A block container whose in-flow children are all inline-level becomes an inline root laid out by Parley 0.12.0. Mixed content is split into anonymous block boxes, and an inline element that contains block-level descendants is treated as block-level.
 - `::before` and `::after` generate boxes from their `content` value. Strings and quotes are rendered, and counters render as 0.
 - Atomic inlines (`inline-block` and replaced elements) are Parley inline boxes sized by taffy. An absolutely positioned box inside inline content becomes an out-of-flow box placed at its static position from Parley, and absolutely or fixed positioned boxes inside an atomic inline are laid out by that inline.
@@ -102,7 +104,23 @@ Before boxes are built, `layout/table.rs` rewrites each table's styles so taffy'
 
 ### Fonts
 
-Only the bundled Ahem font (public domain, CC0) is registered, and every generic family maps to it. System fonts are off, so text has the same size on every machine and every glyph is 1em wide, which also makes `ch` 1em. Fonts from `@font-face` load from TrueType, OpenType and WOFF files. Only the rule from the highest cascade layer is loaded for a family, weight, style and stretch, and registering the same face again replaces the earlier font.
+System fonts are enabled by default, and `fontique` finds them through CoreText, fontconfig or DirectWrite. Generic families follow the system defaults. The Ahem font is always registered as `Ahem`.
+
+The `fonts` window option accepts `{ system?, faces?, generic? }`:
+
+- `system` defaults to true.
+- `faces` lists font file paths, and family names are read from the files. Missing files cause `createWindow` to throw a `TypeError`.
+- `generic` maps CSS generic family names to lists of family names. Fonts from this option take precedence over system defaults.
+
+When system fonts are off, a generic family without an explicit mapping falls through to `sans-serif`, and a `sans-serif` family without a matching font falls back to Ahem. This fallback also applies under WASI and on Linux systems without fontconfig, which is loaded with `dlopen`.
+
+Each distinct `fonts` value gets its own font collection per JavaScript thread, built on first text use when font files are read into memory. Frames and opened windows inherit their parent's collection, and collections are not freed. Fonts declared via `@font-face` and `FontFace` are shared across all collections in the thread. Scanning system fonts runs once per process and takes about 70 to 130 ms on the first window on macOS.
+
+`ex`, `ch`, `cap`, `ic`, `lh` and their root variants come from the first available font through skrifa. `line-height: normal` resolves to the font's ascent, descent and line gap, using `normal_line_height` in the Stylo fork's `FontMetricsProvider`. Loading a web font restyles the document. The tops and bottoms of text rectangles are rounded as Parley rounds line metrics.
+
+The `@chamdom/fonts-liberation` package (`packages/fonts-liberation`, not published) contains Liberation 2.1.5 (SIL OFL 1.1): Sans, Serif and Mono in four styles, metric-compatible with Arial, Times New Roman and Courier New. Passing this package as `fonts` maps `sans-serif`, `serif`, `monospace`, `system-ui` and `ui-sans-serif`/`ui-serif`/`ui-monospace` to them. It consists of 4.2 MB of TTF files (2.4 MB packed). The WPT runner passes this package with `system: false`, matching the WPT Docker environment.
+
+Approximations: form control sizes and `vertical-align` percentages still treat `line-height: normal` as 1.2em, and inputs are sized at 0.55em per character. Liberation lacks CJK glyphs; with Liberation only and system fonts off, CJK characters draw as missing-glyph boxes 0.75em wide, and `ic` falls back to 1em.
 
 ### Approximations
 
@@ -113,19 +131,40 @@ Only the bundled Ahem font (public domain, CC0) is registered, and every generic
 - An empty inline box or a `br` gets its position on the line from a zero-width marker character.
 - For SVG elements inside an outer `<svg>`, text is 1em per character, `textPath` runs straight from the first point of its path, and content inside `foreignObject` is not laid out.
 
+### Anchor positioning
+
+Stylo preserves `anchor()` and `anchor-size()` in computed values. The layout engine implements Stylo's `AnchorResolver` trait, and Stylo's `resolve_anchor_functions` replaces anchor functions in insets, margins and sizes (including inside `calc()`) with lengths or their fallbacks. When an anchor function has no fallback, the property computes to unset. Boxes that are not absolutely positioned receive their fallbacks when computed values are constructed. The servo build also uses `Stylist::resolve_position_try` for position options.
+
+After the initial layout pass, `crates/chamdom/src/layout/anchor.rs` re-lays out every anchored, absolutely positioned box using taffy's `compute_oof_layout_for_area`, processing inner containing blocks first.
+
+- Anchor resolution follows the specification rules for acceptable anchor elements, `anchor-scope` and tree-scoped name matching, preferring ancestor anchors.
+- Implicit anchors are supported for invokers of popovers and interest targets (reported by JavaScript via `setImplicitAnchor`), the parent `select` of a customizable select picker, and the originating element of a pseudo-element.
+- `position-area` constructs the 3x3 positioning grid and its default alignment. `anchor-center` alignment works through taffy hooks for the anchor center and overflow limit, with `stylo_taffy` mapping `anchor-center` to `center`.
+- `position-try-fallbacks`, `position-try-order` and `@position-try` evaluate options and apply the first option that fits. The selected option is recorded in each rendering update after scroll offsets are clamped.
+- Stored scroll offsets and scroll compensation for the default anchor apply when geometry APIs query the layout. Anchors' transforms are included, supporting `named-feature(anchor-position-follows-transforms)`. Within a scroll container, layout uses the scrollable containing block.
+- `anchored()` container queries and `container-type: anchored` from Level 2 of the spec work, and so does `position-anchor: match-parent`.
+- In `getComputedStyle`, insets, `width`, `height` and margins return used pixel values from layout, including for `::before` and `::after`. Other properties and `computedStyleMap` return the computed value with anchor functions replaced by lengths or their fallback values.
+- The customizable select picker uses its user agent `position-area` and fallbacks without special-case placement code, and `max-block-size: stretch` applies to it.
+- Top layer boxes use the initial containing block.
+
+Not done: multicolumn fragments, inline elements acting as anchors or containing blocks, viewport scrolling in right-to-left and vertical documents, scroll compensation during hit testing, and `position-visibility` (which computes but does not hide boxes).
+
+Along with anchor positioning, collapsed margins are handled for boxes with opposing block flows, and `position: relative` is supported on atomic inlines and inline elements.
+
 ### Geometry APIs
 
 - `getBoundingClientRect`, `getClientRects` (one rectangle per line for inline elements), `getBoxQuads`, `offsetTop`, `offsetLeft`, `offsetWidth`, `offsetHeight`, `offsetParent`, `clientTop`, `clientLeft`, `clientWidth`, `clientHeight`, `scrollWidth`, `scrollHeight`, `elementFromPoint`, `elementsFromPoint`, `checkVisibility` and `document.scrollingElement` read the layout. `HTMLElement.scrollParent` is an attribute, as the CSSOM View IDL defines it.
 - CSS transforms (`transform`, `scale`, `rotate`, `translate` and `transform-origin`) apply to `getBoundingClientRect`, `getClientRects` and `getBoxQuads`. `convertQuadFromNode`, `convertRectFromNode` and `convertPointFromNode` are on `Element`, `Text` and `Document` and return `DOMQuad` and `DOMPoint` objects.
 - `scrollWidth` and `scrollHeight` come from the scrollable overflow area of CSS Overflow 3. Zero-area boxes are skipped, the margins of flex and grid items count, and scroll containers add their padding around in-flow content. Sizes are measured from the scroll origin, so right-to-left boxes and reversed flex directions get negative scroll offsets.
 - `offsetTop` and `offsetLeft` are measured from the document when the `offsetParent` is a static `body`.
-- After layout, sticky boxes move with the current scroll position, and the geometry APIs report the moved position.
+- After layout, sticky boxes move with the current scroll position, within the scrollable overflow area when their scroll container is their parent, and the geometry APIs report the moved position.
 - Scroll snapping snaps the destination of programmatic scrolls. A user scroll gesture from the WPT test driver snaps when it ends, and every rendering update snaps the viewport again.
 - SVG elements inside an outer `<svg>` get a bounding box and a transform matrix, which the geometry APIs, hit testing (with `pointer-events`), `IntersectionObserver` and `ResizeObserver` use. SVG presentation attributes (`fill`, `stroke`, `x`, `y`, `width`, `cx`, `r`, `d` and others) are presentational hints and accept unitless lengths.
-- Hit testing follows the flat tree and finds text nodes. `Document` and `ShadowRoot` have `elementFromPoint` and `elementsFromPoint`; the second returns every box under the point in the paint order of each stacking context: positive `z-index` contexts first, then positioned boxes, in-flow boxes and negative `z-index` contexts. Hit testing applies CSS transforms, including 3D ones, in reverse to find the point, but it does not apply the offset of sticky boxes.
+- Hit testing follows the flat tree and finds text nodes. `Document` and `ShadowRoot` have `elementFromPoint` and `elementsFromPoint`; the second returns every box under the point in the paint order of each stacking context: positive `z-index` contexts first, then positioned boxes, in-flow boxes and negative `z-index` contexts. Hit testing applies CSS transforms, including 3D ones, in reverse to find the point, applies the scroll offsets of scroll containers and the offsets of sticky boxes, takes fixed boxes in viewport coordinates, and skips content clipped by overflow and points outside border radii. Inside a positioned box without `z-index`, stacking contexts take part in the order of the outer stacking context. `elementsFromPoint` drops an element only when it repeats the one just before it.
 - `caretPositionFromPoint` and `caretRangeFromPoint` find positions in text, including inside the values of `input` and `textarea`.
 - `MouseEvent.pageX` and `pageY` add the window's scroll offset to the client coordinates. During dispatch, `offsetX` and `offsetY` are relative to the padding edge of the target, or of the root `svg` for SVG content; otherwise they equal `pageX` and `pageY`.
-- `scroll`, `scrollTo`, `scrollBy` and `scrollIntoView` return a `Promise<ScrollResult>`. Smooth scrolling, from the `behavior` option or `scroll-behavior`, advances in rendering updates and fires `scroll` and `scrollend`. `scrollIntoView` follows the containing block chain, takes the `container` option, aligns along the scroller's writing mode and direction, honors `scroll-margin` and `scroll-padding`, and skips a `body` whose overflow applies to the viewport. Element scroll offsets are kept in JavaScript and shift the client rectangles of descendants; they do not move boxes in Rust. Window scrolling is clamped to the document's extent, which includes absolutely positioned boxes. Trusted arrow, Page Up, Page Down, Space, Home and End key presses scroll the nearest scroll container of the key event's target, or the viewport.
+- `scroll`, `scrollTo`, `scrollBy` and `scrollIntoView` return a `Promise<ScrollResult>`. Smooth scrolling, from the `behavior` option or `scroll-behavior`, advances in rendering updates and fires `scroll` and `scrollend`. `scrollIntoView` follows the containing block chain into same-origin parent frames, takes the `container` option, aligns along the scroller's writing mode and direction, honors `scroll-margin` and `scroll-padding`, and skips a `body` whose overflow applies to the viewport. Element scroll offsets are kept in JavaScript and shift the client rectangles of descendants; they do not move boxes in Rust. Window scrolling is clamped to the document's extent, which includes absolutely positioned boxes. Each rendering update clamps the scroll offsets of elements whose content shrank, firing `scroll` and `scrollend`. A smooth scroll that another one overtakes ends with a single `scrollend`, a removed scroller stops scrolling without events, and closing a window settles its scroll promises. The scroll size of `input` and `textarea` includes their text. Trusted arrow, Page Up, Page Down, Space, Home and End key presses scroll the nearest scroll container of the key event's target, or the viewport.
+- A scroll container that the user can scroll and that holds no keyboard-focusable content can be focused with `focus()` and Tab, but not by clicking, and its `tabIndex` stays -1. `focus()` without `preventScroll` scrolls the element to the center, and sequential navigation scrolls only when the element is out of view.
 - An iframe window first gets a viewport from the iframe's `width` and `height` attributes, 300 by 150 by default. Right after the frame opens, and again whenever the iframe's `style`, `width` or `height` attribute changes, the viewport is set to the iframe's content box in the parent's layout. A change after the frame opened also fires `resize` at the iframe window in the next rendering update. `screen` reports the top-level window's size.
 - `innerText` follows the HTML rendered text collection steps with computed `display`, `visibility`, `white-space-collapse` and `text-transform`. Collapsible spaces collapse across inline boundaries and are removed at the start and end of a line, the content of an atomic inline forms its own lines, and table cells and rows other than the last get a tab or a newline. Soft wraps are ignored, and `::first-line` and `::first-letter` are not applied.
 
@@ -154,11 +193,18 @@ Intersection rectangles are not clipped by ancestors' overflow.
 ## Animations
 
 - Animation values are computed in Rust. Each time an element's style is computed, its computed `animation-*` and `transition-*` values create, update or cancel its CSS animations and CSS transitions.
-- The current value of every animation goes into Stylo's cascade at the animation and transition levels, so `getComputedStyle` and layout see animated values. Keyframe values are computed again on top of the element's style each time, so `var()`, container units and `revert` resolve.
-- A transition starts from the style of the previous style change, or from `@starting-style`.
-- The Web Animations API is in JavaScript: `Animation`, `KeyframeEffect`, `CSSAnimation`, `CSSTransition`, `Element.animate()`, `getAnimations()`, the timing procedures and `commitStyles()`. `document.timeline` advances in each rendering update, which also runs pending play and pause tasks and sends animation events.
-- A document whose sheets contain `@keyframes`, `animation` or `transition` declarations, or whose `style` attributes mention them, schedules a rendering update after DOM changes, and that update computes the style of the whole document.
-- Approximations: animation events are sent without a microtask checkpoint before them, replaced animations are not removed, `CSSAnimation.getKeyframes()` returns an empty array, and the before-change style is the last computed style instead of one recomputed at the current time. Because styles are computed on demand, the first time an element's style is computed counts as its style change.
+- The current value of every animation enters Stylo's cascade at the animation and transition levels, so `getComputedStyle` and layout see animated values. Keyframe values are recomputed over the element's style on each pass, resolving `var()`, container units and `revert`.
+- A transition starts from the style of the previous style change, or from `@starting-style`. The before-change style is the previous base style with animation values at the current time reapplied. The after-change style inherits the parent's after-change style. A CSS transition's timing function becomes the effect's easing.
+- Replaced animations are removed, dispatching a `remove` event and supporting `persist()` and `replaceState`. `commitStyles()` covers the inclusive active interval and includes removed animations.
+- `iterationComposite: accumulate` is supported.
+- `CSSAnimation.getKeyframes()` returns the computed `@keyframes` values, merging keyframes that share an offset, easing and composite mode, and filling in missing 0% and 100% keyframes.
+- Scroll-driven animations are implemented in `impl/scroll-timelines.ts`. `ScrollTimeline` and `ViewTimeline` (with `subject`, `inset`, `startOffset` and `endOffset`) snapshot progress during each rendering update from current scroll offsets and layout, passing that state to Rust.
+- Progress-based timing from Web Animations 2 includes `CSSNumberish` times as percent `CSSUnitValue` objects, normalized timing, intrinsic iteration durations, auto-aligned start times, `rangeStart`, `rangeEnd`, `overallProgress` and `timeline.duration`.
+- CSS scroll timeline properties are supported: `animation-timeline` (`auto`, `none`, timeline names, `scroll()` and `view()`), `scroll-timeline-*`, `view-timeline-*`, `timeline-scope`, `animation-range-*`, and timeline offsets in keyframes. Named timelines resolve by searching ancestors first, then selecting the last declared timeline in tree order within the nearest scope.
+- The Web Animations API is implemented in JavaScript: `Animation`, `KeyframeEffect`, `CSSAnimation`, `CSSTransition`, `Element.animate()`, `getAnimations()`, the timing procedures and `commitStyles()`. `document.timeline` advances in each rendering update, which also runs pending play and pause tasks and dispatches animation events.
+- Animation events fire after a microtask checkpoint, ordered by scheduled time, with playback events dispatched before CSS events, followed by composite order. In Node, which cannot drain microtasks mid-task, this checkpoint is emulated by chaining 64 microtasks in documents that run animations.
+- Documents containing `@keyframes`, `animation` or `transition` declarations in their sheets, or mentioning them in `style` attributes, schedule a rendering update after DOM changes, restyling the whole document.
+- Approximations: the first style computation of an element counts as its style change, a running animation restyles and lays out the whole document on every frame, `animation-trigger` is not implemented, sticky and SVG view timeline subjects are unsupported, and timeline name scoping inside shadow trees or timelines declared on pseudo-elements are not supported.
 
 ## Results
 
@@ -168,11 +214,23 @@ The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elemen
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 235,363 / 237,310 | 156,412 / 221,031 |
-| The 2,576 CSS and observer files | 50,980 / 51,445   | 28,391 / 47,890   |
-| The 1,186 CSS `parsing/` files   | 31,849 / 32,010   | 18,423 / 31,882   |
+| All 9,153 files                  | 235,572 / 237,310 | 156,412 / 221,031 |
+| The 2,576 CSS and observer files | 51,005 / 51,445   | 28,391 / 47,890   |
+| The 1,186 CSS `parsing/` files   | 31,850 / 32,010   | 18,423 / 31,882   |
 
-The subtest totals differ between engines because some tests generate one subtest per supported CSS property. chamdom runs in an 800 by 600 window, as wptrunner does; the jsdom column was measured earlier with jsdom's default 1024 by 768.
+The subtest totals differ between engines because some tests generate one subtest per supported CSS property. chamdom runs in an 800 by 600 window, as wptrunner does, with the Liberation fonts and system fonts off; the jsdom column was measured earlier with jsdom's default 1024 by 768.
+
+These folders are checked out but not in the default run:
+
+| Folder                    | chamdom         |
+| ------------------------- | --------------- |
+| `web-animations`          | 4,014 / 4,129   |
+| `css/css-animations`      | 1,279 / 1,326   |
+| `css/css-transitions`     | 3,063 / 3,234   |
+| `scroll-animations`       | 1,277 / 2,117   |
+| `css/css-anchor-position` | 13,483 / 13,556 |
+
+Most of the remaining `scroll-animations` failures are the `animation-trigger` tests.
 
 ### Benchmarks
 
@@ -190,7 +248,6 @@ happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zer
 
 - `:hover` and `:active` do not follow events dispatched from scripts.
 - Restyle and relayout are not incremental, and a running animation restyles and lays out the document every frame.
-- Scroll-driven animation timelines and iteration composite are missing, and the animation approximations above remain.
-- Anchor positioning is missing, apart from the placement of the select picker.
-- Hit testing ignores the offset of sticky boxes.
+- The animation approximations above remain, and `animation-trigger` is missing.
+- Anchor positioning does not handle multicolumn fragments, inline anchors or inline containing blocks, or viewport scrolling in right-to-left and vertical documents. Hit testing ignores the scroll compensation of anchored boxes, and `position-visibility` does not hide boxes.
 - Custom highlights are registered but not painted.
