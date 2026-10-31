@@ -1815,7 +1815,7 @@ impl Tree {
         self.pseudo_style(element, *pseudo, &primary)
     }
 
-    fn pseudo_style(
+    pub(crate) fn pseudo_style(
         &self,
         element: NodeId,
         pseudo: PseudoElement,

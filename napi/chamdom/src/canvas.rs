@@ -875,6 +875,13 @@ pub fn drawable_set_context(element: u32, context: u32, clean: bool) {
 }
 
 #[napi(catch_unwind)]
+pub fn drawable_set_source(element: u32, url: Option<String>) {
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| tree.set_drawable_source(element, url));
+    }
+}
+
+#[napi(catch_unwind)]
 pub fn drawable_set_frame(element: u32, document: u32, clean: bool) {
     if let Some(element) = NodeId::new(element) {
         with(|tree| {
