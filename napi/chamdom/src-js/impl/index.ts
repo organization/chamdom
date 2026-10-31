@@ -159,6 +159,7 @@ import {
   elementReferenceChanged,
   interestAttributeChanged,
   invokerActivation,
+  pointerRemoved,
   popoverImplementations,
 } from './popover.ts'
 import { forgetPickers } from './picker.ts'
@@ -968,6 +969,7 @@ hooks.removedFromLog = (node, parent, previous, next) => {
     disconnected(node)
     noteRemovedNode(node)
     focusRemoved(node, parent)
+    pointerRemoved(node, parent)
     mediaRemoved(node)
   }
   pictureChildRemoved(node, parent, next)
