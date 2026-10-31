@@ -168,6 +168,27 @@ const FileList = {
   get_length: (_: Realm, self: Platform) => StateImpl.state(self as FileListImpl).files.length,
 }
 
+function textEncoding(label: string | undefined): string | null {
+  try {
+    return label === undefined ? null : new TextDecoder(label).encoding
+  } catch {
+    return null
+  }
+}
+
+function decodeText(bytes: Uint8Array, label: string | undefined, type: string): string {
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type)?.[1]
+  let encoding = textEncoding(label) ?? textEncoding(charset) ?? 'utf-8'
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    encoding = 'utf-8'
+  } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    encoding = 'utf-16be'
+  } else if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    encoding = 'utf-16le'
+  }
+  return new TextDecoder(encoding).decode(bytes)
+}
+
 interface ReaderState {
   realm: Realm
   readyState: number
@@ -212,7 +233,9 @@ function read(
     }
     const bytes = Buffer.from(buffer)
     const progress = { lengthComputable: true, loaded: bytes.length, total: bytes.length }
-    fire(R, target, 'progress', progress, IFACE.ProgressEvent)
+    if (bytes.length > 0) {
+      fire(R, target, 'progress', progress, IFACE.ProgressEvent)
+    }
     hooks.setTimeout(R, () => finish(buffer, bytes, progress), 0)
   }
   const finish = (buffer: ArrayBuffer, bytes: Buffer, progress: Record<string, unknown>): void => {
@@ -227,7 +250,7 @@ function read(
         state.result = bytes.toString('latin1')
         break
       case 'text':
-        state.result = new TextDecoder(encoding ?? 'utf-8').decode(bytes)
+        state.result = decodeText(bytes, encoding, host.type)
         break
       default:
         state.result = `data:${host.type === '' ? 'application/octet-stream' : host.type};base64,${bytes.toString('base64')}`
@@ -235,7 +258,7 @@ function read(
     state.readyState = 2
     fire(R, target, 'load', progress, IFACE.ProgressEvent)
     if (state.readyState !== 1) {
-      fire(R, target, 'loadend', progress, IFACE.ProgressEvent)
+      hooks.setTimeout(R, () => fire(R, target, 'loadend', progress, IFACE.ProgressEvent), 0)
     }
   }
   const fail = (error: unknown): void => {
@@ -278,7 +301,9 @@ const FileReader = {
     state.result = null
     const target = objectOf(self as FileReaderImpl)
     fire(R, target, 'abort', {}, IFACE.ProgressEvent)
-    fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
+    if (state.readyState !== 1) {
+      fire(R, target, 'loadend', {}, IFACE.ProgressEvent)
+    }
   },
   get_readyState: (_: Realm, self: Platform) => readerState(self).readyState,
   get_result: (_: Realm, self: Platform) => readerState(self).result,
