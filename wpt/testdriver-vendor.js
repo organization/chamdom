@@ -11,12 +11,16 @@
 
   const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
 
-  function containsFocus(node) {
+  function deepActiveElement() {
     let active = document.activeElement
     while (active?.shadowRoot?.activeElement) {
       active = active.shadowRoot.activeElement
     }
-    for (let current = active; current !== null; current = flatParent(current)) {
+    return active
+  }
+
+  function containsFocus(node) {
+    for (let current = deepActiveElement(); current !== null; current = flatParent(current)) {
       if (current === node) {
         return true
       }
@@ -25,16 +29,18 @@
   }
 
   function focusFrom(target) {
+    const before = deepActiveElement()
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
         continue
       }
       node.focus({ preventScroll: true })
-      if (node.matches(':focus-within') || containsFocus(node)) {
+      const after = deepActiveElement()
+      if (after === node || (containsFocus(node) && (after !== before || node.shadowRoot?.delegatesFocus))) {
         return
       }
     }
-    document.activeElement?.blur()
+    deepActiveElement()?.blur()
   }
 
   const contains = (element, x, y) => {
