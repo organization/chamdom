@@ -109,6 +109,13 @@ function focusContainers(document: number): void {
     }
     state.activeElement = frame.element
     withFocus.add(parent)
+    if (
+      previous !== 0 &&
+      namespaceOf(previous) === NS_HTML &&
+      ['iframe', 'frame'].includes(elementLocalName(previous))
+    ) {
+      blurFrameContents(previous)
+    }
     if (previous !== 0) {
       fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
       fire(
@@ -191,6 +198,9 @@ function setFocus(R: Realm, document: number, target: number): void {
     withFocus.add(document)
   }
   if (old === target) {
+    if (target !== 0) {
+      focusContainers(document)
+    }
     return
   }
   if (old !== 0) {
@@ -798,10 +808,51 @@ export function navigateSequentially(R: Realm, document: number, backward: boole
     marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
       ? marked
       : focused
-  const next = sequentialCandidate(document, elements, start, backward)
+  const next = navigableCandidate(document, elements, start, backward)
   if (next !== 0) {
-    focus(R, next, {})
+    focus(realmOfNode(next), next, {})
   } else if (focused !== 0) {
     blur(R, focused)
+  }
+}
+
+function navigableCandidate(document: number, elements: number[], start: number, backward: boolean): number {
+  let from = start
+  for (;;) {
+    const candidate = sequentialCandidate(document, elements, from, backward)
+    if (candidate === 0) {
+      const frame = frameOf(document)
+      if (frame === undefined) {
+        return 0
+      }
+      const parent = ownerDocumentOf(frame.element)
+      return navigableCandidate(parent, flatTreeElements(parent), frame.element, backward)
+    }
+    const inner = contentDocument(candidate)
+    if (inner === 0 || documentElementOf(inner) === 0) {
+      return candidate
+    }
+    const nested = innerCandidate(inner, backward)
+    if (nested !== 0) {
+      return nested
+    }
+    from = candidate
+  }
+}
+
+function innerCandidate(document: number, backward: boolean): number {
+  const elements = flatTreeElements(document)
+  let from = 0
+  for (;;) {
+    const candidate = sequentialCandidate(document, elements, from, backward)
+    const inner = candidate === 0 ? 0 : contentDocument(candidate)
+    if (candidate === 0 || inner === 0 || documentElementOf(inner) === 0) {
+      return candidate
+    }
+    const nested = innerCandidate(inner, backward)
+    if (nested !== 0) {
+      return nested
+    }
+    from = candidate
   }
 }
