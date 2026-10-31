@@ -916,8 +916,20 @@ impl TreeSink for Sink {
     }
 
     fn set_quirks_mode(&self, mode: ParserQuirksMode) {
-        self.tree().store.document_mut(self.document).quirks_mode = match mode {
+        let mut tree = self.tree();
+        let empty_system_id = tree
+            .children(self.document)
+            .find(|&child| tree.node_type(child) == NodeType::DocumentType)
+            .is_some_and(|doctype| {
+                let doctype = tree.doctype(doctype);
+                let public_id = doctype.public_id.to_ascii_lowercase();
+                doctype.system_id.is_empty()
+                    && (public_id.starts_with("-//w3c//dtd html 4.01 frameset//")
+                        || public_id.starts_with("-//w3c//dtd html 4.01 transitional//"))
+            });
+        tree.store.document_mut(self.document).quirks_mode = match mode {
             ParserQuirksMode::Quirks => QuirksMode::Quirks,
+            ParserQuirksMode::LimitedQuirks if empty_system_id => QuirksMode::Quirks,
             ParserQuirksMode::LimitedQuirks => QuirksMode::LimitedQuirks,
             ParserQuirksMode::NoQuirks => QuirksMode::NoQuirks,
         };
