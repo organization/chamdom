@@ -10,7 +10,7 @@ import { fire } from './events.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
-import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
+import { flatParent, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -155,7 +155,13 @@ export function activeElements(): Set<number> {
         if (kindOf(ancestor) === ELEMENT_NODE) {
           active.add(ancestor)
         }
+        if (inTopLayer(ancestor)) {
+          break
+        }
       }
+    }
+    if (inTopLayer(node)) {
+      break
     }
   }
   return active
