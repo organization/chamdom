@@ -2654,16 +2654,6 @@
     "total": 0,
     "status": "ERROR"
   },
-  "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials-setTimeout.sub.html": {
-    "pass": 1,
-    "total": 12,
-    "status": "TIMEOUT"
-  },
-  "html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-credentials.sub.html": {
-    "pass": 1,
-    "total": 12,
-    "status": "TIMEOUT"
-  },
   "html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html": {
     "pass": 4,
     "total": 6
@@ -2856,10 +2846,6 @@
   "intersection-observer/root-margin.html": {
     "pass": 1,
     "total": 5
-  },
-  "intersection-observer/same-origin-grand-child-iframe.sub.html": {
-    "pass": 0,
-    "total": 1
   },
   "intersection-observer/scroll-and-root-margin.html": {
     "pass": 0,
