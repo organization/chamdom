@@ -40,6 +40,7 @@ interface FaceState {
   resolve: (face: object) => void
   reject: (error: unknown) => void
   sets: Set<SetState>
+  font: Uint8Array | null
 }
 
 interface SetState {
@@ -47,6 +48,8 @@ interface SetState {
   document: number
   added: object[]
   css: Map<string, object>
+  order: object[]
+  winners: Map<string, object>
   pending: number
   ready: Promise<object> | null
   resolveReady: ((value: object) => void) | null
@@ -128,6 +131,7 @@ function settle(state: FaceState, face: object, ok: boolean): void {
     state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`))
   }
   for (const set of state.sets) {
+    restoreWinners(set)
     set.pending--
     if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
       const resolveReady = set.resolveReady
@@ -187,13 +191,33 @@ function sfntOf(bytes: Uint8Array): Uint8Array | null {
   return sfnt
 }
 
-function register(state: FaceState, bytes: Uint8Array | null): boolean {
-  const font = bytes === null ? null : sfntOf(bytes)
-  if (font === null) {
+const registered = new Map<string, object>()
+
+const faceKey = (state: FaceState): string => JSON.stringify([state.family, ...numericDescriptors(state.descriptors)])
+
+function registerFace(face: object, font: Uint8Array): boolean {
+  const state = faceState(face as Platform)
+  const [weight, style, stretch] = numericDescriptors(state.descriptors)
+  if (!binding.registerFont(state.family, font, weight, style, stretch)) {
     return false
   }
-  const [weight, style, stretch] = numericDescriptors(state.descriptors)
-  return binding.registerFont(state.family, font, weight, style, stretch)
+  state.font = font
+  registered.set(faceKey(state), face)
+  return true
+}
+
+function register(face: object, bytes: Uint8Array | null): boolean {
+  const font = bytes === null ? null : sfntOf(bytes)
+  return font !== null && registerFace(face, font)
+}
+
+function restoreWinners(set: SetState): void {
+  for (const [key, face] of set.winners) {
+    const font = faceState(face as Platform).font
+    if (font !== null && registered.get(key) !== face) {
+      registerFace(face, font)
+    }
+  }
 }
 
 function startLoad(face: object): void {
@@ -214,7 +238,7 @@ function startLoad(face: object): void {
       } catch {
         continue
       }
-      if (register(state, await fetchFont(R, url))) {
+      if (register(face, await fetchFont(R, url))) {
         return true
       }
     }
@@ -224,7 +248,7 @@ function startLoad(face: object): void {
     R,
     () => {
       if (typeof state.source !== 'string') {
-        settle(state, face, register(state, state.source))
+        settle(state, face, register(face, state.source))
         return
       }
       void load(state.source).then((ok) => settle(state, face, ok))
@@ -270,6 +294,7 @@ function createFace(
     resolve,
     reject,
     sets: new Set(),
+    font: null,
   }
   return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget)
 }
@@ -314,20 +339,28 @@ export function syncFontFaces(document: number): void {
   }
   const state = setState((set ?? fontsOf(R, document)) as Platform)
   state.stamp = stamp
+  state.order = []
+  state.winners = new Map()
   for (const rule of binding.fontFaces(document)) {
     const key = `${rule.sheet}\u0000${rule.text}`
-    if (state.css.has(key)) {
-      continue
+    let face = state.css.get(key)
+    if (face === undefined) {
+      const parsed = parseRule(rule.text)
+      if (parsed === null) {
+        continue
+      }
+      face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
+      faceState(face as Platform).sets.add(state)
+      state.css.set(key, face)
     }
-    const parsed = parseRule(rule.text)
-    if (parsed === null) {
-      continue
-    }
-    const face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
-    faceState(face as Platform).sets.add(state)
-    state.css.set(key, face)
+    state.order.push(face)
+    state.winners.delete(faceKey(faceState(face as Platform)))
+    state.winners.set(faceKey(faceState(face as Platform)), face)
+  }
+  for (const face of state.winners.values()) {
     startLoad(face)
   }
+  restoreWinners(state)
 }
 
 export function fontsOf(R: Realm, document: number): object {
@@ -338,6 +371,8 @@ export function fontsOf(R: Realm, document: number): object {
       document,
       added: [],
       css: new Map(),
+      order: [],
+      winners: new Map(),
       pending: 0,
       ready: null,
       resolveReady: null,
@@ -422,7 +457,19 @@ function familiesOf(R: Realm, font: string): string[] | null {
 function members(self: Platform): object[] {
   const state = setState(self)
   syncFontFaces(state.document)
-  return [...state.css.values(), ...state.added]
+  return [...state.order, ...state.added]
+}
+
+function matchingFaces(self: Platform, families: string[]): object[] {
+  const winners = new Map<string, object>()
+  for (const face of members(self)) {
+    const state = faceState(face as Platform)
+    if (families.includes(state.family)) {
+      winners.delete(faceKey(state))
+      winners.set(faceKey(state), face)
+    }
+  }
+  return [...winners.values()]
 }
 
 const FontFaceSet = {
@@ -475,7 +522,7 @@ const FontFaceSet = {
     if (families === null) {
       return R.intrinsics.Promise.reject(domException(R, 'SyntaxError', `'${font}' is not a valid font.`))
     }
-    const matching = members(self).filter((face) => families.includes(faceState(face as Platform).family))
+    const matching = matchingFaces(self, families)
     for (const face of matching) {
       startLoad(face)
     }
@@ -488,9 +535,7 @@ const FontFaceSet = {
     if (families === null) {
       throw domException(R, 'SyntaxError', `'${font}' is not a valid font.`)
     }
-    return members(self)
-      .filter((face) => families.includes(faceState(face as Platform).family))
-      .every((face) => faceState(face as Platform).status === 'loaded')
+    return matchingFaces(self, families).every((face) => faceState(face as Platform).status === 'loaded')
   },
 }
 
