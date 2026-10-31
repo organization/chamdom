@@ -454,6 +454,18 @@ fn radii(style: &ComputedValues, area: Rect) -> RoundedRectRadii {
     radii
 }
 
+pub(super) fn outside_border_radius(item: &LayoutBox, x: f32, y: f32) -> bool {
+    let area = Rect::new(
+        f64::from(item.origin.x),
+        f64::from(item.origin.y),
+        f64::from(item.origin.x + item.layout.size.width),
+        f64::from(item.origin.y + item.layout.size.height),
+    );
+    let radii = radii(&item.style, area);
+    is_rounded(&radii)
+        && !RoundedRect::from_rect(area, radii).contains(Point::new(f64::from(x), f64::from(y)))
+}
+
 fn is_rounded(radii: &RoundedRectRadii) -> bool {
     radii.top_left > 0.0
         || radii.top_right > 0.0
