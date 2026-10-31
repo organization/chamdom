@@ -16,6 +16,7 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
 import { bodyOf } from './document.ts'
+import { getAttributeValue } from './element.ts'
 import { isInert } from './focus.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
@@ -687,6 +688,37 @@ function scrollEdges(id: number, property: string, basis: [number, number]): num
     }
     return value.endsWith('%') ? (length * basis[index % 2 === 0 ? 1 : 0]) / 100 : length
   })
+}
+
+function indicatedElement(document: number, fragment: string): number {
+  const byId = fragment === '' ? 0 : binding.elementById(document, fragment)
+  if (byId !== 0) {
+    return byId
+  }
+  for (let id = following(document, document); id !== 0; id = following(id, document)) {
+    if (isHTML(id, 'a') && getAttributeValue(id, 'name') === fragment) {
+      return id
+    }
+  }
+  return 0
+}
+
+export function scrollToFragment(R: Realm, document: number, fragment: string): void {
+  let target = indicatedElement(document, fragment)
+  if (target === 0) {
+    let decoded = fragment
+    try {
+      decoded = decodeURIComponent(fragment)
+    } catch {}
+    target = decoded === fragment ? 0 : indicatedElement(document, decoded)
+    if (target === 0 && (fragment === '' || decoded.toLowerCase() === 'top')) {
+      ;(hooks.defaultView(document) as { scrollTo(x: number, y: number): void } | null)?.scrollTo(0, 0)
+      return
+    }
+  }
+  if (target !== 0) {
+    scrollIntoView(R, target, { block: 'start', inline: 'nearest' })
+  }
 }
 
 function scrollIntoView(R: Realm, id: number, arg: unknown): void {
