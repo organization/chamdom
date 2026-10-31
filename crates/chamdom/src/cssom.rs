@@ -69,27 +69,27 @@ fn property(name: &str) -> Option<PropertyId> {
     PropertyId::parse_enabled_for_all_content(name).ok()
 }
 
-fn declaration_names(css: &str, quirks: QuirksMode) -> Vec<String> {
-    parse(css, quirks)
+pub(crate) fn block_names(block: &PropertyDeclarationBlock) -> Vec<String> {
+    block
         .declarations()
         .iter()
         .map(|declaration| declaration.id().name().into_owned())
         .collect()
 }
 
-fn declaration_value(css: &str, name: &str, quirks: QuirksMode) -> String {
+pub(crate) fn block_value(block: &PropertyDeclarationBlock, name: &str) -> String {
     let Some(id) = property(name) else {
         return String::new();
     };
     let mut value = String::new();
-    parse(css, quirks)
+    block
         .property_value_to_css(&id, &mut value)
         .expect("writing to a String does not fail");
     value
 }
 
-fn declaration_important(css: &str, name: &str, quirks: QuirksMode) -> bool {
-    property(name).is_some_and(|id| parse(css, quirks).property_priority(&id).important())
+pub(crate) fn block_important(block: &PropertyDeclarationBlock, name: &str) -> bool {
+    property(name).is_some_and(|id| block.property_priority(&id).important())
 }
 
 pub(crate) fn declaration_set(
@@ -227,15 +227,15 @@ impl Tree {
     }
 
     pub fn style_names(&self, context: NodeId, css: &str) -> Vec<String> {
-        declaration_names(css, self.quirks_for(context))
+        block_names(&parse(css, self.quirks_for(context)))
     }
 
     pub fn style_value(&self, context: NodeId, css: &str, name: &str) -> String {
-        declaration_value(css, name, self.quirks_for(context))
+        block_value(&parse(css, self.quirks_for(context)), name)
     }
 
     pub fn style_important(&self, context: NodeId, css: &str, name: &str) -> bool {
-        declaration_important(css, name, self.quirks_for(context))
+        block_important(&parse(css, self.quirks_for(context)), name)
     }
 
     pub fn style_set(

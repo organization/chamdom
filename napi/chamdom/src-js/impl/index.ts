@@ -144,6 +144,7 @@ import { renderingImplementations, renderingWanted, scheduleRendering } from './
 import {
   CSS,
   CSSFontFaceDescriptors,
+  CSSPageDescriptors,
   CSSPositionTryDescriptors,
   CSSStyleDeclaration,
   CSSStyleProperties,
@@ -596,6 +597,7 @@ implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarku
 implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
 implementations.CSSStyleProperties = CSSStyleProperties
 implementations.CSSFontFaceDescriptors = CSSFontFaceDescriptors
+implementations.CSSPageDescriptors = CSSPageDescriptors
 implementations.CSSPositionTryDescriptors = CSSPositionTryDescriptors
 implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
 const loadingAttribute = {
