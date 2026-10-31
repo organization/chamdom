@@ -1470,7 +1470,7 @@ impl Context2D {
                 let byte = caret::index_at(layout, (first - shift) as f32, y);
                 vec![caret::byte_to_utf16(content, byte) as f64]
             }
-            1 => caret::range_rects(layout, to_byte(first)..to_byte(second), None)
+            1 => caret::range_rects(layout, to_byte(first)..to_byte(second), None, false)
                 .into_iter()
                 .flat_map(|[x, y, width, height]| {
                     [
@@ -1491,7 +1491,7 @@ impl Context2D {
             }
             _ => {
                 let range = to_byte(first)..to_byte(second);
-                let mut clusters: Vec<[f64; 4]> = caret::visual_clusters(layout)
+                let mut clusters: Vec<[f64; 4]> = caret::visual_clusters(layout, false)
                     .into_iter()
                     .filter(|placed| {
                         let text = placed.cluster.text_range();

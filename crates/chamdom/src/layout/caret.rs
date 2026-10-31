@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use parley::{Cluster, Cursor, Layout as TextLayout, OverflowWrap, PositionedLayoutItem};
+use parley::{
+    Cluster, Cursor, FontMetrics, Layout as TextLayout, OverflowWrap, PositionedLayoutItem,
+};
 
 use html5ever::{local_name, ns};
 
@@ -61,7 +63,11 @@ pub(crate) struct PlacedCluster<'a> {
     pub descent: f32,
 }
 
-pub(crate) fn visual_clusters(layout: &TextLayout<u32>) -> Vec<PlacedCluster<'_>> {
+pub(crate) fn content_area(metrics: &FontMetrics) -> (f32, f32) {
+    (metrics.ascent.round(), metrics.descent.round())
+}
+
+pub(crate) fn visual_clusters(layout: &TextLayout<u32>, quantize: bool) -> Vec<PlacedCluster<'_>> {
     let mut placed = Vec::new();
     for line in layout.lines() {
         let mut previous = None;
@@ -75,6 +81,11 @@ pub(crate) fn visual_clusters(layout: &TextLayout<u32>) -> Vec<PlacedCluster<'_>
             }
             previous = Some(run.index());
             let metrics = run.font_metrics();
+            let (ascent, descent) = if quantize {
+                content_area(metrics)
+            } else {
+                (metrics.ascent, metrics.descent)
+            };
             let mut x = glyph_run.offset();
             for cluster in run.visual_clusters() {
                 let advance = cluster.advance();
@@ -82,8 +93,8 @@ pub(crate) fn visual_clusters(layout: &TextLayout<u32>) -> Vec<PlacedCluster<'_>
                     cluster,
                     x,
                     baseline: glyph_run.baseline(),
-                    ascent: metrics.ascent,
-                    descent: metrics.descent,
+                    ascent,
+                    descent,
                 });
                 x += advance;
             }
@@ -96,12 +107,13 @@ pub(crate) fn range_rects(
     layout: &TextLayout<u32>,
     range: Range<usize>,
     brush: Option<u32>,
+    quantize: bool,
 ) -> Vec<[f32; 4]> {
     let mut rects: Vec<[f32; 4]> = Vec::new();
     let mut caret = None;
     let mut metrics = None;
     let mut previous: Option<bool> = None;
-    for placed in visual_clusters(layout) {
+    for placed in visual_clusters(layout, quantize) {
         let cluster = &placed.cluster;
         if brush.is_some_and(|brush| cluster.style().brush != brush) {
             previous = None;
@@ -254,7 +266,7 @@ impl Tree {
         };
         let control = control_text(item, value, wrap, scroll, layout.key.font_set);
         let range = utf16_to_byte(value, start as usize)..utf16_to_byte(value, end as usize);
-        let mut rects = range_rects(&control.text, range.clone(), None);
+        let mut rects = range_rects(&control.text, range.clone(), None, true);
         if rects.is_empty() && range.is_empty() {
             rects.push([0.0, 0.0, 0.0, line_height(&item.style)]);
         }
@@ -425,7 +437,7 @@ impl Tree {
         let data = self.data(node);
         let range =
             base + utf16_to_byte(data, start as usize)..base + utf16_to_byte(data, end as usize);
-        range_rects(text, range, Some(node.get()))
+        range_rects(text, range, Some(node.get()), true)
             .into_iter()
             .map(|[x, y, width, height]| {
                 let [x, y, width, height] = text_rect(item, x, y, width, height);
