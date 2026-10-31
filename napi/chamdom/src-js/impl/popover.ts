@@ -1246,6 +1246,7 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
       stepSelect(global, node, init.key === 'ArrowDown')
     } else if (state.type === 'keydown' && init.key === 'Tab') {
       setActivated(0, false)
+      setPointedElement('active', ownerDocumentOf(node), 0)
       navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
     } else if (state.type === 'keydown' && init.key === ' ' && keyboardActivatable(node, true) && !isDisabled(node)) {
       setActivated(node, true)
