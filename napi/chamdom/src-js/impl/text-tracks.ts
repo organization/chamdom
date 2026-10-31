@@ -1,12 +1,13 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
+import { potentialCORS, resourceRequest } from '../loader.ts'
 import { NS_HTML, elementLocalName, namespaceOf } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { originOf, parseURL } from './document.ts'
+import { parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { decodeDataUrl } from './fetch.ts'
@@ -51,6 +52,7 @@ interface TrackState {
   cueList: object | null
   activeList: object | null
   processing: boolean
+  topPending: boolean
   url: string | null
   loads: number
 }
@@ -134,6 +136,7 @@ function newTrack(kind: string, label: string, language: string, element: number
     cueList: null,
     activeList: null,
     processing: false,
+    topPending: false,
     url: null,
     loads: 0,
   }
@@ -272,12 +275,22 @@ function startProcessing(R: Realm, track: TrackState): void {
     if (track.readiness === LOADING) {
       abortLoad(R, track)
     } else {
-      awaitStableState(() => top(R, track))
+      scheduleTop(R, track)
     }
     return
   }
   track.processing = true
-  awaitStableState(() => top(R, track))
+  scheduleTop(R, track)
+}
+
+function scheduleTop(R: Realm, track: TrackState): void {
+  if (!track.topPending) {
+    track.topPending = true
+    awaitStableState(() => {
+      track.topPending = false
+      top(R, track)
+    })
+  }
 }
 
 function abortLoad(R: Realm, track: TrackState): void {
@@ -293,7 +306,7 @@ function settle(R: Realm, track: TrackState, readiness: number): void {
     advanceReadyState(R, media)
   }
   if (track.mode !== 'disabled' && trackURL(track.element) !== track.url) {
-    awaitStableState(() => top(R, track))
+    scheduleTop(R, track)
   }
 }
 
@@ -307,16 +320,11 @@ async function fetchText(R: Realm, element: number, url: string): Promise<string
   } else if (R.loadBinary !== undefined) {
     bytes = R.loadBinary(url)
   } else if (R.fetchResource !== undefined && R.loadSubresources && /^https?:/.test(url)) {
-    const origin = URL.parse(originOf(ownerDocumentOf(element)))?.origin
-    const sameOrigin = (href: string): boolean => URL.parse(href)?.origin === origin
     const parent = parentOf(element)
-    const fallback = parent === 0 || getAttributeValue(parent, 'crossorigin') === null
-    if (fallback && !sameOrigin(url)) {
-      return null
-    }
-    const result = await R.fetchResource(url, wrap(element), R.requests.signal).catch(() => null)
-    const urls = result === null || result instanceof Uint8Array ? [] : (result.urls ?? [])
-    bytes = fallback && !urls.every(sameOrigin) ? null : resourceBody(result)
+    const cors = potentialCORS(parent === 0 ? null : getAttributeValue(parent, 'crossorigin'), true)
+    const request = resourceRequest(ownerDocumentOf(element), url, '', undefined, undefined, cors)
+    const result = await R.fetchResource(url, wrap(element), R.requests.signal, request).catch(() => null)
+    bytes = resourceBody(result)
   }
   return bytes === null ? null : new TextDecoder().decode(bytes)
 }
@@ -457,7 +465,7 @@ export function trackAttributeChanged(
       abortLoad(R, track)
     }
   } else if (trackURL(id) !== track.url) {
-    awaitStableState(() => top(R, track))
+    scheduleTop(R, track)
   }
 }
 
