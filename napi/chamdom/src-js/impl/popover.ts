@@ -1213,7 +1213,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
     processPendingCapture(R, pointerId, init)
   }
   if (state.type === 'keydown' && init.key === 'Escape' && notCanceled && windowFullyActive(global)) {
-    processCloseWatchers(global)
+    if (!loseAllInterest(global, node === 0 ? R.document : ownerDocumentOf(node))) {
+      processCloseWatchers(global)
+    }
   }
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
@@ -1521,6 +1523,16 @@ function resetInterestState(source: number): void {
   state.explicit = false
   state.gain = null
   state.lose = null
+}
+
+function loseAllInterest(R: Realm, document: number): boolean {
+  const active = [...interestSources].filter(([, source]) => ownerDocumentOf(source) === document).reverse()
+  for (const [target, source] of active) {
+    if (interestSources.get(target) === source) {
+      loseInterest(R, source, target, false, true)
+    }
+  }
+  return active.length > 0
 }
 
 export function interestAttributeChanged(id: number, name: string): void {
