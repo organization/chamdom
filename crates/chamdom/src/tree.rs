@@ -162,6 +162,7 @@ pub struct DocumentRecord {
     pub scripting: bool,
     pub declarative_shadow_roots: bool,
     pub page_color_schemes: u8,
+    pub fonts: u32,
     pub fallback_base: Option<UrlExtraData>,
     pub base_override: Option<UrlExtraData>,
     pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,

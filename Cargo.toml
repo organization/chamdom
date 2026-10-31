@@ -21,7 +21,8 @@ html5ever = "0.40.1"
 icu_properties = "2.3.0"
 memchr = "2.8.3"
 memchr-n = "=0.1.9"
-parley = { version = "=0.12.0", default-features = false, features = ["std"] }
+parley = { version = "=0.12.0", default-features = false, features = ["std", "system"] }
+fontique = { version = "=0.12.0", default-features = false }
 selectors = "=0.41.0"
 stacker = "0.1.25"
 style = { version = "=0.22.0", package = "stylo" }

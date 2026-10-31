@@ -1,85 +1,257 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use parley::fontique::{
-    Blob, Collection, CollectionOptions, FontInfoOverride, FontStyle, FontWeight, FontWidth,
-    GenericFamily, SourceCache,
+    Attributes, Blob, Collection, CollectionOptions, FontInfoOverride, FontStyle, FontWeight,
+    FontWidth, GenericFamily, QueryFamily, SourceCache,
 };
+use parley::style::FontFamilyName;
 use parley::{FontContext, LayoutContext};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::raw::TableProvider;
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 static AHEM: &[u8] = include_bytes!("../../fonts/Ahem.ttf");
 
-const GENERIC_FAMILIES: [GenericFamily; 13] = [
-    GenericFamily::Serif,
-    GenericFamily::SansSerif,
-    GenericFamily::Monospace,
-    GenericFamily::Cursive,
-    GenericFamily::Fantasy,
-    GenericFamily::SystemUi,
-    GenericFamily::UiSerif,
-    GenericFamily::UiSansSerif,
-    GenericFamily::UiMonospace,
-    GenericFamily::UiRounded,
-    GenericFamily::Emoji,
-    GenericFamily::Math,
-    GenericFamily::FangSong,
-];
+#[derive(Clone, PartialEq, Eq)]
+pub struct FontSetup {
+    pub system: bool,
+    pub faces: Vec<String>,
+    pub generic: Vec<(String, Vec<String>)>,
+}
+
+impl Default for FontSetup {
+    fn default() -> Self {
+        Self {
+            system: true,
+            faces: Vec::new(),
+            generic: Vec::new(),
+        }
+    }
+}
+
+struct FontSet {
+    setup: FontSetup,
+    fonts: Option<FontContext>,
+}
+
+struct Face {
+    family: String,
+    blob: Blob<u8>,
+    descriptors: [f32; 3],
+}
 
 pub(crate) struct TextContext {
-    pub(crate) fonts: FontContext,
     pub(crate) layout: LayoutContext<u32>,
+    sets: Vec<FontSet>,
+    faces: Vec<Face>,
+}
+
+pub(crate) struct PrimaryMetrics {
+    pub(crate) ascent: f32,
+    pub(crate) line_height: f32,
+    pub(crate) x_height: Option<f32>,
+    pub(crate) cap_height: Option<f32>,
+    pub(crate) zero_advance: Option<f32>,
+    pub(crate) ic_advance: Option<f32>,
+}
+
+fn system_collection() -> Collection {
+    static SYSTEM: OnceLock<Collection> = OnceLock::new();
+    SYSTEM
+        .get_or_init(|| {
+            Collection::new(CollectionOptions {
+                shared: false,
+                system_fonts: true,
+            })
+        })
+        .clone()
+}
+
+fn descriptors_info(family: &str, [weight, style, stretch]: [f32; 3]) -> FontInfoOverride<'_> {
+    FontInfoOverride {
+        family_name: Some(family),
+        width: Some(FontWidth::from_percentage(stretch)),
+        style: Some(match style {
+            1.0 => FontStyle::Italic,
+            2.0 => FontStyle::Oblique(None),
+            _ => FontStyle::Normal,
+        }),
+        weight: Some(FontWeight::new(weight)),
+        axes: None,
+    }
+}
+
+fn register_face(collection: &mut Collection, face: &Face) -> bool {
+    let info = descriptors_info(&face.family, face.descriptors);
+    let Some((id, _)) = collection
+        .register_fonts(face.blob.clone(), Some(info))
+        .into_iter()
+        .next()
+    else {
+        return false;
+    };
+    collection.unregister_font(
+        id,
+        info.width.unwrap_or_default(),
+        info.style.unwrap_or_default(),
+        info.weight.unwrap_or_default(),
+    );
+    !collection
+        .register_fonts(face.blob.clone(), Some(info))
+        .is_empty()
+}
+
+fn build(setup: &FontSetup, faces: &[Face]) -> FontContext {
+    let mut collection = if setup.system {
+        system_collection()
+    } else {
+        Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        })
+    };
+    let ahem: Vec<_> = collection
+        .register_fonts(Blob::new(Arc::new(AHEM)), None)
+        .into_iter()
+        .map(|(family, _)| family)
+        .collect();
+    collection.load_fonts_from_paths(&setup.faces);
+    for (name, families) in &setup.generic {
+        let Some(generic) = GenericFamily::parse(name) else {
+            continue;
+        };
+        let ids: Vec<_> = families
+            .iter()
+            .filter_map(|family| collection.family_id(family))
+            .collect();
+        collection.set_generic_families(generic, ids.into_iter());
+    }
+    if collection
+        .generic_families(GenericFamily::SansSerif)
+        .next()
+        .is_none()
+    {
+        collection.set_generic_families(GenericFamily::SansSerif, ahem.into_iter());
+    }
+    for face in faces {
+        register_face(&mut collection, face);
+    }
+    FontContext {
+        collection,
+        source_cache: SourceCache::default(),
+    }
 }
 
 impl TextContext {
     pub(crate) fn new() -> Self {
-        let mut collection = Collection::new(CollectionOptions {
+        Self {
+            layout: LayoutContext::new(),
+            sets: vec![FontSet {
+                setup: FontSetup::default(),
+                fonts: None,
+            }],
+            faces: Vec::new(),
+        }
+    }
+
+    pub(crate) fn font_set(&mut self, setup: FontSetup) -> u32 {
+        let index = self
+            .sets
+            .iter()
+            .position(|set| set.setup == setup)
+            .unwrap_or_else(|| {
+                self.sets.push(FontSet { setup, fonts: None });
+                self.sets.len() - 1
+            });
+        u32::try_from(index).unwrap_or(0)
+    }
+
+    pub(crate) fn fonts(&mut self, set: u32) -> (&mut FontContext, &mut LayoutContext<u32>) {
+        let index = usize::try_from(set)
+            .ok()
+            .filter(|&index| index < self.sets.len())
+            .unwrap_or(0);
+        let set = &mut self.sets[index];
+        let fonts = set
+            .fonts
+            .get_or_insert_with(|| build(&set.setup, &self.faces));
+        (fonts, &mut self.layout)
+    }
+
+    pub(crate) fn register(&mut self, family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
+        let face = Face {
+            family: family.to_owned(),
+            blob: Blob::new(Arc::new(data)),
+            descriptors,
+        };
+        let mut check = Collection::new(CollectionOptions {
             shared: false,
             system_fonts: false,
         });
-        let families: Vec<_> = collection
-            .register_fonts(Blob::new(Arc::new(AHEM)), None)
-            .into_iter()
-            .map(|(family, _)| family)
-            .collect();
-        for generic in GENERIC_FAMILIES {
-            collection.set_generic_families(generic, families.iter().copied());
+        if !register_face(&mut check, &face) {
+            return false;
         }
-        Self {
-            fonts: FontContext {
-                collection,
-                source_cache: SourceCache::default(),
-            },
-            layout: LayoutContext::new(),
+        for set in &mut self.sets {
+            if let Some(fonts) = &mut set.fonts {
+                register_face(&mut fonts.collection, &face);
+            }
         }
+        let key = face.descriptors.map(f32::to_bits);
+        self.faces
+            .retain(|old| old.family != face.family || old.descriptors.map(f32::to_bits) != key);
+        self.faces.push(face);
+        true
     }
 }
 
-impl TextContext {
-    pub(crate) fn register(&mut self, family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
-        let [weight, style, stretch] = descriptors;
-        let font_style = match style {
-            1.0 => FontStyle::Italic,
-            2.0 => FontStyle::Oblique(None),
-            _ => FontStyle::Normal,
-        };
-        let width = FontWidth::from_percentage(stretch);
-        let weight = FontWeight::new(weight);
-        let info = FontInfoOverride {
-            family_name: Some(family),
-            width: Some(width),
-            style: Some(font_style),
-            weight: Some(weight),
-            axes: None,
-        };
-        let blob = Blob::new(std::sync::Arc::new(data));
-        let collection = &mut self.fonts.collection;
-        let Some((id, _)) = collection
-            .register_fonts(blob.clone(), Some(info))
-            .into_iter()
-            .next()
-        else {
-            return false;
-        };
-        collection.unregister_font(id, width, font_style, weight);
-        !collection.register_fonts(blob, Some(info)).is_empty()
-    }
+fn advance(font: &FontRef<'_>, glyph: GlyphId, vertical: bool) -> Option<f32> {
+    let advance = if vertical {
+        font.vmtx().ok()?.advance(glyph)?
+    } else {
+        font.hmtx().ok()?.advance(glyph)?
+    };
+    Some(f32::from(advance))
+}
+
+pub(crate) fn primary_metrics(
+    fonts: &mut FontContext,
+    families: &[FontFamilyName<'_>],
+    attributes: Attributes,
+    size: f32,
+    vertical: bool,
+) -> Option<PrimaryMetrics> {
+    let mut query = fonts.collection.query(&mut fonts.source_cache);
+    query.set_families(families.iter().map(|family| match family {
+        FontFamilyName::Named(name) => QueryFamily::Named(name),
+        FontFamilyName::Generic(generic) => QueryFamily::Generic(*generic),
+    }));
+    query.set_attributes(attributes);
+    let found = query.first_available_font()?;
+    drop(query);
+    let font = FontRef::from_index(found.blob.as_ref(), found.index).ok()?;
+    let location = LocationRef::default();
+    let metrics = font.metrics(Size::unscaled(), location);
+    let glyphs = font.glyph_metrics(Size::unscaled(), location);
+    let charmap = font.charmap();
+    let units_per_em = f32::from(metrics.units_per_em.max(1));
+    let scale = |units: f32| units * size / units_per_em;
+    let x_height = metrics
+        .x_height
+        .filter(|height| *height > 0.0)
+        .or_else(|| Some(glyphs.bounds(charmap.map('x')?)?.y_max));
+    let advance_of = |character: char| {
+        let glyph = charmap.map(character)?;
+        Some(advance(&font, glyph, vertical).map_or(size, scale))
+    };
+    let ascent = scale(metrics.ascent);
+    Some(PrimaryMetrics {
+        ascent,
+        line_height: ascent.round()
+            + scale(-metrics.descent).round()
+            + scale(metrics.leading).round(),
+        x_height: x_height.map(scale),
+        cap_height: metrics.cap_height.filter(|height| *height > 0.0).map(scale),
+        zero_advance: advance_of('0'),
+        ic_advance: advance_of('\u{6c34}'),
+    })
 }

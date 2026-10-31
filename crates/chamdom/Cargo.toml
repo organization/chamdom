@@ -32,6 +32,9 @@ zune-core.workspace = true
 zune-jpeg.workspace = true
 zune-png.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+fontique = { workspace = true, features = ["fontconfig-dlopen"] }
+
 [dev-dependencies]
 divan.workspace = true
 html5ever.workspace = true

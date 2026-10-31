@@ -73,7 +73,7 @@ use style_traits::ParsingMode;
 
 use crate::animation::{Animations, Cx, recascade};
 use crate::cssom::push_hint;
-use crate::layout::takes_size_containment;
+use crate::layout::{FONT_VERSION, font_metrics, takes_size_containment};
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
     DocumentRecord, Field, Flags, Header, NodeId, NodeType, Preferences, QuirksMode, Store, Tree,
@@ -863,23 +863,35 @@ fn legacy_font_size(value: &str) -> Option<u8> {
 }
 
 #[derive(Debug)]
-struct DefaultFontMetrics;
+struct DocumentFontMetrics(u32);
 
-const AHEM_ASCENT: f32 = 0.8;
-
-impl FontMetricsProvider for DefaultFontMetrics {
+impl FontMetricsProvider for DocumentFontMetrics {
     fn query_font_metrics(
         &self,
-        _: bool,
-        _: &Font,
+        vertical: bool,
+        font: &Font,
         size: CSSPixelLength,
         _: QueryFontMetricsFlags,
     ) -> FontMetrics {
+        let Some(metrics) = font_metrics(self.0, font, size.px(), vertical) else {
+            return FontMetrics {
+                ascent: size * 0.8,
+                ..FontMetrics::default()
+            };
+        };
         FontMetrics {
-            ascent: size * AHEM_ASCENT,
-            zero_advance_measure: Some(size),
+            x_height: metrics.x_height.map(Length::new),
+            zero_advance_measure: metrics.zero_advance.map(Length::new),
+            cap_height: metrics.cap_height.map(Length::new),
+            ic_width: metrics.ic_advance.map(Length::new),
+            ascent: Length::new(metrics.ascent),
             ..FontMetrics::default()
         }
+    }
+
+    fn normal_line_height(&self, font: &Font, size: CSSPixelLength) -> CSSPixelLength {
+        font_metrics(self.0, font, size.px(), false)
+            .map_or(size * 1.2, |metrics| Length::new(metrics.line_height))
     }
 
     fn base_size_for_generic(&self, generic: GenericFontFamily) -> Length {
@@ -1076,6 +1088,7 @@ const fn selector_quirks_mode(mode: QuirksMode) -> SelectorQuirksMode {
 struct StyleKey {
     tree: u32,
     attributes: u32,
+    fonts: u32,
 }
 
 pub fn parse_pseudo(text: &str) -> Option<PseudoElement> {
@@ -1128,7 +1141,7 @@ pub(crate) struct ShadowStyle {
     version: u32,
 }
 
-type DeviceInputs = ((f32, f32), (f32, f32), Preferences, u8);
+type DeviceInputs = ((f32, f32), (f32, f32), Preferences, u8, u32);
 
 fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
     let viewport = record.viewport.unwrap_or(DEFAULT_VIEWPORT);
@@ -1137,6 +1150,7 @@ fn device_inputs(record: &DocumentRecord) -> DeviceInputs {
         record.screen.unwrap_or(viewport),
         record.preferences,
         record.page_color_schemes,
+        record.fonts,
     )
 }
 
@@ -1167,7 +1181,7 @@ pub(crate) struct DocumentStyle {
     pseudos: HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
     traversed: bool,
     key: Option<StyleKey>,
-    prepared: Option<[u32; 4]>,
+    prepared: Option<[u32; 5]>,
 }
 
 impl DocumentStyle {
@@ -1179,10 +1193,10 @@ impl DocumentStyle {
 }
 
 pub(crate) fn make_device(record: &DocumentRecord) -> Device {
-    let (viewport, screen, preferences, page_color_schemes) = device_inputs(record);
+    let (viewport, screen, preferences, page_color_schemes, fonts) = device_inputs(record);
     let mut device = Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
-        Box::new(DefaultFontMetrics),
+        Box::new(DocumentFontMetrics(fonts)),
         MediaData {
             media_type: MediaType::screen(),
             viewport_size: Size2D::new(viewport.0, viewport.1),
@@ -1464,12 +1478,13 @@ fn resolve_element<'a>(
 }
 
 impl Tree {
-    fn prepared_key(&self) -> [u32; 4] {
+    fn prepared_key(&self) -> [u32; 5] {
         [
             self.store.header_value(Header::TreeVersion),
             self.store.header_value(Header::AttributeVersion),
             self.store.owner_version.load(Relaxed),
             self.sheets_version,
+            FONT_VERSION.load(Relaxed),
         ]
     }
 
@@ -1523,6 +1538,7 @@ impl Tree {
         let key = StyleKey {
             tree: self.store.header_value(Header::TreeVersion),
             attributes: self.store.header_value(Header::AttributeVersion),
+            fonts: FONT_VERSION.load(Relaxed),
         };
         let lock = self.store.style_lock.clone();
         let user_agent = &*USER_AGENT;
@@ -1735,6 +1751,11 @@ impl Tree {
         let record = self.store.document_mut(document);
         record.viewport = Some(viewport);
         record.screen = Some(screen);
+        self.update_device(document);
+    }
+
+    pub fn set_document_fonts(&mut self, document: NodeId, fonts: u32) {
+        self.store.document_mut(document).fonts = fonts;
         self.update_device(document);
     }
 

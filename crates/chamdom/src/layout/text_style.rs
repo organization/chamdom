@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use parley::fontique::Attributes;
 use parley::style::{
     FontFamily, FontFamilyName, FontFeatures, FontStyle, FontVariations, FontWeight, FontWidth,
     LineHeight, TextStyle, WhiteSpaceCollapse,
@@ -14,6 +15,7 @@ use parley::{
 use style::computed_values::text_wrap_mode::T as StyloTextWrapMode;
 use style::computed_values::white_space_collapse::T as StyloWhiteSpaceCollapse;
 use style::properties::ComputedValues;
+use style::properties::style_structs::Font;
 use style::values::computed::font::{
     FontStyle as StyloFontStyle, GenericFontFamily, LineHeight as StyloLineHeight, SingleFontFamily,
 };
@@ -108,10 +110,7 @@ pub(crate) fn vertical_align(style: &ComputedValues) -> VerticalAlign {
     VerticalAlign::new(baseline, shift)
 }
 
-pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'static, 'static, u32> {
-    let font = style.get_font();
-    let text = style.get_inherited_text();
-    let font_size = font.font_size.used_size.0.px();
+pub(crate) fn font_families(font: &Font) -> Vec<FontFamilyName<'static>> {
     let mut families: Vec<FontFamilyName<'static>> = font
         .font_family
         .families
@@ -125,17 +124,32 @@ pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'stati
         })
         .collect();
     families.push(FontFamilyName::Generic(GenericFamily::SansSerif));
-    let font_style = match font.font_style {
-        StyloFontStyle::NORMAL => FontStyle::Normal,
-        StyloFontStyle::ITALIC => FontStyle::Italic,
-        value => FontStyle::Oblique(Some(value.oblique_degrees())),
-    };
+    families
+}
+
+pub(crate) fn font_attributes(font: &Font) -> Attributes {
+    Attributes {
+        width: FontWidth::from_percentage(font.font_width.0.to_float()),
+        style: match font.font_style {
+            StyloFontStyle::NORMAL => FontStyle::Normal,
+            StyloFontStyle::ITALIC => FontStyle::Italic,
+            value => FontStyle::Oblique(Some(value.oblique_degrees())),
+        },
+        weight: FontWeight::new(font.font_weight.value()),
+    }
+}
+
+pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'static, 'static, u32> {
+    let font = style.get_font();
+    let text = style.get_inherited_text();
+    let font_size = font.font_size.used_size.0.px();
+    let attributes = font_attributes(font);
     TextStyle {
-        font_family: FontFamily::List(Cow::Owned(families)),
+        font_family: FontFamily::List(Cow::Owned(font_families(font))),
         font_size,
-        font_width: FontWidth::from_percentage(font.font_width.0.to_float()),
-        font_style,
-        font_weight: FontWeight::new(font.font_weight.value()),
+        font_width: attributes.width,
+        font_style: attributes.style,
+        font_weight: attributes.weight,
         font_variations: FontVariations::List(Cow::Owned(Vec::new())),
         font_features: FontFeatures::List(Cow::Owned(Vec::new())),
         locale: Language::parse(&font._x_lang.0).ok(),
