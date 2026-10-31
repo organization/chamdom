@@ -141,6 +141,7 @@ import {
   popoverImplementations,
 } from './popover.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
+import { animationImplementations, noteStyleAttribute } from './animations.ts'
 import {
   CSS,
   CSSFontFaceDescriptors,
@@ -348,6 +349,9 @@ hooks.takeSignalSlots = takeSignalSlots
 hooks.fireSlotChanges = fireSlotChanges
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName)
+  if (namespace === null && localName === 'style') {
+    noteStyleAttribute(id, value)
+  }
   if (
     namespace === null &&
     (localName === 'open' || localName === 'name') &&
@@ -810,6 +814,7 @@ for (const [name, entry] of Object.entries(formImplementations)) {
 implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...HTMLDialogElement }
 for (const group of [
   renderingImplementations,
+  animationImplementations,
   geometryImplementations,
   canvasImplementations(),
   matrixImplementations(),

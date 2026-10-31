@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::iter;
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
@@ -224,6 +224,8 @@ pub struct Tree {
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
     pub(crate) is_values: HashMap<NodeId, String>,
+    pub(crate) animations: Box<crate::animation::Animations>,
+    pub(crate) animated_sheets: (u32, HashSet<NodeId>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -286,6 +288,8 @@ impl Default for Tree {
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
             is_values: HashMap::new(),
+            animations: Box::default(),
+            animated_sheets: (u32::MAX, HashSet::new()),
         }
     }
 }
@@ -386,6 +390,16 @@ impl Store {
                 && self
                     .inclusive_ancestors(of)
                     .any(|ancestor| ancestor == node))
+    }
+
+    pub(crate) fn shadow_including_root(&self, node: NodeId) -> NodeId {
+        let mut root = self.root(node);
+        while self.is_shadow_root(root)
+            && let Some(host) = NodeId::new(self.get(root, Field::Name))
+        {
+            root = self.root(host);
+        }
+        root
     }
 
     pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
@@ -831,6 +845,8 @@ impl Tree {
         for root in dead {
             self.store.shadow_styles.remove(&root);
         }
+        let forgotten: HashSet<NodeId> = released.iter().copied().collect();
+        self.animations.forget_nodes(&forgotten);
         released
     }
 
