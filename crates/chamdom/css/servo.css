@@ -576,31 +576,31 @@ select:is([multiple], [size]:not([size="0"], [size="1"])) {
   }
 
   select:enabled:hover {
-    background-color: color-mix(in srgb, currentColor 10%, transparent);
+    background-color: color-mix(currentColor 10%, transparent);
   }
 
   select:enabled:active {
-    background-color: color-mix(in srgb, currentColor 20%, transparent);
+    background-color: color-mix(currentColor 20%, transparent);
     border-color: currentColor;
   }
 
   select:disabled {
     background-color: transparent;
     border-color: currentColor;
-    color: color-mix(in srgb, currentColor 50%, transparent);
+    color: color-mix(currentColor 50%, transparent);
     cursor: not-allowed;
   }
 
   select option:enabled:hover {
-    background-color: color-mix(in srgb, currentColor 10%, transparent);
+    background-color: color-mix(currentColor 10%, transparent);
   }
 
   select option:enabled:active {
-    background-color: color-mix(in srgb, currentColor 20%, transparent);
+    background-color: color-mix(currentColor 20%, transparent);
   }
 
   select option:disabled {
-    color: color-mix(in srgb, currentColor 50%, transparent);
+    color: color-mix(currentColor 50%, transparent);
   }
 
   select option {
