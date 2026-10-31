@@ -33,7 +33,7 @@ Tests are executed with `node wpt/run.ts [directories or files]`:
 Tests make requests to standard WPT hosts such as `web-platform.test`, subdomains like `www1.web-platform.test`, and `not-web-platform.test` for cross-site scenarios:
 
 - Workers load `wpt/hosts.ts` through `NODE_OPTIONS=--import`. This intercepts `dns.lookup` to return `127.0.0.1` for those hostnames without modifying `/etc/hosts`.
-- Because the import is set in `NODE_OPTIONS`, the child process that chamdom spawns for synchronous `XMLHttpRequest` inherits it automatically.
+- The worker thread that chamdom starts for synchronous `XMLHttpRequest` loads the same `NODE_OPTIONS` preload, so it resolves these hosts too.
 - `NODE_EXTRA_CA_CERTS` points to WPT's CA certificate to validate HTTPS requests against local ports.
 
 ## Worker execution and harnesses

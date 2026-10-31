@@ -62,6 +62,10 @@ export default {
 
 With the `jest-environment-chamdom` package installed, set `testEnvironment: 'chamdom'` and put options such as `url` directly in `testEnvironmentOptions`.
 
+### Bundling
+
+chamdom can be bundled with the rest of an application; it does not need to be marked external. It finds its native addon at run time without paths that a bundler rewrites: in the `chamdom-<platform>` package, resolved from the bundle, the entry script or the working directory, as `chamdom.<platform>.node` next to the bundle, or at `NAPI_RS_NATIVE_LIBRARY_PATH`. `@chamdom/fonts-liberation` finds its font files the same way, and the `fonts` option also takes font bytes, for a bundle that ships without `node_modules`. Synchronous `XMLHttpRequest` runs in a worker thread from inline code.
+
 ### Compatibility modules
 
 ```js
