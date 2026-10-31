@@ -39,6 +39,7 @@ export const SPECS = [
   'resize-observer',
   'intersection-observer',
   'css-font-loading',
+  'css-fonts',
   'css-fonts-5',
   'wai-aria',
   'fullscreen',
@@ -185,7 +186,6 @@ export function load(): Model {
       partial dictionary ShadowRootInit { DOMString? referenceTarget = null; };
       partial interface HTMLTemplateElement { [CEReactions, Reflect] attribute DOMString? shadowRootReferenceTarget; };
       partial interface ShadowRoot { Element? elementFromPoint(double x, double y); sequence<Element> elementsFromPoint(double x, double y); };
-      [Exposed=Window] interface CSSFontPaletteValuesRule : CSSRule { readonly attribute CSSOMString name; readonly attribute CSSOMString fontFamily; readonly attribute CSSOMString basePalette; readonly attribute CSSOMString overrideColors; };
       interface mixin InterestInvokerElement { [CEReactions] attribute Element? interestForElement; };
       HTMLButtonElement includes InterestInvokerElement;
       HTMLAnchorElement includes InterestInvokerElement;

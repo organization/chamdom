@@ -936,6 +936,9 @@ function emitInterface(iface: Interface): string {
     if (member.type === 'setlike') {
       lines.push(...emitSetlike(iface, member))
     }
+    if (member.type === 'maplike') {
+      lines.push(...emitMaplike(iface, member))
+    }
   }
   if (unforgeable.length > 0) {
     const index = lines.findIndex((line) => line.startsWith('  const P = X.prototype'))
@@ -1174,6 +1177,38 @@ function emitSetlike(iface: Interface, member: W.DeclarationMemberType): string[
     for (const name of ['add', 'delete', 'clear'].filter((name) => !own(name))) {
       lines.push(
         `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(value) { ${check}\n      return ${impl}[${json(name)}](R, self, value) } }[${json(name)}])`,
+      )
+    }
+  }
+  lines.push('  }')
+  return lines
+}
+
+function emitMaplike(iface: Interface, member: W.DeclarationMemberType): string[] {
+  const impl = `I.${iface.name}`
+  const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`
+  const own = (name: string): boolean =>
+    iface.members.some((item) => item.type === 'operation' && (item as W.OperationMemberType).name === name)
+  const lines = ['  {']
+  lines.push(`    const make = $pairIterator(${json(iface.name)}, (t) => ${impl}.pairs(R, t))`)
+  lines.push(`    const find = (t, key) => ${impl}.pairs(R, t).find((pair) => pair[0] === \`\${key}\`)`)
+  lines.push(`    $method(P, 'entries', { entries() { ${check}\n      return make(self, 2) } }.entries)`)
+  lines.push(`    $method(P, 'keys', { keys() { ${check}\n      return make(self, 0) } }.keys)`)
+  lines.push(`    $method(P, 'values', { values() { ${check}\n      return make(self, 1) } }.values)`)
+  lines.push(`    $method(P, $iterator, P.entries)`)
+  lines.push(`    $method(P, 'forEach', { forEach(callback, thisArg = undefined) {`)
+  lines.push(`      ${check}`)
+  lines.push(`      $callback(callback, "Failed to execute 'forEach' on '${iface.name}': parameter 1")`)
+  lines.push(`      const list = ${impl}.pairs(R, self)`)
+  lines.push('      for (let i = 0; i < list.length; i++) $apply(callback, thisArg, [list[i][1], list[i][0], this])')
+  lines.push('    } }.forEach)')
+  lines.push(`    $accessor(P, 'size', { get size() { ${check}\n      return ${impl}.pairs(R, self).length } })`)
+  lines.push(`    $method(P, 'get', { get(key) { ${check}\n      return find(self, key)?.[1] } }.get)`)
+  lines.push(`    $method(P, 'has', { has(key) { ${check}\n      return find(self, key) !== undefined } }.has)`)
+  if (!member.readonly) {
+    for (const name of ['set', 'delete', 'clear'].filter((name) => !own(name))) {
+      lines.push(
+        `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(...args) { ${check}\n      return ${impl}[${json(name)}](R, self, ...args) } }[${json(name)}])`,
       )
     }
   }
