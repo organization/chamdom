@@ -1731,7 +1731,7 @@ impl Tree {
     }
 
     pub fn is_being_rendered(&mut self, element: NodeId) -> bool {
-        if !self.is_connected(element) {
+        if !self.is_connected(element) || !self.in_flat_tree(element) {
             return false;
         }
         let mut current = Some(element);
