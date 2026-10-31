@@ -59,6 +59,7 @@ interface Rendering {
   notifying: boolean
   scrolled: object[]
   scrollEnded: object[]
+  time: number | undefined
 }
 
 class ResizeObserverImpl extends StateImpl<ResizeState> {}
@@ -86,6 +87,7 @@ function renderingOf(R: Realm): Rendering {
       notifying: false,
       scrolled: [],
       scrollEnded: [],
+      time: undefined,
     }
     renderings.set(R, rendering)
   }
@@ -176,6 +178,7 @@ function updateRendering(R: Realm): void {
   const frames = [...rendering.frames.values()]
   rendering.frames.clear()
   const time = now(R)
+  rendering.time = time
   for (const callback of frames) {
     try {
       Reflect.apply(callback, undefined, [time])
@@ -761,7 +764,48 @@ const IntersectionObserverEntry = {
   get_target: getter('target'),
 }
 
+interface TimelineState {
+  document: number
+  origin: number
+}
+
+class TimelineImpl extends StateImpl<TimelineState> {}
+
+const documentTimelines = new WeakMap<object, object>()
+
+const AnimationTimeline = {
+  get_currentTime(_: Realm, self: Platform): number | null {
+    const state = StateImpl.state(self as TimelineImpl)
+    const realm = documentRealms[state.document]
+    if (realm === undefined || realm.document !== state.document || closed(realm)) {
+      return null
+    }
+    const rendering = renderingOf(realm)
+    rendering.time ??= now(realm)
+    return rendering.time - state.origin
+  },
+}
+
+const DocumentTimeline = {
+  construct: (R: Realm, newTarget: Function, options: { originTime: number }) =>
+    create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document: R.document, origin: options.originTime }], newTarget),
+}
+
+const TimelineDocument = {
+  get_timeline(R: Realm, self: Platform): object {
+    let timeline = documentTimelines.get(self)
+    if (timeline === undefined) {
+      timeline = create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document: nodeId(self), origin: 0 }])
+      documentTimelines.set(self, timeline)
+    }
+    return timeline
+  },
+}
+
 export const renderingImplementations: Record<string, Record<string, unknown>> = {
+  AnimationTimeline,
+  DocumentTimeline,
+  Document: TimelineDocument,
   ResizeObserver,
   ResizeObserverEntry,
   ResizeObserverSize,
