@@ -7,7 +7,7 @@ import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
 import { fire } from './events.ts'
-import { isBeingRendered, isEditingHost } from './html.ts'
+import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
@@ -54,6 +54,8 @@ export function isFocusable(id: number): boolean {
         const parent = parentOf(id)
         return parent !== 0 && namespaceOf(parent) === NS_HTML && elementLocalName(parent) === 'details'
       }
+      case 'details':
+        return firstSummary(id) === 0
       case 'audio':
       case 'video':
         return getAttributeValue(id, 'controls') !== null
