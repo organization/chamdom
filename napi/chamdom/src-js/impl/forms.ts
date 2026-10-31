@@ -3131,10 +3131,11 @@ function inputTypeChanged(R: Realm, id: number): void {
 export function controlAttributeChanged(R: Realm, id: number, localName: string, value: string | null): void {
   if (localName === 'type' && isHTML(id, 'input')) {
     inputTypeChanged(R, id)
-  } else if ((localName === 'alpha' || localName === 'colorspace') && isHTML(id, 'input')) {
+  } else if (['alpha', 'colorspace', 'multiple'].includes(localName) && isHTML(id, 'input')) {
     const state = peekState(id)
-    if (state !== undefined && state.dirtyValue && inputType(id) === 'color') {
-      state.value = sanitize('color', state.value, id)
+    const type = inputType(id)
+    if (state !== undefined && state.dirtyValue && type === (localName === 'multiple' ? 'email' : 'color')) {
+      state.value = sanitize(type, state.value, id)
     }
   } else if (localName === 'name' || localName === 'form') {
     if (isHTML(id, 'input') && inputType(id) === 'radio' && isChecked(id)) {
