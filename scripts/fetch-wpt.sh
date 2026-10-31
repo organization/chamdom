@@ -32,9 +32,10 @@ git -C "$target" sparse-checkout set --no-cone \
   /html/interaction/focus/the-autofocus-attribute/resources/ /html/resources/ /loading/resources/ \
   /media-source/mediasource-util.js /media-source/mp4/test-v-128k-320x240-24fps-8kfr.mp4 \
   /media-source/mp4/test.mp4 /media-source/webm/test-a-128k-44100Hz-1ch-manifest.json \
-  /media/1x1-green.png /media/2048x1360-random.jpg /media/A4.mp4 /media/A4.webm /media/foo.vtt \
-  /media/movie_300.mp4 /media/movie_5.mp4 /media/poster.png /media/rgb100.webm /media/sine440.mp3 \
-  /media/sound_0.mp3 /media/sound_5.mp3 /media/sound_5.oga /media/test-1s.mp4 /media/test-1s.webm \
+  /media/1x1-green.png /media/2048x1360-random.jpg /media/2x2-green.webm /media/A4.mp4 /media/A4.webm \
+  /media/counting.webm /media/foo.vtt /media/movie_300.mp4 /media/movie_300.webm /media/movie_5.mp4 \
+  /media/movie_5.webm /media/poster.png /media/rgb100.webm /media/sine440.mp3 /media/sound_0.mp3 \
+  /media/sound_0.oga /media/sound_5.mp3 /media/sound_5.oga /media/test-1s.mp4 /media/test-1s.webm \
   /media/test.mp4 /media/test.webm /media/video.webm /media/white.mp4 /media/white.webm \
   /permissions-policy/resources/ /pointerevents/pointerevent_support.js /preload/resources/ \
   /service-workers/service-worker/resources/ /trusted-types/support/ \
