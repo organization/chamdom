@@ -122,6 +122,14 @@ impl Tree {
             .flatten()
     }
 
+    pub fn shadow_including_root(&self, node: NodeId) -> NodeId {
+        let mut root = self.root(node);
+        while let Some(host) = self.shadow_host(root) {
+            root = self.root(host);
+        }
+        root
+    }
+
     pub fn set_shadow_declarative(&mut self, root: NodeId, declarative: bool) {
         self.store.shadow_record_mut(root).declarative = declarative;
     }
