@@ -110,7 +110,47 @@ function checkBoundary(R: Realm, node: number, offset: number): void {
   }
 }
 
-const inDocument = (state: SelectionState, node: number): boolean => rootOf(node) === state.document
+function shadowIncludingRoot(node: number): number {
+  let root = rootOf(node)
+  for (let host = hooks.shadowHost(root); host !== 0; host = hooks.shadowHost(root)) {
+    root = rootOf(host)
+  }
+  return root
+}
+
+const inDocument = (state: SelectionState, node: number): boolean => shadowIncludingRoot(node) === state.document
+
+function liftedPoint(node: number, offset: number, root: number): [number, number] {
+  let point: [number, number] = [node, offset]
+  for (let current = rootOf(node); current !== root; current = rootOf(point[0])) {
+    const host = hooks.shadowHost(current)
+    if (host === 0) {
+      break
+    }
+    point = [parentOf(host), indexOf(host) + 0.5]
+  }
+  return point
+}
+
+function composedComparePoints(nodeA: number, offsetA: number, nodeB: number, offsetB: number): number {
+  if (rootOf(nodeA) === rootOf(nodeB)) {
+    return comparePoints(nodeA, offsetA, nodeB, offsetB)
+  }
+  const roots = new Set<number>()
+  for (let root = rootOf(nodeA); root !== 0; root = hooks.shadowHost(root) === 0 ? 0 : rootOf(hooks.shadowHost(root))) {
+    roots.add(root)
+  }
+  let common = rootOf(nodeB)
+  while (!roots.has(common) && hooks.shadowHost(common) !== 0) {
+    common = rootOf(hooks.shadowHost(common))
+  }
+  const [a, aOffset] = liftedPoint(nodeA, offsetA, common)
+  const [b, bOffset] = liftedPoint(nodeB, offsetB, common)
+  if (a === b && aOffset === bOffset) {
+    return rootOf(nodeA) === common ? -1 : 1
+  }
+  return comparePoints(a, aOffset, b, bOffset)
+}
 
 function collapse(R: Realm, state: SelectionState, node: object | null, offset: number): void {
   if (node === null) {
@@ -169,10 +209,16 @@ export const Selection = {
   },
   getRangeAt(R: Realm, self: Platform, index: number): object {
     const state = selectionState(self)
-    if (index !== 0 || state.range === null) {
+    const range = rangeOf(state)
+    if (
+      index !== 0 ||
+      range === null ||
+      rootOf(range.start) !== state.document ||
+      rootOf(range.end) !== state.document
+    ) {
       throw domException(R, 'IndexSizeError', `The index ${index} is out of range.`)
     }
-    return state.range
+    return state.range!
   },
   addRange(_: Realm, self: Platform, range: object): void {
     const state = selectionState(self)
@@ -273,10 +319,14 @@ export const Selection = {
     if (!inDocument(state, anchorId) || !inDocument(state, focusId)) {
       return
     }
-    if (comparePoints(anchorId, anchorOffset, focusId, focusOffset) <= 0) {
-      setRange(state, anchorId, anchorOffset, focusId, focusOffset, 'forwards')
+    const forwards = composedComparePoints(anchorId, anchorOffset, focusId, focusOffset) <= 0
+    const [start, startOffset, end, endOffset] = forwards
+      ? [anchorId, anchorOffset, focusId, focusOffset]
+      : [focusId, focusOffset, anchorId, anchorOffset]
+    if (rootOf(start) === rootOf(end)) {
+      setRange(state, start, startOffset, end, endOffset, forwards ? 'forwards' : 'backwards')
     } else {
-      setRange(state, focusId, focusOffset, anchorId, anchorOffset, 'backwards')
+      setRange(state, end, endOffset, end, endOffset, forwards ? 'forwards' : 'backwards')
     }
   },
   selectAllChildren(R: Realm, self: Platform, node: object): void {
