@@ -28,7 +28,7 @@ import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { type SvgLayout, outerSvg, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
 import { loadImports } from './style.ts'
-import { cancelFrame, noteScroll, requestFrame } from './rendering.ts'
+import { cancelFrame, forgetScrollEnd, noteScroll, requestFrame } from './rendering.ts'
 import { scrolled } from './window.ts'
 import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
@@ -530,6 +530,9 @@ export function performScroll(
   const sync = (): void => {
     if (element !== 0) {
       binding.setScrollPosition(element, position.left, position.top, directions)
+      if (position.left !== 0 || position.top !== 0) {
+        scrolledElements.add(element)
+      }
     }
   }
   sync()
@@ -561,6 +564,7 @@ export function performScroll(
     } else {
       move(to.left, to.top)
       smoothScrolls.delete(key)
+      running.delete(key)
       noteScroll(R, target, true)
       for (const callback of done) {
         callback(false)
@@ -569,6 +573,27 @@ export function performScroll(
   }
   smoothScrolls.set(key, { frame: requestFrame(R, step), to, done })
   return promise
+}
+
+const scrolledElements = new Set<number>()
+
+export function clampScrollers(R: Realm, document: number): void {
+  for (const id of scrolledElements) {
+    if (!isConnected(id)) {
+      scrolledElements.delete(id)
+      continue
+    }
+    const self = peekWrapper(id)
+    const scroll = storedScroll(id)
+    if (ownerDocumentOf(id) !== document || self === undefined || scroll === undefined || !hasScrollingBox(id)) {
+      continue
+    }
+    const left = clampScroll(id, 'left', scroll.left)
+    const top = clampScroll(id, 'top', scroll.top)
+    if (left !== scroll.left || top !== scroll.top) {
+      void scrollElementTo(R, Platform.unwrap(self)!, left, top, 'instant')
+    }
+  }
 }
 
 function clampScroll(id: number, axis: 'top' | 'left', value: number): number {

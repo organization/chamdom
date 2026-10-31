@@ -28,7 +28,7 @@ import {
   windowObject,
   withIncumbent,
 } from './events.ts'
-import { metrics, performScroll } from './geometry.ts'
+import { abortSmoothScrolls, metrics, performScroll } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
@@ -205,6 +205,7 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 
 export function closeWindow(state: WindowState): void {
   state.closed = true
+  abortSmoothScrolls(state.realm)
   revokeRealmURLs(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
