@@ -515,9 +515,134 @@ function flatTreeElements(document: number): number[] {
   return elements
 }
 
+const READING_FLOW_DISPLAYS: Record<string, string[]> = {
+  flex: ['flex-visual', 'flex-flow', 'source-order'],
+  'inline-flex': ['flex-visual', 'flex-flow', 'source-order'],
+  grid: ['grid-rows', 'grid-columns', 'grid-order', 'source-order'],
+  'inline-grid': ['grid-rows', 'grid-columns', 'grid-order', 'source-order'],
+  block: ['source-order'],
+  'inline-block': ['source-order'],
+  'flow-root': ['source-order'],
+  'list-item': ['source-order'],
+}
+
+function readingFlowScopes(positions: Map<number, number>) {
+  const modes = new Map<number, string>()
+  const containers = new Map<number, number>()
+  const value = (id: number, property: string): string => binding.computedValue(id, property) ?? ''
+  const flowParent = (id: number): number => {
+    const slot = hooks.assignedSlot(id)
+    if (slot !== 0) {
+      return slot
+    }
+    const parent = parentOf(id)
+    return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
+  }
+  const modeOf = (id: number): string => {
+    let mode = modes.get(id)
+    if (mode === undefined) {
+      const flow = kindOf(id) === ELEMENT_NODE ? value(id, 'reading-flow') : ''
+      mode = flow !== '' && flow !== 'normal' && READING_FLOW_DISPLAYS[value(id, 'display')]?.includes(flow) ? flow : ''
+      modes.set(id, mode)
+    }
+    return mode
+  }
+  const isContents = (id: number): boolean => value(id, 'display') === 'contents'
+  const containerOf = (id: number): number => {
+    let container = containers.get(id)
+    if (container === undefined) {
+      const parent = flowParent(id)
+      container =
+        parent === 0 || kindOf(parent) !== ELEMENT_NODE
+          ? 0
+          : modeOf(parent) !== ''
+            ? parent
+            : isContents(parent)
+              ? containerOf(parent)
+              : 0
+      containers.set(id, container)
+    }
+    return container
+  }
+  const isFlowOwner = (id: number): boolean => modeOf(id) !== '' || containerOf(id) !== 0
+  const transparent = (id: number): boolean => isSlot(id) && isContents(id) && containerOf(id) !== 0
+  const ownerParent = (id: number): number => {
+    let parent = flowParent(id)
+    while (parent !== 0 && kindOf(parent) === ELEMENT_NODE && transparent(parent)) {
+      parent = flowParent(parent)
+    }
+    return parent
+  }
+  const ordersFlow = (id: number): boolean => modeOf(id) !== '' || (containerOf(id) !== 0 && isContents(id))
+  const keys = new Map<number, number[]>()
+  const compare = (a: number[], b: number[]): number => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      if (a[i] !== b[i]) {
+        return a[i] < b[i] ? -1 : 1
+      }
+    }
+    return a.length - b.length
+  }
+  const keyOf = (id: number, members: (owner: number) => number[]): number[] => {
+    let key = keys.get(id)
+    if (key !== undefined) {
+      return key
+    }
+    const index = positions.get(id) ?? 0
+    const container = containerOf(id)
+    if (isContents(id)) {
+      key = members(id)
+        .map((member) => keyOf(member, members))
+        .reduce<number[] | undefined>(
+          (min, next) => (min === undefined || compare(next, min) < 0 ? next : min),
+          undefined,
+        )
+      key ??= [2, 0, index]
+    } else if (value(id, 'position') === 'absolute' || value(id, 'position') === 'fixed') {
+      key = [1, Number(value(id, 'reading-order')) || 0, index]
+    } else {
+      const readingOrder = Number(value(id, 'reading-order')) || 0
+      const order = Number(value(id, 'order')) || 0
+      const mode = modeOf(container)
+      if (mode === 'grid-order') {
+        key = [0, readingOrder, order, index]
+      } else if (mode === 'flex-flow') {
+        const reversed = value(container, 'flex-direction').endsWith('-reverse') ? -1 : 1
+        key = [0, readingOrder, order * reversed, index * reversed]
+      } else if (mode === 'source-order') {
+        key = [0, readingOrder, index]
+      } else {
+        const box = hooks.borderBox(id) ?? [0, 0, 0, 0]
+        const writing = value(container, 'writing-mode')
+        const rtl = value(container, 'direction') === 'rtl'
+        const vertical = writing.startsWith('vertical') || writing.startsWith('sideways')
+        const [blockStart, inlineStart, blockEnd, inlineEnd] = vertical
+          ? [box[0], box[1], box[0] + box[2], box[1] + box[3]]
+          : [box[1], box[0], box[1] + box[3], box[0] + box[2]]
+        const block = writing.endsWith('-rl') ? -blockEnd : blockStart
+        const inline = rtl ? -inlineEnd : inlineStart
+        key =
+          mode === 'grid-columns' ? [0, readingOrder, inline, block, index] : [0, readingOrder, block, inline, index]
+      }
+    }
+    keys.set(id, key)
+    return key
+  }
+  return {
+    ownerParent,
+    isFlowOwner: (id: number) => isFlowOwner(id) && !transparent(id),
+    ordersFlow,
+    sort: (ids: number[], members: (owner: number) => number[]) =>
+      ids.sort((a, b) => compare(keyOf(a, members), keyOf(b, members))),
+  }
+}
+
 function focusScopes(document: number, elements: number[]) {
   const triggers = new Set(showingPopovers().map(popoverTrigger))
-  const isOwner = (id: number): boolean => hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id)
+  const positions = new Map(elements.map((id, index) => [id, index]))
+  const flow = readingFlowScopes(positions)
+  const isOwner = (id: number): boolean =>
+    hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id) || flow.isFlowOwner(id)
   const owners = new Map<number, number>()
   const inPopover = new Set<number>()
   const ownerOf = (id: number): number => {
@@ -526,7 +651,10 @@ function focusScopes(document: number, elements: number[]) {
       return owner
     }
     const parent = parentOf(id)
-    if (parent === 0) {
+    const flowParent = flow.ownerParent(id)
+    if (flowParent !== 0 && kindOf(flowParent) === ELEMENT_NODE && flow.isFlowOwner(flowParent)) {
+      owner = flowParent
+    } else if (parent === 0) {
       owner = 0
     } else if (kindOf(parent) === ELEMENT_NODE && hooks.shadowRootOf(parent) !== 0) {
       owner = hooks.assignedSlot(id)
@@ -556,13 +684,18 @@ function focusScopes(document: number, elements: number[]) {
     members.set(owner, [...(members.get(owner) ?? []), id])
   }
   const orders = new Map<number, number[]>()
+  const membersOf = (owner: number): number[] => members.get(owner) ?? []
   const ordered = (owner: number): number[] => {
     let order = orders.get(owner)
     if (order === undefined) {
-      const listed = (members.get(owner) ?? []).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0)
-      const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))]
-      const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
-      order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]
+      const listed = membersOf(owner).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0)
+      if (flow.ordersFlow(owner)) {
+        order = flow.sort(listed, membersOf)
+      } else {
+        const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))]
+        const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
+        order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]
+      }
       orders.set(owner, order)
     }
     return order

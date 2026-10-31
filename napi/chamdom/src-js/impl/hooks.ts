@@ -83,6 +83,7 @@ export const hooks = {
   movedFromLog: (_node: number): void => {},
   slotChildrenChanged: (_parent: number): void => {},
   paddingOrigin: (_id: number): [number, number] | null => null,
+  borderBox: (_id: number): [number, number, number, number] | null => null,
   shadowRootOf: (_id: number): number => 0,
   shadowActiveElement: (_root: number): object | null => null,
   shadowDisabled: (_host: number): boolean => false,
