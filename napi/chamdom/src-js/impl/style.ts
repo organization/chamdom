@@ -13,7 +13,7 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
 import { baseURL, originOf, parseURL } from './document.ts'
-import { metrics } from './geometry.ts'
+import { highlightRegistry, metrics } from './geometry.ts'
 import { rendersAsDropDown } from './forms.ts'
 
 interface StyleState {
@@ -757,6 +757,7 @@ export function escapeIdentifier(identifier: string): string {
 }
 
 export const CSS = {
+  get_highlights: (R: Realm) => highlightRegistry(R),
   escape: (_: Realm, identifier: string) => escapeIdentifier(identifier),
   supports: (_: Realm, first: string, second?: string) =>
     second === undefined ? binding.cssSupports(first) : binding.cssSupportsDeclaration(first, second),

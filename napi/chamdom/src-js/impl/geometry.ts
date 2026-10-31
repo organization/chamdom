@@ -1,4 +1,4 @@
-import { IFACE } from '../generated/ids.ts'
+import { END, IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import {
   DOCUMENT_NODE,
@@ -1172,6 +1172,117 @@ function caretPositionFromPoint(
   return create(R, IFACE.CaretPosition, CaretImpl, [{ node, offset }])
 }
 
+class HighlightImpl extends StateImpl<{ ranges: Set<object>; priority: number; type: string }> {}
+class HighlightRegistryImpl extends StateImpl<{ map: Map<string, object>; realm: Realm }> {}
+
+const highlightState = (self: Platform) => StateImpl.state(self as HighlightImpl)
+const registryState = (self: Platform) => StateImpl.state(self as HighlightRegistryImpl)
+const isAbstractRange = (value: unknown): boolean => {
+  const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+  return impl !== null && Platform.iface(impl) >= IFACE.AbstractRange && Platform.iface(impl) < END[IFACE.AbstractRange]
+}
+
+const Highlight = {
+  construct(R: Realm, newTarget: Function, ...ranges: object[]): object {
+    return create(
+      R,
+      IFACE.Highlight,
+      HighlightImpl,
+      [{ ranges: new Set(ranges), priority: 0, type: 'highlight' }],
+      newTarget,
+    )
+  },
+  backingSet: (_: Realm, self: Platform) => highlightState(self).ranges,
+  values: (_: Realm, self: Platform) => [...highlightState(self).ranges],
+  add(R: Realm, self: Platform, value: unknown): Platform {
+    if (!isAbstractRange(value)) {
+      throw new R.intrinsics.TypeError(
+        "Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.",
+      )
+    }
+    highlightState(self).ranges.add(value as object)
+    return self
+  },
+  delete: (_: Realm, self: Platform, value: object) => highlightState(self).ranges.delete(value),
+  clear: (_: Realm, self: Platform) => highlightState(self).ranges.clear(),
+  get_priority: (_: Realm, self: Platform) => highlightState(self).priority,
+  set_priority: (_: Realm, self: Platform, value: number) => void (highlightState(self).priority = value),
+  get_type: (_: Realm, self: Platform) => highlightState(self).type,
+  set_type: (_: Realm, self: Platform, value: string) => void (highlightState(self).type = value),
+}
+
+const registries = new WeakMap<Realm, object>()
+
+export function highlightRegistry(R: Realm): object {
+  let registry = registries.get(R)
+  if (registry === undefined) {
+    registry = create(R, IFACE.HighlightRegistry, HighlightRegistryImpl, [{ map: new Map(), realm: R }])
+    registries.set(R, registry)
+  }
+  return registry
+}
+
+function pointInRange(range: object, x: number, y: number): boolean {
+  return rangeRects(Platform.unwrap(range)!).some(
+    (box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height,
+  )
+}
+
+const HighlightRegistry = {
+  entries: (_: Realm, self: Platform) => [...registryState(self).map],
+  set(R: Realm, self: Platform, key: string, value: unknown): Platform {
+    const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+    if (impl === null || Platform.iface(impl) !== IFACE.Highlight) {
+      throw new R.intrinsics.TypeError(
+        "Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.",
+      )
+    }
+    const map = registryState(self).map
+    map.delete(key)
+    map.set(key, value as object)
+    return self
+  },
+  delete: (_: Realm, self: Platform, key: string) => registryState(self).map.delete(key),
+  clear: (_: Realm, self: Platform) => registryState(self).map.clear(),
+  highlightsFromPoint(
+    R: Realm,
+    self: Platform,
+    x: number,
+    y: number,
+    options: { shadowRoots?: object[] } | undefined,
+  ): object[] {
+    const document = registryState(self).realm.document
+    const view = viewport(document)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+      return []
+    }
+    syncStates(document)
+    const exposed = new Set((options?.shadowRoots ?? []).map(nodeId))
+    const [hit] = binding.elementsFromPoint(document, x + view.scrollX, y + view.scrollY)
+    for (let root = hit === undefined ? 0 : rootOf(hit); isShadowRootId(root); root = rootOf(hooks.shadowHost(root))) {
+      if (!exposed.has(root)) {
+        return []
+      }
+    }
+    const results: { highlight: object; ranges: object[]; priority: number }[] = []
+    for (const highlight of registryState(self).map.values()) {
+      const state = highlightState(Platform.unwrap(highlight)!)
+      const ranges = [...state.ranges].filter((range) => pointInRange(range, x, y))
+      if (ranges.length > 0) {
+        results.unshift({ highlight, ranges, priority: state.priority })
+      }
+    }
+    return results
+      .sort((a, b) => b.priority - a.priority)
+      .map(({ highlight, ranges }) => {
+        const result = new R.intrinsics.Object() as Record<string, unknown>
+        result.highlight = highlight
+        result.ranges = R.intrinsics.Array.from(ranges)
+        return result
+      })
+  },
+}
+
 export const geometryImplementations: Record<string, Record<string, unknown>> = {
   DOMRectReadOnly: rectReadOnly(IFACE.DOMRectReadOnly),
   DOMRect,
@@ -1185,4 +1296,6 @@ export const geometryImplementations: Record<string, Record<string, unknown>> = 
   Range,
   CaretPosition,
   OpaqueRange: Range,
+  Highlight,
+  HighlightRegistry,
 }

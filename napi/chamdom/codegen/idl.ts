@@ -32,6 +32,7 @@ export const SPECS = [
   'css-cascade-6',
   'css-counter-styles',
   'css-anchor-position',
+  'css-highlight-api',
   'mediaqueries-5',
   'css-conditional-5',
   'css-nesting',
