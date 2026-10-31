@@ -23,7 +23,7 @@ import {
 import { clientBox, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'
-import { childrenOf, firstElementChildOf, kindOf, parentOf } from './tree.ts'
+import { childrenOf, firstElementChildOf, following, followingSkippingChildren, kindOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
 interface Parts {
@@ -152,6 +152,24 @@ function focusOption(R: Realm, option: number): void {
 
 const focusableOptions = (select: number): number[] => optionsOf(select).filter(isFocusable)
 
+function pickerFocusables(select: number): number[] {
+  const button = buttonOf(select)
+  const found: number[] = []
+  for (let id = following(select, select); id !== 0;) {
+    if (id === button) {
+      id = followingSkippingChildren(id, select)
+      continue
+    }
+    if (kindOf(id) === ELEMENT_NODE && isFocusable(id)) {
+      found.push(id)
+    }
+    id = following(id, select)
+  }
+  return found
+}
+
+const isDialogMode = (select: number): boolean => pickerFocusables(select).some((id) => !isHTML(id, 'option'))
+
 function initialOption(select: number): number {
   const options = focusableOptions(select)
   const selected = selectedOptionOf(select)
@@ -166,7 +184,7 @@ export function showSelectPicker(R: Realm, select: number): void {
   showPopover(R, picker.popover, false, select)
   if (isShowing(picker.popover)) {
     picker.appearance = pickerAppearance(picker.popover)
-    focusOption(R, initialOption(select))
+    focusOption(R, isDialogMode(select) ? (pickerFocusables(select)[0] ?? 0) : initialOption(select))
   }
 }
 
@@ -340,7 +358,9 @@ function pickerKeydown(R: Realm, select: number, option: number, init: Record<st
     return true
   }
   if (key === 'Tab') {
-    hideSelectPicker(R, select)
+    if (!isDialogMode(select)) {
+      hideSelectPicker(R, select)
+    }
     return false
   }
   return moveFocus(R, select, option, init)
