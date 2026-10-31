@@ -280,6 +280,14 @@
         node.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' })
         return
       }
+      const contained = (overflow, behavior, delta) =>
+        delta !== 0 && overflow !== 'visible' && overflow !== 'clip' && (behavior ?? 'auto') !== 'auto'
+      if (
+        contained(style.overflowX, style.overscrollBehaviorX, deltaX) ||
+        contained(style.overflowY, style.overscrollBehaviorY, deltaY)
+      ) {
+        return
+      }
     }
     let style = view.getComputedStyle(root)
     if (style.overflowX === 'visible' && style.overflowY === 'visible' && doc.body !== null) {
