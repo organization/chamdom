@@ -250,6 +250,15 @@ function nearViewport(id: number): boolean {
   )
 }
 
+export function paddingOrigin(id: number): [number, number] | null {
+  const found = metrics(id)
+  if (found === null) {
+    return null
+  }
+  const shift = scrollShift(id)
+  return [found.x + found.border[3] - shift.x, found.y + found.border[0] - shift.y]
+}
+
 export function clientBox(id: number): RectState | null {
   const found = metrics(id)
   return found === null ? null : viewportRect(id, found.x, found.y, found.width, found.height)
