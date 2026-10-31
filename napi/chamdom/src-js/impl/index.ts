@@ -66,7 +66,7 @@ import {
   eventState,
   windowObject,
 } from './events.ts'
-import { activeElement, focusFixup, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
+import { activeElement, focusFixup, focusRemoved, focusedDocuments, forgetAutofocus, inertFixup } from './focus.ts'
 import { ObservableEventTarget, observableImplementations } from './observable.ts'
 import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
 import { hooks } from './hooks.ts'
@@ -862,6 +862,7 @@ hooks.removedFromLog = (node, parent, previous, next) => {
   if ((read(parent, KIND) & CONNECTED) !== 0) {
     disconnected(node)
     noteRemovedNode(node)
+    focusRemoved(node)
   }
   pictureChildRemoved(node, parent, next)
   mediaChildRemoved(node, parent, previous)
