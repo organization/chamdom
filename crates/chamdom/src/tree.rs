@@ -156,6 +156,7 @@ pub struct DocumentRecord {
     pub preferences: Preferences,
     pub default_language: Option<String>,
     pub scripting: bool,
+    pub declarative_shadow_roots: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]

@@ -264,6 +264,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
     document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false)
   }
   binding.setScripting(document, runScripts && (frame === undefined || frameAllowsScripts(frame.element)))
+  binding.setDeclarativeShadowRoots(document, true)
   if (streaming && !xml) {
     startParser(document, html, runScripts, locations)
   } else if (!xml) {
@@ -480,6 +481,7 @@ function navigateFrame(
   windowOf(R).document = document
   const scripting = frameAllowsScripts(element)
   binding.setScripting(document, scripting)
+  binding.setDeclarativeShadowRoots(document, true)
   resizeFrame(R)
   if (typeof parsed === 'string') {
     appendParserError(R, document, parsed)
