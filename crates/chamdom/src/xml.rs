@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 use quick_xml::XmlVersion;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
 use crate::element::{Attribute, has_registry_attribute};
 use crate::ensure_sufficient_stack;
+use crate::names::is_xml_name;
 use crate::tree::{DomError, Flags, NodeId, NodeType, Tree};
 
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
@@ -27,7 +28,57 @@ fn resolved(result: &ResolveResult<'_>) -> Result<Namespace, String> {
     }
 }
 
-fn parse_doctype(text: &str) -> (String, String, String) {
+fn is_qualified_name(name: &str) -> bool {
+    let mut parts = name.split(':');
+    parts.clone().count() <= 2 && parts.all(is_xml_name)
+}
+
+fn internal_entities(text: &str) -> HashMap<String, String> {
+    let mut entities = HashMap::new();
+    let Some(subset) = text.find('[').map(|start| &text[start + 1..]) else {
+        return entities;
+    };
+    for declaration in subset.split("<!ENTITY").skip(1) {
+        let declaration = declaration.trim_start();
+        let name_end = declaration
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(declaration.len());
+        let (name, rest) = declaration.split_at(name_end);
+        let rest = rest.trim_start();
+        let Some(quote) = rest.chars().next().filter(|&c| c == '"' || c == '\'') else {
+            continue;
+        };
+        if let Some(end) = rest[1..].find(quote)
+            && name != "%"
+        {
+            entities
+                .entry(name.to_owned())
+                .or_insert_with(|| rest[1..=end].to_owned());
+        }
+    }
+    entities
+}
+
+fn expand_reference(
+    reference: &BytesRef<'_>,
+    entities: &HashMap<String, String>,
+) -> Result<String, String> {
+    let character = if reference.is_char_ref() {
+        reference
+            .resolve_char_ref()
+            .map_err(|error| error.to_string())?
+    } else {
+        predefined_entity(&reference.xml10_content())
+    };
+    let name = reference.xml10_content();
+    match (character, entities.get(&*name)) {
+        (Some(character), _) => Ok(character.to_string()),
+        (None, Some(value)) => Ok(value.clone()),
+        (None, None) => Err(format!("undefined entity {name}")),
+    }
+}
+
+fn parse_doctype(text: &str) -> Result<(String, String, String), String> {
     let text = text.trim();
     let name_end = text
         .find(|c: char| c.is_ascii_whitespace() || c == '[')
@@ -44,20 +95,16 @@ fn parse_doctype(text: &str) -> (String, String, String) {
     };
     let mut public_id = String::new();
     let mut system_id = String::new();
+    let missing = || "missing doctype literal".to_owned();
     if let Some(after) = rest.strip_prefix("PUBLIC") {
         let after = after.trim_start();
-        if let Some((value, used)) = quoted(after) {
-            public_id = value;
-            if let Some((value, _)) = quoted(after[used..].trim_start()) {
-                system_id = value;
-            }
-        }
-    } else if let Some(after) = rest.strip_prefix("SYSTEM")
-        && let Some((value, _)) = quoted(after.trim_start())
-    {
-        system_id = value;
+        let (value, used) = quoted(after).ok_or_else(missing)?;
+        public_id = value;
+        (system_id, _) = quoted(after[used..].trim_start()).ok_or_else(missing)?;
+    } else if let Some(after) = rest.strip_prefix("SYSTEM") {
+        (system_id, _) = quoted(after.trim_start()).ok_or_else(missing)?;
     }
-    (name, public_id, system_id)
+    Ok((name, public_id, system_id))
 }
 
 fn predefined_entity(name: &str) -> Option<char> {
@@ -113,12 +160,18 @@ impl Tree {
             *root_seen = true;
         }
         let name = start.name();
+        if !is_qualified_name(name.as_ref()) {
+            return Err("invalid element name".to_owned());
+        }
         let prefix = name.prefix().map(|prefix| Prefix::from(prefix.as_ref()));
         let local = LocalName::from(start.local_name().as_ref());
         let mut attributes: Vec<Attribute> = Vec::new();
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
             let key = attribute.key;
+            if !is_qualified_name(key.as_ref()) {
+                return Err("invalid attribute name".to_owned());
+            }
             let value = attribute
                 .normalized_value(XmlVersion::Implicit1_0)
                 .map_err(|error| error.to_string())?
@@ -184,6 +237,7 @@ impl Tree {
         config.expand_empty_elements = false;
         let mut stack = vec![document];
         let mut root_seen = false;
+        let mut entities: HashMap<String, String> = HashMap::new();
         loop {
             let (resolution, event) = reader
                 .read_resolved_event()
@@ -229,17 +283,8 @@ impl Tree {
                     if parent == document {
                         return Err("reference outside the document element".to_owned());
                     }
-                    let character = if reference.is_char_ref() {
-                        reference
-                            .resolve_char_ref()
-                            .map_err(|error| error.to_string())?
-                    } else {
-                        predefined_entity(&reference.xml10_content())
-                    };
-                    let Some(character) = character else {
-                        return Err(format!("undefined entity {}", reference.xml10_content()));
-                    };
-                    self.append_xml_text(parent, document, character.encode_utf8(&mut [0; 4]));
+                    let text = expand_reference(&reference, &entities)?;
+                    self.append_xml_text(parent, document, &text);
                 }
                 Event::CData(data) => {
                     let content = data.into_inner().into_owned();
@@ -260,7 +305,9 @@ impl Tree {
                     self.insert(node, parent, None);
                 }
                 Event::DocType(doctype) => {
-                    let (name, public_id, system_id) = parse_doctype(&doctype.xml10_content());
+                    let text = doctype.xml10_content();
+                    entities = internal_entities(&text);
+                    let (name, public_id, system_id) = parse_doctype(&text)?;
                     let node = self.create_doctype(document, &name, &public_id, &system_id);
                     self.insert(node, document, None);
                 }
