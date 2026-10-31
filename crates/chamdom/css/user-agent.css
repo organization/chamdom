@@ -148,10 +148,6 @@ a:focus, area:focus {
   outline: thin dotted;
 }
 
-input:focus, textarea:focus, button:focus {
-  outline: thin solid black;
-}
-
 mark { background: Mark; color: MarkText; }
 
 abbr[title], acronym[title] { text-decoration: dotted underline; }

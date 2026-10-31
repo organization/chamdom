@@ -529,7 +529,7 @@ setLabelClick((R, control, event) => {
     return false
   }
   if (eventState(event).trusted) {
-    focus(R, control, {})
+    focus(R, control, { focusVisible: false })
   }
   hooks.click(R, control)
   return true
