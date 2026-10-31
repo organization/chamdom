@@ -144,6 +144,9 @@ struct OofAxis {
     reversed: bool,
     /// Whether the containing block is a scroll container which scrolls in this axis
     is_scroll_axis: bool,
+    /// The center of the box's default anchor box for `anchor-center` alignment (relative to the
+    /// start of the containing block's inset-resolution area)
+    anchor_center: Option<f32>,
 }
 
 impl OofAxis {
@@ -287,6 +290,15 @@ impl OofAxis {
 
                 let margin_box_size = size + margin.start + margin.end;
                 let imcb_size = imcb.end - imcb.start;
+                if let Some(center) = self.anchor_center {
+                    let start = center - margin_box_size / 2.0;
+                    let start = if margin_box_size <= imcb_size {
+                        start.clamp(imcb.start, imcb.end - margin_box_size)
+                    } else {
+                        align_in_line(imcb, margin_box_size, self.start_edge())
+                    };
+                    return start + margin.start;
+                }
                 let edge = self.alignment.physical_edge(self.reversed);
                 let margin_box_start = match self.safety {
                     AlignmentSafety::Unsafe => align_in_line(imcb, margin_box_size, edge),
@@ -452,6 +464,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     #[cfg(feature = "grid")] grid_owner: Option<NodeId>,
     before_layout: impl FnOnce(&mut Tree, &LayoutInput),
 ) -> OofBoxLayout {
+    let anchor_center = tree.get_oof_anchor_center(candidate.node);
     let child_style = tree.get_oof_item_style(candidate.node);
 
     // If the current node is a grid container then the box is positioned relative to the
@@ -557,6 +570,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         is_inline: true,
         reversed: direction.is_rtl(),
         is_scroll_axis: container_overflow.x.is_scroll_container(),
+        anchor_center: anchor_center.x.map(|center| center - area_offset.x),
     };
     let vertical = OofAxis {
         cb_size: area_height,
@@ -568,6 +582,7 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
         is_inline: false,
         reversed: false,
         is_scroll_axis: container_overflow.y.is_scroll_container(),
+        anchor_center: anchor_center.y.map(|center| center - area_offset.y),
     };
     let stretch_fit_size = Size { width: horizontal.stretch_fit_size(), height: vertical.stretch_fit_size() };
     // The space available to the box's border box is its stretch-fit size (the IMCB minus its

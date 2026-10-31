@@ -613,6 +613,7 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
     state.type = originalType
     state.trigger = source
     state.shownViaInterest = false
+    binding.setImplicitAnchor(id, source)
     noteStateChange()
     popoverFocusingSteps(R, id)
     if (shouldRestoreFocus && popoverType(id) !== null) {
@@ -688,6 +689,7 @@ export function hidePopover(
       resetInterestState(interested)
     }
     state.trigger = 0
+    binding.setImplicitAnchor(id, interestSources.get(id) ?? 0)
     state.shownViaInterest = false
     state.mode = null
     state.type = null
@@ -1548,6 +1550,7 @@ function gainInterest(R: Realm, source: number, target: number, explicit: boolea
   state.target = target
   state.explicit = explicit
   interestSources.set(target, source)
+  binding.setImplicitAnchor(target, source)
   noteStateChange()
   if (isHTMLElement(target) && popoverType(target) !== null && !isShowing(target)) {
     showPopover(R, target, false, source)
@@ -1576,6 +1579,7 @@ function resetInterestState(source: number): void {
   }
   if (state.target !== 0) {
     interestSources.delete(state.target)
+    binding.setImplicitAnchor(state.target, isShowing(state.target) ? popoverState(state.target).trigger : 0)
     noteStateChange()
   }
   state.target = 0

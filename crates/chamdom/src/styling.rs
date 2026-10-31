@@ -2052,6 +2052,45 @@ impl Tree {
         builder.build()
     }
 
+    pub(crate) fn scope_root(&self, element: NodeId, scope: CascadeLevel) -> Option<NodeId> {
+        let element = ElementRef::new(&self.store, element)?;
+        scope
+            .get_shadow_root_for_scoped(element)
+            .map(|root| root.id)
+    }
+
+    pub(crate) fn position_try_styles(
+        &self,
+        document: NodeId,
+        element: NodeId,
+        base: &ComputedValues,
+    ) -> Vec<Arc<ComputedValues>> {
+        let Some(target) = ElementRef::new(&self.store, element) else {
+            return Vec::new();
+        };
+        let style = &self.styles[&document];
+        let author = self.store.style_lock.read();
+        let ua = USER_AGENT.lock.read();
+        let guards = StylesheetGuards {
+            author: &author,
+            ua_or_user: &ua,
+        };
+        let fallbacks = &base.get_position().position_try_fallbacks;
+        thread_state::enter(ThreadState::LAYOUT);
+        let styles = fallbacks
+            .value
+            .0
+            .iter()
+            .filter_map(|item| {
+                style
+                    .stylist
+                    .resolve_position_try(base, &guards, fallbacks.scope, target, item)
+            })
+            .collect();
+        thread_state::exit(ThreadState::LAYOUT);
+        styles
+    }
+
     pub(crate) fn anonymous_style(
         &self,
         document: NodeId,
@@ -2267,6 +2306,10 @@ impl Tree {
         pseudo: Option<&str>,
     ) -> Option<String> {
         let style = self.style_of(element, pseudo)?;
+        let style = match pseudo {
+            None => self.anchored_style(element).unwrap_or(style),
+            Some(_) => style,
+        };
         let id = match PropertyId::parse_enabled_for_all_content(property).ok()? {
             PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
             custom @ PropertyId::Custom(_) => custom,

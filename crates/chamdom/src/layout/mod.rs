@@ -1,3 +1,4 @@
+mod anchor;
 pub(crate) mod caret;
 mod fonts;
 pub(crate) mod paint;
@@ -51,7 +52,6 @@ use self::table::TableWrapper;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
 use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
-use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
 
@@ -112,6 +112,8 @@ struct LayoutBox {
     context: WritingMode,
     grid: Option<Box<DetailedGridInfo<Atom>>>,
     drawable: Drawable,
+    candidate: Option<OofCandidate>,
+    anchor_center: Point<Option<f32>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -134,6 +136,7 @@ pub(crate) struct DocumentLayout {
     sticky: bool,
     styles: HashMap<NodeId, Arc<ComputedValues>>,
     generated_styles: Generated,
+    anchored: HashMap<usize, anchor::Anchored>,
 }
 
 #[derive(Clone, Copy)]
@@ -665,6 +668,7 @@ impl Tree {
             sticky: false,
             styles: HashMap::new(),
             generated_styles: HashMap::new(),
+            anchored: HashMap::new(),
         };
         layout.sticky = layout
             .boxes
@@ -688,7 +692,9 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
-            self.anchor_select_pickers(&mut layout, width, height);
+            layout.styles = std::mem::take(&mut styles);
+            self.position_anchored(&mut layout, document, root_box);
+            styles = std::mem::take(&mut layout.styles);
             for item in &layout.boxes {
                 layout.extent.width = layout
                     .extent
@@ -729,52 +735,6 @@ impl Tree {
         layout.styles = styles;
         layout.generated_styles = generated;
         (layout, sizes, scroll_states)
-    }
-
-    fn anchor_select_pickers(&self, layout: &mut DocumentLayout, width: f32, height: f32) {
-        let pickers: Vec<(NodeId, usize)> = layout
-            .principal
-            .iter()
-            .filter(|&(&node, &index)| {
-                layout.boxes[index].out_of_flow
-                    && !layout.boxes[index]
-                        .style
-                        .get_position()
-                        .position_area
-                        .is_none()
-                    && ElementRef::new(&self.store, node).is_some_and(ElementRef::is_select_picker)
-            })
-            .map(|(&node, &index)| (node, index))
-            .collect();
-        for (node, index) in pickers {
-            let Some(&anchor) = self
-                .shadow_host(self.root(node))
-                .and_then(|host| layout.principal.get(&host))
-            else {
-                continue;
-            };
-            let anchor = border_box(&layout.boxes[anchor]);
-            let size = layout.boxes[index].layout.size;
-            let y = if anchor.bottom + size.height > height && anchor.top >= size.height {
-                anchor.top - size.height
-            } else {
-                anchor.bottom
-            };
-            let x = if anchor.left + size.width > width && anchor.right >= size.width {
-                anchor.right - size.width
-            } else {
-                anchor.left
-            };
-            let location = layout.boxes[index].layout.location;
-            place(
-                &mut layout.boxes,
-                index,
-                Point {
-                    x: x - location.x,
-                    y: y - location.y,
-                },
-            );
-        }
     }
 
     fn scrollport(
@@ -1893,6 +1853,9 @@ fn grid_area(container: &LayoutBox, item: &LayoutBox, area: Rect<f32>) -> Option
 }
 
 fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
+    if let Some(anchored) = layout.anchored.get(&index) {
+        return anchored.area;
+    }
     let (width, height) = layout.key.viewport;
     let initial = Rect {
         left: 0.0,
@@ -2506,6 +2469,8 @@ impl Builder<'_> {
             } else {
                 Drawable::None
             },
+            candidate: None,
+            anchor_center: Point { x: None, y: None },
         });
         self.boxes.len() - 1
     }
@@ -3179,6 +3144,9 @@ impl Pass<'_> {
             Kind::Flow => compute_block_layout(self, node, inputs, block_context),
         };
         if inputs.run_mode == RunMode::PerformLayout {
+            for candidate in &output.oof_candidates {
+                self.boxes[box_index(candidate.node)].candidate = Some(*candidate);
+            }
             compute_oof_layout(self, node, &mut output);
         }
         output
@@ -3486,6 +3454,10 @@ impl LayoutContainingBlock for Pass<'_> {
 
     fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
         self.item_style(node)
+    }
+
+    fn get_oof_anchor_center(&self, node: taffy::NodeId) -> Point<Option<f32>> {
+        self.boxes[box_index(node)].anchor_center
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
