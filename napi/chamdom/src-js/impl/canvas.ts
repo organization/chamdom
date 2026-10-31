@@ -133,6 +133,17 @@ function taint(handle: number): void {
   }
 }
 
+function untaint(handle: number): void {
+  if (!tainted.delete(handle)) {
+    return
+  }
+  for (const [element, owned] of contextHandles) {
+    if (owned === handle) {
+      binding.drawableSetContext(element, handle, true)
+    }
+  }
+}
+
 function releaseCanvas(handle: number): void {
   tainted.delete(handle)
   openLayers.delete(handle)
@@ -175,6 +186,7 @@ export function canvasAttributeChanged(id: number, localName: string): void {
     return
   }
   binding.canvasResize(handle, canvasWidth(id), canvasHeight(id))
+  untaint(handle)
   const element = peekWrapper(id)
   const context =
     element === undefined
@@ -186,6 +198,7 @@ export function canvasAttributeChanged(id: number, localName: string): void {
 }
 
 function clearStack(state: ContextState): void {
+  untaint(state.handle)
   state.styles = freshStyles()
   state.stack = []
   state.layers = []
