@@ -33,6 +33,7 @@ import {
   checkRadio,
   formOwner,
   inputType,
+  implicitSubmission,
   isDisabled,
   isSteppable,
   isSubmitButton,
@@ -1243,6 +1244,8 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
       navigateSequentially(global, ownerDocumentOf(node), init.shiftKey === true)
     } else if (state.type === 'keydown' && init.key === ' ' && keyboardActivatable(node, true) && !isDisabled(node)) {
       setActivated(node, true)
+    } else if (state.type === 'keydown' && init.key === 'Enter' && implicitSubmission(global, node)) {
+      return notCanceled
     } else if (
       (state.type === 'keydown' && init.key === 'Enter' && keyboardActivatable(node, false)) ||
       (state.type === 'keyup' && init.key === ' ' && isKeyboardActivated(node))

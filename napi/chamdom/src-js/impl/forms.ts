@@ -2475,6 +2475,42 @@ const RadioNodeList = {
   },
 }
 
+const BLOCKS_IMPLICIT_SUBMISSION = new Set([
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'number',
+])
+
+export function implicitSubmission(R: Realm, id: number): boolean {
+  const form = isHTML(id, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(id)) ? formOwner(id) : 0
+  if (form === 0) {
+    return false
+  }
+  const button = submittableElements(form).find(isSubmitButton)
+  if (button !== undefined) {
+    if (!isDisabled(button)) {
+      hooks.click(R, button)
+    }
+    return true
+  }
+  const blocking = submittableElements(form).filter(
+    (field) => isHTML(field, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(field)),
+  )
+  if (blocking.length <= 1) {
+    submitForm(R, form, form, false)
+  }
+  return true
+}
+
 export const isSubmitButton = (id: number): boolean =>
   (isHTML(id, 'button') && buttonType(id) === 'submit') ||
   (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
