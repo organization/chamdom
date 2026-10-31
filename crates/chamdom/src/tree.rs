@@ -237,6 +237,7 @@ pub struct Tree {
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
+    pub(crate) implicit_anchors: HashMap<NodeId, NodeId>,
     pub(crate) is_values: HashMap<NodeId, String>,
     pub(crate) animations: Box<crate::animation::Animations>,
     pub(crate) animated_sheets: (u32, HashSet<NodeId>),
@@ -305,6 +306,7 @@ impl Default for Tree {
             pending_imports: Vec::new(),
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
+            implicit_anchors: HashMap::new(),
             is_values: HashMap::new(),
             animations: Box::default(),
             animated_sheets: (u32::MAX, HashSet::new()),
@@ -919,6 +921,9 @@ impl Tree {
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.implicit_anchors.retain(|&node, &mut anchor| {
+            store.get(node, Field::Kind) != 0 && store.get(anchor, Field::Kind) != 0
+        });
         self.drawables
             .retain(|node| store.get(node, Field::Kind) != 0);
         self.is_values
@@ -946,6 +951,16 @@ impl Tree {
             None => self.image_sizes.remove(&element),
         };
         self.store.bump_attribute_version();
+    }
+
+    pub fn set_implicit_anchor(&mut self, element: NodeId, anchor: Option<NodeId>) {
+        let changed = match anchor {
+            Some(anchor) => self.implicit_anchors.insert(element, anchor) != Some(anchor),
+            None => self.implicit_anchors.remove(&element).is_some(),
+        };
+        if changed {
+            self.store.bump_attribute_version();
+        }
     }
 
     pub fn header(&self) -> &Page {

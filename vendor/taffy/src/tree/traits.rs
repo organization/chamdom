@@ -128,7 +128,7 @@
 //!
 use super::{DetailedLayoutInfo, Layout, LayoutInput, LayoutOutput, NodeId, RequestedAxis, RunMode, SizingMode};
 use crate::debug::debug_log;
-use crate::geometry::{AbsoluteAxis, Line, Size};
+use crate::geometry::{AbsoluteAxis, Line, Point, Size};
 use crate::style::{AvailableSpace, CoreStyle, OofItemStyle};
 #[cfg(feature = "flexbox")]
 use crate::style::{FlexboxContainerStyle, FlexboxItemStyle};
@@ -238,6 +238,15 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
     /// containing block rather than via their parent), and are also useful for consumers
     /// implementing paint/hit-testing traversals.
     fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]);
+
+    /// The center of the default anchor box of the out-of-flow box `node_id` in each axis in
+    /// which it uses `anchor-center` alignment, relative to its containing block's border box
+    /// <https://drafts.csswg.org/css-anchor-position-1/#anchor-center>
+    #[inline(always)]
+    fn get_oof_anchor_center(&self, node_id: NodeId) -> Point<Option<f32>> {
+        let _ = node_id;
+        Point { x: None, y: None }
+    }
 
     /// Read back the detailed layout information most recently recorded for `node_id`
     /// (as stored by [`LayoutGridContainer::set_detailed_grid_info`]).

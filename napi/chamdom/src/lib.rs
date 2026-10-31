@@ -1258,6 +1258,11 @@ pub fn set_image_size(element: u32, natural: Option<Vec<f64>>) {
 }
 
 #[napi(catch_unwind)]
+pub fn set_implicit_anchor(element: u32, anchor: u32) {
+    with(|tree| tree.set_implicit_anchor(node(element), NodeId::new(anchor)));
+}
+
+#[napi(catch_unwind)]
 pub fn take_imports(document: u32) -> Vec<PendingImport> {
     with(|tree| {
         tree.take_imports(node(document))
