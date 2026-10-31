@@ -452,6 +452,18 @@ interface SmoothScroll {
 }
 
 const smoothScrolls = new WeakMap<object, SmoothScroll>()
+const realmScrolls = new WeakMap<Realm, Set<object>>()
+
+export function abortSmoothScrolls(R: Realm): void {
+  for (const key of realmScrolls.get(R) ?? []) {
+    const pending = smoothScrolls.get(key)
+    smoothScrolls.delete(key)
+    for (const callback of pending?.done ?? []) {
+      callback(true)
+    }
+  }
+  realmScrolls.delete(R)
+}
 let gestureScrolls: Set<number> | null = null
 
 export function userScrollGesture(active: boolean): void {
@@ -553,9 +565,24 @@ export function performScroll(
     finish(false)
     return promise
   }
+  forgetScrollEnd(R, target)
   let frame = 0
   const done = [finish]
+  let running = realmScrolls.get(R)
+  if (running === undefined) {
+    running = new Set()
+    realmScrolls.set(R, running)
+  }
+  running.add(key)
   const step = (): void => {
+    if (element !== 0 && !isConnected(element)) {
+      smoothScrolls.delete(key)
+      running.delete(key)
+      for (const callback of done) {
+        callback(true)
+      }
+      return
+    }
     frame++
     const progress = frame / SMOOTH_FRAMES
     if (frame < SMOOTH_FRAMES) {

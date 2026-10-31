@@ -8,7 +8,7 @@ import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import { metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import { clampScrollers, metrics, rect, svgRect, viewportRect } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -229,6 +229,7 @@ function updateRendering(R: Realm): void {
     blur(R, focused)
   }
   resnapViewport(document)
+  clampScrollers(R, document)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
