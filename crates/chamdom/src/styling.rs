@@ -57,10 +57,10 @@ use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{AtomIdent, GenericAtomIdent};
 use style_dom::ElementState;
 
+use crate::layout::takes_size_containment;
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
     DocumentRecord, Field, Flags, Header, NodeId, NodeType, Preferences, QuirksMode, Store, Tree,
@@ -585,15 +585,7 @@ impl<'a> TElement for ElementRef<'a> {
     ) -> euclid::default::Size2D<Option<Au>> {
         let store = self.0.store();
         let node = self.0.node();
-        let inside = display.inside();
-        let outside = display.outside();
-        let contained = !display.is_contents()
-            && !display.is_none()
-            && inside != DisplayInside::Table
-            && outside != DisplayOutside::InternalTable
-            && outside != DisplayOutside::InternalRuby
-            && !(outside == DisplayOutside::Inline && inside == DisplayInside::Flow);
-        let size = contained
+        let size = takes_size_containment(*display)
             .then(|| {
                 store
                     .container_sizes
