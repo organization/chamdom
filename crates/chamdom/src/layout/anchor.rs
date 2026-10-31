@@ -704,6 +704,24 @@ impl Tree {
         options
     }
 
+    fn anchored_containing_block(
+        &self,
+        layout: &DocumentLayout,
+        context: &Context,
+        container: usize,
+        index: usize,
+        base: &ComputedValues,
+    ) -> Rect<f32> {
+        let cb = containing_area(layout, index);
+        if is_scroll_container(&layout.boxes[container])
+            && layout.boxes[container].parent.is_some()
+            && self.default_anchor(layout, context, index, base).is_some()
+        {
+            return scrollable_containing_block(layout, container, cb);
+        }
+        cb
+    }
+
     fn anchor_box(
         &self,
         layout: &mut DocumentLayout,
@@ -718,13 +736,7 @@ impl Tree {
         let element = layout.boxes[index].element;
         let base = layout.boxes[index].style.clone();
         let cb_mode = layout.boxes[container].style.writing_mode;
-        let mut cb = containing_area(layout, index);
-        if is_scroll_container(&layout.boxes[container])
-            && layout.boxes[container].parent.is_some()
-            && self.default_anchor(layout, context, index, &base).is_some()
-        {
-            cb = scrollable_containing_block(layout, container, cb);
-        }
+        let cb = self.anchored_containing_block(layout, context, container, index, &base);
         let options = self.position_options(document, element, &base);
         let previous = context
             .previous
@@ -756,8 +768,7 @@ impl Tree {
             })
             .collect();
         let order = try_order(&prepared, base.get_position().position_try_order, cb_mode);
-        let mut attempt = |position: usize| {
-            let option = &prepared[position];
+        let attempt = |layout: &mut DocumentLayout, option: &Prepared| {
             lay_out_anchored(layout, container, index, candidate, option);
             let shift = option
                 .scroll
@@ -765,25 +776,36 @@ impl Tree {
                 .map_or(Point::ZERO, |scroll| self.scroll_shift(scroll));
             single || fits(layout, index, option.imcb, shift)
         };
-        let kept = current.filter(|&position| attempt(position));
-        let found = kept.or_else(|| {
-            order
-                .iter()
-                .copied()
-                .filter(|&position| Some(position) != current)
-                .find(|&position| attempt(position))
-        });
-        let chosen = found.unwrap_or_else(|| current.unwrap_or(order[0]));
-        if found.is_none() {
-            prepared[chosen] = self.prepare(
+        let fresh = |layout: &DocumentLayout, position: usize| {
+            self.prepare(
                 layout,
                 context,
                 document,
                 index,
-                &options[chosen].0,
+                &options[position].0,
                 (cb, cb_mode),
                 HashMap::new(),
-            );
+            )
+        };
+        let mut found = current.filter(|&position| attempt(layout, &prepared[position]));
+        if found.is_none()
+            && let Some(position) = current
+        {
+            prepared[position] = fresh(layout, position);
+            found = attempt(layout, &prepared[position]).then_some(position);
+        }
+        if found.is_none() {
+            found = order
+                .iter()
+                .copied()
+                .filter(|&position| Some(position) != current)
+                .find(|&position| attempt(layout, &prepared[position]));
+        }
+        let chosen = found.unwrap_or_else(|| current.unwrap_or(order[0]));
+        if found.is_none() {
+            if current.is_none() {
+                prepared[chosen] = fresh(layout, chosen);
+            }
             lay_out_anchored(layout, container, index, candidate, &prepared[chosen]);
         }
         let option = &prepared[chosen];
