@@ -6,9 +6,9 @@ import { getAttributeValue } from './impl/element.ts'
 import { reportException, withIncumbent } from './impl/events.ts'
 import { decodeDataUrl } from './impl/fetch.ts'
 import { asciiLowercase } from './impl/node.ts'
-import { JAVASCRIPT_TYPES, documentOrigin, resourceRequest } from './loader.ts'
+import { JAVASCRIPT_TYPES, resourceRequest } from './loader.ts'
 import type { Realm } from './realm.ts'
-import { type FetchedResource, corsAllowed, referrerPolicy, referrerPolicyHeader, resourceHeader } from './redirects.ts'
+import { type FetchedResource, referrerPolicy, referrerPolicyHeader, resourceHeader } from './redirects.ts'
 import { wrap } from './wrap.ts'
 
 export const modulesSupported = typeof vm.SourceTextModule === 'function'
@@ -319,9 +319,12 @@ async function fetchResponse(
     return text === null ? null : { body: new TextEncoder().encode(text), contentType: undefined, url }
   }
   const signal = R.requests.signal
-  const request = resourceRequest(R.document, url, options.referrerPolicy, referrer, ACCEPT[type], true)
+  const request = resourceRequest(R.document, url, options.referrerPolicy, referrer, ACCEPT[type], {
+    mode: 'cors',
+    credentials: options.credentials ? 'include' : 'same-origin',
+  })
   const result = await R.fetchResource(url, element === 0 ? null : wrap(element), signal, request).catch(() => null)
-  if (result === null || signal.aborted || !corsAllowed(result, url, documentOrigin(R.document), options.credentials)) {
+  if (result === null || signal.aborted) {
     return null
   }
   return result instanceof Uint8Array

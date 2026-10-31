@@ -37,18 +37,25 @@ import { isBeingRendered } from './impl/html.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, createRealm, type Realm } from './realm.ts'
-import { type NetworkFetcher, fetchFollowingRedirects, resourceBody, resourceHeader } from './redirects.ts'
+import {
+  type NetworkFetcher,
+  type ResourceFetcher,
+  buffered,
+  fetchFollowingRedirects,
+  fetchWithModes,
+  resourceBody,
+  resourceHeader,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
   delayLoad,
+  documentOrigin,
   loadDocument,
   runScript,
   startParser,
   syncResources,
   whenLoaded,
-  withoutPreloads,
-  type ResourceFetcher,
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
@@ -168,18 +175,17 @@ function frameAllowsScripts(element: number): boolean {
   )
 }
 
-const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
-  fetchResource === undefined
-    ? undefined
-    : (url, element, signal, request) => {
-        if (!url.startsWith('blob:')) {
-          return fetchResource(url, element, signal, request)
-        }
-        const blob = resolveObjectURL(url)
-        return blob === undefined
-          ? Promise.resolve(null)
-          : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
-      }
+const blobResources =
+  (fetchResource: ResourceFetcher): ResourceFetcher =>
+  (url, element, signal, request) => {
+    if (!url.startsWith('blob:')) {
+      return fetchResource(url, element, signal, request)
+    }
+    const blob = resolveObjectURL(url)
+    return blob === undefined
+      ? Promise.resolve(null)
+      : blob.arrayBuffer().then((buffer) => ({ body: new Uint8Array(buffer), contentType: blob.type }))
+  }
 
 const paintTimingToken = Symbol('paint timing')
 
@@ -365,7 +371,11 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   R.runScripts = runScripts
   R.loadResource = options.loadResource
   R.loadBinary = options.loadBinary
-  R.fetchResource = consumingPreloads(R, blobResources(withoutPreloads(options.fetchResource)))
+  R.fetcher = options.fetchResource
+  if (options.fetchResource !== undefined) {
+    R.fetchStream = fetchWithModes(blobResources(options.fetchResource), () => documentOrigin(R.document))
+    R.fetchResource = consumingPreloads(R, buffered(R.fetchStream))
+  }
   R.fetchNetwork = options.fetchNetwork
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
@@ -710,7 +720,7 @@ function loadFrame(
     return
   }
   const signal = R.requests.signal
-  void R.fetchResource(url.href, element === 0 ? null : wrap(element), signal).then(
+  void R.fetchResource(url.href, element === 0 ? null : wrap(element), signal, { headers: {}, mode: 'navigate' }).then(
     (result) => {
       if (signal.aborted || !current()) {
         return
@@ -913,7 +923,7 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
       isolated: true,
       loadResource: R.loadResource,
       loadBinary: R.loadBinary,
-      fetchResource: R.fetchResource,
+      fetchResource: R.fetcher,
       fetchNetwork: R.fetchNetwork,
       loadSubresources: R.loadSubresources,
       storageQuota: R.storageQuota,
@@ -1184,7 +1194,7 @@ function openFrame(parent: Realm, element: number): Realm {
       runScripts: parent.runScripts,
       loadResource: parent.loadResource,
       loadBinary: parent.loadBinary,
-      fetchResource: parent.fetchResource,
+      fetchResource: parent.fetcher,
       fetchNetwork: parent.fetchNetwork,
       loadSubresources: parent.loadSubresources,
       storageQuota: parent.storageQuota,
