@@ -130,6 +130,12 @@ export function createRange(R: Realm, document: number, newTarget?: Function): o
   return range
 }
 
+export function collapsedRange(R: Realm, node: number, offset: number): object {
+  const range = createRange(R, ownerDocumentOf(node))
+  setBoundary(R, rangeState(Platform.unwrap(range)!), node, offset, true)
+  return range
+}
+
 const rootOfRange = (state: LiveRange): number => rootOf(state.start)
 
 function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, start: boolean): void {
