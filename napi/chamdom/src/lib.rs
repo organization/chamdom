@@ -1226,6 +1226,16 @@ pub fn css_property_names() -> Vec<&'static str> {
 }
 
 #[napi(catch_unwind)]
+pub fn pseudo_element_name(text: String) -> Option<String> {
+    chamdom::pseudo_element_name(&text)
+}
+
+#[napi(catch_unwind)]
+pub fn computed_custom_property_names(element: u32, pseudo: Option<String>) -> Vec<String> {
+    with(|tree| tree.computed_custom_property_names(node(element), pseudo.as_deref()))
+}
+
+#[napi(catch_unwind)]
 pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
 }
@@ -1419,6 +1429,31 @@ pub fn rule_declarations(sheet: u32, key: f64) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_style_names(sheet: u32, key: f64) -> Vec<String> {
+    with(|tree| tree.rule_style_names(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_style_value(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.rule_style_value(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_style_important(sheet: u32, key: f64, name: String) -> bool {
+    with(|tree| tree.rule_style_important(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn counter_style_descriptor(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.counter_style_descriptor(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn set_counter_style_descriptor(sheet: u32, key: f64, name: String, value: String) {
+    with(|tree| tree.set_counter_style_descriptor(sheet, rule_key(key), &name, &value));
+}
+
+#[napi(catch_unwind)]
 pub fn font_face_text(sheet: u32, key: f64) -> String {
     with(|tree| tree.font_face_text(sheet, rule_key(key)))
 }
@@ -1451,6 +1486,11 @@ pub fn remove_font_face_descriptor(sheet: u32, key: f64, name: String) -> String
 #[napi(catch_unwind)]
 pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
     with(|tree| tree.set_rule_declarations(sheet, rule_key(key), &css))
+}
+
+#[napi(catch_unwind)]
+pub fn set_keyframes_name(sheet: u32, key: f64, name: String) {
+    with(|tree| tree.set_keyframes_name(sheet, rule_key(key), &name));
 }
 
 #[napi(catch_unwind)]

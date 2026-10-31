@@ -1,4 +1,4 @@
-import { IFACE } from '../generated/ids.ts'
+import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName, isConnected } from '../native.ts'
@@ -11,7 +11,7 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { fontFaceStyle, positionTryStyle, ruleStyle } from './style.ts'
+import { descriptorStyle, fontFaceStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -71,6 +71,7 @@ const RULE_INTERFACES: Record<number, string> = {
   8: 'CSSKeyframeRule',
   9: 'CSSMarginRule',
   10: 'CSSNamespaceRule',
+  11: 'CSSCounterStyleRule',
   12: 'CSSSupportsRule',
   16: 'CSSLayerBlockRule',
   17: 'CSSLayerStatementRule',
@@ -163,16 +164,24 @@ function insert(R: Realm, sheet: number, parent: number, text: string, index: nu
   return index
 }
 
-function remove(R: Realm, sheet: number, parent: number, index: number): void {
-  const list = entries(sheet, parent)
-  const key = list[index * 2]
-  check(R, binding.deleteRule(sheet, parent, index))
+function detach(sheet: number, key: number | undefined): void {
   const rule = key === undefined ? undefined : rules.get(`${sheet}:${key}`)
   if (rule !== undefined) {
     ruleState(Platform.unwrap(rule)!).detached = true
     rules.delete(`${sheet}:${key}`)
   }
 }
+
+function remove(R: Realm, sheet: number, parent: number, index: number): void {
+  const key = entries(sheet, parent)[index * 2]
+  check(R, binding.deleteRule(sheet, parent, index))
+  detach(sheet, key)
+}
+
+const ownerRuleOf = (state: SheetState): object | null =>
+  state.ownerRule === undefined || ruleState(Platform.unwrap(state.ownerRule)!).detached === true
+    ? null
+    : state.ownerRule
 
 function sheetHref(self: Platform): string | null {
   const state = sheetState(self)
@@ -204,7 +213,8 @@ const StyleSheet = {
     const owner = binding.sheetOwner(sheet)
     return owner !== 0 && binding.sheetForOwner(owner) === sheet ? wrap(owner) : null
   },
-  get_parentStyleSheet: (_: Realm, self: Platform) => sheetState(self).parent ?? null,
+  get_parentStyleSheet: (_: Realm, self: Platform) =>
+    ownerRuleOf(sheetState(self)) === null ? null : (sheetState(self).parent ?? null),
   get_title(_: Realm, self: Platform): string | null {
     const owner = binding.sheetOwner(sheetState(self).sheet)
     const title = owner === 0 ? null : getAttributeValue(owner, 'title')
@@ -237,7 +247,7 @@ const CSSStyleSheet = {
     }
     return object
   },
-  get_ownerRule: (_: Realm, self: Platform) => sheetState(self).ownerRule ?? null,
+  get_ownerRule: (_: Realm, self: Platform) => ownerRuleOf(sheetState(self)),
   get_cssRules(R: Realm, self: Platform): object {
     const state = sheetState(self)
     return (state.rules ??= ruleList(R, state.sheet, 0, null, self))
@@ -368,6 +378,10 @@ const importInfo = (self: Platform) => binding.importInfo(ruleState(self).sheet,
 const CSSImportRule = {
   get_href: (_: Realm, self: Platform) => importInfo(self)?.href ?? '',
   get_media(R: Realm, self: Platform): object {
+    const sheet = CSSImportRule.get_styleSheet(R, self)
+    if (sheet !== null) {
+      return StyleSheet.get_media(R, Platform.unwrap(sheet)!)
+    }
     const state = ruleState(self)
     return (state.media ??= mediaList(R, state.sheet, state.key, () => importInfo(self)?.media ?? '', self))
   },
@@ -419,7 +433,9 @@ const StyleSheetList = {
   get_length: (_: Realm, self: Platform) => listedSheets(self).length,
   item(R: Realm, self: Platform, index: number): object | null {
     const sheet = listedSheets(self)[index]
-    return sheet === undefined ? null : sheetObject(R, sheet, StateImpl.state(self as StyleSheetListImpl).document)
+    return sheet === undefined
+      ? null
+      : sheetObject(R, sheet, ownerDocumentOf(StateImpl.state(self as StyleSheetListImpl).document))
   },
   indexedGetter: (R: Realm, self: Platform, index: number) => StyleSheetList.item(R, self, index),
 }
@@ -438,23 +454,184 @@ export function ownerSheet(R: Realm, self: Platform): object | null {
   return sheet === 0 ? null : sheetObject(R, sheet, ownerDocumentOf(id))
 }
 
-export function adoptedSheets(self: Platform): object[] {
-  return (NodeImpl.extra(self as NodeImpl).adopted as object[] | undefined) ?? []
+const isArrayIndex = (key: string | symbol): key is string =>
+  typeof key === 'string' && /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) < 2 ** 32 - 1
+
+function toPropertyDescriptor(R: Realm, value: unknown): PropertyDescriptor {
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) {
+    throw new R.intrinsics.TypeError('A property descriptor must be an object.')
+  }
+  const source = value as Record<string, unknown>
+  const descriptor: PropertyDescriptor = {}
+  if ('enumerable' in source) {
+    descriptor.enumerable = Boolean(source.enumerable)
+  }
+  if ('configurable' in source) {
+    descriptor.configurable = Boolean(source.configurable)
+  }
+  if ('value' in source) {
+    descriptor.value = source.value
+  }
+  if ('writable' in source) {
+    descriptor.writable = Boolean(source.writable)
+  }
+  for (const name of ['get', 'set'] as const) {
+    if (name in source) {
+      const accessor = source[name]
+      if (accessor !== undefined && typeof accessor !== 'function') {
+        throw new R.intrinsics.TypeError(`The ${name} of a property descriptor must be a function.`)
+      }
+      descriptor[name] = accessor as () => unknown
+    }
+  }
+  if (('get' in descriptor || 'set' in descriptor) && ('value' in descriptor || 'writable' in descriptor)) {
+    throw new R.intrinsics.TypeError('A property descriptor cannot be both an accessor and a data descriptor.')
+  }
+  return descriptor
+}
+
+function observableArray(
+  R: Realm,
+  backing: unknown[],
+  convert: (value: unknown) => unknown,
+  changed: () => void,
+): object {
+  const setLength = (value: unknown): boolean => {
+    const length = Number(value) >>> 0
+    if (length !== Number(value)) {
+      throw new R.intrinsics.RangeError('Invalid array length.')
+    }
+    if (length > backing.length) {
+      return false
+    }
+    if (length < backing.length) {
+      backing.length = length
+      changed()
+    }
+    return true
+  }
+  const setIndex = (key: string, value: unknown): boolean => {
+    const index = Number(key)
+    if (index > backing.length) {
+      return false
+    }
+    backing[index] = convert(value)
+    changed()
+    return true
+  }
+  const isAccessor = (descriptor: PropertyDescriptor): boolean => 'get' in descriptor || 'set' in descriptor
+  return new Proxy(new R.intrinsics.Array(), {
+    defineProperty(target, key, descriptorObject) {
+      const descriptor = toPropertyDescriptor(R, descriptorObject)
+      if (key === 'length') {
+        if (
+          isAccessor(descriptor) ||
+          descriptor.configurable === true ||
+          descriptor.enumerable === true ||
+          descriptor.writable === false
+        ) {
+          return false
+        }
+        return 'value' in descriptor ? setLength(descriptor.value) : true
+      }
+      if (isArrayIndex(key)) {
+        if (
+          isAccessor(descriptor) ||
+          descriptor.configurable === false ||
+          descriptor.enumerable === false ||
+          descriptor.writable === false
+        ) {
+          return false
+        }
+        return 'value' in descriptor ? setIndex(key, descriptor.value) : true
+      }
+      return Reflect.defineProperty(target, key, descriptor)
+    },
+    deleteProperty(target, key) {
+      if (key === 'length') {
+        return false
+      }
+      if (isArrayIndex(key)) {
+        if (Number(key) !== backing.length - 1) {
+          return false
+        }
+        backing.length--
+        changed()
+        return true
+      }
+      return Reflect.deleteProperty(target, key)
+    },
+    get(target, key, receiver) {
+      if (key === 'length') {
+        return backing.length
+      }
+      return isArrayIndex(key) ? backing[Number(key)] : Reflect.get(target, key, receiver)
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        return { value: backing.length, writable: true, enumerable: false, configurable: false }
+      }
+      if (isArrayIndex(key)) {
+        const index = Number(key)
+        return index < backing.length
+          ? { value: backing[index], writable: true, enumerable: true, configurable: true }
+          : undefined
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key)
+    },
+    has(target, key) {
+      if (key === 'length') {
+        return true
+      }
+      return isArrayIndex(key) ? Number(key) < backing.length : Reflect.has(target, key)
+    },
+    ownKeys: (target) => [...backing.map((_, index) => `${index}`), ...Reflect.ownKeys(target)],
+    preventExtensions: () => false,
+    set(target, key, value, receiver) {
+      if (key === 'length') {
+        return setLength(value)
+      }
+      return isArrayIndex(key) ? setIndex(key, value) : Reflect.set(target, key, value, receiver)
+    },
+  })
+}
+
+function adoptableSheet(R: Realm, self: Platform, value: unknown): object {
+  const target = Platform.target(value, IFACE.CSSStyleSheet, END[IFACE.CSSStyleSheet])
+  if (target === null) {
+    throw new R.intrinsics.TypeError('The value is not a CSSStyleSheet.')
+  }
+  const state = sheetState(target)
+  if (!state.constructed || state.document !== ownerDocumentOf(idOfSelf(self))) {
+    throw domException(R, 'NotAllowedError', 'Only stylesheets constructed for this document can be adopted.')
+  }
+  return value as object
+}
+
+const adoptedBacking = (self: Platform): object[] =>
+  ((NodeImpl.extra(self as NodeImpl).adopted as object[] | undefined) ??= [])
+
+function commitAdopted(self: Platform): void {
+  const handles = adoptedBacking(self).map((value) => sheetState(Platform.unwrap(value)!).sheet)
+  binding.setAdoptedSheets(idOfSelf(self), handles)
+}
+
+export function adoptedSheets(R: Realm, self: Platform): object {
+  const extra = NodeImpl.extra(self as NodeImpl)
+  return (extra.adoptedArray ??= observableArray(
+    R,
+    adoptedBacking(self),
+    (value) => adoptableSheet(R, self, value),
+    () => commitAdopted(self),
+  )) as object
 }
 
 export function setAdoptedSheets(R: Realm, self: Platform, values: object[]): void {
-  const document = idOfSelf(self)
-  const handles: number[] = []
-  for (const value of values) {
-    const target = Platform.unwrap(value)!
-    const state = sheetState(target)
-    if (!state.constructed || state.document !== ownerDocumentOf(document)) {
-      throw domException(R, 'NotAllowedError', 'Only stylesheets constructed for this document can be adopted.')
-    }
-    handles.push(state.sheet)
-  }
-  NodeImpl.extra(self as NodeImpl).adopted = [...values]
-  binding.setAdoptedSheets(document, handles)
+  const sheets = values.map((value) => adoptableSheet(R, self, value))
+  const backing = adoptedBacking(self)
+  backing.length = 0
+  backing.push(...sheets)
+  commitAdopted(self)
 }
 
 interface ContainerQueryListState {
@@ -556,17 +733,33 @@ export const cssomImplementations = {
     get_end: (_: Realm, self: Platform) => binding.ruleScope(ruleState(self).sheet, ruleState(self).key)[1] ?? null,
   },
   CSSImportRule,
-  CSSNamespaceRule: {},
+  CSSNamespaceRule: {
+    get_namespaceURI: (_: Realm, self: Platform) => ruleNames(self)[1] ?? '',
+    get_prefix: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+  },
   CSSPageRule: {
     get_selectorText: CSSStyleRule.get_selectorText,
     set_selectorText: CSSStyleRule.set_selectorText,
-    get_style: CSSStyleRule.get_style,
+    get_style(R: Realm, self: Platform): object {
+      const state = ruleState(self)
+      return (state.style ??= descriptorStyle(
+        R,
+        IFACE.CSSPageDescriptors,
+        state.sheet,
+        state.key,
+        contextOf(self),
+        self,
+      ))
+    },
     get_cssRules: childRules,
     insertRule: CSSGroupingRule.insertRule,
     deleteRule: CSSGroupingRule.deleteRule,
   },
   CSSKeyframesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    set_name(_: Realm, self: Platform, value: string): void {
+      binding.setKeyframesName(ruleState(self).sheet, ruleState(self).key, value)
+    },
     get_cssRules: childRules,
     get_length: (_: Realm, self: Platform) => entries(ruleState(self).sheet, ruleState(self).key).length / 2,
     indexedGetter(R: Realm, self: Platform, index: number): object | undefined {
@@ -580,7 +773,10 @@ export const cssomImplementations = {
       binding.appendKeyframe(ruleState(self).sheet, ruleState(self).key, rule)
     },
     deleteRule(_: Realm, self: Platform, select: string): void {
-      binding.deleteKeyframe(ruleState(self).sheet, ruleState(self).key, select)
+      const state = ruleState(self)
+      const key = binding.findKeyframe(state.sheet, state.key, select)
+      binding.deleteKeyframe(state.sheet, state.key, select)
+      detach(state.sheet, key)
     },
     findRule(R: Realm, self: Platform, select: string): object | null {
       const state = ruleState(self)
@@ -597,7 +793,27 @@ export const cssomImplementations = {
     },
     get_style: CSSStyleRule.get_style,
   },
-  CSSMarginRule: {},
+  CSSCounterStyleRule: Object.fromEntries(
+    ATTRIBUTES.CSSCounterStyleRule.flatMap((attribute) => {
+      const name = attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+      return [
+        [
+          `get_${attribute}`,
+          (_: Realm, self: Platform) =>
+            binding.counterStyleDescriptor(ruleState(self).sheet, ruleState(self).key, name),
+        ],
+        [
+          `set_${attribute}`,
+          (_: Realm, self: Platform, value: string) =>
+            binding.setCounterStyleDescriptor(ruleState(self).sheet, ruleState(self).key, name, value),
+        ],
+      ]
+    }),
+  ),
+  CSSMarginRule: {
+    get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
+    get_style: CSSStyleRule.get_style,
+  },
   CSSPropertyRule: {},
   CSSFontPaletteValuesRule: {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
@@ -609,7 +825,14 @@ export const cssomImplementations = {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
     get_style(R: Realm, self: Platform): object {
       const state = ruleState(self)
-      return (state.style ??= positionTryStyle(R, state.sheet, state.key, contextOf(self), self))
+      return (state.style ??= descriptorStyle(
+        R,
+        IFACE.CSSPositionTryDescriptors,
+        state.sheet,
+        state.key,
+        contextOf(self),
+        self,
+      ))
     },
   },
   CSSCustomMediaRule: {

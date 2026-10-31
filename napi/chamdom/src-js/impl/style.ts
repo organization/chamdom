@@ -65,7 +65,11 @@ function namesOf(state: StyleState): string[] {
   }
   const source = sourceOf(state)
   if (state.names?.source !== source) {
-    state.names = { source, list: binding.styleNames(state.context, source) }
+    const list =
+      state.rule === null
+        ? binding.styleNames(state.context, source)
+        : binding.ruleStyleNames(state.rule.sheet, state.rule.key)
+    state.names = { source, list }
   }
   return state.names.list
 }
@@ -89,6 +93,9 @@ function getValue(state: StyleState, property: string): string {
   const rule = fontFace(state)
   if (rule !== null) {
     return binding.fontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
+  }
+  if (state.rule !== null) {
+    return binding.ruleStyleValue(state.rule.sheet, state.rule.key, propertyName(property))
   }
   return binding.styleValue(state.context, sourceOf(state), propertyName(property))
 }
@@ -152,7 +159,7 @@ export const CSSStyleDeclaration = {
     if (state.computed !== null) {
       return ''
     }
-    return fontFace(state) !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
+    return state.rule !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
@@ -173,9 +180,14 @@ export const CSSStyleDeclaration = {
   getPropertyValue: (_: Realm, self: Platform, property: string) => getValue(styleState(self), property),
   getPropertyPriority(_: Realm, self: Platform, property: string): string {
     const state = styleState(self)
-    return state.computed === null &&
-      fontFace(state) === null &&
-      binding.styleImportant(state.context, sourceOf(state), propertyName(property))
+    if (state.computed !== null || fontFace(state) !== null) {
+      return ''
+    }
+    return (
+      state.rule === null
+        ? binding.styleImportant(state.context, sourceOf(state), propertyName(property))
+        : binding.ruleStyleImportant(state.rule.sheet, state.rule.key, propertyName(property))
+    )
       ? 'important'
       : ''
   },
@@ -234,6 +246,8 @@ export const CSSFontFaceDescriptors = descriptors(ATTRIBUTES.CSSFontFaceDescript
 
 export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDescriptors)
 
+export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors)
+
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
     createStyle(R, [
@@ -242,9 +256,16 @@ export const ruleStyle = (R: Realm, sheet: number, key: number, context: number,
     owner,
   )
 
-export const positionTryStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
+export const descriptorStyle = (
+  R: Realm,
+  iface: number,
+  sheet: number,
+  key: number,
+  context: number,
+  owner: object,
+): object =>
   tie(
-    create(R, IFACE.CSSPositionTryDescriptors, CSSStyleDeclarationImpl, [
+    create(R, iface, CSSStyleDeclarationImpl, [
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,
@@ -316,7 +337,12 @@ function installPropertyAccessors(R: Realm): void {
           if (target === null) {
             throw new R.intrinsics.TypeError('Illegal invocation')
           }
-          const text = value === null ? '' : `${value as string}`
+          let text: string
+          try {
+            text = value === null ? '' : `${value as string}`
+          } catch (error) {
+            throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error
+          }
           cePush()
           try {
             setValue(R, styleState(target), name, text, '')
@@ -338,40 +364,16 @@ const longhands = (): string[] =>
     (property) =>
       property[3].length === 0 &&
       property[5] === '' &&
+      property[0] !== 'all' &&
       !property[0].startsWith('-') &&
       supportedProperties().has(property[0]),
   ).map((property) => property[0]))
-
-const PSEUDOS = new Set([
-  'before',
-  'after',
-  'first-letter',
-  'first-line',
-  'marker',
-  'placeholder',
-  'backdrop',
-  'selection',
-  'file-selector-button',
-  'column',
-])
-const LEGACY_PSEUDOS = new Set(['before', 'after', 'first-letter', 'first-line'])
-
-const escapedCodePoint = (code: number): string =>
-  code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\ufffd' : String.fromCodePoint(code)
 
 function pseudoElement(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null || !value.startsWith(':')) {
     return undefined
   }
-  const name = asciiLowercase(
-    value
-      .replace(/^::?/, '')
-      .replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^0-9a-f\n\r\f]))/gi, (_, hex: string | undefined, other: string) =>
-        hex === undefined ? other : escapedCodePoint(Number.parseInt(hex, 16)),
-      ),
-  )
-  const legacy = !value.startsWith('::')
-  return PSEUDOS.has(name) && (!legacy || LEGACY_PSEUDOS.has(name)) ? `::${name}` : null
+  return binding.pseudoElementName(value)
 }
 
 const importURLs = new Map<number, string>()
@@ -617,6 +619,7 @@ class ComputedValues {
   readonly #id: number
   readonly #pseudo: string | null | undefined
   readonly #key: string
+  #names: { tree: number; attributes: number; list: string[] } | null = null
 
   constructor(id: number, pseudo: string | null | undefined) {
     this.#id = id
@@ -680,7 +683,18 @@ class ComputedValues {
   }
 
   keys(): string[] {
-    return this.#pseudo === null || !hasStyle(this.#id) ? [] : longhands()
+    if (this.#pseudo === null || !hasStyle(this.#id)) {
+      return []
+    }
+    syncStates(this.#id)
+    loadImports(this.#id)
+    const tree = treeVersion()
+    const attributes = attributeVersion()
+    if (this.#names?.tree !== tree || this.#names.attributes !== attributes) {
+      const custom = binding.computedCustomPropertyNames(this.#id, this.#pseudo ?? undefined)
+      this.#names = { tree, attributes, list: [...longhands(), ...custom] }
+    }
+    return this.#names.list
   }
 
   get size(): number {

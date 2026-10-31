@@ -144,6 +144,7 @@ import { renderingImplementations, renderingWanted, scheduleRendering } from './
 import {
   CSS,
   CSSFontFaceDescriptors,
+  CSSPageDescriptors,
   CSSPositionTryDescriptors,
   CSSStyleDeclaration,
   CSSStyleProperties,
@@ -596,6 +597,7 @@ implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarku
 implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
 implementations.CSSStyleProperties = CSSStyleProperties
 implementations.CSSFontFaceDescriptors = CSSFontFaceDescriptors
+implementations.CSSPageDescriptors = CSSPageDescriptors
 implementations.CSSPositionTryDescriptors = CSSPositionTryDescriptors
 implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
 const loadingAttribute = {
@@ -774,12 +776,12 @@ implementations.Document.get_rootElement = (_: Realm, self: Platform) => {
   const root = documentElementOf(NodeImpl.id(self as NodeImpl))
   return root !== 0 && namespaceOf(root) === NS_SVG && elementLocalName(root) === 'svg' ? wrap(root) : null
 }
-implementations.Document.get_adoptedStyleSheets = (_: Realm, self: Platform) => adoptedSheets(self)
+implementations.Document.get_adoptedStyleSheets = adoptedSheets
 implementations.Document.set_adoptedStyleSheets = setAdoptedSheets
 implementations.ShadowRoot = {
   ...implementations.ShadowRoot,
   get_styleSheets: styleSheets,
-  get_adoptedStyleSheets: (_: Realm, self: Platform) => adoptedSheets(self),
+  get_adoptedStyleSheets: adoptedSheets,
   set_adoptedStyleSheets: setAdoptedSheets,
 }
 implementations.HTMLStyleElement = {

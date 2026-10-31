@@ -8,6 +8,9 @@ use html5ever::{local_name, ns};
 use selectors::SelectorList;
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use selectors::parser::{ParseRelative, SelectorParseErrorKind};
+use style::counter_style::{
+    CounterStyleRule, DescriptorId as CounterStyleDescriptorId, parse_counter_style_name_definition,
+};
 use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
@@ -24,15 +27,16 @@ use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithG
 use style::stylesheets::container_rule::ContainerCondition;
 use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
 use style::stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors};
+use style::stylesheets::scope_rule::ScopeBounds;
 use style::stylesheets::{
     AllowImportRules, CssRule, CssRuleType, CssRuleTypes, CssRules, CustomMediaCondition,
     CustomMediaEvaluator, DocumentStyleSheet, ImportRule, Origin, RulesMutateError, Stylesheet,
     StylesheetLoader,
 };
-use style::stylesheets::{KeyframesRule, Namespaces, PageRule, PageSelectors, UrlExtraData};
-use style::values::CssUrl;
+use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
+use style::values::{CssUrl, KeyframesName};
 use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
@@ -223,6 +227,7 @@ impl StylesheetLoader for ImportCollector {
         media: Arc<Locked<MediaList>>,
         supports: Option<ImportSupportsCondition>,
         layer: ImportLayer,
+        scope: Option<ScopeBounds>,
     ) -> Arc<Locked<ImportRule>> {
         let refused = supports
             .as_ref()
@@ -248,6 +253,7 @@ impl StylesheetLoader for ImportCollector {
             stylesheet,
             supports,
             layer,
+            scope,
             source_location: location,
         }));
         if !refused {
@@ -558,17 +564,20 @@ impl Tree {
         let lock = &self.store.style_lock;
         let media = media.map_or_else(MediaList::empty, |media| parse_media(media, mode));
         let collector = ImportCollector::new(quirks(mode));
-        let sheet = DocumentStyleSheet(Arc::new(Stylesheet::from_str(
-            source,
-            URL_DATA.clone(),
-            Origin::Author,
-            Arc::new(lock.wrap(media)),
-            lock.clone(),
-            imports.then_some(&collector as &dyn StylesheetLoader),
-            errors.map(|errors| errors as &dyn ParseErrorReporter),
-            quirks(mode),
-            AllowImportRules::Yes,
-        )));
+        let sheet = DocumentStyleSheet(
+            Arc::new(Stylesheet::from_str(
+                source,
+                URL_DATA.clone(),
+                Origin::Author,
+                Arc::new(lock.wrap(media)),
+                lock.clone(),
+                imports.then_some(&collector as &dyn StylesheetLoader),
+                errors.map(|errors| errors as &dyn ParseErrorReporter),
+                quirks(mode),
+                AllowImportRules::Yes,
+            )),
+            None,
+        );
         (sheet, collector.requests.into_inner())
     }
 
@@ -587,7 +596,7 @@ impl Tree {
                     owner: None,
                     source: String::new(),
                     media: None,
-                    sheet: DocumentStyleSheet(child),
+                    sheet: DocumentStyleSheet(child, None),
                 })
             });
             self.imports.push(ImportRecord {
@@ -767,6 +776,9 @@ impl Tree {
             self.detach_sheet(old);
         }
         let (sheet, requests) = self.parse_sheet(document, source, media, true, errors);
+        if self.starts_disabled(document, owner) {
+            sheet.0.set_disabled(true);
+        }
         let handle = self.add_sheet(SheetRecord {
             document,
             owner: Some(owner),
@@ -777,6 +789,31 @@ impl Tree {
         self.register_imports(handle, 0, requests);
         self.owner_sheets.insert(owner, handle);
         handle
+    }
+
+    fn starts_disabled(&mut self, document: NodeId, owner: NodeId) -> bool {
+        let Some(element) = self.element(owner) else {
+            return false;
+        };
+        let Some(title) = element
+            .attribute(&ns!(), &local_name!("title"))
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        let alternate = element.name.local == local_name!("link")
+            && element
+                .attribute(&ns!(), &local_name!("rel"))
+                .is_some_and(|rel| {
+                    rel.split_ascii_whitespace()
+                        .any(|token| token.eq_ignore_ascii_case("alternate"))
+                });
+        let preferred = self.preferred_sheet_sets.entry(document).or_default();
+        if preferred.is_empty() && !alternate {
+            preferred.clone_from(&title);
+        }
+        alternate || *preferred != title
     }
 
     pub fn update_style_block(&mut self, element: NodeId) -> StyleBlockUpdate {
@@ -900,6 +937,7 @@ impl Tree {
             .retain(|_, handle| self.sheets[*handle as usize - 1].is_some());
         for document in documents {
             self.adopted_sheets.remove(document);
+            self.preferred_sheet_sets.remove(document);
         }
     }
 
@@ -1070,6 +1108,15 @@ impl Tree {
             CssRule::Keyframes(rule) => Some(rule),
             _ => None,
         }
+    }
+
+    pub fn set_keyframes_name(&mut self, handle: u32, key: usize, name: &str) {
+        let Some(rule) = self.keyframes(handle, key) else {
+            return;
+        };
+        let lock = self.store.style_lock.clone();
+        rule.write_with(&mut lock.write()).name = KeyframesName::from_ident(name);
+        self.touch_sheets();
     }
 
     pub fn append_keyframe(&mut self, handle: u32, key: usize, text: &str) {
@@ -1267,7 +1314,16 @@ impl Tree {
             Some(CssRuleType::Scope) => ParseRelative::ForScope,
             _ => ParseRelative::No,
         };
-        let namespaces = Namespaces::default();
+        let Some(record) = self.sheet(handle) else {
+            return false;
+        };
+        let namespaces = record
+            .sheet
+            .0
+            .contents
+            .read_with(&self.store.style_lock.read())
+            .namespaces
+            .clone();
         let parser = SelectorParser {
             stylesheet_origin: Origin::Author,
             namespaces: &namespaces,
@@ -1339,6 +1395,7 @@ impl Tree {
             Some(CssRule::Style(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::NestedDeclarations(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(CssRule::Page(rule)) => Some(rule.read_with(&guard).block.clone()),
+            Some(CssRule::Margin(rule)) => Some(rule.block.clone()),
             Some(CssRule::PositionTry(rule)) => Some(rule.read_with(&guard).block.clone()),
             Some(_) => None,
             None => self
@@ -1356,6 +1413,101 @@ impl Tree {
             .to_css(&mut text)
             .expect("writing to a String does not fail");
         Some(text)
+    }
+
+    fn read_rule_block<T>(
+        &self,
+        handle: u32,
+        key: usize,
+        read: impl FnOnce(&PropertyDeclarationBlock) -> T,
+    ) -> Option<T> {
+        let block = self.declaration_block(handle, key)?;
+        let guard = self.store.style_lock.read();
+        Some(read(block.read_with(&guard)))
+    }
+
+    pub fn rule_style_names(&self, handle: u32, key: usize) -> Vec<String> {
+        self.read_rule_block(handle, key, crate::cssom::block_names)
+            .unwrap_or_default()
+    }
+
+    pub fn rule_style_value(&self, handle: u32, key: usize, name: &str) -> String {
+        self.read_rule_block(handle, key, |block| crate::cssom::block_value(block, name))
+            .unwrap_or_default()
+    }
+
+    pub fn rule_style_important(&self, handle: u32, key: usize, name: &str) -> bool {
+        self.read_rule_block(handle, key, |block| {
+            crate::cssom::block_important(block, name)
+        })
+        .unwrap_or_default()
+    }
+
+    fn counter_style_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<CounterStyleRule>>> {
+        match self.rule(handle, key)? {
+            CssRule::CounterStyle(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
+    pub fn counter_style_descriptor(&self, handle: u32, key: usize, name: &str) -> String {
+        let Some(rule) = self.counter_style_rule(handle, key) else {
+            return String::new();
+        };
+        let guard = self.store.style_lock.read();
+        let rule = rule.read_with(&guard);
+        if name == "name" {
+            return rule.name().to_css_string();
+        }
+        let Ok(id) = Parser::new(name).parse_entirely(CounterStyleDescriptorId::parse) else {
+            return String::new();
+        };
+        let mut value = String::new();
+        rule.descriptors()
+            .get(id, &mut value)
+            .expect("writing to a String does not fail");
+        value
+    }
+
+    pub fn set_counter_style_descriptor(
+        &mut self,
+        handle: u32,
+        key: usize,
+        name: &str,
+        value: &str,
+    ) -> bool {
+        let (Some(rule), Some(context)) = (
+            self.counter_style_rule(handle, key),
+            self.font_face_context(handle),
+        ) else {
+            return false;
+        };
+        let lock = self.store.style_lock.clone();
+        let mut guard = lock.write();
+        let rule = rule.write_with(&mut guard);
+        let changed = if name == "name" {
+            match Parser::new(value).parse_entirely(parse_counter_style_name_definition) {
+                Ok(name) => {
+                    rule.set_name(name);
+                    true
+                }
+                Err(_) => false,
+            }
+        } else {
+            Parser::new(name)
+                .parse_entirely(CounterStyleDescriptorId::parse)
+                .ok()
+                .and_then(|id| {
+                    rule.set_descriptor(id, &context, &mut Parser::new(value))
+                        .ok()
+                })
+                .unwrap_or(false)
+        };
+        drop(guard);
+        if changed {
+            self.touch_sheets();
+        }
+        changed
     }
 
     fn font_face_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<FontFaceRule>>> {
@@ -1609,6 +1761,14 @@ impl Tree {
                 ]
             }
             CssRule::PositionTry(rule) => vec![rule.read_with(&guard).name.to_css_string()],
+            CssRule::Margin(rule) => vec![rule.name().to_owned()],
+            CssRule::Namespace(rule) => vec![
+                rule.prefix
+                    .as_ref()
+                    .map(|prefix| prefix.0.to_string())
+                    .unwrap_or_default(),
+                rule.url.to_string(),
+            ],
             CssRule::CustomMedia(rule) => vec![
                 rule.name.to_css_string(),
                 match rule.condition {
