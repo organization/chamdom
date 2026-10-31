@@ -1,6 +1,7 @@
 import vm from 'node:vm'
 
 import { decodeSubresource, encodingName } from './encoding.ts'
+import { IFACE } from './generated/ids.ts'
 import { domException } from './errors.ts'
 import {
   type DocumentState,
@@ -962,17 +963,25 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
   const release = delayLoad(document)
   runDeferred(R, session, () => {
     sessions.delete(state)
-    fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
-    for (const script of session.async) {
-      scheduleScript(R, document, script, false)
-    }
-    hooks.setTimeout(R, release, 0)
+    hooks.setTimeout(
+      R,
+      () => {
+        fire(R, wrap(document)!, 'DOMContentLoaded', { bubbles: true })
+        for (const script of session.async) {
+          scheduleScript(R, document, script, false)
+        }
+        hooks.setTimeout(R, release, 0)
+      },
+      0,
+    )
   })
   const load = (): void => {
     state.readyState = 'complete'
     fire(R, wrap(document)!, 'readystatechange')
     if (R.window !== undefined && R.document === document) {
       fire(R, R.global, 'load', {}, undefined, true)
+      const init = { bubbles: true, cancelable: true, persisted: false }
+      fire(R, R.global, 'pageshow', init, IFACE.PageTransitionEvent, true)
       if (R.frame !== undefined) {
         fire(R.frame.parent, wrap(R.frame.element)!, 'load')
         R.frame.release?.()
