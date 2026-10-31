@@ -1594,7 +1594,7 @@ impl Tree {
             CssRule::FontPaletteValues(rule) => {
                 let list = |items: Vec<String>| items.join(", ");
                 vec![
-                    rule.name.to_css_string(),
+                    rule.name.0.to_string(),
                     list(rule.family_names.iter().map(ToCss::to_css_string).collect()),
                     rule.base_palette
                         .as_ref()
