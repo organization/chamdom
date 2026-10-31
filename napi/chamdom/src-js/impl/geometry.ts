@@ -650,6 +650,46 @@ export function isUserScrollable(id: number): boolean {
   )
 }
 
+export interface ScrollPort {
+  offset: [number, number]
+  max: [number, number]
+  client: [number, number]
+  origin: [number, number, number, number]
+  fromEnd: [boolean, boolean]
+}
+
+export function scrollPort(id: number): ScrollPort | null {
+  const document = ownerDocumentOf(id)
+  const isViewport = isViewportElement(id)
+  if (!isViewport && !hasScrollingBox(id)) {
+    return null
+  }
+  const found = metrics(id)
+  if (found === null || found.inline) {
+    return null
+  }
+  const client: [number, number] = [clientSize(id, 0), clientSize(id, 1)]
+  const max: [number, number] = [Math.max(0, scrollSize(id, 0) - client[0]), Math.max(0, scrollSize(id, 1) - client[1])]
+  let offset: [number, number]
+  let origin: [number, number, number, number]
+  if (isViewport) {
+    const view = viewport(document)
+    offset = [Math.abs(view.scrollX), Math.abs(view.scrollY)]
+    origin = [0, 0, client[0], client[1]]
+  } else {
+    const stored = storedScroll(id) ?? { left: 0, top: 0 }
+    offset = [Math.abs(stored.left), Math.abs(stored.top)]
+    const left = found.x + found.border[3]
+    const top = found.y + found.border[0]
+    origin = [left, top, found.x + found.width - found.border[1], found.y + found.height - found.border[2]]
+  }
+  return { offset, max, client, origin, fromEnd: found.scrollFromEnd }
+}
+
+export const isScrollContainer = (id: number): boolean => isViewportElement(id) || hasScrollingBox(id)
+
+export const scrollingElementOf = scrollingElement
+
 function scrollElementTo(
   R: Realm,
   self: Platform,

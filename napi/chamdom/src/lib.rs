@@ -1750,6 +1750,8 @@ pub fn serialize_xml_children(target: u32, require_well_formed: bool) -> Either<
 #[napi(object)]
 pub struct KeyframeData {
     pub offset: f64,
+    pub range: String,
+    pub range_offset: f64,
     pub easing: String,
     pub composite: u32,
     pub properties: Vec<String>,
@@ -1765,6 +1767,7 @@ pub struct AnimationChangeData {
     pub pseudo: Option<String>,
     pub name: String,
     pub paused: bool,
+    pub values: Vec<String>,
 }
 
 #[napi(catch_unwind)]
@@ -1788,8 +1791,48 @@ pub fn animation_set_effect(id: u32, effect: u32) {
 }
 
 #[napi(catch_unwind)]
-pub fn animation_set_timeline(id: u32, document: u32, origin: f64) {
-    with(|tree| tree.animation_set_timeline(id, optional(document), origin));
+pub fn animation_set_timeline(
+    id: u32,
+    document: u32,
+    timeline: u32,
+    origin: f64,
+    range_start: f64,
+    range_end: f64,
+) {
+    with(|tree| {
+        tree.animation_set_timeline(
+            id,
+            optional(document),
+            timeline,
+            origin,
+            [range_start, range_end],
+        );
+    });
+}
+
+#[napi(catch_unwind)]
+pub fn animation_css_index(id: u32) -> i32 {
+    with(|tree| tree.animation_css_index(id))
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_named_ranges(id: u32, values: Vec<f64>) {
+    with(|tree| tree.animation_set_named_ranges(id, &values));
+}
+
+#[napi(catch_unwind)]
+pub fn animation_set_removed(id: u32, removed: bool) {
+    with(|tree| tree.animation_set_removed(id, removed));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_set_iteration_composite(id: u32, accumulate: bool) {
+    with(|tree| tree.effect_set_iteration_composite(id, accumulate));
+}
+
+#[napi(catch_unwind)]
+pub fn effect_target_properties(id: u32) -> Vec<String> {
+    with(|tree| tree.effect_target_properties(id))
 }
 
 #[napi(catch_unwind)]
@@ -1849,8 +1892,16 @@ pub fn effect_timing(id: u32) -> Option<Vec<Either<f64, String>>> {
 }
 
 #[napi(catch_unwind)]
-pub fn effect_computed_timing(id: u32, local: f64, rate: f64) -> Float64Array {
-    Float64Array::new(with(|tree| tree.effect_computed_timing(id, local, rate)))
+pub fn effect_computed_timing(
+    id: u32,
+    local: f64,
+    rate: f64,
+    length: f64,
+    inclusive: bool,
+) -> Float64Array {
+    Float64Array::new(with(|tree| {
+        tree.effect_computed_timing(id, local, rate, length, inclusive)
+    }))
 }
 
 #[napi(catch_unwind)]
@@ -1864,6 +1915,8 @@ pub fn effect_set_keyframes(id: u32, keyframes: Vec<KeyframeData>) {
         .into_iter()
         .map(|keyframe| chamdom::KeyframeInput {
             offset: keyframe.offset,
+            range: keyframe.range,
+            range_offset: keyframe.range_offset,
             easing: keyframe.easing,
             composite: keyframe.composite,
             properties: keyframe.properties,
@@ -1879,8 +1932,10 @@ pub fn effect_keyframes(id: u32) -> Vec<KeyframeData> {
         .into_iter()
         .map(|keyframe| KeyframeData {
             offset: keyframe.offset,
+            range: keyframe.range,
+            range_offset: keyframe.range_offset,
             easing: keyframe.easing,
-            composite: 3,
+            composite: keyframe.composite,
             properties: keyframe.properties,
             values: keyframe.values,
         })
@@ -1904,13 +1959,14 @@ pub fn take_animation_changes() -> Vec<AnimationChangeData> {
             pseudo: change.pseudo,
             name: change.name,
             paused: change.paused,
+            values: change.values,
         })
         .collect()
 }
 
 #[napi(catch_unwind)]
-pub fn set_timeline_time(document: u32, time: f64) {
-    with(|tree| tree.set_timeline_time(node(document), time));
+pub fn set_timeline_time(timeline: u32, time: f64) {
+    with(|tree| tree.set_timeline_time(timeline, time));
 }
 
 #[napi(catch_unwind)]

@@ -19,10 +19,12 @@ import { syncStates } from './states.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
-import { animationsWanted, updateAnimations } from './animations.ts'
+import { animationsWanted, dispatchAnimationEvents, updateAnimations } from './animations.ts'
 import { updateSelectPickers } from './picker.ts'
 import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
 import { commitPlaceholders } from './canvas.ts'
+import { type ProgressState, progressTime } from './scroll-timelines.ts'
+import { unitValue } from './typed-om.ts'
 
 interface ResizeObservation {
   target: number
@@ -200,7 +202,20 @@ function updateRendering(R: Realm): void {
   reportMediaChanges(R)
   const time = now(R)
   setTime(R, rendering, time)
-  updateAnimations(R)
+  if (updateAnimations(R)) {
+    afterMicrotasks(() => dispatchAnimationEvents(R, () => finishRendering(R, rendering, time)))
+    return
+  }
+  finishRendering(R, rendering, time)
+}
+
+// HACK: Node cannot perform a microtask checkpoint in the middle of a task, so this waits a fixed number of
+// microtask hops instead, which lets the promise chains started by the previous step settle first.
+export function afterMicrotasks(run: () => void, hops = 64): void {
+  queueMicrotask(hops <= 1 ? run : () => afterMicrotasks(run, hops - 1))
+}
+
+function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   if (closed(R)) {
     return
   }
@@ -881,12 +896,14 @@ const IntersectionObserverEntry = {
   get_target: getter('target'),
 }
 
-interface TimelineState {
+export interface TimelineState {
   document: number
   origin: number
+  key: number
+  progress: ProgressState | null
 }
 
-class TimelineImpl extends StateImpl<TimelineState> {}
+export class TimelineImpl extends StateImpl<TimelineState> {}
 
 const documentTimelines = new WeakMap<object, object>()
 
@@ -894,26 +911,38 @@ export const timelineState = (timeline: object): TimelineState =>
   StateImpl.state(Platform.unwrap(timeline) as TimelineImpl)
 
 const AnimationTimeline = {
-  get_currentTime(_: Realm, self: Platform): number | null {
+  get_currentTime(R: Realm, self: Platform): unknown {
     const state = StateImpl.state(self as TimelineImpl)
+    if (state.progress !== null) {
+      const time = progressTime(state)
+      return time === null ? null : unitValue(R, time, 'percent')
+    }
     const realm = documentRealms[state.document]
     if (realm === undefined || realm.document !== state.document || closed(realm)) {
       return null
     }
     return renderingTime(realm) - state.origin
   },
+  get_duration: (R: Realm, self: Platform) =>
+    StateImpl.state(self as TimelineImpl).progress === null ? null : unitValue(R, 100, 'percent'),
 }
 
 const DocumentTimeline = {
   construct: (R: Realm, newTarget: Function, options: { originTime: number }) =>
-    create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document: R.document, origin: options.originTime }], newTarget),
+    create(
+      R,
+      IFACE.DocumentTimeline,
+      TimelineImpl,
+      [{ document: R.document, origin: options.originTime, key: R.document, progress: null }],
+      newTarget,
+    ),
 }
 
 export function documentTimeline(R: Realm, document: number): object {
   const self = wrap(document)!
   let timeline = documentTimelines.get(self)
   if (timeline === undefined) {
-    timeline = create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document, origin: 0 }])
+    timeline = create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document, origin: 0, key: document, progress: null }])
     documentTimelines.set(self, timeline)
   }
   return timeline
