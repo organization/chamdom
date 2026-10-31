@@ -780,6 +780,7 @@ pub(crate) fn enable_preferences() {
                 FontFaceSourceFormatKeyword::Collection,
                 FontFaceSourceFormatKeyword::Opentype,
                 FontFaceSourceFormatKeyword::Truetype,
+                FontFaceSourceFormatKeyword::Woff,
             ]
             .into_iter()
             .fold(0, |formats, format| formats | 1 << format as u8)

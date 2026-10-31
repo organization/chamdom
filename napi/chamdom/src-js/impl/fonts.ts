@@ -1,3 +1,5 @@
+import { inflateSync } from 'node:zlib'
+
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { attributeVersion, binding, treeVersion } from '../native.ts'
@@ -135,12 +137,63 @@ function settle(state: FaceState, face: object, ok: boolean): void {
   }
 }
 
+const WOFF = 0x774f4646
+
+function sfntOf(bytes: Uint8Array): Uint8Array | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (bytes.length < 44 || view.getUint32(0) !== WOFF) {
+    return bytes
+  }
+  const count = view.getUint16(12)
+  if (count === 0 || bytes.length < 44 + count * 20) {
+    return null
+  }
+  const tables: { tag: number; checksum: number; data: Uint8Array }[] = []
+  for (let index = 0; index < count; index++) {
+    const at = 44 + index * 20
+    const offset = view.getUint32(at + 4)
+    const compressed = view.getUint32(at + 8)
+    const length = view.getUint32(at + 12)
+    const raw = bytes.subarray(offset, offset + compressed)
+    let data: Uint8Array
+    try {
+      data = compressed < length ? inflateSync(raw) : raw
+    } catch {
+      return null
+    }
+    if (data.length !== length) {
+      return null
+    }
+    tables.push({ tag: view.getUint32(at), checksum: view.getUint32(at + 16), data })
+  }
+  const padded = (length: number): number => (length + 3) & ~3
+  let offset = 12 + count * 16
+  const sfnt = new Uint8Array(tables.reduce((size, table) => size + padded(table.data.length), offset))
+  const out = new DataView(sfnt.buffer)
+  const power = 2 ** Math.floor(Math.log2(count))
+  out.setUint32(0, view.getUint32(4))
+  out.setUint16(4, count)
+  out.setUint16(6, power * 16)
+  out.setUint16(8, Math.log2(power))
+  out.setUint16(10, (count - power) * 16)
+  tables.forEach((table, index) => {
+    out.setUint32(12 + index * 16, table.tag)
+    out.setUint32(16 + index * 16, table.checksum)
+    out.setUint32(20 + index * 16, offset)
+    out.setUint32(24 + index * 16, table.data.length)
+    sfnt.set(table.data, offset)
+    offset += padded(table.data.length)
+  })
+  return sfnt
+}
+
 function register(state: FaceState, bytes: Uint8Array | null): boolean {
-  if (bytes === null) {
+  const font = bytes === null ? null : sfntOf(bytes)
+  if (font === null) {
     return false
   }
   const [weight, style, stretch] = numericDescriptors(state.descriptors)
-  return binding.registerFont(state.family, bytes, weight, style, stretch)
+  return binding.registerFont(state.family, font, weight, style, stretch)
 }
 
 function startLoad(face: object): void {
