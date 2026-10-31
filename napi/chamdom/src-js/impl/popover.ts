@@ -43,6 +43,7 @@ import {
   stepSelect,
 } from './forms.ts'
 import { scrollByPage } from './geometry.ts'
+import { pointerSelection } from './selection.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
@@ -1058,6 +1059,7 @@ function keyboardActivatable(id: number, space: boolean): boolean {
   )
 }
 
+const MOUSE_TYPES = new Set(['mousedown', 'mousemove', 'mouseup'])
 const ACTIVATION_TYPES = new Set(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'])
 const ARROW_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'])
 
@@ -1217,6 +1219,9 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (state.type === 'mousedown' && node !== 0) {
     setNavigationStart(node)
     notePointerFocus(notCanceled)
+  }
+  if (node !== 0 && (notCanceled || state.type === 'mouseup') && MOUSE_TYPES.has(state.type)) {
+    pointerSelection(global, state.type, init, ownerDocumentOf(node))
   }
   const selectAction = notCanceled && node !== 0 ? selectDefaultAction(global, node, state.type, init) : 'none'
   if (selectAction !== 'none') {

@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { DOCUMENT_TYPE_NODE, ELEMENT_NODE } from '../native.ts'
+import { DOCUMENT_TYPE_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -44,6 +44,43 @@ export function selectionFor(R: Realm, document: number): object | null {
     selections.set(document, selection)
   }
   return selection
+}
+
+let dragDocument = 0
+
+function caretAt(document: number, x: number, y: number): [number, number] | null {
+  const view = hooks.defaultView(document) as { scrollX: number; scrollY: number } | null
+  if (view === null) {
+    return null
+  }
+  const [node, offset] = binding.caretPositionFromPoint(document, x + view.scrollX, y + view.scrollY)
+  const parent = node === undefined ? 0 : parentOf(node)
+  if (parent === 0 || isInert(parent) || binding.computedValue(parent, 'user-select') === 'none') {
+    return null
+  }
+  return [node!, offset!]
+}
+
+export function pointerSelection(R: Realm, type: string, init: Record<string, unknown>, document: number): void {
+  if (type === 'mouseup') {
+    dragDocument = 0
+    return
+  }
+  const down = type === 'mousedown' && (init.button ?? 0) === 0
+  if (!down && !(type === 'mousemove' && dragDocument === document && (Number(init.buttons ?? 0) & 1) !== 0)) {
+    return
+  }
+  dragDocument = document
+  const point = caretAt(document, Number(init.clientX ?? 0), Number(init.clientY ?? 0))
+  const selection = point === null ? null : selectionFor(R, document)
+  if (selection !== null) {
+    const self = Platform.unwrap(selection)!
+    if (down || anchor(selectionState(self)) === null) {
+      Selection.collapse(R, self, wrap(point![0]), point![1])
+    } else {
+      Selection.extend(R, self, wrap(point![0])!, point![1])
+    }
+  }
 }
 
 export const forgetSelection = (document: number): void => {
