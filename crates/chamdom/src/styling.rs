@@ -13,8 +13,9 @@ use selectors::matching::{
     ElementSelectorFlags, MatchingContext, MatchingForInvalidation, MatchingMode,
     NeedsSelectorFlags, QuirksMode as SelectorQuirksMode, SelectorCaches, VisitedHandlingMode,
 };
+use selectors::parser::{Combinator, Component, ParseRelative};
 use selectors::sink::Push;
-use selectors::{Element, OpaqueElement};
+use selectors::{Element, OpaqueElement, SelectorList};
 use style::Atom;
 use style::animation::DocumentAnimationSet;
 use style::applicable_declarations::ApplicableDeclarationBlock;
@@ -35,22 +36,24 @@ use style::media_queries::{MediaList, MediaType};
 use style::properties::StyleBuilder;
 use style::properties::style_structs::Font;
 use style::properties::{
-    ComputedValues, Importance, PropertyDeclaration, PropertyDeclarationBlock,
+    ComputedValues, Importance, LonghandId, PropertyDeclaration, PropertyDeclarationBlock,
     PropertyDeclarationId, PropertyId, parse_style_attribute,
 };
 use style::queries::values::PrefersColorScheme;
 use style::rule_tree::{CascadeLevel, CascadeOrigin};
 use style::selector_parser::{
-    AttrValue, Lang, NonTSPseudoClass, PseudoElement, SnapshotMap, extended_filtering,
+    AttrValue, Lang, NonTSPseudoClass, PseudoElement, SelectorParser, SnapshotMap,
+    extended_filtering,
 };
 use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
 use style::stylesheets::layer_rule::LayerOrder;
+use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{
-    AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet,
-    Stylesheet,
+    AllowImportRules, CssRuleType, CustomMediaMap, DocumentStyleSheet, Namespaces, Origin,
+    OriginSet, Stylesheet,
 };
 use style::stylist::{CascadeData, RuleInclusion, Stylist};
 use style::thread_state::{self, ThreadState};
@@ -350,6 +353,7 @@ impl<'a> TElement for ElementRef<'a> {
             ElementState::DEFINED,
             self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
         );
+        state.set(ElementState::UNVISITED, self.is_link());
         state.remove(
             ElementState::LTR
                 | ElementState::RTL
@@ -713,17 +717,20 @@ fn parse_sheet(
     lock: &SharedRwLock,
     quirks: QuirksMode,
 ) -> DocumentStyleSheet {
-    DocumentStyleSheet(Arc::new(Stylesheet::from_str(
-        css,
-        URL_DATA.clone(),
-        origin,
-        Arc::new(lock.wrap(MediaList::empty())),
-        lock.clone(),
+    DocumentStyleSheet(
+        Arc::new(Stylesheet::from_str(
+            css,
+            URL_DATA.clone(),
+            origin,
+            Arc::new(lock.wrap(MediaList::empty())),
+            lock.clone(),
+            None,
+            None,
+            selector_quirks_mode(quirks),
+            AllowImportRules::Yes,
+        )),
         None,
-        None,
-        selector_quirks_mode(quirks),
-        AllowImportRules::Yes,
-    )))
+    )
 }
 
 static USER_AGENT: LazyLock<UserAgentSheets> = LazyLock::new(|| {
@@ -777,6 +784,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.contain.enabled", true);
         style_config::set_pref!("layout.css.content.alt-text.enabled", true);
         style_config::set_pref!("layout.css.corner-shape.enabled", true);
+        style_config::set_pref!("layout.css.counter-style-rule.enabled", true);
         style_config::set_pref!("layout.css.counters.enabled", true);
         style_config::set_pref!("layout.css.cross-fade.enabled", true);
         style_config::set_pref!("layout.css.display-animations.enabled", true);
@@ -858,31 +866,52 @@ struct StyleKey {
     attributes: u32,
 }
 
-pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
-    let (legacy, rest) = match name.strip_prefix("::") {
-        Some(rest) => (false, rest),
-        None => (true, name.strip_prefix(':')?),
+pub fn parse_pseudo(text: &str) -> Option<PseudoElement> {
+    if !text.starts_with(':') {
+        return None;
+    }
+    let mut tokens = cssparser::Parser::new(text);
+    let mut trailing_space = false;
+    while let Ok(token) = tokens.next_including_whitespace() {
+        trailing_space = matches!(token, cssparser::Token::WhiteSpace(_));
+    }
+    if trailing_space {
+        return None;
+    }
+    enable_preferences();
+    let namespaces = Namespaces::default();
+    let parser = SelectorParser {
+        stylesheet_origin: Origin::Author,
+        namespaces: &namespaces,
+        url_data: &URL_DATA,
+        for_supports_rule: false,
     };
-    let pseudo = match rest.to_ascii_lowercase().as_str() {
-        "before" => PseudoElement::Before,
-        "after" => PseudoElement::After,
-        "first-letter" => PseudoElement::FirstLetter,
-        "first-line" => PseudoElement::FirstLine,
-        "marker" if !legacy => PseudoElement::Marker,
-        "placeholder" if !legacy => PseudoElement::Placeholder,
-        "backdrop" if !legacy => PseudoElement::Backdrop,
-        "selection" if !legacy => PseudoElement::Selection,
-        "file-selector-button" if !legacy => PseudoElement::FileSelectorButton,
-        "column" if !legacy => PseudoElement::Column,
-        _ => return None,
+    let list = cssparser::Parser::new(text)
+        .parse_entirely(|input| SelectorList::parse(&parser, input, ParseRelative::No))
+        .ok()?;
+    let [selector] = list.slice() else {
+        return None;
     };
-    Some(pseudo)
+    let mut pseudo = None;
+    for component in selector.iter_raw_match_order() {
+        match component {
+            Component::PseudoElement(found) if pseudo.is_none() => pseudo = Some(*found),
+            Component::Combinator(Combinator::PseudoElement) => {}
+            _ => return None,
+        }
+    }
+    pseudo.filter(PseudoElement::names_one_element)
+}
+
+pub fn pseudo_element_name(text: &str) -> Option<String> {
+    parse_pseudo(text).map(|pseudo| cssparser::ToCss::to_css_string(&pseudo))
 }
 
 #[derive(Default)]
 pub(crate) struct ShadowStyle {
     styles: AuthorStyles<DocumentStyleSheet>,
     sheets: Vec<DocumentStyleSheet>,
+    version: u32,
 }
 
 type DeviceInputs = ((f32, f32), (f32, f32), bool);
@@ -1117,10 +1146,7 @@ impl Tree {
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
         let sheets_version = self.sheets_version;
-        let sheets: Vec<DocumentStyleSheet> = handles
-            .iter()
-            .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
-            .collect();
+        let sheets = self.scoped_sheets(&handles);
         let key = StyleKey {
             tree: self.store.header_value(Header::TreeVersion),
             attributes: self.store.header_value(Header::AttributeVersion),
@@ -1153,7 +1179,9 @@ impl Tree {
             })
         });
         let author_guard = lock.read();
-        let sheets_changed = style.author != handles || style.sheets_version != sheets_version;
+        let sheets_changed = style.author != handles
+            || style.sheets_version != sheets_version
+            || style.author_sheets != sheets;
         if sheets_changed {
             for sheet in style.author_sheets.drain(..) {
                 style.stylist.remove_stylesheet(sheet, &author_guard);
@@ -1193,6 +1221,38 @@ impl Tree {
         }
     }
 
+    fn scoped_sheets(&self, handles: &[u32]) -> Vec<DocumentStyleSheet> {
+        handles
+            .iter()
+            .filter_map(|&handle| {
+                let record = self.sheet(handle)?;
+                Some(DocumentStyleSheet(
+                    record.sheet.0.clone(),
+                    self.implicit_scope_root(record.owner),
+                ))
+            })
+            .collect()
+    }
+
+    fn implicit_scope_root(&self, owner: Option<NodeId>) -> Option<ImplicitScopeRoot> {
+        let Some(owner) = owner else {
+            return Some(ImplicitScopeRoot::Constructed);
+        };
+        let parent = self.store.parent(owner)?;
+        if self.store.is_shadow_root(parent) {
+            return Some(ImplicitScopeRoot::ShadowHost(opaque_element(
+                self.shadow_record(parent).host,
+            )));
+        }
+        self.element(parent)?;
+        let root = opaque_element(parent);
+        Some(if self.store.is_shadow_root(self.root(parent)) {
+            ImplicitScopeRoot::InShadowTree(root)
+        } else {
+            ImplicitScopeRoot::InLightTree(root)
+        })
+    }
+
     fn connected_shadow_roots(&self, document: NodeId) -> Vec<NodeId> {
         let mut roots: Vec<NodeId> = self
             .store
@@ -1216,12 +1276,10 @@ impl Tree {
 
     fn prepare_shadow_styles(&mut self, document: NodeId) -> bool {
         let mut changed = false;
+        let sheets_version = self.sheets_version;
         for root in self.connected_shadow_roots(document) {
             let handles = self.collect_sheets(root);
-            let sheets: Vec<DocumentStyleSheet> = handles
-                .iter()
-                .filter_map(|&handle| self.sheet(handle).map(|record| record.sheet.clone()))
-                .collect();
+            let sheets = self.scoped_sheets(&handles);
             let lock = self.store.style_lock.clone();
             let guard = lock.read();
             let custom_media = CustomMediaMap::default();
@@ -1230,21 +1288,26 @@ impl Tree {
             };
             let entry = self.store.shadow_styles.entry(root).or_default();
             if entry.sheets == sheets {
-                continue;
+                if entry.version == sheets_version {
+                    continue;
+                }
+                entry.styles.stylesheets.force_dirty();
+            } else {
+                for sheet in entry.sheets.drain(..) {
+                    entry
+                        .styles
+                        .stylesheets
+                        .remove_stylesheet(None, &custom_media, sheet, &guard);
+                }
+                for sheet in &sheets {
+                    entry
+                        .styles
+                        .stylesheets
+                        .append_stylesheet(sheet.clone(), &guard);
+                }
+                entry.sheets = sheets;
             }
-            for sheet in entry.sheets.drain(..) {
-                entry
-                    .styles
-                    .stylesheets
-                    .remove_stylesheet(None, &custom_media, sheet, &guard);
-            }
-            for sheet in &sheets {
-                entry
-                    .styles
-                    .stylesheets
-                    .append_stylesheet(sheet.clone(), &guard);
-            }
-            entry.sheets = sheets;
+            entry.version = sheets_version;
             drop(entry.styles.flush(&mut style.stylist, &guard));
             changed = true;
         }
@@ -1642,7 +1705,7 @@ impl Tree {
             RuleInclusion::All,
             primary,
             false,
-            None,
+            Some(&|candidate: &PseudoElement| *candidate == pseudo),
         );
         thread_state::exit(ThreadState::LAYOUT);
         result
@@ -1701,6 +1764,22 @@ impl Tree {
         Some(longhand.to_physical(style.writing_mode).name())
     }
 
+    pub fn computed_custom_property_names(
+        &mut self,
+        element: NodeId,
+        pseudo: Option<&str>,
+    ) -> Vec<String> {
+        let Some(style) = self.style_of(element, pseudo) else {
+            return Vec::new();
+        };
+        let properties = style.custom_properties();
+        (0..)
+            .map_while(|index| properties.property_at(index))
+            .filter(|(_, value)| value.is_some())
+            .map(|(name, _)| format!("--{name}"))
+            .collect()
+    }
+
     pub fn computed_value(
         &mut self,
         element: NodeId,
@@ -1712,21 +1791,30 @@ impl Tree {
             PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
             custom @ PropertyId::Custom(_) => custom,
         };
+        if id
+            .non_custom_id()
+            .is_some_and(|id| !id.allowed_in_rule(CssRuleType::Style.into()))
+        {
+            return Some(String::new());
+        }
         match &id {
             PropertyId::NonCustom(property) => {
-                if let Some(longhand) = property.as_longhand() {
-                    return Some(
-                        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)),
-                    );
-                }
-                let shorthand = property.as_shorthand()?;
+                let longhands: Vec<LonghandId> = match property.as_longhand() {
+                    Some(LonghandId::Size) => vec![LonghandId::Width, LonghandId::Height],
+                    Some(longhand) => {
+                        return Some(
+                            style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand)),
+                        );
+                    }
+                    None => property.as_shorthand()?.longhands().collect(),
+                };
                 let mut context = resolved::Context {
                     style: &style,
                     for_property: id.clone(),
                     current_longhand: None,
                 };
                 let mut block = PropertyDeclarationBlock::new();
-                for longhand in shorthand.longhands() {
+                for longhand in longhands {
                     block.push(
                         style.computed_or_resolved_declaration(longhand, Some(&mut context)),
                         Importance::Normal,
@@ -1734,7 +1822,7 @@ impl Tree {
                 }
                 let mut value = String::new();
                 block
-                    .shorthand_to_css(shorthand, &mut value)
+                    .property_value_to_css(&id, &mut value)
                     .expect("writing to a String does not fail");
                 Some(value)
             }

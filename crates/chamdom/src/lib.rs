@@ -37,6 +37,7 @@ pub use sanitize::{Sanitizer, SanitizerAction, SanitizerElement, SanitizerName};
 pub use select::{ElementRef, Selectors};
 pub use shadow::{ShadowRootInit, ShadowRootMode, ShadowRootRecord, SlotAssignment};
 pub use sheets::{ImportInfo, PendingImport, SourceFit, SourceSize};
+pub use styling::pseudo_element_name;
 pub use tree::{
     Doctype, DocumentRecord, DomError, Field, Flags, Header, NaturalSize, NodeId, NodeType, Page,
     QuirksMode, Store, Tree,

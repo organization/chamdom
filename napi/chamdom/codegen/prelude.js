@@ -204,7 +204,12 @@ function $fromIterable(value, method, convert, context) {
     if (step.done) {
       return result
     }
-    result.push(convert(step.value, context))
+    $defineProperty(result, result.length, {
+      value: convert(step.value, context),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
   }
 }
 
