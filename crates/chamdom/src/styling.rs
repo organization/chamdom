@@ -29,6 +29,7 @@ use style::device::Device;
 use style::device::servo::{FontMetricsProvider, MediaData};
 use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::driver::traverse_dom;
+use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
 use style::font_metrics::FontMetrics;
 use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::media_queries::{MediaList, MediaType};
@@ -708,12 +709,27 @@ static USER_AGENT: LazyLock<UserAgentSheets> = LazyLock::new(|| {
 
 static PREFERENCES: Once = Once::new();
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn enable_preferences() {
     PREFERENCES.call_once(|| {
         style_config::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
         style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
         style_config::set_pref!("layout.css.font-palette.enabled", true);
         style_config::set_pref!("layout.css.font-tech.enabled", true);
+        style_config::set_pref!(
+            "layout.css.supported-font-formats",
+            [
+                FontFaceSourceFormatKeyword::Collection,
+                FontFaceSourceFormatKeyword::Opentype,
+                FontFaceSourceFormatKeyword::Truetype,
+            ]
+            .into_iter()
+            .fold(0, |formats, format| formats | 1 << format as u8)
+        );
+        style_config::set_pref!(
+            "layout.css.supported-font-techs",
+            i32::from(FontFaceSourceTechFlags::FEATURES_OPENTYPE.bits())
+        );
         style_config::set_pref!("layout.css.light-dark.images.enabled", true);
         style_config::set_pref!("layout.css.has-selector.enabled", true);
         style_config::set_pref!("layout.css.nth-child-of.enabled", true);
