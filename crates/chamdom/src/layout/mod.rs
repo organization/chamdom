@@ -33,13 +33,13 @@ use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, Cache, CacheTree,
-    CoreStyle, DetailedGridInfo, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
-    GridItemStyle, Layout, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath,
-    MaybeResolve, OofCandidate, OofPositioningArea, Overflow, Point, Rect, ResolveOrZero, RunMode,
-    Size, SizingMode, TraversePartialTree, TraverseTree, compute_block_layout,
-    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
-    compute_leaf_layout, compute_oof_layout, compute_root_layout,
+    CoreStyle, DetailedGridInfo, DetailedGridTracksInfo, Direction, FlexDirection, FlexWrap,
+    FlexboxContainerStyle, GridItemStyle, Layout, LayoutBlockContainer, LayoutContainingBlock,
+    LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
+    Line, MaybeMath, MaybeResolve, OofCandidate, OofPositioningArea, Overflow, Point, Rect,
+    ResolveOrZero, RunMode, Size, SizingMode, TraversePartialTree, TraverseTree,
+    compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
+    compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
 use self::fonts::TextContext;
@@ -664,12 +664,8 @@ impl Tree {
             return None;
         };
         match id.longhand_or_shorthand().ok()? {
-            LonghandId::GridTemplateColumns => {
-                Some(item.grid.as_deref()?.columns.to_track_list_string(1.0))
-            }
-            LonghandId::GridTemplateRows => {
-                Some(item.grid.as_deref()?.rows.to_track_list_string(1.0))
-            }
+            LonghandId::GridTemplateColumns => Some(track_list(&item.grid.as_deref()?.columns)),
+            LonghandId::GridTemplateRows => Some(track_list(&item.grid.as_deref()?.rows)),
             LonghandId::Transform => {
                 if style.transform.0.is_empty() {
                     return None;
@@ -1205,6 +1201,27 @@ fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
             .next()
             .unwrap_or(initial),
     }
+}
+
+fn track_list(tracks: &DetailedGridTracksInfo<Atom>) -> String {
+    if tracks.positions.is_empty() {
+        return "none".to_owned();
+    }
+    let names = |line: usize| {
+        let names: Vec<&str> = tracks
+            .names_for_line(line)
+            .iter()
+            .map(|name| &**name)
+            .collect();
+        (!names.is_empty()).then(|| format!("[{}]", names.join(" ")))
+    };
+    let mut items = Vec::new();
+    for (line, track) in tracks.positions.iter().enumerate() {
+        items.extend(names(line));
+        items.push(CSSPixelLength::new(track.end - track.start).to_css_string());
+    }
+    items.extend(names(tracks.positions.len()));
+    items.join(" ")
 }
 
 fn resolved_inset(layout: &DocumentLayout, index: usize, side: PhysicalSide) -> Option<f32> {
