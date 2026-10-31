@@ -5,6 +5,7 @@ mod dom;
 mod element;
 mod escape;
 mod layout;
+pub mod media;
 
 pub use layout::register_font;
 mod names;
