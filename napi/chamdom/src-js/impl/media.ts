@@ -192,6 +192,8 @@ const selfOf = (id: number): Platform => Platform.unwrap(wrap(id)!)!
 
 export const mediaStateOf = (id: number): MediaState => mediaState(selfOf(id))
 
+const activeMedia = new WeakMap<Realm, Set<object>>()
+
 function setFlag<K extends 'networkState' | 'paused' | 'muted' | 'seeking' | 'readyState'>(
   state: MediaState,
   key: K,
@@ -199,6 +201,16 @@ function setFlag<K extends 'networkState' | 'paused' | 'muted' | 'seeking' | 're
 ): void {
   state[key] = value
   noteStateChange()
+  if (key === 'paused' || key === 'networkState') {
+    const R = realmOfNode(state.id)
+    const active = activeMedia.get(R) ?? new Set()
+    activeMedia.set(R, active)
+    if (!state.paused || state.networkState === NETWORK_LOADING) {
+      active.add(target(state))
+    } else {
+      active.delete(target(state))
+    }
+  }
 }
 
 const stableStates: (() => void)[] = []
