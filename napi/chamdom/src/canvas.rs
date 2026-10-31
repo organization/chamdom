@@ -875,6 +875,18 @@ pub fn drawable_set_context(element: u32, context: u32, clean: bool) {
 }
 
 #[napi(catch_unwind)]
+pub fn drawable_set_frame(element: u32, document: u32, clean: bool) {
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| {
+            tree.set_drawable_frame(
+                element,
+                NodeId::new(document).map(|document| (document, clean)),
+            );
+        });
+    }
+}
+
+#[napi(catch_unwind)]
 pub fn drawable_set_css_image(url: String, image: u32, clean: bool) {
     with(|tree| {
         let bitmap = tree.canvases.shared.image(image);
