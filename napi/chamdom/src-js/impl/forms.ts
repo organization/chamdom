@@ -54,7 +54,8 @@ import {
   rootOf,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
-import { consumeUserActivation, hasTransientActivation, queueTask, sameOriginWithTop } from './window.ts'
+import { queueTask, sameOriginWithTop } from './window.ts'
+import { consumeUserActivation, hasTransientActivation } from './popover.ts'
 import { isBeingRendered } from './html.ts'
 
 const isHTML = (id: number, ...names: string[]): boolean =>
