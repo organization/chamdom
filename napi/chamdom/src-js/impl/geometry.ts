@@ -17,6 +17,7 @@ import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap.ts'
 import { blockingDialog } from './dialog.ts'
 import { bodyOf } from './document.ts'
 import { isInert } from './focus.ts'
+import { isEditingHost } from './html.ts'
 import { topLayerPosition } from './popover.ts'
 import { hooks } from './hooks.ts'
 import { imageMapAreaAt } from './image.ts'
@@ -574,6 +575,80 @@ export function scrollByPage(R: Realm, id: number, x: number, y: number): void {
     self,
     scrollValue(self, 'left') + x * step(0),
     scrollValue(self, 'top') + y * step(1),
+    undefined,
+    true,
+  )
+}
+
+const LINE_STEP = 40
+
+const KEY_SCROLLS: Record<string, [number, number, 'line' | 'page' | 'end']> = {
+  ArrowDown: [0, 1, 'line'],
+  ArrowUp: [0, -1, 'line'],
+  ArrowRight: [1, 0, 'line'],
+  ArrowLeft: [-1, 0, 'line'],
+  PageDown: [0, 1, 'page'],
+  PageUp: [0, -1, 'page'],
+  ' ': [0, 1, 'page'],
+  End: [0, 1, 'end'],
+  Home: [0, -1, 'end'],
+}
+
+function editable(id: number): boolean {
+  for (let node = id; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+    if (isEditingHost(node)) {
+      return true
+    }
+  }
+  return false
+}
+
+const KEY_SCROLL_IGNORED = new Set(['input', 'textarea', 'select', 'button', 'summary', 'audio', 'video'])
+
+export function keyboardScroll(R: Realm, node: number, key: string, shift: boolean): void {
+  const scroll = KEY_SCROLLS[key]
+  const start = kindOf(node) === ELEMENT_NODE ? node : flatParent(node)
+  if (
+    scroll === undefined ||
+    start === 0 ||
+    (namespaceOf(start) === NS_HTML && KEY_SCROLL_IGNORED.has(elementLocalName(start))) ||
+    editable(start)
+  ) {
+    return
+  }
+  const [x, y, unit] = scroll
+  const direction = key === ' ' && shift ? -1 : 1
+  const document = ownerDocumentOf(start)
+  let scroller = scrollingElement(document) || documentElementOf(document)
+  for (
+    let element = start;
+    element !== 0 && kindOf(element) === ELEMENT_NODE;
+    element = binding.containingBlock(element)
+  ) {
+    if (
+      !isViewportElement(element) &&
+      hasScrollingBox(element) &&
+      scrollSize(element, y === 0 ? 0 : 1) > clientSize(element, y === 0 ? 0 : 1)
+    ) {
+      scroller = element
+      break
+    }
+  }
+  if (scroller === 0) {
+    return
+  }
+  const self = Platform.unwrap(wrap(scroller)!)!
+  const step = (axis: 0 | 1): number =>
+    unit === 'line'
+      ? LINE_STEP
+      : unit === 'page'
+        ? Math.max(1, clientSize(scroller, axis) * PAGE_STEP)
+        : scrollSize(scroller, axis)
+  scrollElementTo(
+    R,
+    self,
+    scrollValue(self, 'left') + x * direction * step(0),
+    scrollValue(self, 'top') + y * direction * step(1),
     undefined,
     true,
   )
