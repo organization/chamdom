@@ -451,10 +451,13 @@ export function runScript(
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    return withActiveBase(base ?? baseURL(R.document), () =>
-      withIncumbent(R, () =>
-        vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base, element) }),
-      ),
+    return withActiveBase(
+      base ?? baseURL(R.document),
+      () =>
+        withIncumbent(R, () =>
+          vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base, element) }),
+        ),
+      element,
     )
   } catch (error) {
     reportException(R, error, muted)

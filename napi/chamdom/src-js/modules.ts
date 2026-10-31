@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 
@@ -598,16 +599,23 @@ export const fetchInlineModule = (
 ): Promise<ModuleScript | null> =>
   linkModuleScript(R, createModuleScript(R, 'javascript', source, base, elementOptions(element), lineOffset), element)
 
-const activeBases: string[] = []
+export interface ActiveScript {
+  base: string
+  options: FetchOptions
+}
 
-export const activeScriptBase = (): string | undefined => activeBases.at(-1)
+const activeScripts: ActiveScript[] = []
+const activeScriptJobs = new AsyncLocalStorage<ActiveScript>()
 
-export function withActiveBase<T>(base: string, run: () => T): T {
-  activeBases.push(base)
+export const activeScript = (): ActiveScript | undefined => activeScripts.at(-1) ?? activeScriptJobs.getStore()
+
+export function withActiveBase<T>(base: string, run: () => T, element = 0, options = elementOptions(element)): T {
+  const script = { base, options }
+  activeScripts.push(script)
   try {
-    return run()
+    return activeScriptJobs.run(script, run)
   } finally {
-    activeBases.pop()
+    activeScripts.pop()
   }
 }
 
@@ -620,7 +628,7 @@ export function runModuleScript(script: ModuleScript): void {
   const record = script.record!
   let evaluation: Promise<void>
   try {
-    evaluation = withActiveBase(script.baseURL, () => withIncumbent(R, () => record.evaluate()))
+    evaluation = withActiveBase(script.baseURL, () => withIncumbent(R, () => record.evaluate()), 0, script.options)
   } catch (error) {
     reportException(R, error)
     return
@@ -659,12 +667,12 @@ async function importModule(
 }
 
 const dynamicImport =
-  (realm: () => Realm, base?: string, element = 0) =>
+  (realm: () => Realm, base?: string, element = 0, options = elementOptions(element)) =>
   (specifier: string, _referrer: unknown, attributes: ImportAttributes) =>
-    importModule(realm(), base ?? baseURL(realm().document), specifier, attributes, elementOptions(element), base)
+    importModule(realm(), base ?? baseURL(realm().document), specifier, attributes, options, base)
 
-export const scriptOptions = (R: Realm, base?: string, element = 0): vm.RunningCodeOptions =>
-  modulesSupported ? { importModuleDynamically: dynamicImport(() => R, base, element) } : {}
+export const scriptOptions = (R: Realm, base?: string, element = 0, options?: FetchOptions): vm.RunningCodeOptions =>
+  modulesSupported ? { importModuleDynamically: dynamicImport(() => R, base, element, options) } : {}
 
 export const contextOptions = (realm: () => Realm): vm.CreateContextOptions =>
   modulesSupported ? { importModuleDynamically: dynamicImport(realm) } : {}
