@@ -12,7 +12,7 @@ import { hooks } from './hooks.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import { flatParent as flatTreeParent, inTopLayer, isPopoverOpen, showingPopovers } from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
-import { isPickerOpen, syncSelectPickers } from './picker.ts'
+import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
 const HOVER = 4
@@ -314,7 +314,10 @@ export function syncStates(context: number): void {
     }
     if (
       id === focused &&
-      (documentState(document).focusVisible || readWrite || isEditingHost(id) || elementLocalName(id) === 'select')
+      (documentState(document).focusVisible ||
+        readWrite ||
+        isEditingHost(id) ||
+        (elementLocalName(id) === 'select' && selectPickerOf(id) === 0))
     ) {
       bits += FOCUS_RING
     }
