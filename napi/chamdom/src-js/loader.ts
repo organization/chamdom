@@ -1077,7 +1077,7 @@ export function loadLink(id: number, changed = false): void {
     } else {
       dirtyLinks.add(id)
     }
-    binding.setLinkSource(id, alternate ? null : text, url?.href)
+    binding.setLinkSource(id, text, url?.href)
     if (enabledLinks.has(id) && text !== null) {
       const sheet = binding.sheetForOwner(id)
       if (sheet !== 0) {
