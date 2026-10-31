@@ -515,6 +515,11 @@ function resizeFrame(R: Realm, notify = false): void {
     } else {
       scheduleRendering(R)
     }
+    for (const child of frames.values()) {
+      if (child.frame!.parent === R && !windowOf(child).closed) {
+        resizeFrame(child, notify)
+      }
+    }
   }
 }
 
