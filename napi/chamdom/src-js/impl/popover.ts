@@ -1099,6 +1099,20 @@ const POINTER_CAPTURE = {
     pointers.get(pointerId)?.pending === idOfSelf(self),
 }
 
+function accessKeyElement(document: number, key: string): number {
+  if ([...key].length !== 1) {
+    return 0
+  }
+  return (
+    (binding.querySelectorAll(document, '[accesskey]') ?? []).find((id) => {
+      const assigned = (getAttributeValue(id, 'accesskey') ?? '')
+        .split(/[\t\n\f\r ]+/)
+        .find((token) => [...token].length === 1)
+      return assigned !== undefined && assigned.toLowerCase() === key.toLowerCase()
+    }) ?? 0
+  )
+}
+
 export function dispatchTrustedEvent(target: object, event: object): boolean {
   const impl = Platform.unwrap(event)!
   const state = eventState(impl)
@@ -1174,7 +1188,14 @@ export function dispatchTrustedEvent(target: object, event: object): boolean {
   if (notCanceled && node !== 0) {
     const arrow = state.type === 'keydown' && ARROW_KEYS.has(init.key as string)
     const radio = arrow ? nextRadio(node, init.key === 'ArrowDown' || init.key === 'ArrowRight') : 0
-    if (radio !== 0) {
+    const accessKey =
+      state.type === 'keydown' && init.altKey && !init.ctrlKey && !init.metaKey
+        ? accessKeyElement(ownerDocumentOf(node), String(init.key))
+        : 0
+    if (accessKey !== 0) {
+      focus(global, accessKey, { focusVisible: true })
+      hooks.click(global, accessKey)
+    } else if (radio !== 0) {
       focus(global, radio, {})
       checkRadio(global, radio)
     } else if (state.type === 'keydown' && (init.key === 'ArrowDown' || init.key === 'ArrowUp')) {
