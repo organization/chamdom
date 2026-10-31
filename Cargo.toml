@@ -53,6 +53,7 @@ napi-derive = "3.6.12"
 quick-xml = "0.42.0"
 
 [patch.crates-io]
+html5ever = { path = "vendor/html5ever" }
 selectors = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 servo_arc = { git = "https://github.com/organization/stylo", branch = "chamdom" }
 stylo = { git = "https://github.com/organization/stylo", branch = "chamdom" }
