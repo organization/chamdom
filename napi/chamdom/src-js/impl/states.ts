@@ -284,7 +284,7 @@ export function syncStates(context: number): void {
     if (id === target) {
       bits += URL_TARGET
     }
-    if (isModal(id)) {
+    if (isModal(id) || isFullscreen(id)) {
       bits += MODAL
     }
     if (isPopoverOpen(id)) {
