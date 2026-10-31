@@ -45,7 +45,8 @@ export function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } 
   const body = url.slice(comma + 1)
   const base64 = /;base64$/i.test(header)
   const type = (base64 ? header.slice(0, -7) : header).split(';')[0] || 'text/plain'
-  return { bytes: base64 ? Buffer.from(body, 'base64') : percentDecode(body), type }
+  const bytes = percentDecode(body)
+  return { bytes: base64 ? Buffer.from(Buffer.from(bytes).toString('latin1'), 'base64') : bytes, type }
 }
 
 function percentDecode(value: string): Uint8Array {
