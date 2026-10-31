@@ -487,10 +487,43 @@ function invoke(state: EventState, event: Platform, index: number, phase: 'captu
     ensureAttributeHandler(state.realm, target, state.type)
   }
   const list = EventTargetImpl.peekListeners(target)?.get(state.type)
-  if (list === undefined || list.length === 0) {
+  if (
+    (list !== undefined &&
+      list.length > 0 &&
+      innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)) ||
+    !state.trusted
+  ) {
     return
   }
-  innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)
+  const legacy = LEGACY_TYPES[state.type]
+  if (legacy === undefined) {
+    return
+  }
+  if (state.realm.runScripts) {
+    ensureAttributeHandler(state.realm, target, legacy)
+  }
+  const legacyList = EventTargetImpl.peekListeners(target)?.get(legacy)
+  if (legacyList === undefined || legacyList.length === 0) {
+    return
+  }
+  const original = state.type
+  state.type = legacy
+  innerInvoke(state, event, target, [...legacyList], phase, entry.inShadowTree)
+  state.type = original
+}
+
+const LEGACY_TYPES: Record<string, string> = {
+  animationend: 'webkitAnimationEnd',
+  animationiteration: 'webkitAnimationIteration',
+  animationstart: 'webkitAnimationStart',
+  transitionend: 'webkitTransitionEnd',
+}
+
+const HANDLER_TYPES: Record<string, string> = {
+  webkitanimationend: 'webkitAnimationEnd',
+  webkitanimationiteration: 'webkitAnimationIteration',
+  webkitanimationstart: 'webkitAnimationStart',
+  webkittransitionend: 'webkitTransitionEnd',
 }
 
 export function callbackRealm(callback: object): Realm | undefined {
@@ -723,7 +756,7 @@ function ensureAttributeHandler(R: Realm, target: EventTargetImpl, type: string)
   if (element === 0 || !scriptingEnabled(element)) {
     return
   }
-  const body = getAttributeValue(element, `on${type}`)
+  const body = getAttributeValue(element, `on${type.toLowerCase()}`)
   if (body !== null) {
     setEventHandler(R, target, type, new RawHandler(body, element, type))
   }
@@ -772,7 +805,8 @@ export function eraseEventListeners(target: EventTargetImpl): void {
   listeners?.clear()
 }
 
-export function getEventHandler(R: Realm, target: EventTargetImpl, type: string): unknown {
+export function getEventHandler(R: Realm, target: EventTargetImpl, name: string): unknown {
+  const type = HANDLER_TYPES[name] ?? name
   const owner = eventHandlerOwner(target, type)
   ensureAttributeHandler(R, owner, type)
   const handler = EventTargetImpl.peekHandlers(owner)?.get(type)
@@ -782,7 +816,8 @@ export function getEventHandler(R: Realm, target: EventTargetImpl, type: string)
   return handler?.value ?? null
 }
 
-export function setEventHandler(R: Realm, target: EventTargetImpl, type: string, value: unknown): void {
+export function setEventHandler(R: Realm, target: EventTargetImpl, name: string, value: unknown): void {
+  const type = HANDLER_TYPES[name] ?? name
   const owner = eventHandlerOwner(target, type)
   const handlers = EventTargetImpl.handlers(owner)
   const callable = typeof value === 'object' || typeof value === 'function' ? value : null
@@ -880,6 +915,7 @@ const EVENT_INTERFACES = [
   'TextEvent',
   'AnimationEvent',
   'TransitionEvent',
+  'AnimationPlaybackEvent',
   'ClipboardEvent',
 ] as const
 

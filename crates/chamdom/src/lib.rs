@@ -1,3 +1,4 @@
+mod animation;
 pub mod canvas;
 mod charset;
 mod cssom;
@@ -19,6 +20,9 @@ mod styling;
 mod tree;
 mod xml;
 
+pub use animation::{
+    AnimationChange, KeyframeInput, KeyframeOutput, animatable_property, parse_easing,
+};
 pub use charset::prescan_meta_charset;
 pub use cssom::{css_property_names, css_supports, css_supports_declaration};
 pub use dom::{

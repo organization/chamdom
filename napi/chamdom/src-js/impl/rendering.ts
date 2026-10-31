@@ -2,7 +2,7 @@ import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { DOCUMENT_NODE, ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
-import { type Platform, create } from '../platform.ts'
+import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { bodyOf } from './document.ts'
@@ -18,6 +18,7 @@ import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
+import { animationsWanted, updateAnimations } from './animations.ts'
 
 interface ResizeObservation {
   target: number
@@ -137,8 +138,22 @@ export function renderingWanted(R: Realm): boolean {
     focusedElement(R.document) !== 0 ||
     hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
-    (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0))
+    (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0)) ||
+    animationsWanted(R)
   )
+}
+
+function setTime(R: Realm, rendering: Rendering, time: number): void {
+  rendering.time = time
+  binding.setTimelineTime(R.document, time)
+}
+
+export function renderingTime(R: Realm): number {
+  const rendering = renderingOf(R)
+  if (rendering.time === undefined) {
+    setTime(R, rendering, now(R))
+  }
+  return rendering.time!
 }
 
 export const now = (R: Realm): number =>
@@ -170,6 +185,12 @@ function updateRendering(R: Realm): void {
     }
   }
   reportMediaChanges(R)
+  const time = now(R)
+  setTime(R, rendering, time)
+  updateAnimations(R)
+  if (closed(R)) {
+    return
+  }
   runFullscreenSteps(R, R.document)
   reportContainerChanges(R)
   if (closed(R)) {
@@ -177,8 +198,6 @@ function updateRendering(R: Realm): void {
   }
   const frames = [...rendering.frames.values()]
   rendering.frames.clear()
-  const time = now(R)
-  rendering.time = time
   for (const callback of frames) {
     try {
       Reflect.apply(callback, undefined, [time])
@@ -773,6 +792,9 @@ class TimelineImpl extends StateImpl<TimelineState> {}
 
 const documentTimelines = new WeakMap<object, object>()
 
+export const timelineState = (timeline: object): TimelineState =>
+  StateImpl.state(Platform.unwrap(timeline) as TimelineImpl)
+
 const AnimationTimeline = {
   get_currentTime(_: Realm, self: Platform): number | null {
     const state = StateImpl.state(self as TimelineImpl)
@@ -780,9 +802,7 @@ const AnimationTimeline = {
     if (realm === undefined || realm.document !== state.document || closed(realm)) {
       return null
     }
-    const rendering = renderingOf(realm)
-    rendering.time ??= now(realm)
-    return rendering.time - state.origin
+    return renderingTime(realm) - state.origin
   },
 }
 
@@ -791,15 +811,18 @@ const DocumentTimeline = {
     create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document: R.document, origin: options.originTime }], newTarget),
 }
 
+export function documentTimeline(R: Realm, document: number): object {
+  const self = wrap(document)!
+  let timeline = documentTimelines.get(self)
+  if (timeline === undefined) {
+    timeline = create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document, origin: 0 }])
+    documentTimelines.set(self, timeline)
+  }
+  return timeline
+}
+
 const TimelineDocument = {
-  get_timeline(R: Realm, self: Platform): object {
-    let timeline = documentTimelines.get(self)
-    if (timeline === undefined) {
-      timeline = create(R, IFACE.DocumentTimeline, TimelineImpl, [{ document: nodeId(self), origin: 0 }])
-      documentTimelines.set(self, timeline)
-    }
-    return timeline
-  },
+  get_timeline: (R: Realm, self: Platform): object => documentTimeline(R, nodeId(self)),
 }
 
 export const renderingImplementations: Record<string, Record<string, unknown>> = {
