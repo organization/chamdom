@@ -863,6 +863,7 @@ pub fn parse_pseudo(name: &str) -> Option<PseudoElement> {
         "backdrop" if !legacy => PseudoElement::Backdrop,
         "selection" if !legacy => PseudoElement::Selection,
         "file-selector-button" if !legacy => PseudoElement::FileSelectorButton,
+        "column" if !legacy => PseudoElement::Column,
         _ => return None,
     };
     Some(pseudo)
