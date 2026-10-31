@@ -946,7 +946,15 @@ function elementsAt(self: Platform, x: number, y: number, all: boolean): object[
   const context = docId(self)
   const document = isShadowRootId(context) ? ownerDocumentOf(context) : context
   const view = viewport(document)
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > view.innerWidth || y > view.innerHeight) {
+  if (
+    hooks.defaultView(document) === null ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    x < 0 ||
+    y < 0 ||
+    x > view.innerWidth ||
+    y > view.innerHeight
+  ) {
     return []
   }
   syncStates(document)
