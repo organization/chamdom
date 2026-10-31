@@ -105,7 +105,7 @@ import { Sanitizer } from './sanitizer.ts'
 import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
-import { clientBox, geometryImplementations, paddingOrigin } from './geometry.ts'
+import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
@@ -348,6 +348,7 @@ hooks.trackShadowRoot = trackShadowRoot
 hooks.takeSignalSlots = takeSignalSlots
 hooks.slotChildrenChanged = slotChildrenChanged
 hooks.paddingOrigin = paddingOrigin
+hooks.scrollToFragment = scrollToFragment
 hooks.borderBox = (id) => {
   const box = clientBox(id)
   return box === null ? null : [box.x, box.y, box.width, box.height]

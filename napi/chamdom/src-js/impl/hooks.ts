@@ -84,6 +84,7 @@ export const hooks = {
   slotChildrenChanged: (_parent: number): void => {},
   paddingOrigin: (_id: number): [number, number] | null => null,
   borderBox: (_id: number): [number, number, number, number] | null => null,
+  scrollToFragment: (_R: Realm, _document: number, _fragment: string): void => {},
   shadowRootOf: (_id: number): number => 0,
   shadowActiveElement: (_root: number): object | null => null,
   shadowDisabled: (_host: number): boolean => false,

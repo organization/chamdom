@@ -277,6 +277,9 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     data.index++
   }
   setDocumentURL(state, url)
+  if (sameDocument) {
+    hooks.scrollToFragment(R, state.document, url.hash.slice(1))
+  }
   if (oldURL !== url.href && !crossDocument) {
     queueMicrotask(() => {
       fire(R, globalOf(state), 'hashchange', { oldURL, newURL: url.href }, IFACE.HashChangeEvent)
