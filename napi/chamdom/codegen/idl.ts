@@ -102,6 +102,65 @@ partial interface mixin CanvasText {
 };
 `
 
+const HTML_IN_CANVAS = `
+dictionary UpdateElementGeometryOptions {
+  boolean preserveHitTestOrder = false;
+  DOMRectInit canvasClip;
+  DOMMatrixInit canvasTransform;
+};
+dictionary ElementImageDefaultSize {
+  double width;
+  double height;
+};
+partial interface HTMLCanvasElement {
+  [CEReactions] attribute DOMString content;
+  attribute EventHandler onpaint;
+  undefined requestPaint();
+  ElementImage captureElementImage(Element element);
+  undefined updateElementGeometry((Element or ElementImage) element, optional UpdateElementGeometryOptions options = {});
+  undefined clearElementGeometry((Element or ElementImage) element);
+  [NewObject] DOMMatrix getElementTransform(Element element);
+  attribute EventHandler onelementgeometryupdate;
+  ElementImageDefaultSize getElementImageDefaultSize((Element or ElementImage) element);
+};
+partial interface OffscreenCanvas {
+  undefined updateElementGeometry((Element or ElementImage) element, optional UpdateElementGeometryOptions options = {});
+  undefined clearElementGeometry((Element or ElementImage) element);
+  ElementImageDefaultSize getElementImageDefaultSize((Element or ElementImage) element);
+};
+dictionary DrawElementImageOptions {
+  boolean preserveElementGeometry = false;
+};
+interface mixin CanvasDrawElementImage {
+  undefined drawElementImage((Element or ElementImage) element, unrestricted double dx, unrestricted double dy, optional DrawElementImageOptions options = {});
+  undefined drawElementImage((Element or ElementImage) element, unrestricted double dx, unrestricted double dy, unrestricted double dwidth, unrestricted double dheight, optional DrawElementImageOptions options = {});
+  undefined drawElementImage((Element or ElementImage) element, unrestricted double sx, unrestricted double sy, unrestricted double swidth, unrestricted double sheight, unrestricted double dx, unrestricted double dy, optional DrawElementImageOptions options = {});
+  undefined drawElementImage((Element or ElementImage) element, unrestricted double sx, unrestricted double sy, unrestricted double swidth, unrestricted double sheight, unrestricted double dx, unrestricted double dy, unrestricted double dwidth, unrestricted double dheight, optional DrawElementImageOptions options = {});
+};
+CanvasRenderingContext2D includes CanvasDrawElementImage;
+OffscreenCanvasRenderingContext2D includes CanvasDrawElementImage;
+[Exposed=Window]
+interface CanvasPaintEvent : Event {
+  constructor(DOMString type, optional CanvasPaintEventInit eventInitDict = {});
+  [SameObject] readonly attribute FrozenArray<Element> changedElements;
+};
+dictionary CanvasPaintEventInit : EventInit {
+  sequence<Element> changedElements = [];
+};
+[Exposed=(Window,Worker), Transferable]
+interface ElementImage {
+  undefined close();
+};
+[Exposed=Window]
+interface ElementGeometryUpdateEvent : Event {
+  constructor(DOMString type, optional ElementGeometryUpdateEventInit eventInitDict = {});
+  [SameObject] readonly attribute FrozenArray<Element> elements;
+};
+dictionary ElementGeometryUpdateEventInit : EventInit {
+  sequence<Element> elements = [];
+};
+`
+
 export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
 
 export interface Interface {
@@ -201,6 +260,7 @@ export function load(): Model {
     `),
   )
   roots.push(...parse(CANVAS_TEXT))
+  roots.push(...parse(HTML_IN_CANVAS))
   roots.push(...parse(STREAMING_METHODS))
   const interfaces = new Map<string, Interface>()
   const mixins = new Map<string, Member[]>()

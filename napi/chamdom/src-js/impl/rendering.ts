@@ -18,6 +18,7 @@ import { syncStates } from './states.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
+import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
 
 interface ResizeObservation {
   target: number
@@ -137,6 +138,7 @@ export function renderingWanted(R: Realm): boolean {
     focusedElement(R.document) !== 0 ||
     hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
+    hasDrawableCanvases(R) ||
     (rendering !== undefined && (rendering.resize.size > 0 || rendering.intersection.size > 0))
   )
 }
@@ -204,6 +206,10 @@ function updateRendering(R: Realm): void {
   if (rendering.intersection.size > 0) {
     updateIntersections(R, rendering, time)
   }
+  if (closed(R)) {
+    return
+  }
+  paintCanvases(R)
   if (closed(R)) {
     return
   }

@@ -99,6 +99,7 @@ export function imageHandle(
 function clearImage(state: ImageState): void {
   if (state.handle !== 0) {
     binding.imageRelease(state.handle)
+    binding.drawableSetImage(state.id, 0, false)
   }
   if (state.natural !== null) {
     binding.setImageSize(state.id, null)
@@ -538,6 +539,7 @@ export function updateImageData(id: number): void {
     state.density = selected!.density
     state.state = 'available'
     state.clean = clean
+    binding.drawableSetImage(id, state.handle, clean)
     ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(url.href, { bytes: bytes!, clean })
     const density = state.density
     binding.setImageSize(id, [

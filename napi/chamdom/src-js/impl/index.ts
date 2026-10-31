@@ -107,6 +107,7 @@ import { fileImplementations } from './file.ts'
 import { xhrImplementations } from './xhr.ts'
 import { geometryImplementations } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
+import { drawableImplementations, forgetDrawables } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -812,6 +813,7 @@ for (const group of [
   renderingImplementations,
   geometryImplementations,
   canvasImplementations(),
+  drawableImplementations(),
   matrixImplementations(),
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
@@ -970,6 +972,7 @@ function releaseDocuments(documents: number[]): void {
   forgetObservedNodes(released)
   forgetShadowNodes(released)
   forgetCanvases(released)
+  forgetDrawables(released)
   forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
@@ -984,6 +987,7 @@ onNodesReleased((ids) => {
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
   forgetCanvases(ids)
+  forgetDrawables(ids)
   forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)

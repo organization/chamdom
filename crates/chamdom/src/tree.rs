@@ -224,6 +224,7 @@ pub struct Tree {
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
     pub(crate) is_values: HashMap<NodeId, String>,
+    pub(crate) drawables: crate::layout::paint::Drawables,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -286,8 +287,13 @@ impl Default for Tree {
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
             is_values: HashMap::new(),
+            drawables: crate::layout::paint::Drawables::default(),
         }
     }
+}
+
+pub(crate) fn is_drawable_content(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.eq_ignore_ascii_case("drawable"))
 }
 
 impl Store {
@@ -640,7 +646,8 @@ impl Store {
                     || element.name.local == local_name!("selectedcontent")
                     || element.name.local == local_name!("audio")
                     || element.name.local == local_name!("video")
-                    || element.name.local == local_name!("source")))
+                    || element.name.local == local_name!("source")
+                    || element.name.local == local_name!("canvas")))
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
                         || element.name.local == local_name!("style")))
@@ -817,6 +824,8 @@ impl Tree {
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.image_sizes
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
+        self.drawables
+            .retain(|node| store.get(node, Field::Kind) != 0);
         self.is_values
             .retain(|&node, _| store.get(node, Field::Kind) != 0);
         self.sheet_lists.retain(|&root, _| live(store, root));

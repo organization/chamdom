@@ -811,3 +811,162 @@ pub fn canvas_query_text(
     let (font, options) = text_settings(family, &values);
     Context2D::query_text(&text, &font, &options, kind, (first, second))
 }
+
+fn matrix(values: &[f64]) -> Option<[f64; 16]> {
+    values.try_into().ok()
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_set_transform(element: u32, values: Option<Float64Array>) {
+    let transform = values.as_deref().and_then(matrix);
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| tree.set_element_transform(element, transform));
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_transform(element: u32) -> Vec<f64> {
+    with(|tree| {
+        NodeId::new(element)
+            .and_then(|element| tree.element_transform(element))
+            .map(Vec::from)
+            .unwrap_or_default()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_set_clip(element: u32, values: Option<Float64Array>) {
+    let clip = values
+        .as_deref()
+        .and_then(|values| <[f64; 4]>::try_from(values).ok());
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| tree.set_element_clip(element, clip));
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_raise(canvas: u32, element: u32, preserve: bool) {
+    if let (Some(canvas), Some(element)) = (NodeId::new(canvas), NodeId::new(element)) {
+        with(|tree| tree.raise_drawable(canvas, element, preserve));
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_remove(canvas: u32, element: u32) {
+    if let (Some(canvas), Some(element)) = (NodeId::new(canvas), NodeId::new(element)) {
+        with(|tree| tree.remove_drawable(canvas, element));
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_set_image(element: u32, image: u32, clean: bool) {
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| tree.set_drawable_image(element, (image != 0).then_some((image, clean))));
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_set_context(element: u32, context: u32, clean: bool) {
+    if let Some(element) = NodeId::new(element) {
+        with(|tree| {
+            tree.set_drawable_context(element, (context != 0).then_some((context, clean)));
+        });
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_set_css_image(url: String, image: u32, clean: bool) {
+    with(|tree| {
+        let bitmap = tree.canvases.shared.image(image);
+        tree.set_css_image(url, bitmap.map(|bitmap| (bitmap, clean)));
+    });
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_canvases(document: u32) -> Vec<u32> {
+    with(|tree| {
+        NodeId::new(document).map_or_else(Vec::new, |document| {
+            tree.drawable_canvases(document)
+                .into_iter()
+                .map(NodeId::get)
+                .collect()
+        })
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_drawables(canvas: u32) -> Vec<u32> {
+    with(|tree| {
+        NodeId::new(canvas).map_or_else(Vec::new, |canvas| {
+            tree.canvas_drawables(canvas)
+                .into_iter()
+                .map(NodeId::get)
+                .collect()
+        })
+    })
+}
+
+#[napi(object)]
+pub struct DrawablePaint {
+    pub handle: u32,
+    pub width: f64,
+    pub height: f64,
+    pub fingerprint: f64,
+    pub missing: Vec<String>,
+    pub canvases: Vec<u32>,
+}
+
+#[napi(catch_unwind)]
+pub fn drawable_paint(element: u32) -> Option<DrawablePaint> {
+    #[allow(clippy::cast_precision_loss)]
+    with(|tree| {
+        let (drawn, missing) = tree.paint_drawable(NodeId::new(element)?)?;
+        Some(DrawablePaint {
+            handle: drawn.handle,
+            width: f64::from(drawn.width),
+            height: f64::from(drawn.height),
+            fingerprint: (drawn.fingerprint & ((1 << 52) - 1)) as f64,
+            missing,
+            canvases: drawn.canvases.into_iter().map(NodeId::get).collect(),
+        })
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn snapshot_size(handle: u32) -> Vec<f64> {
+    with(|tree| {
+        tree.snapshot_size(handle)
+            .map(|(width, height)| vec![f64::from(width), f64::from(height)])
+            .unwrap_or_default()
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn snapshot_clone(handle: u32) -> u32 {
+    with(|tree| tree.clone_snapshot(handle))
+}
+
+#[napi(catch_unwind)]
+pub fn snapshot_release(handle: u32) {
+    with(|tree| tree.release_snapshot(handle));
+}
+
+#[napi(catch_unwind)]
+pub fn canvas_draw_snapshot(handle: u32, snapshot: u32, values: Float64Array) {
+    if values.len() < 8 {
+        return;
+    }
+    let source = Rect::new(
+        values[0],
+        values[1],
+        values[0] + values[2],
+        values[1] + values[3],
+    );
+    let destination = Rect::new(
+        values[4],
+        values[5],
+        values[4] + values[6],
+        values[5] + values[7],
+    );
+    with(|tree| tree.draw_snapshot(handle, snapshot, source, destination));
+}

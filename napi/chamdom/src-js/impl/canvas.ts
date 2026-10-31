@@ -13,6 +13,7 @@ import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './ma
 import { rect } from './geometry.ts'
 import { syncFontFaces } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
+import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
@@ -123,6 +124,15 @@ const contextHandles = new Map<number, number>()
 const tainted = new Set<number>()
 const openLayers = new Set<number>()
 
+function taint(handle: number): void {
+  tainted.add(handle)
+  for (const [element, owned] of contextHandles) {
+    if (owned === handle) {
+      binding.drawableSetContext(element, handle, false)
+    }
+  }
+}
+
 function releaseCanvas(handle: number): void {
   tainted.delete(handle)
   openLayers.delete(handle)
@@ -135,7 +145,7 @@ function assertOriginClean(R: Realm, handle: number | undefined): void {
   }
 }
 
-const contextState = (self: Platform): ContextState => StateImpl.state(self as Context2DImpl)
+export const contextState = (self: Platform): ContextState => StateImpl.state(self as Context2DImpl)
 const handleOf = (self: Platform): number => contextState(self).handle
 
 const isCanvasElement = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'canvas'
@@ -148,12 +158,15 @@ function parseDimension(value: string | null, fallback: number): number {
   return parsed === null || parsed > 0x7fffffff ? fallback : parsed
 }
 
-const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
-const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
+export const canvasWidth = (id: number): number => parseDimension(getAttributeValue(id, 'width'), 300)
+export const canvasHeight = (id: number): number => parseDimension(getAttributeValue(id, 'height'), 150)
 
 const freshStyles = (): Styles => ({ fill: null, stroke: null, filter: 'none', text: defaultText() })
 
 export function canvasAttributeChanged(id: number, localName: string): void {
+  if (localName === 'content') {
+    noteDrawableCanvas(id)
+  }
   if ((localName !== 'width' && localName !== 'height') || !isCanvasElement(id)) {
     return
   }
@@ -218,6 +231,7 @@ function createContext(
   }
   if (element !== 0) {
     contextHandles.set(element, handle)
+    binding.drawableSetContext(element, handle, true)
   }
   const context = create(R, iface, Context2DImpl, [
     { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
@@ -563,6 +577,7 @@ interface OffscreenState {
   context: object | null
   handle: number
   detached: boolean
+  placeholder?: number
 }
 
 interface BitmapState {
@@ -576,7 +591,7 @@ class OffscreenImpl extends StateImpl<OffscreenState> {}
 class BitmapContextImpl extends StateImpl<{ canvas: object; element: number }> {}
 class BitmapImpl extends StateImpl<BitmapState> {}
 
-const offscreenState = (self: Platform): OffscreenState => StateImpl.state(self as OffscreenImpl)
+export const offscreenState = (self: Platform): OffscreenState => StateImpl.state(self as OffscreenImpl)
 const bitmapState = (self: Platform): BitmapState => StateImpl.state(self as BitmapImpl)
 
 function snapshot(state: OffscreenState): number {
@@ -740,13 +755,14 @@ const ImageBitmapRenderingContext = {
     }
     const handle = binding.canvasCreate(source.width, source.height, 0)
     contextHandles.set(id, handle)
+    binding.drawableSetContext(id, handle, true)
     if (source.handle !== 0) {
       const { width, height } = source
       binding.canvasDrawImage(handle, source.handle, new Float64Array([0, 0, width, height, 0, 0, width, height]))
       binding.imageRelease(source.handle)
     }
     if (!source.clean) {
-      tainted.add(handle)
+      taint(handle)
     }
   },
 }
@@ -995,7 +1011,7 @@ function setStyle(self: Platform, stroke: boolean, value: unknown): void {
   } else if (patternImpl !== null) {
     const pattern = StateImpl.state(patternImpl as PatternImpl)
     if (!pattern.clean) {
-      tainted.add(state.handle)
+      taint(state.handle)
     }
     binding.canvasSetPattern(state.handle, stroke, pattern.handle)
   } else {
@@ -2047,7 +2063,7 @@ const CanvasRenderingContext2D = {
       ;[sx, sy, sw, sh] = normalizeRect(sx, sy, sw, sh)
       ;[dx, dy, dw, dh] = normalizeRect(dx, dy, dw, dh)
       if (!source.clean) {
-        tainted.add(handleOf(self))
+        taint(handleOf(self))
       }
       binding.canvasDrawImage(handleOf(self), source.handle, new Float64Array([sx, sy, sw, sh, dx, dy, dw, dh]))
     })
