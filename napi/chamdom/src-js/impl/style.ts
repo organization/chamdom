@@ -540,11 +540,8 @@ const LAYOUT_RESOLVED = new Set([
   'grid-template-columns',
   'grid-template-rows',
   'transform',
-  '-webkit-transform',
   'transform-origin',
-  '-webkit-transform-origin',
   'perspective-origin',
-  '-webkit-perspective-origin',
 ])
 const SIDES = ['top', 'right', 'bottom', 'left']
 const USED_SIZES = new Set([
@@ -554,7 +551,7 @@ const USED_SIZES = new Set([
   ...SIDES.map((side) => `margin-${side}`),
 ])
 
-const LOGICAL = /(^|-)(block|inline)-/
+const MAPPED = /^-|(^|-)(block|inline)-/
 
 function sides([top, right, bottom, left]: string[]): string {
   if (left !== right) {
@@ -661,7 +658,7 @@ class ComputedValues {
     if (name === 'padding' || name === 'margin') {
       return sides(SIDES.map((side) => this.#compute(`${name}-${side}`) ?? ''))
     }
-    const physical = LOGICAL.test(name) ? (binding.physicalProperty(this.#id, name, this.#pseudo) ?? name) : name
+    const physical = MAPPED.test(name) ? (binding.physicalProperty(this.#id, name, this.#pseudo) ?? name) : name
     if (USED_SIZES.has(physical)) {
       const used = usedSize(this.#id, physical, this.#pseudo)
       if (used !== null) {

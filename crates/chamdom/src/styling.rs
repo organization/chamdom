@@ -1697,7 +1697,10 @@ impl Tree {
         pseudo: Option<&str>,
     ) -> Option<String> {
         let style = self.style_of(element, pseudo)?;
-        let id = PropertyId::parse_enabled_for_all_content(property).ok()?;
+        let id = match PropertyId::parse_enabled_for_all_content(property).ok()? {
+            PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
+            custom @ PropertyId::Custom(_) => custom,
+        };
         match &id {
             PropertyId::NonCustom(property) => {
                 if let Some(longhand) = property.as_longhand() {
