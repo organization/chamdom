@@ -8,6 +8,9 @@ export interface FetchedResource {
 export const resourceBody = (result: Uint8Array | FetchedResource | null): Uint8Array | null =>
   result === null || result instanceof Uint8Array ? result : result.body
 
+export const resourceURL = (result: Uint8Array | FetchedResource | null): string | undefined =>
+  result === null || result instanceof Uint8Array ? undefined : result.urls?.at(-1)
+
 export function resourceHeader(result: Uint8Array | FetchedResource | null, name: string): string | undefined {
   if (result === null || result instanceof Uint8Array) {
     return undefined
