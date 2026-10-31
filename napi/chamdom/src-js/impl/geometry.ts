@@ -739,7 +739,42 @@ function scrollIntoView(R: Realm, id: number, arg: unknown): void {
   })
 }
 
+function closedShadowHidden(a: number, b: number): boolean {
+  const root = rootOf(a)
+  if (!isShadowRootId(root)) {
+    return false
+  }
+  for (let node = b; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
+    if (node === root) {
+      return false
+    }
+  }
+  return hooks.shadowMode(root) === 'closed' || closedShadowHidden(hooks.shadowHost(root), b)
+}
+
+function scrollParent(id: number): number {
+  const document = ownerDocumentOf(id)
+  if (metrics(id) === null || id === documentElementOf(document) || id === scrollingElement(document)) {
+    return 0
+  }
+  for (let node = id; ;) {
+    const container = binding.containingBlock(node)
+    if (container === 0 || container === documentElementOf(document)) {
+      if (container === 0 && position(node) === 'fixed') {
+        return 0
+      }
+      const root = scrollingElement(document)
+      return root !== 0 && !closedShadowHidden(root, id) ? root : 0
+    }
+    if (!closedShadowHidden(container, id) && hasScrollingBox(container)) {
+      return container
+    }
+    node = container
+  }
+}
+
 const HTMLElement = {
+  get_scrollParent: (_: Realm, self: Platform) => wrap(scrollParent(idOfSelf(self))),
   get_offsetParent: (_: Realm, self: Platform) => wrap(offsetParent(idOfSelf(self))),
   get_offsetTop: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 1),
   get_offsetLeft: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 0),
