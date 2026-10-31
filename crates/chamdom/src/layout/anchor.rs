@@ -47,6 +47,22 @@ pub(crate) struct Anchored {
     pub(crate) options: usize,
 }
 
+pub(crate) type BoxKey = (NodeId, usize);
+
+fn box_key(layout: &DocumentLayout, index: usize) -> BoxKey {
+    let element = layout.boxes[index].element;
+    if layout.principal.get(&element) == Some(&index) {
+        return (element, 0);
+    }
+    layout
+        .generated
+        .iter()
+        .find(|&(_, &generated)| generated == index)
+        .map_or((element, usize::MAX), |(&(element, which), _)| {
+            (element, which + 1)
+        })
+}
+
 pub(crate) struct AnchorMemory {
     base: Arc<ComputedValues>,
     sheets: u32,
@@ -89,8 +105,8 @@ struct Context {
     containers: Vec<Option<usize>>,
     names: HashMap<Atom, Vec<Named>>,
     named_boxes: HashMap<usize, Vec<Atom>>,
-    previous: RefCell<HashMap<NodeId, AnchorMemory>>,
-    next: RefCell<HashMap<NodeId, AnchorMemory>>,
+    previous: RefCell<HashMap<BoxKey, AnchorMemory>>,
+    next: RefCell<HashMap<BoxKey, AnchorMemory>>,
 }
 
 struct Prepared {
@@ -248,7 +264,7 @@ impl Context {
         tree: &Tree,
         layout: &DocumentLayout,
         root: usize,
-        previous: HashMap<NodeId, AnchorMemory>,
+        previous: HashMap<BoxKey, AnchorMemory>,
     ) -> Self {
         let count = layout.boxes.len();
         let mut order = vec![usize::MAX; count];
@@ -279,6 +295,7 @@ impl Context {
         let mut entries: Vec<(usize, &LayoutBox)> = layout
             .principal
             .values()
+            .chain(layout.generated.values())
             .map(|&index| (index, &layout.boxes[index]))
             .filter(|(_, item)| !item.style.get_box().anchor_name.value.0.is_empty())
             .collect();
@@ -546,7 +563,12 @@ impl Tree {
             PositionAnchorKeyword::None => None,
             PositionAnchorKeyword::Normal if position.position_area.is_none() => None,
             PositionAnchorKeyword::Normal | PositionAnchorKeyword::Auto => {
-                let implicit = self.implicit_anchor(layout.boxes[positioned].element)?;
+                let element = layout.boxes[positioned].element;
+                let implicit = if layout.principal.get(&element) == Some(&positioned) {
+                    self.implicit_anchor(element)?
+                } else {
+                    element
+                };
                 let &index = layout.principal.get(&implicit)?;
                 context
                     .acceptable(layout, index, positioned)
@@ -563,11 +585,11 @@ impl Tree {
         layout: &mut DocumentLayout,
         document: NodeId,
         root: usize,
-        memory: HashMap<NodeId, AnchorMemory>,
-    ) -> HashMap<NodeId, AnchorMemory> {
+        memory: HashMap<BoxKey, AnchorMemory>,
+    ) -> HashMap<BoxKey, AnchorMemory> {
         let (mut kept, previous): (HashMap<_, _>, HashMap<_, _>) = memory
             .into_iter()
-            .partition(|&(element, _)| self.owner_document(element) != document);
+            .partition(|&((element, _), _)| self.owner_document(element) != document);
         if !layout
             .boxes
             .iter()
@@ -645,7 +667,7 @@ impl Tree {
         let previous = context
             .previous
             .borrow_mut()
-            .remove(&element)
+            .remove(&box_key(layout, index))
             .filter(|memory| memory.matches(&base, self.sheets_version, options.len()));
         let current = previous.as_ref().and_then(|memory| memory.successful);
         let prepared: Vec<Prepared> = options
@@ -704,7 +726,7 @@ impl Tree {
             },
         );
         context.next.borrow_mut().insert(
-            element,
+            box_key(layout, index),
             AnchorMemory {
                 base,
                 sheets: self.sheets_version,
@@ -805,27 +827,31 @@ impl Tree {
         let Some(layout) = self.document_layout(document) else {
             return;
         };
-        let elements: Vec<NodeId> = layout
+        let keys: Vec<BoxKey> = layout
             .anchored
             .keys()
-            .map(|&index| layout.boxes[index].element)
+            .map(|&index| box_key(layout, index))
             .collect();
-        for element in elements {
-            if let Some(memory) = self.anchor_memory.get_mut(&element) {
+        for key in keys {
+            if let Some(memory) = self.anchor_memory.get_mut(&key) {
                 memory.successful = Some(memory.option);
             }
         }
     }
 
-    pub(crate) fn anchored_style(&mut self, element: NodeId) -> Option<Arc<ComputedValues>> {
-        let style = self.computed_style(element)?;
-        if !is_absolutely_positioned(&style) || !uses_anchors(&style) {
+    pub(crate) fn anchored_style(
+        &mut self,
+        element: NodeId,
+        pseudo: Option<&str>,
+        style: &ComputedValues,
+    ) -> Option<Arc<ComputedValues>> {
+        if !is_absolutely_positioned(style) || !uses_anchors(style) {
             return None;
         }
         let document = self.owner_document(element);
         let layout = self.document_layout(document)?;
-        let index = layout.principal.get(&element)?;
-        Some(layout.anchored.get(index)?.computed.clone())
+        let index = layout.box_of(element, pseudo)?;
+        Some(layout.anchored.get(&index)?.computed.clone())
     }
 }
 

@@ -1368,8 +1368,8 @@ pub fn containing_block(element: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn resolved_value(element: u32, property: String) -> Option<String> {
-    with(|tree| tree.resolved_value(node(element), &property))
+pub fn resolved_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
+    with(|tree| tree.resolved_value(node(element), &property, pseudo.as_deref()))
 }
 
 #[napi(catch_unwind)]
