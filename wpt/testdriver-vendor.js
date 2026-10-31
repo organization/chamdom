@@ -36,10 +36,7 @@
       }
       node.focus({ preventScroll: true })
       const after = deepActiveElement()
-      if (
-        after === node ||
-        (containsFocus(node) && (!click || after !== before || node.shadowRoot?.delegatesFocus))
-      ) {
+      if (after === node || (containsFocus(node) && (!click || after !== before || node.shadowRoot?.delegatesFocus))) {
         return
       }
     }
@@ -72,7 +69,7 @@
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   internal.click = async (element, coords) => {
-    await null
+    await Promise.resolve()
     const target = hitTest(coords.x, coords.y) ?? element
     const init = {
       bubbles: true,
@@ -202,7 +199,7 @@
   }
 
   internal.send_keys = async (element, keys) => {
-    await null
+    await Promise.resolve()
     if (document.activeElement !== element) {
       focusFrom(element)
     }
@@ -462,7 +459,7 @@
   }
 
   internal.action_sequence = async (sources) => {
-    await null
+    await Promise.resolve()
     for (const state of pointers.values()) {
       state.clicked = null
     }

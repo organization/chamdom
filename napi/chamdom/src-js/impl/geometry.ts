@@ -466,7 +466,7 @@ export function performScroll(
   position: ScrollPosition,
   relative = false,
 ): Promise<unknown> {
-  let finish = (_: boolean): void => {}
+  let finish: (interrupted: boolean) => void = () => {}
   const promise = new R.intrinsics.Promise<unknown>((resolve) => {
     finish = (interrupted: boolean): void => {
       const result = new R.intrinsics.Object() as { interrupted: boolean }

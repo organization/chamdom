@@ -160,7 +160,10 @@ const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/
 function frameAllowsScripts(element: number): boolean {
   const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
   return (
-    (sandbox === null || asciiLowercase(sandbox).split(/[\t\n\f\r ]+/).includes('allow-scripts')) &&
+    (sandbox === null ||
+      asciiLowercase(sandbox)
+        .split(/[\t\n\f\r ]+/)
+        .includes('allow-scripts')) &&
     scriptingEnabled(element)
   )
 }
