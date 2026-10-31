@@ -1412,6 +1412,21 @@ pub fn rule_declarations(sheet: u32, key: f64) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
+pub fn rule_style_names(sheet: u32, key: f64) -> Vec<String> {
+    with(|tree| tree.rule_style_names(sheet, rule_key(key)))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_style_value(sheet: u32, key: f64, name: String) -> String {
+    with(|tree| tree.rule_style_value(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_style_important(sheet: u32, key: f64, name: String) -> bool {
+    with(|tree| tree.rule_style_important(sheet, rule_key(key), &name))
+}
+
+#[napi(catch_unwind)]
 pub fn font_face_text(sheet: u32, key: f64) -> String {
     with(|tree| tree.font_face_text(sheet, rule_key(key)))
 }

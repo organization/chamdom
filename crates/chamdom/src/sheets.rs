@@ -1364,6 +1364,34 @@ impl Tree {
         Some(text)
     }
 
+    fn read_rule_block<T>(
+        &self,
+        handle: u32,
+        key: usize,
+        read: impl FnOnce(&PropertyDeclarationBlock) -> T,
+    ) -> Option<T> {
+        let block = self.declaration_block(handle, key)?;
+        let guard = self.store.style_lock.read();
+        Some(read(block.read_with(&guard)))
+    }
+
+    pub fn rule_style_names(&self, handle: u32, key: usize) -> Vec<String> {
+        self.read_rule_block(handle, key, crate::cssom::block_names)
+            .unwrap_or_default()
+    }
+
+    pub fn rule_style_value(&self, handle: u32, key: usize, name: &str) -> String {
+        self.read_rule_block(handle, key, |block| crate::cssom::block_value(block, name))
+            .unwrap_or_default()
+    }
+
+    pub fn rule_style_important(&self, handle: u32, key: usize, name: &str) -> bool {
+        self.read_rule_block(handle, key, |block| {
+            crate::cssom::block_important(block, name)
+        })
+        .unwrap_or_default()
+    }
+
     fn font_face_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<FontFaceRule>>> {
         match self.rule(handle, key)? {
             CssRule::FontFace(rule) => Some(rule),

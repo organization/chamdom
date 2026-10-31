@@ -11,7 +11,7 @@ import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
-import { fontFaceStyle, positionTryStyle, ruleStyle } from './style.ts'
+import { descriptorStyle, fontFaceStyle, ruleStyle } from './style.ts'
 
 interface SheetState {
   sheet: number
@@ -560,7 +560,17 @@ export const cssomImplementations = {
   CSSPageRule: {
     get_selectorText: CSSStyleRule.get_selectorText,
     set_selectorText: CSSStyleRule.set_selectorText,
-    get_style: CSSStyleRule.get_style,
+    get_style(R: Realm, self: Platform): object {
+      const state = ruleState(self)
+      return (state.style ??= descriptorStyle(
+        R,
+        IFACE.CSSPageDescriptors,
+        state.sheet,
+        state.key,
+        contextOf(self),
+        self,
+      ))
+    },
     get_cssRules: childRules,
     insertRule: CSSGroupingRule.insertRule,
     deleteRule: CSSGroupingRule.deleteRule,
@@ -609,7 +619,14 @@ export const cssomImplementations = {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
     get_style(R: Realm, self: Platform): object {
       const state = ruleState(self)
-      return (state.style ??= positionTryStyle(R, state.sheet, state.key, contextOf(self), self))
+      return (state.style ??= descriptorStyle(
+        R,
+        IFACE.CSSPositionTryDescriptors,
+        state.sheet,
+        state.key,
+        contextOf(self),
+        self,
+      ))
     },
   },
   CSSCustomMediaRule: {

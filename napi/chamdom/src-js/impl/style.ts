@@ -65,7 +65,11 @@ function namesOf(state: StyleState): string[] {
   }
   const source = sourceOf(state)
   if (state.names?.source !== source) {
-    state.names = { source, list: binding.styleNames(state.context, source) }
+    const list =
+      state.rule === null
+        ? binding.styleNames(state.context, source)
+        : binding.ruleStyleNames(state.rule.sheet, state.rule.key)
+    state.names = { source, list }
   }
   return state.names.list
 }
@@ -89,6 +93,9 @@ function getValue(state: StyleState, property: string): string {
   const rule = fontFace(state)
   if (rule !== null) {
     return binding.fontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
+  }
+  if (state.rule !== null) {
+    return binding.ruleStyleValue(state.rule.sheet, state.rule.key, propertyName(property))
   }
   return binding.styleValue(state.context, sourceOf(state), propertyName(property))
 }
@@ -152,7 +159,7 @@ export const CSSStyleDeclaration = {
     if (state.computed !== null) {
       return ''
     }
-    return fontFace(state) !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
+    return state.rule !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
@@ -173,9 +180,14 @@ export const CSSStyleDeclaration = {
   getPropertyValue: (_: Realm, self: Platform, property: string) => getValue(styleState(self), property),
   getPropertyPriority(_: Realm, self: Platform, property: string): string {
     const state = styleState(self)
-    return state.computed === null &&
-      fontFace(state) === null &&
-      binding.styleImportant(state.context, sourceOf(state), propertyName(property))
+    if (state.computed !== null || fontFace(state) !== null) {
+      return ''
+    }
+    return (
+      state.rule === null
+        ? binding.styleImportant(state.context, sourceOf(state), propertyName(property))
+        : binding.ruleStyleImportant(state.rule.sheet, state.rule.key, propertyName(property))
+    )
       ? 'important'
       : ''
   },
@@ -234,6 +246,8 @@ export const CSSFontFaceDescriptors = descriptors(ATTRIBUTES.CSSFontFaceDescript
 
 export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDescriptors)
 
+export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors)
+
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
     createStyle(R, [
@@ -242,9 +256,16 @@ export const ruleStyle = (R: Realm, sheet: number, key: number, context: number,
     owner,
   )
 
-export const positionTryStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
+export const descriptorStyle = (
+  R: Realm,
+  iface: number,
+  sheet: number,
+  key: number,
+  context: number,
+  owner: object,
+): object =>
   tie(
-    create(R, IFACE.CSSPositionTryDescriptors, CSSStyleDeclarationImpl, [
+    create(R, iface, CSSStyleDeclarationImpl, [
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,
