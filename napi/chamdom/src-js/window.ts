@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer'
+import { Blob as HostBlob, Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
 import { decode, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
@@ -624,7 +624,23 @@ function resizeFrame(R: Realm, notify = false): void {
   }
 }
 
-function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiator?: number): void {
+const documentBlobs = new WeakMap<object, HostBlob>()
+
+function blobEntry(R: Realm, url: URL): HostBlob | undefined {
+  if (url.protocol !== 'blob:') {
+    return undefined
+  }
+  const state = documentState(R.document)
+  return resolveObjectURL(url.href) ?? (state.url === url.href ? documentBlobs.get(state) : undefined)
+}
+
+function loadFrame(
+  R: Realm,
+  url: URL,
+  request: FormRequest | undefined,
+  initiator?: number,
+  entry = blobEntry(R, url),
+): void {
   const frame = (R.frame ?? R.auxiliary)!
   const element = R.frame?.element ?? 0
   const failed = (): void => {
@@ -640,6 +656,15 @@ function loadFrame(R: Realm, url: URL, request: FormRequest | undefined, initiat
   if (url.protocol === 'data:') {
     const decoded = decodeDataUrl(url.href)
     navigateFrame(R, url.href, decoded?.bytes ?? '', decoded?.type, { initiator })
+    return
+  }
+  if (entry !== undefined && request === undefined) {
+    void entry.arrayBuffer().then((buffer) => {
+      if (current()) {
+        navigateFrame(R, url.href, new Uint8Array(buffer), entry.type === '' ? undefined : entry.type, { initiator })
+        documentBlobs.set(documentState(R.document), entry)
+      }
+    })
     return
   }
   if (request !== undefined) {
@@ -1060,9 +1085,10 @@ function processFrameAttributes(element: number, R: Realm, initial: boolean): vo
     delayParentLoad(R, element)
   }
   const navigation = frame.navigation
+  const entry = url.protocol === 'blob:' ? resolveObjectURL(url.href) : undefined
   const load = (): void => {
     if (frame.navigation === navigation) {
-      loadFrame(R, url, undefined)
+      loadFrame(R, url, undefined, undefined, entry)
     }
   }
   hooks.setTimeout(
