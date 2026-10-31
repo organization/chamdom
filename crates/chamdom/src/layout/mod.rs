@@ -2637,7 +2637,10 @@ impl Builder<'_> {
     ) -> usize {
         let out_of_flow = !anonymous && is_out_of_flow(&style);
         let layer = if out_of_flow
-            && style.pseudo().is_none()
+            && !matches!(
+                style.pseudo(),
+                Some(PseudoElement::Before | PseudoElement::After | PseudoElement::InterestButton)
+            )
             && ElementRef::new(&self.tree.store, element).is_some_and(|record| {
                 record.state().intersects(
                     ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN,
