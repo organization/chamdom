@@ -23,7 +23,7 @@ export const hooks = {
   legacyPreActivation: (_R: Realm, _id: number, _event: Platform): unknown => undefined,
   legacyCanceledActivation: (_R: Realm, _id: number, _event: Platform, _state: unknown): void => {},
   windowDocument: (target: object): object => target,
-  reportException: (_R: Realm, error: unknown): void => {
+  reportException: (_R: Realm, error: unknown, _muted?: boolean): void => {
     console.error(error)
   },
   setTimeout: (_R: Realm, callback: () => void, milliseconds: number): void => {

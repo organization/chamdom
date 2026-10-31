@@ -1,7 +1,16 @@
 import vm from 'node:vm'
 
+import { decodeSubresource, encodingName } from './encoding.ts'
 import { domException } from './errors.ts'
-import { type DocumentState, baseURL, bodyOf, documentState, fallbackBaseURL, parseURL } from './impl/document.ts'
+import {
+  type DocumentState,
+  baseURL,
+  bodyOf,
+  documentState,
+  fallbackBaseURL,
+  originOf,
+  parseURL,
+} from './impl/document.ts'
 import { cePop, cePush, inheritParsedRegistry, throwsOnDynamicMarkupInsertion } from './impl/custom-elements.ts'
 import { noteMarkup } from './impl/dialog.ts'
 import { getAttributeValue } from './impl/element.ts'
@@ -59,30 +68,98 @@ import type { EventTargetImpl } from './objects.ts'
 import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import type { SanitizerConfig } from './impl/sanitizer.ts'
-import { type FetchedResource, resourceBody } from './redirects.ts'
+import {
+  type FetchedResource,
+  corsAllowed,
+  crossOriginHop,
+  referrerFor,
+  referrerPolicy,
+  resourceBody,
+} from './redirects.ts'
 import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
+export interface ResourceRequest {
+  headers: Record<string, string>
+}
 export type ResourceFetcher = (
   url: string,
   element: object | null,
   signal: AbortSignal,
+  request?: ResourceRequest,
 ) => Promise<Uint8Array | FetchedResource | null>
 
 export const CANCELED = Symbol('canceled')
 
 type Fetched = string | null | typeof CANCELED
 
-function fetchText(R: Realm, job: { url: string }, element: number): Promise<Fetched> {
+const documentPolicies = new WeakMap<DocumentState, string>()
+
+export const documentReferrerPolicy = (document: number): string => documentPolicies.get(documentState(document)) ?? ''
+
+export function documentOrigin(document: number): string {
+  try {
+    return new URL(originOf(document)).origin
+  } catch {
+    return 'null'
+  }
+}
+
+export function resourceRequest(
+  document: number,
+  url: string,
+  policy: string,
+  referrer = documentState(document).url,
+  accept?: string,
+  cors = false,
+): ResourceRequest {
+  const headers: Record<string, string> = {}
+  if (accept !== undefined) {
+    headers.accept = accept
+  }
+  const value = referrerFor(referrer, url, policy || documentReferrerPolicy(document))
+  if (value !== '') {
+    headers.referer = value
+  }
+  const origin = documentOrigin(document)
+  if (cors && /^https?:/.test(url) && new URL(url).origin !== origin) {
+    headers.origin = origin
+  }
+  return { headers }
+}
+
+const classicRequest = (document: number, element: number, url: string): ResourceRequest =>
+  resourceRequest(
+    document,
+    url,
+    referrerPolicy(getAttributeValue(element, 'referrerpolicy')),
+    undefined,
+    undefined,
+    getAttributeValue(element, 'crossorigin') !== null,
+  )
+
+function fetchText(
+  R: Realm,
+  job: { url: string; muted?: boolean; encoding?: string },
+  element: number,
+): Promise<Fetched> {
   const signal = R.requests.signal
-  return R.fetchResource!(job.url, wrap(element), signal).then(
+  const document = ownerDocumentOf(element)
+  const cors = getAttributeValue(element, 'crossorigin')
+  const origin = documentOrigin(document)
+  return R.fetchResource!(job.url, wrap(element), signal, classicRequest(document, element, job.url)).then(
     (result) => {
       const bytes = resourceBody(result)
       if (signal.aborted || bytes === null) {
         return signal.aborted ? CANCELED : null
       }
+      if (cors !== null && !corsAllowed(result!, job.url, origin, asciiLowercase(cors) === 'use-credentials')) {
+        return null
+      }
+      job.muted = cors === null && crossOriginHop(result!, job.url, origin)
       job.url = (result as FetchedResource).urls?.at(-1) ?? job.url
-      return new TextDecoder().decode(bytes)
+      const contentType = result instanceof Uint8Array ? undefined : result!.contentType
+      return decodeSubresource(bytes, contentType, job.encoding ?? documentState(document).encoding)
     },
     () => (signal.aborted ? CANCELED : null),
   )
@@ -124,6 +201,8 @@ interface PreparedScript {
   code: ScriptResult | undefined
   module?: Promise<ScriptResult>
   line?: number
+  muted?: boolean
+  encoding?: string
   release?: () => void
 }
 
@@ -351,16 +430,24 @@ function childText(id: number): string {
   return text
 }
 
-export function runScript(R: Realm, code: string, filename: string, lineOffset = 0, base?: string): unknown {
+export function runScript(
+  R: Realm,
+  code: string,
+  filename: string,
+  lineOffset = 0,
+  base?: string,
+  element = 0,
+  muted = false,
+): unknown {
   if (R.context === undefined) {
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
     return withIncumbent(R, () =>
-      vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base) }),
+      vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base, element) }),
     )
   } catch (error) {
-    reportException(R, error)
+    reportException(R, error, muted)
     return undefined
   }
 }
@@ -376,6 +463,7 @@ function evaluate(
   lineOffset: number,
   session: ParserSession | undefined,
   external: boolean,
+  muted = false,
 ): void {
   if (session !== undefined) {
     const blocking = blockingSheets.get(document)
@@ -395,7 +483,7 @@ function evaluate(
     if (module) {
       runModuleScript(code)
     } else {
-      runScript(R, code, filename, lineOffset, external ? filename : baseURL(document))
+      runScript(R, code, filename, lineOffset, external ? filename : baseURL(document), script, muted)
     }
   } finally {
     executing--
@@ -420,7 +508,7 @@ function executeScript(R: Realm, script: number, session?: ParserSession): void 
       fire(R, wrap(script)!, 'error')
       return
     }
-    evaluate(R, job.document, script, job.code, job.url, job.line ?? 0, session, job.line === undefined)
+    evaluate(R, job.document, script, job.code, job.url, job.line ?? 0, session, job.line === undefined, job.muted)
   } finally {
     unblockRendering(job.document, script)
     job.release?.()
@@ -543,6 +631,7 @@ function prepareScript(script: number, session?: ParserSession): void {
     if (!R.loadSubresources) {
       return
     }
+    const charset = getAttributeValue(script, 'charset')
     prepared.set(script, {
       element: wrap(script)!,
       document,
@@ -552,6 +641,7 @@ function prepareScript(script: number, session?: ParserSession): void {
         type === 'module'
           ? settleModule(R, fetchExternalModule(R, url.href, getAttributeValue(script, 'integrity'), script))
           : undefined,
+      encoding: (charset === null ? undefined : encodingName(charset)) ?? documentState(document).encoding,
     })
   }
   if (blocksRender(script)) {
@@ -624,11 +714,11 @@ export function consumingPreloads(R: Realm, fetcher: ResourceFetcher | undefined
   if (fetcher === undefined) {
     return undefined
   }
-  const consuming: ResourceFetcher = (url, element, signal) => {
+  const consuming: ResourceFetcher = (url, element, signal, request) => {
     const entries = preloads.get(R)
     const preloaded = entries?.get(url)
     if (preloaded === undefined) {
-      return fetcher(url, element, signal)
+      return fetcher(url, element, signal, request)
     }
     entries!.delete(url)
     return preloaded
@@ -743,7 +833,19 @@ function speculate(R: Realm, document: number, script: number): void {
         return
       }
       urls.add(url)
-      const fetched = R.fetchResource!(url, null, R.requests.signal)
+      const request = !isScript(id)
+        ? undefined
+        : scriptType(id) === 'module'
+          ? resourceRequest(
+              document,
+              url,
+              referrerPolicy(getAttributeValue(id, 'referrerpolicy')),
+              undefined,
+              undefined,
+              true,
+            )
+          : classicRequest(document, id, url)
+      const fetched = R.fetchResource!(url, null, R.requests.signal, request)
       fetched.catch(() => {})
       entries.set(url, fetched)
     })
@@ -1347,12 +1449,26 @@ function preloadModule(R: Realm, document: number, id: number, href: string | nu
 
 export const linkSheetURL = (id: number): string | null => linkURLs.get(id) ?? null
 
+const LEGACY_REFERRER_POLICIES: Record<string, string> = {
+  always: 'unsafe-url',
+  default: 'strict-origin-when-cross-origin',
+  never: 'no-referrer',
+  'origin-when-crossorigin': 'origin-when-cross-origin',
+}
+
 function processPragma(id: number): void {
   const content = getAttributeValue(id, 'content')
   if (isShadowRootId(rootOf(id)) || content === null || content === '') {
     return
   }
   const document = ownerDocumentOf(id)
+  if (asciiLowercase(getAttributeValue(id, 'name') ?? '') === 'referrer') {
+    const value = asciiLowercase(content)
+    const policy = referrerPolicy(LEGACY_REFERRER_POLICIES[value] ?? value)
+    if (policy !== '') {
+      documentPolicies.set(documentState(document), policy)
+    }
+  }
   switch (asciiLowercase(getAttributeValue(id, 'http-equiv') ?? '')) {
     case 'refresh':
       hooks.declarativeRefresh(document, content, true)

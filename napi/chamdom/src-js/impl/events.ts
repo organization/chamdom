@@ -616,8 +616,8 @@ export function callUserObject(
   return withIncumbent(callbackRealm(method), () => Reflect.apply(method, callback, args))
 }
 
-export function reportException(R: Realm, error: unknown): void {
-  hooks.reportException(R, error)
+export function reportException(R: Realm, error: unknown, muted = false): void {
+  hooks.reportException(R, error, muted)
 }
 
 const outstandingRejections = new WeakMap<Promise<unknown>, unknown>()

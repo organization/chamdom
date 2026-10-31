@@ -140,9 +140,9 @@ const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/
 const blobResources = (fetchResource: ResourceFetcher | undefined): ResourceFetcher | undefined =>
   fetchResource === undefined
     ? undefined
-    : (url, element, signal) => {
+    : (url, element, signal, request) => {
         if (!url.startsWith('blob:')) {
-          return fetchResource(url, element, signal)
+          return fetchResource(url, element, signal, request)
         }
         const blob = resolveObjectURL(url)
         return blob === undefined
