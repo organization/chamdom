@@ -153,24 +153,31 @@
     '': 'Home',
   }
 
+  const editableControl = (target) =>
+    (target.localName === 'input' || target.localName === 'textarea') &&
+    target.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+    !target.readOnly &&
+    !target.disabled
+
   function insert(target, text) {
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+    const appends = target.type === 'email' || target.type === 'number'
+    if (!editableControl(target) || (target.selectionStart === null && !appends)) {
       return
     }
     const init = { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: text }
     if (!send(target, new InputEvent('beforeinput', init))) {
       return
     }
-    try {
-      target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end')
-    } catch {
+    if (target.selectionStart === null) {
       target.value += text
+    } else {
+      target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end')
     }
     send(target, new InputEvent('input', { ...init, cancelable: false }))
   }
 
   function remove(target, backward) {
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+    if (!editableControl(target)) {
       return
     }
     const value = target.value
