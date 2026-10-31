@@ -5,7 +5,7 @@ import { openElementsParsed } from './impl/dialog.ts'
 import { baseURL, documentState, originOf, parseURL, registerDocument } from './impl/document.ts'
 import { getAttributeValue } from './impl/element.ts'
 import { asciiLowercase } from './impl/node.ts'
-import { fire } from './impl/events.ts'
+import { fire, trackRejections } from './impl/events.ts'
 import { metrics } from './impl/geometry.ts'
 import { noteResize, now, scheduleRendering } from './impl/rendering.ts'
 import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.ts'
@@ -303,6 +303,9 @@ function openWindow(options: WindowOptions, frame: Realm['frame']): Window & typ
   state.global = global
   R.global = global
   R.window = windowImpl
+  if (R.context !== undefined) {
+    trackRejections()
+  }
   if (!streaming && !xml) {
     openElementsParsed(document, html)
   }
