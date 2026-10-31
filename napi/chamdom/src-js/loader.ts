@@ -33,6 +33,7 @@ import {
   registerImportMap,
   runModuleScript,
   scriptOptions,
+  withActiveBase,
 } from './modules.ts'
 import {
   firstChildOf,
@@ -443,8 +444,10 @@ export function runScript(
     throw new Error('chamdom: scripts run only in isolated windows')
   }
   try {
-    return withIncumbent(R, () =>
-      vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base, element) }),
+    return withActiveBase(base ?? baseURL(R.document), () =>
+      withIncumbent(R, () =>
+        vm.runInContext(code, R.context!, { filename, lineOffset, ...scriptOptions(R, base, element) }),
+      ),
     )
   } catch (error) {
     reportException(R, error, muted)
@@ -483,7 +486,8 @@ function evaluate(
     if (module) {
       runModuleScript(code)
     } else {
-      runScript(R, code, filename, lineOffset, external ? filename : baseURL(document), script, muted)
+      const base = external ? (muted ? 'about:blank' : filename) : baseURL(document)
+      runScript(R, code, filename, lineOffset, base, script, muted)
     }
   } finally {
     executing--
