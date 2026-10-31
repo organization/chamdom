@@ -654,7 +654,11 @@ impl Store {
                     || element.name.local == local_name!("selectedcontent")
                     || element.name.local == local_name!("audio")
                     || element.name.local == local_name!("video")
-                    || element.name.local == local_name!("source")))
+                    || element.name.local == local_name!("source")
+                    || matches!(
+                        &*element.name.local,
+                        "camera" | "geolocation" | "install" | "microphone" | "usermedia"
+                    )))
                 || (element.name.ns == ns!(svg)
                     && (element.name.local == local_name!("script")
                         || element.name.local == local_name!("style")))

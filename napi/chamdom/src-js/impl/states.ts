@@ -10,7 +10,15 @@ import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
-import { flatParent as flatTreeParent, inTopLayer, isPopoverOpen, showingPopovers } from './popover.ts'
+import {
+  flatParent as flatTreeParent,
+  inTopLayer,
+  interestParticipants,
+  isInterestSource,
+  isInterestTarget,
+  isPopoverOpen,
+  showingPopovers,
+} from './popover.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 const ACTIVE = 1
@@ -28,6 +36,8 @@ const SEEKING = 2n ** 53n
 const BUFFERING = 2n ** 54n
 const STALLED = 2n ** 55n
 const MUTED = 2n ** 56n
+const INTEREST_SOURCE = 2n ** 62n
+const INTEREST_TARGET = 2n ** 63n
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress,audio,video'
 
@@ -182,6 +192,7 @@ function flatParent(id: number): number {
 
 let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
+let interestTargets = new Set<number>()
 let pointedTargets = new Set<number>()
 const pointed = { hover: new Map<number, number>(), active: new Map<number, number>() }
 
@@ -255,6 +266,13 @@ export function syncStates(context: number): void {
   for (const id of popoverTargets) {
     targets.add(id)
   }
+  for (const id of interestTargets) {
+    targets.add(id)
+  }
+  interestTargets = new Set(interestParticipants())
+  for (const id of interestTargets) {
+    targets.add(id)
+  }
   for (const id of fullscreenTargets) {
     targets.add(id)
   }
@@ -319,7 +337,13 @@ export function syncStates(context: number): void {
     ) {
       bits += FOCUS_RING
     }
-    binding.setElementState(id, BigInt(bits) + (isMediaElement(id) ? mediaBits(id) : 0n))
+    binding.setElementState(
+      id,
+      BigInt(bits) +
+        (isMediaElement(id) ? mediaBits(id) : 0n) +
+        (isInterestSource(id) ? INTEREST_SOURCE : 0n) +
+        (isInterestTarget(id) ? INTEREST_TARGET : 0n),
+    )
   }
   if (synced.size > 1024) {
     synced.clear()

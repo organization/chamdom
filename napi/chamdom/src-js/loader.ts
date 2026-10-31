@@ -14,6 +14,7 @@ import { decodeDataUrl } from './impl/fetch.ts'
 import { selectedContentConnected } from './impl/forms.ts'
 import { imageInserted } from './impl/image.ts'
 import { mediaConnected, mediaParserProgress, provideStableState } from './impl/embedded.ts'
+import { capabilityConnected, isCapabilityElement } from './impl/capability.ts'
 import {
   type ModuleScript,
   fetchExternalModule,
@@ -1206,6 +1207,8 @@ export function syncResources(): void {
       selectedContentConnected(id)
     } else if (name === 'audio' || name === 'video' || name === 'source') {
       mediaConnected(id, executing === 0 && sessions.has(documentState(ownerDocumentOf(id))))
+    } else if (isCapabilityElement(id)) {
+      capabilityConnected(id)
     } else if (name === 'meta') {
       processPragma(id)
     } else if (name === 'style') {

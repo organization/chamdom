@@ -329,6 +329,14 @@ impl<'a> TElement for ElementRef<'a> {
         self.0.name.ns == ns!(svg)
     }
 
+    fn is_capability_element(&self) -> bool {
+        self.0.name.ns == ns!(html)
+            && matches!(
+                &*self.0.name.local,
+                "camera" | "geolocation" | "install" | "microphone" | "usermedia"
+            )
+    }
+
     fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
         self.0
             .inline_style
@@ -833,6 +841,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.forced-color-adjust.enabled", true);
         style_config::set_pref!("layout.css.hyphens.enabled", true);
         style_config::set_pref!("layout.css.initial-letter.enabled", true);
+        style_config::set_pref!("layout.css.interest-invokers.enabled", true);
         style_config::set_pref!("layout.css.line-clamp.enabled", true);
         style_config::set_pref!("layout.css.margin-rules.enabled", true);
         style_config::set_pref!("layout.css.masking.enabled", true);

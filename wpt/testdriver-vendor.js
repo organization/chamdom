@@ -11,12 +11,16 @@
 
   const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
 
-  function containsFocus(node) {
+  function deepActiveElement() {
     let active = document.activeElement
     while (active?.shadowRoot?.activeElement) {
       active = active.shadowRoot.activeElement
     }
-    for (let current = active; current !== null; current = flatParent(current)) {
+    return active
+  }
+
+  function containsFocus(node) {
+    for (let current = deepActiveElement(); current !== null; current = flatParent(current)) {
       if (current === node) {
         return true
       }
@@ -24,17 +28,22 @@
     return false
   }
 
-  function focusFrom(target) {
+  function focusFrom(target, click) {
+    const before = deepActiveElement()
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
         continue
       }
       node.focus({ preventScroll: true })
-      if (node.matches(':focus-within') || containsFocus(node)) {
+      const after = deepActiveElement()
+      if (
+        after === node ||
+        (containsFocus(node) && (!click || after !== before || node.shadowRoot?.delegatesFocus))
+      ) {
         return
       }
     }
-    document.activeElement?.blur()
+    ;(click ? deepActiveElement() : document.activeElement)?.blur()
   }
 
   const contains = (element, x, y) => {
@@ -76,7 +85,7 @@
     send(target, new MouseEvent('mouseover', init))
     pointer('pointerdown', target, { ...init, buttons: 1 })
     if (send(target, new MouseEvent('mousedown', { ...init, buttons: 1, detail: 1 }))) {
-      focusFrom(target)
+      focusFrom(target, true)
     }
     pointer('pointerup', target, init)
     send(target, new MouseEvent('mouseup', { ...init, detail: 1 }))
@@ -260,7 +269,7 @@
       state.down = target
       pointer('pointerdown', target, init(action.button ?? 0))
       if (send(target, new MouseEvent('mousedown', { ...init(action.button ?? 0), detail: 1 }))) {
-        focusFrom(target)
+        focusFrom(target, true)
       }
     } else if (action.type === 'pointerUp') {
       const target = at()

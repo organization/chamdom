@@ -45,6 +45,7 @@ use taffy::{
 
 use self::fonts::TextContext;
 use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
+use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
@@ -335,6 +336,48 @@ fn replaced_size(tree: &Tree, element: NodeId, style: &ComputedValues) -> Option
             width: 160.0,
             height: 16.0,
         },
+        _ => {
+            let label = capability_label(record)?;
+            let length = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+            Size {
+                width: f32::from(length) * font_size * 0.55,
+                height: line,
+            }
+        }
+    })
+}
+
+impl Tree {
+    fn has_interest_button(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|record| {
+            record
+                .attribute(&ns!(), &html5ever::LocalName::from("interestfor"))
+                .is_some()
+                && match record.name.ns {
+                    ns!(html) => {
+                        matches!(record.name.local, local_name!("a") | local_name!("button"))
+                    }
+                    ns!(svg) => record.name.local == local_name!("a"),
+                    _ => false,
+                }
+        })
+    }
+}
+
+fn capability_label(record: &ElementRecord) -> Option<&'static str> {
+    Some(match &*record.name.local {
+        "camera" => "Use camera",
+        "geolocation" => "Use location",
+        "install" => "Install",
+        "microphone" => "Use microphone",
+        "usermedia" => match record
+            .attribute(&ns!(), &local_name!("type"))
+            .map(str::trim)
+        {
+            Some("camera") => "Use camera",
+            Some("microphone") => "Use microphone",
+            _ => "Use camera and microphone",
+        },
         _ => return None,
     })
 }
@@ -423,8 +466,12 @@ impl Tree {
         let mut styles = HashMap::new();
         let mut generated = HashMap::new();
         for (node, style) in self.resolve_tree(root, Self::layout_children) {
-            let pseudos = self.generated_styles(node);
-            let content = pseudos.map(|pseudo| {
+            let [before, after] = self.generated_styles(node);
+            let interest_button = self
+                .has_interest_button(node)
+                .then(|| self.computed_pseudo_style(node, &PseudoElement::InterestButton))
+                .flatten();
+            let content = [before, after, interest_button].map(|pseudo| {
                 pseudo.and_then(|pseudo| generated_text(&pseudo).map(|text| (pseudo, text)))
             });
             if content.iter().any(Option::is_some) {
@@ -723,6 +770,9 @@ impl Tree {
         let principal = match pseudo.map(parse_pseudo) {
             Some(Some(PseudoElement::Before)) => Some(*layout.generated.get(&(element, 0))?),
             Some(Some(PseudoElement::After)) => Some(*layout.generated.get(&(element, 1))?),
+            Some(Some(PseudoElement::InterestButton)) => {
+                Some(*layout.generated.get(&(element, 2))?)
+            }
             Some(_) => return None,
             None => layout.principal.get(&element).copied(),
         };
@@ -979,8 +1029,11 @@ impl Tree {
                         let Ok(child) = usize::try_from(inline_box.id) else {
                             continue;
                         };
+                        let owner = layout.boxes[child].element;
                         if inline_box.kind != InlineBoxKind::InFlow
-                            || !inside(layout.boxes[child].element.get())
+                            || !inside(owner.get())
+                            || (owner == element
+                                && layout.generated.get(&(owner, 2)) == Some(&child))
                         {
                             continue;
                         }
@@ -1773,7 +1826,7 @@ enum Item {
     Generated(NodeId, usize),
 }
 
-type Generated = HashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 2]>;
+type Generated = HashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 3]>;
 
 fn generated_text(style: &ComputedValues) -> Option<String> {
     if style.get_box().display.is_none() {
@@ -1917,6 +1970,9 @@ impl Builder<'_> {
                         ensure_sufficient_stack(|| self.flatten(child, items));
                     } else {
                         items.push(Item::Element(child));
+                    }
+                    if self.generated(child, 2).is_some() {
+                        items.push(Item::Generated(child, 2));
                     }
                 }
                 _ => {}
