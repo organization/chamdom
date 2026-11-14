@@ -16,9 +16,9 @@ Tested on 2026-10-28 on macOS arm64 with Node 26.11.1, Rust 1.99.1 and @napi-rs/
 
 ## How pages reach JS
 
-- The boundary (`docs/design/boundary.md`, variant C) keeps node records and a header of counters in Rust-owned pages that JS reads and writes through `Uint32Array` views. `share()` in `napi/chamdom/src/lib.rs` hands each page to JS once.
-- Native targets are unchanged: `share()` wraps the page in `ArrayBuffer::from_external` and checks that the buffer points at the page.
-- Under emnapi, `napi_create_external_arraybuffer` gives JS a one-time copy instead, and napi-rs reports the source pointer, so that check cannot see the copy. On `target_family = "wasm"`, `share()` therefore calls `emnapi_create_memory_view` instead, which creates a `Uint32Array` over the page's bytes in wasm memory. The view is made over wasm memory directly, so no pointer check is needed.
+- The boundary (`docs/design/boundary.md`, variant C) keeps node records and a header of counters in pages that JS reads and writes through `Uint32Array` views.
+- On native targets V8 allocates the pages: `napi/chamdom/src/pages.rs` creates an `ArrayBuffer` for each page and the tree uses its memory (`docs/design/boundary.md`, "Page memory").
+- That does not work under emnapi, where an `ArrayBuffer` lives outside wasm memory and Rust only sees a copy of it. `napi_create_external_arraybuffer` gives JS a one-time copy as well. On `target_family = "wasm"`, Rust therefore allocates the pages, and `share()` in `napi/chamdom/src/lib.rs` calls `emnapi_create_memory_view`, which creates a `Uint32Array` over the page's bytes in wasm memory.
 - napi-sys has no binding for `emnapi_create_memory_view`, and emnapi provides it as a JS import, not in its link archives. It is declared `extern "C"` with `#[link(wasm_import_module = "emnapi")]`.
 - The view's finalizer owns a clone of the page's `Arc`, so the page outlives the view. On `wasm32-wasip1-threads` the memory is a `SharedArrayBuffer`: growing it does not detach the view, and pages never move.
 - `header()` and `page()` are typed `ArrayBuffer | Uint32Array`. `src-js/native.ts` wraps an `ArrayBuffer` in a `Uint32Array` and uses a `Uint32Array` as it is.

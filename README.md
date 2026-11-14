@@ -30,7 +30,7 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 
 ## Usage
 
-chamdom is not published to npm yet. It needs Node.js 22.14 or later.
+chamdom is not published to npm yet. It needs Node.js 22.14 or later. The native addon also loads in Electron.
 
 ```js
 import { closeWindow, createWindow } from 'chamdom'
