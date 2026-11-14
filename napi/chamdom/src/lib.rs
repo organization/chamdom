@@ -1,20 +1,21 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub mod canvas;
+#[cfg(not(target_family = "wasm"))]
+mod pages;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::mem;
 use std::rc::Rc;
 
+#[cfg(target_family = "wasm")]
+use chamdom::Page;
 use chamdom::{
-    DomError, FragmentOptions, NameContext, NaturalSize, NodeId, Page, ParserStep, QuirksMode,
-    Sanitizer, SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
+    DomError, FragmentOptions, NameContext, NaturalSize, NodeId, ParserStep, QuirksMode, Sanitizer,
+    SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
 };
 use napi::Either;
-use napi::bindgen_prelude::{
-    BigInt, Env, Error, Float64Array, Null, Result, Uint8Array, Uint32Array,
-};
+use napi::bindgen_prelude::{BigInt, Env, Float64Array, Null, Result, Uint8Array, Uint32Array};
 use napi_derive::napi;
 
 thread_local! {
@@ -53,10 +54,6 @@ fn found(node: Option<NodeId>) -> u32 {
     node.map_or(0, NodeId::get)
 }
 
-#[cfg(not(target_family = "wasm"))]
-type Shared<'env> = napi::bindgen_prelude::ArrayBuffer<'env>;
-
-#[cfg(target_family = "wasm")]
 type Shared<'env> = napi::bindgen_prelude::Unknown<'env>;
 
 #[cfg(target_family = "wasm")]
@@ -100,6 +97,9 @@ pub(crate) fn write_back<T>(_: &Env, _: T) -> Result<()> {
 #[cfg(target_family = "wasm")]
 fn share(env: &Env, page: Page) -> Result<Shared<'_>> {
     use std::ffi::c_void;
+    use std::mem;
+
+    use napi::bindgen_prelude::Error;
 
     const UINT32_ARRAY: i32 = 6;
 
@@ -138,31 +138,34 @@ fn share(env: &Env, page: Page) -> Result<Shared<'_>> {
     Ok(unsafe { Shared::from_raw_unchecked(env.raw(), view) })
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn share(env: &Env, page: Page) -> Result<Shared<'_>> {
-    let data = page.as_ptr().cast_mut().cast::<u8>();
-    let len = mem::size_of_val(&*page);
-    // SAFETY: the finalizer owns `page`, so the allocation outlives the ArrayBuffer.
-    // Rust touches the memory through atomics and only while JS is not running.
-    let buffer =
-        unsafe { Shared::from_external(env, data, len, page, |_, page: Page| drop(page)) }?;
-    if buffer.as_ptr() == data.cast_const() {
-        Ok(buffer)
-    } else {
-        Err(Error::from_reason(
-            "chamdom needs a runtime that allows external ArrayBuffers",
-        ))
-    }
-}
-
+#[cfg(target_family = "wasm")]
 #[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
 pub fn header(env: &Env) -> Result<Shared<'_>> {
     share(env, with(|tree| tree.header().clone()))
 }
 
+#[cfg(target_family = "wasm")]
 #[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
 pub fn page(env: &Env, index: u32) -> Result<Shared<'_>> {
     share(env, with(|tree| tree.pages()[index as usize].clone()))
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[napi(module_exports)]
+pub fn attach(env: &Env) -> Result<()> {
+    pages::attach(env)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
+pub fn header(env: &Env) -> Result<Shared<'_>> {
+    pages::share(env, 0)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[napi(catch_unwind, ts_return_type = "ArrayBuffer | Uint32Array")]
+pub fn page(env: &Env, index: u32) -> Result<Shared<'_>> {
+    pages::share(env, index as usize + 1)
 }
 
 #[napi(catch_unwind)]
