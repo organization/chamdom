@@ -3,6 +3,7 @@
 pub mod canvas;
 #[cfg(not(target_family = "wasm"))]
 mod pages;
+pub mod websocket;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -3322,6 +3322,512 @@
     "pass": 0,
     "total": 1
   },
+  "websockets/back-forward-cache-closes-open-websocket-connection.tentative.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/back-forward-cache-with-closed-websocket-connection-ccns.tentative.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/back-forward-cache-with-closed-websocket-connection.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/back-forward-cache-with-open-websocket-connection-ccns.tentative.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/back-forward-cache-with-open-websocket-connection.window.js": {
+    "pass": 0,
+    "total": 1,
+    "status": "TIMEOUT"
+  },
+  "websockets/basic-auth.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/binary/001.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/binary/002.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/binary/004.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/binary/005.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/binaryType-wrong-value.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/bufferedAmount-unchanged-by-sync-xhr.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-1000-reason.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-1000-verify-code.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-1000.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-1005-verify-code.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-1005.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-2999-reason.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-3000-reason.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-3000-verify-code.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-4999-reason.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-delayed.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-onlyReason.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-readyState-Closed.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-readyState-Closing.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-Reason-124Bytes.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-reason-unpaired-surrogates.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-server-initiated-close.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Close-undefined.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/closing-handshake/002.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/closing-handshake/003.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/closing-handshake/004.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/006.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/009.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/013.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/016.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/018.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/019.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/020.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/022.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/constructor/option-bag.any.js?default": {
+    "pass": 0,
+    "total": 2
+  },
+  "websockets/constructor/option-bag.any.js?wss": {
+    "pass": 0,
+    "total": 2
+  },
+  "websockets/constructor/target-address-space.any.js?default": {
+    "pass": 0,
+    "total": 6
+  },
+  "websockets/constructor/target-address-space.any.js?wss": {
+    "pass": 0,
+    "total": 6
+  },
+  "websockets/cookies/001.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/cookies/002.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/cookies/003.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/cookies/006.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/cookies/007.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/cookies/third-party-cookie-accepted.https.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-blocked-port.any.js": {
+    "pass": 83,
+    "total": 84
+  },
+  "websockets/Create-extensions-empty.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-on-worker-shutdown.any.js": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url-array-protocols.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url-binaryType-blob.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url-protocol-setCorrectly.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url-protocol-string.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url-protocol.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Create-valid-url.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/extended-payload-length.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 4
+  },
+  "websockets/interfaces/CloseEvent/clean-close.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/bufferedAmount/bufferedAmount-arraybuffer.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/bufferedAmount/bufferedAmount-blob.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/bufferedAmount/bufferedAmount-getting.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/bufferedAmount/bufferedAmount-large.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/bufferedAmount/bufferedAmount-unicode.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/events/016.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/events/018.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/send/006.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/send/007.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/send/009.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/send/011.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/interfaces/WebSocket/send/012.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/keeping-connection-open/001.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/multi-globals/message-received.html": {
+    "pass": 0,
+    "total": 2
+  },
+  "websockets/opening-handshake/002.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-0byte-data.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-65K-data.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-65K-arraybuffer.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybuffer.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-float16.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-float32.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-float64.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-int16-offset.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-int32.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-int8.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-uint16-offset-length.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-uint32-offset.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-uint8-offset-length.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-arraybufferview-uint8-offset.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-binary-blob.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-data.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/send-many-64K-messages-with-backpressure.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-null.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-paired-surrogates.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-unicode-data.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/Send-unpaired-surrogates.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/abort.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 5
+  },
+  "websockets/stream/tentative/abort.any.js?wss": {
+    "pass": 0,
+    "total": 5
+  },
+  "websockets/stream/tentative/backpressure-receive.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/backpressure-receive.any.js?wss": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/backpressure-send.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/backpressure-send.any.js?wss": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/close.any.js?default": {
+    "pass": 0,
+    "total": 27
+  },
+  "websockets/stream/tentative/close.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 27
+  },
+  "websockets/stream/tentative/close.any.js?wss": {
+    "pass": 0,
+    "total": 27
+  },
+  "websockets/stream/tentative/constructor.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 8
+  },
+  "websockets/stream/tentative/constructor.any.js?wss": {
+    "pass": 0,
+    "total": 8
+  },
+  "websockets/stream/tentative/read.any.js?default": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/read.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/read.any.js?wss": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/stream/tentative/remote-close.any.js?default": {
+    "pass": 0,
+    "total": 7
+  },
+  "websockets/stream/tentative/remote-close.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 7
+  },
+  "websockets/stream/tentative/remote-close.any.js?wss": {
+    "pass": 0,
+    "total": 7
+  },
+  "websockets/stream/tentative/websocket-error.any.js": {
+    "pass": 0,
+    "total": 10
+  },
+  "websockets/stream/tentative/write.any.js?default": {
+    "pass": 0,
+    "total": 6
+  },
+  "websockets/stream/tentative/write.any.js?wpt_flags=h2": {
+    "pass": 0,
+    "total": 6
+  },
+  "websockets/stream/tentative/write.any.js?wss": {
+    "pass": 0,
+    "total": 6
+  },
+  "websockets/unload-a-document/001.html?default": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/unload-a-document/001.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/unload-a-document/001.html?wss": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/unload-a-document/002.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/unload-a-document/003.html": {
+    "pass": 0,
+    "total": 1
+  },
+  "websockets/unload-a-document/005.html?wpt_flags=h2": {
+    "pass": 0,
+    "total": 1
+  },
   "xhr/formdata/constructor-submitter-coordinate.html": {
     "pass": 0,
     "total": 1

@@ -115,6 +115,7 @@ import { ChildNodeHTMLInsertion, ElementHTMLInsertion, ShadowRootHTMLInsertion }
 import { Sanitizer } from './sanitizer.ts'
 import { dataTransferImplementations } from './data-transfer.ts'
 import { fileImplementations } from './file.ts'
+import { webSocketImplementations } from './websocket.ts'
 import { xhrImplementations } from './xhr.ts'
 import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
 import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
@@ -651,7 +652,7 @@ Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion)
 Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion)
 Object.assign(implementations.Document, DocumentParsing)
 Object.assign(implementations, fileImplementations, dataTransferImplementations)
-Object.assign(implementations, xhrImplementations, observableImplementations)
+Object.assign(implementations, xhrImplementations, webSocketImplementations, observableImplementations)
 Object.assign(implementations.EventTarget, ObservableEventTarget)
 Object.assign(implementations.Document, XPathEvaluatorBase)
 implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))

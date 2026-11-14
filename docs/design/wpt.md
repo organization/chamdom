@@ -7,7 +7,7 @@ This note describes how chamdom checks out, serves, and runs web-platform-tests 
 `scripts/fetch-wpt.sh` manages the local checkout of the test suite:
 
 - Creates a sparse, blobless clone of `web-platform-tests` in `third_party/wpt` at a pinned revision set by `WPT_REVISION` (default: `cfddf189bbfee915fcc42e97592e4dfd5085e02d`).
-- Checks out only the directories that run, helper files loaded by those tests (such as `/html/resources/`, `/css/css-transitions/support/`, and a few media files), every `css/<spec>/parsing/` folder, and `/tools/` for the local server. It also checks out `web-animations`, `css/css-animations`, `css/css-transitions`, `scroll-animations` and `css/css-anchor-position`, which are not in the default run and can be passed to `run.ts` by name.
+- Checks out only the directories that run, helper files loaded by those tests (such as `/html/resources/`, `/css/css-transitions/support/`, and a few media files), every `css/<spec>/parsing/` folder, and `/tools/` for the local server. It also checks out `web-animations`, `css/css-animations`, `css/css-transitions`, `scroll-animations`, `css/css-anchor-position` and `websockets`, which are not in the default run and can be passed to `run.ts` by name. `websockets/idlharness.any.js` reads `interfaces/websockets.idl`, `interfaces/html.idl` and `interfaces/dom.idl`, so those three files are checked out too.
 
 ## Test selection and test runner
 
@@ -24,8 +24,8 @@ Tests are executed with `node wpt/run.ts [directories or files]`:
 
 - Invokes `tools/serve/serve.py` directly instead of `./wpt serve`, avoiding virtualenv creation.
 - Selects the Python binary via `WPT_PYTHON` if set, then searches from `python3.14` down to `python3.9`, falling back to `python3`. Python 3.15 is unsupported because the bundled `pywebsocket3` depends on `http.server.CGIHTTPRequestHandler`, which was removed in Python 3.15.
-- If all four ports are already in use, `run.ts` assumes a server is already running and reuses it.
-- Server configuration overrides live in `wpt/serve.json`: binds to `127.0.0.1`, disables subdomain checks, and serves HTTP on ports 8000 and 8001 and HTTPS on ports 8443 and 8444 using WPT's pregenerated certificates. WebSocket, HTTP/2, WebTransport, and DNS servers are disabled.
+- If all six ports are already in use, `run.ts` assumes a server is already running and reuses it.
+- Server configuration overrides live in `wpt/serve.json`: binds to `127.0.0.1`, disables subdomain checks, and serves HTTP on ports 8000 and 8001 and HTTPS on ports 8443 and 8444 using WPT's pregenerated certificates. WebSocket servers listen on port 8002 (`ws`) and 8445 (`wss`) and run the handlers in `websockets/handlers`. HTTP/2, WebTransport, and DNS servers are disabled. `h2` still has a port number, 8446, because `websockets/constants.sub.js` substitutes it. Nothing listens there, so the `?wpt_flags=h2` variants of the WebSocket tests fail to connect.
 - The server processes `.py` handlers, `.sub.` variable substitutions, `.headers` files, and `pipe` query parameters, returning actual responses to tests that require them instead of timing out.
 
 ## Network and domain resolution
@@ -57,3 +57,4 @@ Each worker runs in `wpt/worker.ts`:
 - Default runs compare outcomes against `wpt/expectations.json`. Running with `--update` rewrites the file, recording only files that do not pass completely.
 - `--engine=jsdom` executes the same test pages in jsdom 30.1.3 against the same server and compares them with `wpt/expectations-jsdom.json`, which `--update` rewrites the same way.
 - CI installs Python 3.12 and runs `dom`, `domparsing` and `html/syntax`.
+- `websockets`, recorded on 2026-11-15: 1198 of 1481 subtests pass in 520 files. Without the HTTP/2 variants, `websockets/stream/tentative` (`WebSocketStream`) and the back/forward cache tests, 995 of 1019 pass in 378 files.

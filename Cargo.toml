@@ -40,6 +40,7 @@ taffy = { version = "=0.15.0", default-features = false, features = [
   "calc",
   "detailed_layout_info",
 ] }
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 url = "2.5"
 skrifa = "=0.44.0"
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }

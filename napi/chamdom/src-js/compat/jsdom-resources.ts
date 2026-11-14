@@ -1,12 +1,14 @@
 import { resolveObjectURL } from 'node:buffer'
 import { createReadStream } from 'node:fs'
+import type { Socket } from 'node:net'
 import { Readable, type Transform } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { fileURLToPath } from 'node:url'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 
 import { decodeDataUrl } from '../impl/fetch.ts'
-import type { CookieAccess } from '../redirects.ts'
+import type { SocketResponse } from '../impl/websocket.ts'
+import { BAD_PORTS, type CookieAccess } from '../redirects.ts'
 
 export type ResponseHeaders = Record<string, string | string[]>
 
@@ -21,6 +23,7 @@ export interface Controller {
 
 export interface Handler {
   onRequestStart?(controller: Controller, context: unknown): void
+  onRequestUpgrade?(controller: Controller, status: number, headers: ResponseHeaders, socket: Socket): void
   onResponseStart?(controller: Controller, status: number, headers: ResponseHeaders, statusText: string): void
   onResponseData?(controller: Controller, chunk: Uint8Array): void
   onResponseEnd?(controller: Controller, trailers: object): void
@@ -53,13 +56,6 @@ export interface Fetched {
 }
 
 const MAX_REDIRECTS = 20
-
-const BAD_PORTS = new Set([
-  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110,
-  111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
-  540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
-  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
-])
 
 const DECODERS: Record<string, () => Transform> = {
   gzip: createGunzip,
@@ -201,6 +197,7 @@ export function requestInterceptor(
           signal.removeEventListener('abort', pendingAbort)
         }
       },
+      onRequestUpgrade: (_, status, headers, socket) => handler.onRequestUpgrade?.(controller, status, headers, socket),
       onResponseStart: (_, status, headers, statusText) =>
         handler.onResponseStart?.(controller, status, headers, statusText),
       onResponseData: (_, chunk) => handler.onResponseData?.(controller, chunk),
@@ -257,6 +254,8 @@ const decompress: Interceptor = (dispatch) => (options, handler) => {
   let decoders: Transform[] = []
   return dispatch(options, {
     onRequestStart: (controller, context) => handler.onRequestStart?.(controller, context),
+    onRequestUpgrade: (controller, status, headers, socket) =>
+      handler.onRequestUpgrade?.(controller, status, headers, socket),
     onResponseStart(controller, status, headers, statusText) {
       const encoding = first(headers['content-encoding'])
       const names =
@@ -350,6 +349,8 @@ function legacy(base: LegacyDispatcher): Dispatcher {
           abort = next
           handler.onRequestStart?.(controller, {})
         },
+        onUpgrade: (status: number, raw: Buffer[], socket: Socket) =>
+          handler.onRequestUpgrade?.(controller, status, parseRawHeaders(raw), socket),
         onHeaders(status: number, raw: Buffer[], next: () => void, statusText: string) {
           resume = next
           handler.onResponseStart?.(controller, status, parseRawHeaders(raw), statusText)
@@ -432,6 +433,13 @@ export function createDispatch(
         requestHeaders.Cookie = cookie
       }
       let phase: 'head' | 'body' | 'done' = 'head'
+      const storeCookies = (responseHeaders: ResponseHeaders): void => {
+        if (credentials) {
+          for (const value of [responseHeaders['set-cookie'] ?? []].flat()) {
+            cookies.set(url.href, value)
+          }
+        }
+      }
       const redirect = (status: number, location: string): void => {
         let target: URL
         try {
@@ -487,6 +495,11 @@ export function createDispatch(
                 next.abort(earlier.reason)
               }
             },
+            onRequestUpgrade(_, status, responseHeaders, socket) {
+              phase = 'done'
+              storeCookies(responseHeaders)
+              handler.onRequestUpgrade?.(controller, status, responseHeaders, socket)
+            },
             onResponseStart(next, status, responseHeaders, statusText) {
               const earlier = cancelled()
               if (earlier !== undefined) {
@@ -497,13 +510,9 @@ export function createDispatch(
                 fail(earlier.reason)
                 return
               }
-              if (credentials) {
-                for (const value of [responseHeaders['set-cookie'] ?? []].flat()) {
-                  cookies.set(url.href, value)
-                }
-              }
+              storeCookies(responseHeaders)
               const location = first(responseHeaders.location)
-              if (status >= 300 && status < 400 && location !== undefined) {
+              if (status >= 300 && status < 400 && location !== undefined && options.upgrade === undefined) {
                 phase = 'done'
                 redirect(status, location)
                 return
@@ -652,6 +661,47 @@ export function send(
             sink.error(error)
           }
         },
+      },
+    )
+  })
+}
+
+export function upgrade(
+  dispatch: Dispatch,
+  url: string,
+  headers: [string, string][],
+  signal: AbortSignal,
+): Promise<SocketResponse> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url)
+    const onAbort = (): void => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    dispatch(
+      {
+        origin: parsed.origin,
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        headers: Object.fromEntries(headers.filter(([name]) => name !== 'connection' && name !== 'upgrade')),
+        upgrade: 'websocket',
+        opaque: { element: null, url },
+      },
+      {
+        onRequestStart(controller) {
+          if (signal.aborted) {
+            controller.abort(signal.reason)
+          } else {
+            signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true })
+          }
+        },
+        onRequestUpgrade(_, status, responseHeaders, socket) {
+          signal.removeEventListener('abort', onAbort)
+          resolve({ status, headers: headerPairs(responseHeaders), socket })
+        },
+        onResponseStart(controller, status, responseHeaders) {
+          resolve({ status, headers: headerPairs(responseHeaders), socket: null })
+          controller.abort()
+        },
+        onResponseError: (_, error) => reject(error),
       },
     )
   })
