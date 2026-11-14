@@ -11,7 +11,7 @@ DOM code makes many tiny calls (`firstChild`, `nextSibling`, `getAttribute`), so
 Variants measured in the M0 spike (`bench/spike/dom.ts` at commit 5769f7b; it now keeps only variant C). All of them share one Rust tree in `crates/chamdom/src/tree.rs`:
 
 - B (calls): JS wrappers call Rust for every read and write.
-- C (shared reads): node links live in Rust-owned pages that JS also reads as `Uint32Array` views, so `parentNode`, `firstChild`, `nextSibling`, and `nodeType` never call Rust. Writes call Rust with integer ids.
+- C (shared reads): node links live in pages that JS also reads as `Uint32Array` views, so `parentNode`, `firstChild`, `nextSibling`, and `nodeType` never call Rust. Writes call Rust with integer ids.
 - D (shared reads, JS create): C, plus `createElement` writes the new node record into the shared pages from JS without calling Rust.
 
 Node record layout: 8 `u32` fields per node (parent, first child, last child, previous sibling, next sibling, kind, name atom, child version) = 32 bytes. Pages start at 256 nodes and double; a page never moves, so JS views stay valid. A shared header holds the next free slot and the page count.
@@ -78,8 +78,32 @@ C loses to linkedom on single small writes and on `getAttribute`; each costs one
 
 ## Page memory
 
-- Pages are Rust-owned `Arc<[AtomicU32]>` exposed once per page as external ArrayBuffers (napi-rs `ArrayBuffer::from_external`); the finalizer holds an `Arc` clone, so memory outlives the ArrayBuffer. V8 reports these pages under external memory.
-- This differs from the plan, which proposed JS-created ArrayBuffers. Rust-owned pages keep the core crate free of a page allocator abstraction, so non-JS users get the same tree. Runtimes that forbid external ArrayBuffers (Electron) would receive a copy; the binding detects this and throws instead of silently desynchronizing.
+- On native targets, V8 allocates every page. The binding's allocator (`napi/chamdom/src/pages.rs`) calls `napi_create_arraybuffer`, keeps a strong reference (`napi_create_reference`) to the buffer, and gives the tree the buffer's memory as a page. `header()` and `page(n)` return the buffer held by that reference without creating new buffers, so several JS module instances (such as Vitest re-evaluating modules per test file) get the same buffer.
+- Core crate: `Page` is a pointer to the cells plus, for pages Rust allocated, the `Arc` that owns them. `Tree::with_pages(allocate)` takes the function that allocates pages. `Tree::default()` passes `Page::zeroed`, so users of the core crate without JS get Rust-allocated pages as before. `Page::from_raw` is unsafe: the caller promises zeroed, aligned memory that stays valid and in place.
+- Why: Electron has had the V8 memory sandbox on since Electron 21. Node's `napi_create_external_buffer` returns `napi_no_external_buffers_allowed` when built with `V8_ENABLE_SANDBOX` (`src/node_api.cc`), and napi-rs 3.14.2 `ArrayBuffer::from_external` then makes a copy with `napi_create_arraybuffer`. A copy cannot be shared. Pages used to be Rust-owned `Arc<[AtomicU32]>` exposed as external ArrayBuffers, and the binding threw `chamdom needs a runtime that allows external ArrayBuffers` on import when it received a copy.
+- Pointer lifetime: `napi_create_arraybuffer` returns `buffer->Data()` of a new `v8::ArrayBuffer`, and the memory starts zeroed. The Node-API docs say the buffer manages that memory and recommend a reference to control its lifetime. A fixed-length `ArrayBuffer`'s store does not move.
+- Env: pages are allocated deep inside tree operations that have no `Env`. A `#[napi(module_exports)]` hook runs at module registration on each thread, records the env in a thread-local, and creates that thread's tree. An env cleanup hook drops the tree first and then deletes the references. Worker threads each have their own env and tree.
+- More than one env on a thread: Node creates a new `napi_env` each time the addon is loaded (for example `process.dlopen` twice), and they share the thread's tree. The newest env holds the references. When the env that holds them is torn down while another is still attached, the references move to a remaining one, because Node resets an env's references at teardown.
+- Constraint: the buffers must never be detached or transferred (`postMessage` transfer list, `structuredClone` with transfer, `ArrayBuffer.prototype.transfer`), because Rust would keep using memory that the new owner frees. chamdom's public API never exposes them: only `src-js/native.ts` holds the `Uint32Array` views, in module scope. They are reachable through `header()` and `page()` on the internal `chamdom/binding.js` entry.
+- Decision: all native runtimes use V8-allocated pages, not only the ones that refuse external buffers. That leaves one code path, and it has no measurable cost.
+- Measurements: the build before the change and the build after it ran alternately in fresh Node 26.13.0 processes on an Apple M5 Pro that was under other load, so compare the two columns with each other and not with other tables.
+  - 10000-child `firstChild`/`nextSibling` walk, median of 12 runs each: 65.3 µs before and 64.2 µs after with the spike wrappers, 365.8 µs before and 366.9 µs after with chamdom's wrappers.
+  - Median of 5 runs each, where each run takes the median of 40 iterations (20 for the 1M loop):
+
+| workload                               | before   | after    |
+| -------------------------------------- | -------- | -------- |
+| `createElement` + `appendChild` x10000 | 7.39 ms  | 7.46 ms  |
+| `setAttribute` x10000                  | 3.93 ms  | 4.04 ms  |
+| `getAttribute` x10000                  | 1.75 ms  | 1.72 ms  |
+| `removeChild` x10000                   | 2.57 ms  | 2.57 ms  |
+| `firstChild` x1M                       | 29.65 ms | 29.18 ms |
+| parse 50 KB article                    | 6.19 ms  | 5.83 ms  |
+| parse 2000-row table                   | 16.83 ms | 16.12 ms |
+| walk article with `childNodes`         | 5.80 ms  | 5.93 ms  |
+
+- `bench/memory.ts` reports `heapUsed` 4.12 MB and `external` 1.23 MB for both builds. V8 still reports the pages under external memory.
+- Tested with Electron 45.3.2 (Node 24.22.2) as `ELECTRON_RUN_AS_NODE`, in the main process of an app and in a renderer preload script, and with Node 26.13.0. The checks built 60000 nodes across several pages and walked them before and after a forced GC, ran worker threads (including terminating a worker mid-work), and loaded the addon three times on one thread. `node wpt/run.ts dom domparsing html/syntax` passes 74282 of 74474 subtests in 1237 files under Node, under Electron as `ELECTRON_RUN_AS_NODE`, and on the wasm build.
+- The wasm build is unchanged: Rust allocates the pages and `emnapi_create_memory_view` exposes them (`docs/design/wasm.md`).
 
 ## Reproducing
 
