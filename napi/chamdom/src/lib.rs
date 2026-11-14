@@ -1,6 +1,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub mod canvas;
+pub mod websocket;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

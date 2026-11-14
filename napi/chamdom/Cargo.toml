@@ -14,6 +14,7 @@ chamdom.workspace = true
 encoding_rs.workspace = true
 napi.workspace = true
 napi-derive.workspace = true
+tungstenite.workspace = true
 
 [build-dependencies]
 napi-build.workspace = true
