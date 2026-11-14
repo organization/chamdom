@@ -7,6 +7,7 @@ import source, { hash } from './generated/interfaces.ts'
 import { END, IFACE, PARENT } from './generated/ids.ts'
 import { H } from './host.ts'
 import { implementations } from './impl/index.ts'
+import type { SocketOpener } from './impl/websocket.ts'
 import type { WindowImpl } from './objects.ts'
 import { contextOptions, scriptOptions } from './modules.ts'
 import { realmsByPrototype } from './platform.ts'
@@ -50,6 +51,7 @@ export interface Realm {
   fetchResource: BufferedFetcher | undefined
   fetchStream: StreamFetcher | undefined
   fetchNetwork: NetworkFetcher | undefined
+  openSocket: SocketOpener | undefined
   requests: AbortController
   loadSubresources: boolean
   storageQuota: number
@@ -166,6 +168,7 @@ export function createRealm(isolated: boolean): Realm {
     fetchResource: undefined,
     fetchStream: undefined,
     fetchNetwork: undefined,
+    openSocket: undefined,
     requests: new AbortController(),
     loadSubresources: true,
     storageQuota: 5_000_000,

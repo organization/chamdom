@@ -21,6 +21,7 @@ export const SPECS = [
   'css-conditional',
   'FileAPI',
   'xhr',
+  'websockets',
   'url',
   'encoding',
   'SVG',

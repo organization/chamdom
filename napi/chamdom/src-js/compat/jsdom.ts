@@ -21,6 +21,7 @@ import {
   readAll,
   requestInterceptor,
   send,
+  upgrade,
 } from './jsdom-resources.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId } from '../wrap.ts'
@@ -267,6 +268,7 @@ export class JSDOM {
           ? undefined
           : resourceFetcher(dispatch, virtualConsole, () => this[kWindow]?.document.URL ?? ''),
       fetchNetwork: networkFetcher(dispatch),
+      openSocket: (target, headers, signal) => upgrade(dispatch, target, headers, signal),
       userAgent:
         typeof options.resources === 'object' && options.resources.userAgent !== undefined
           ? options.resources.userAgent

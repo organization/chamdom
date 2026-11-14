@@ -4,7 +4,7 @@ A DOM implementation for Node.js and Bun, written in Rust.
 
 chamdom aims to replace jsdom, happy-dom and linkedom, mainly as a test environment for Vitest and Jest. It is loaded through Node-API (napi-rs). The node tree lives in Rust: JavaScript reads the tree structure directly from shared memory pages without calling into Rust, and calls into Rust for writes and whole-tree work.
 
-HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the selectors crate from Servo and Firefox. Layout uses taffy for block, flex, grid and tables (emulated as grids), with Parley for inline text. Canvas 2D draws with vello_cpu, and images decode with zune-png, zune-jpeg, gif and image-webp.
+HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the selectors crate from Servo and Firefox. Layout uses taffy for block, flex, grid and tables (emulated as grids), with Parley for inline text. Canvas 2D draws with vello_cpu, and images decode with zune-png, zune-jpeg, gif and image-webp. The WebSocket protocol runs in tungstenite, over a socket that Node opens.
 
 ## What it covers
 
@@ -22,7 +22,7 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 - Media elements that read WebM, MP4, Ogg, WAV, FLAC and MP3 headers and play on a clock without decoding, with text tracks and WebVTT
 - Frame navigation, `window.open`, `<object>` and `<embed>` documents, `BroadcastChannel` and `MessageChannel`
 - Resource loading that streams bodies and runs CORS checks, credentials modes and redirects in chamdom
-- `XMLHttpRequest`, `localStorage` and `sessionStorage`
+- `XMLHttpRequest`, `WebSocket`, `localStorage` and `sessionStorage`
 - Optional script execution in an isolated `vm` context, with module scripts and import maps when Node runs with `--experimental-vm-modules`
 - `<link rel=preload>`, and speculative fetches of later resources while the parser waits for a script
 - Vitest and Jest environments
@@ -96,6 +96,7 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 - Bun has not been tested. A WebAssembly fallback build for `wasm32-wasi` exists and is described in [docs/design/wasm.md](docs/design/wasm.md).
 - Running scripts is not a security boundary. Page scripts run in a `node:vm` context, and a script can reach Node.js from there, for example through a function constructor. XMLHttpRequest in a page can read `file:` URLs. Only run pages you trust.
 - `:hover` and `:active` follow only trusted pointer input, which the WPT runner sends through its WebDriver stand-in. Events dispatched from scripts, including those from user-event, do not change them.
+- `WebSocket` offers no extensions, so messages are never compressed with permessage-deflate, and it does not connect over HTTP/2.
 - Module scripts need Node's `--experimental-vm-modules` flag. Without it, `<script type=module>` does not run and `import()` rejects.
 - Restyle and relayout redo the whole document instead of the changed parts.
 - Canvas filters that reference SVG filters with `url()` draw without a filter.
