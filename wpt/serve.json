@@ -8,9 +8,9 @@
     "http-public": [],
     "https-local": [],
     "https-public": [],
-    "h2": [],
-    "ws": [],
-    "wss": [],
+    "h2": [8446],
+    "ws": [8002],
+    "wss": [8445],
     "webtransport-h3": [],
     "dns": []
   },

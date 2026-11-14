@@ -40,4 +40,4 @@ git -C "$target" sparse-checkout set --no-cone \
   /permissions-policy/resources/ /pointerevents/pointerevent_support.js /preload/resources/ \
   /service-workers/service-worker/resources/ /trusted-types/support/ \
   /visual-viewport/viewport_support.js /wai-aria/scripts/ /web-animations/ /css/css-animations/ /css/css-transitions/ /scroll-animations/ /css/css-anchor-position/ \
-  /xhr/resources/
+  /xhr/resources/ /websockets/ /interfaces/websockets.idl /interfaces/html.idl /interfaces/dom.idl
