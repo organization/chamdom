@@ -978,6 +978,7 @@ const EVENT_INTERFACES = [
   'TransitionEvent',
   'AnimationPlaybackEvent',
   'ClipboardEvent',
+  'CloseEvent',
 ] as const
 
 const Event = {

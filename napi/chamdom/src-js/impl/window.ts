@@ -13,6 +13,7 @@ import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { userActivationOf } from './popover.ts'
 import { revokeRealmURLs } from './file.ts'
+import { closeSockets } from './websocket.ts'
 import { cancelFrame, requestFrame } from './rendering.ts'
 import { checkSandboxedOrigin, documentState, originOf, parseURL, syncDocumentBase } from './document.ts'
 import {
@@ -207,6 +208,7 @@ export function closeWindow(state: WindowState): void {
   state.closed = true
   abortSmoothScrolls(state.realm)
   revokeRealmURLs(state.realm)
+  closeSockets(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
   const data = runtime(state)

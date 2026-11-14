@@ -70,6 +70,7 @@ import {
   type ResourceLoader,
 } from './loader.ts'
 import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
+import type { SocketOpener } from './impl/websocket.ts'
 import { deferUntilVisible, isLazy, scriptingEnabled, svgNatural } from './impl/image.ts'
 
 export interface WindowOptions {
@@ -87,6 +88,7 @@ export interface WindowOptions {
   loadBinary?: (url: string) => Uint8Array | null
   fetchResource?: ResourceFetcher
   fetchNetwork?: NetworkFetcher
+  openSocket?: SocketOpener
   loadSubresources?: boolean
   storageQuota?: number
   visual?: boolean
@@ -391,6 +393,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
     R.fetchResource = consumingPreloads(R, buffered(R.fetchStream))
   }
   R.fetchNetwork = options.fetchNetwork
+  R.openSocket = options.openSocket
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
   R.visual = options.visual !== false
@@ -1016,6 +1019,7 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
       loadBinary: R.loadBinary,
       fetchResource: R.fetcher,
       fetchNetwork: R.fetchNetwork,
+      openSocket: R.openSocket,
       loadSubresources: R.loadSubresources,
       storageQuota: R.storageQuota,
       cookies: R.cookies,
@@ -1288,6 +1292,7 @@ function openFrame(parent: Realm, element: number): Realm {
       loadBinary: parent.loadBinary,
       fetchResource: parent.fetcher,
       fetchNetwork: parent.fetchNetwork,
+      openSocket: parent.openSocket,
       loadSubresources: parent.loadSubresources,
       storageQuota: parent.storageQuota,
       cookies: parent.cookies,
