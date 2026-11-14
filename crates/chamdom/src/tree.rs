@@ -27,7 +27,50 @@ use crate::shadow::ShadowRootRecord;
 use crate::sheets::{ImportRecord, SheetRecord};
 use crate::styling::{DocumentStyle, ShadowStyle};
 
-pub type Page = Arc<[AtomicU32]>;
+#[derive(Clone)]
+pub struct Page {
+    cells: NonNull<[AtomicU32]>,
+    _owner: Option<Arc<[AtomicU32]>>,
+}
+
+// SAFETY: the cells are atomics, `_owner` is an `Arc` of atomics, and `from_raw` requires memory
+// that any thread may access.
+unsafe impl Send for Page {}
+
+// SAFETY: as for `Send`.
+unsafe impl Sync for Page {}
+
+impl Page {
+    pub fn zeroed(len: usize) -> Self {
+        // SAFETY: an all-zero bit pattern is a valid AtomicU32.
+        let owner = unsafe { Arc::<[AtomicU32]>::new_zeroed_slice(len).assume_init() };
+        Self {
+            cells: NonNull::from(&*owner),
+            _owner: Some(owner),
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `cells` must point to zeroed, `u32`-aligned memory that stays valid and in place for as
+    /// long as this page or a clone of it is used, and that is only accessed as atomics or by a
+    /// thread that runs while no Rust code touches the page.
+    pub unsafe fn from_raw(cells: NonNull<[AtomicU32]>) -> Self {
+        Self {
+            cells,
+            _owner: None,
+        }
+    }
+}
+
+impl std::ops::Deref for Page {
+    type Target = [AtomicU32];
+
+    fn deref(&self) -> &[AtomicU32] {
+        // SAFETY: `cells` points into `_owner`, or `from_raw` promised that it stays valid.
+        unsafe { self.cells.as_ref() }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(NonZeroU32);
@@ -190,6 +233,7 @@ pub struct Doctype {
 pub struct Store {
     header: Page,
     pages: Vec<Page>,
+    allocate: fn(usize) -> Page,
     next_slot: u32,
     free_slots: Vec<NodeId>,
     pub(crate) elements: Vec<ElementRecord>,
@@ -259,10 +303,17 @@ pub struct NaturalSize {
 
 impl Default for Tree {
     fn default() -> Self {
+        Self::with_pages(Page::zeroed)
+    }
+}
+
+impl Tree {
+    pub fn with_pages(allocate: fn(usize) -> Page) -> Self {
         crate::styling::enable_preferences();
         let store = Box::new(Store {
-            header: zeroed_page(Header::COUNT),
+            header: allocate(Header::COUNT),
             pages: Vec::new(),
+            allocate,
             next_slot: 1,
             free_slots: Vec::new(),
             elements: Vec::new(),
@@ -562,7 +613,7 @@ impl Store {
     fn reserve(&mut self, slots: usize) {
         while self.capacity() < slots {
             let page_slots = Self::FIRST_PAGE_SLOTS << self.pages.len();
-            self.pages.push(zeroed_page(page_slots * Field::COUNT));
+            self.pages.push((self.allocate)(page_slots * Field::COUNT));
         }
         self.header[Header::PageCount as usize].store(to_u32(self.pages.len()), Relaxed);
     }
@@ -994,11 +1045,6 @@ impl std::ops::Deref for Tree {
 fn locate(slot: usize) -> (usize, usize) {
     let page = (slot / Store::FIRST_PAGE_SLOTS + 1).ilog2() as usize;
     (page, slot - ((1 << page) - 1) * Store::FIRST_PAGE_SLOTS)
-}
-
-fn zeroed_page(len: usize) -> Page {
-    // SAFETY: an all-zero bit pattern is a valid AtomicU32.
-    unsafe { Arc::<[AtomicU32]>::new_zeroed_slice(len).assume_init() }
 }
 
 fn recycle<T>(items: &mut Vec<T>, free: &mut Vec<u32>, item: T) -> u32 {
