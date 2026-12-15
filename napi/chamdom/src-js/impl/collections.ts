@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { binding, isHTMLElement } from '../native.ts'
-import { StateImpl } from '../objects.ts'
+import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { tie, wrap } from '../wrap.ts'
@@ -13,20 +13,21 @@ import {
   nextSiblingOf,
   parentOf,
   treeVersion,
+  watchAttributes,
 } from './tree.ts'
 
 interface NodeListState {
   parent: number
   version: number
   ids: number[] | null
-  source?: () => number[]
+  collection?: CollectionState
 }
 
 export class NodeListImpl extends StateImpl<NodeListState> {}
 
 const listIds = (state: NodeListState): number[] => {
-  if (state.source !== undefined) {
-    return state.source()
+  if (state.collection !== undefined) {
+    return collectionIds(state.collection)
   }
   if (state.parent === 0) {
     return state.ids!
@@ -50,7 +51,27 @@ export const staticNodeList = (R: Realm, ids: number[]): object =>
   tie(create(R, IFACE.NodeList, NodeListImpl, [{ parent: 0, version: 0, ids }]), ids[0] ?? 0)
 
 export const liveNodeList = (R: Realm, iface: number, source: () => number[]): object =>
-  create(R, iface, NodeListImpl, [{ parent: 0, version: 0, ids: null, source }])
+  create(R, iface, NodeListImpl, [
+    {
+      parent: 0,
+      version: 0,
+      ids: null,
+      collection: collectionStateOf(0, () => true, { source, attributeSensitive: true }),
+    },
+  ])
+
+export const filteredNodeList = (
+  R: Realm,
+  root: number,
+  filter: (id: number) => boolean,
+  attributes: readonly string[],
+): object =>
+  tie(
+    create(R, IFACE.NodeList, NodeListImpl, [
+      { parent: 0, version: 0, ids: null, collection: collectionStateOf(root, filter, { attributes }) },
+    ]),
+    root,
+  )
 
 export const nodeListIds = (self: Platform): number[] => listIds(nodeListState(self))
 
@@ -70,17 +91,55 @@ interface CollectionState {
   filter: (id: number) => boolean
   childrenOnly: boolean
   attributeSensitive: boolean
+  attributes: readonly string[] | undefined
   treeVersion: number
   attributeVersion: number
   ids: number[] | null
   source?: () => number[]
+  names?: { ids: number[]; version: number; names: string[] }
 }
 
 export class HTMLCollectionImpl extends StateImpl<CollectionState> {}
 
+interface CollectionOptions {
+  childrenOnly?: boolean
+  attributeSensitive?: boolean
+  attributes?: readonly string[]
+  iface?: number
+  treeRoot?: boolean
+  source?: () => number[]
+}
+
+const collectionStateOf = (
+  root: number,
+  filter: (id: number) => boolean,
+  options: CollectionOptions,
+): CollectionState => {
+  if (options.attributes !== undefined) {
+    watchAttributes(options.attributes)
+  }
+  return {
+    root,
+    treeRoot: options.treeRoot === true,
+    filter,
+    childrenOnly: options.childrenOnly === true,
+    attributeSensitive: options.attributeSensitive === true,
+    attributes: options.attributes,
+    treeVersion: -1,
+    attributeVersion: -1,
+    ids: null,
+    source: options.source,
+  }
+}
+
 export function collectionIds(state: CollectionState): number[] {
   const tree = state.childrenOnly ? childVersionOf(state.root) : treeVersion()
-  const attribute = state.attributeSensitive ? currentAttributeVersion() : 0
+  const attribute =
+    state.attributes !== undefined
+      ? currentAttributeVersion(state.attributes)
+      : state.attributeSensitive
+        ? currentAttributeVersion()
+        : 0
   if (state.ids === null || state.treeVersion !== tree || state.attributeVersion !== attribute) {
     const ids: number[] = []
     if (state.source !== undefined) {
@@ -115,33 +174,40 @@ export function createCollection(
   R: Realm,
   root: number,
   filter: (id: number) => boolean,
-  options: {
-    childrenOnly?: boolean
-    attributeSensitive?: boolean
-    iface?: number
-    treeRoot?: boolean
-    source?: () => number[]
-  } = {},
+  options: CollectionOptions = {},
 ): object {
   return tie(
-    create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [
-      {
-        root,
-        treeRoot: options.treeRoot === true,
-        filter,
-        childrenOnly: options.childrenOnly === true,
-        attributeSensitive: options.attributeSensitive === true,
-        treeVersion: -1,
-        attributeVersion: -1,
-        ids: null,
-        source: options.source,
-      },
-    ]),
+    create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [collectionStateOf(root, filter, options)]),
     root,
   )
 }
 
+const cacheEntries = new FinalizationRegistry<{ cache: Map<string, object>; key: string; ref: WeakRef<object> }>(
+  ({ cache, key, ref }) => {
+    if (cache.get(key) === ref) {
+      cache.delete(key)
+    }
+  },
+)
+
+export function cachedList(self: Platform, key: string, build: () => object): object {
+  const cache = (NodeImpl.extra(self as NodeImpl).collections ??= new Map())
+  const existing = (cache.get(key) as WeakRef<object> | undefined)?.deref()
+  if (existing !== undefined) {
+    return existing
+  }
+  const list = build()
+  const ref = new WeakRef(list)
+  cache.set(key, ref)
+  cacheEntries.register(list, { cache, key, ref })
+  return list
+}
+
 export const collectionState = (self: Platform): CollectionState => StateImpl.state(self as HTMLCollectionImpl)
+
+const NAMING_ATTRIBUTES = ['id', 'name']
+
+watchAttributes(NAMING_ATTRIBUTES)
 
 export const namedMatch = (id: number, name: string): boolean =>
   binding.getAttributeNs(id, null, 'id') === name ||
@@ -161,19 +227,26 @@ export const HTMLCollection = {
     return id === undefined ? null : wrap(id)
   },
   supportedPropertyNames(_: Realm, self: Platform): string[] {
-    const names: string[] = []
-    for (const id of collectionIds(collectionState(self))) {
+    const state = collectionState(self)
+    const ids = collectionIds(state)
+    const version = currentAttributeVersion(NAMING_ATTRIBUTES)
+    if (state.names !== undefined && state.names.ids === ids && state.names.version === version) {
+      return state.names.names
+    }
+    const names = new Set<string>()
+    for (const id of ids) {
       const own = binding.getAttributeNs(id, null, 'id')
-      if (own !== null && own !== '' && !names.includes(own)) {
-        names.push(own)
+      if (own !== null && own !== '') {
+        names.add(own)
       }
       if (isHTMLElement(id)) {
         const name = binding.getAttributeNs(id, null, 'name')
-        if (name !== null && name !== '' && !names.includes(name)) {
-          names.push(name)
+        if (name !== null && name !== '') {
+          names.add(name)
         }
       }
     }
-    return names
+    state.names = { ids, version, names: [...names] }
+    return state.names.names
   },
 }

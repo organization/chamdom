@@ -4,11 +4,20 @@ import { DOCUMENT_NODE, ELEMENT_NODE, TEXT_NODE, binding, elementLocalName } fro
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import { clampScrollers, metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import {
+  boxOverflow,
+  clampScrollers,
+  clientBox,
+  metrics,
+  parentOrHost,
+  rect,
+  viewOf,
+  viewportRect,
+} from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -16,7 +25,7 @@ import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { animationsWanted, dispatchAnimationEvents, updateAnimations } from './animations.ts'
@@ -25,9 +34,11 @@ import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
 import { commitPlaceholders } from './canvas.ts'
 import { type ProgressState, progressTime } from './scroll-timelines.ts'
 import { unitValue } from './typed-om.ts'
+import { ABSOLUTE_LENGTHS } from './units.ts'
 
 interface ResizeObservation {
   target: number
+  keep: object | undefined
   box: string
   inline: number
   block: number
@@ -42,6 +53,7 @@ interface ResizeState {
 }
 
 interface IntersectionTarget {
+  keep: object | undefined
   index: number
   intersecting: boolean
 }
@@ -61,8 +73,8 @@ interface Rendering {
   scheduled: boolean
   frames: Map<number, Function>
   nextFrame: number
-  resize: Set<ResizeObserverImpl>
-  intersection: Set<IntersectionObserverImpl>
+  resize: Set<WeakRef<ResizeObserverImpl>>
+  intersection: Set<WeakRef<IntersectionObserverImpl>>
   notifying: boolean
   scrolled: object[]
   scrollEnded: object[]
@@ -74,6 +86,49 @@ class IntersectionObserverImpl extends StateImpl<IntersectionState> {}
 class EntryImpl extends StateImpl<Record<string, unknown>> {}
 
 const renderings = new WeakMap<Realm, Rendering>()
+
+const refs = new WeakMap<object, WeakRef<object>>()
+const holders = new WeakMap<object, Set<object>>()
+
+function refOf<T extends object>(observer: T): WeakRef<T> {
+  let ref = refs.get(observer)
+  if (ref === undefined) {
+    ref = new WeakRef(observer)
+    refs.set(observer, ref)
+  }
+  return ref as WeakRef<T>
+}
+
+function alive<T extends object>(set: Set<WeakRef<T>>): T[] {
+  const result: T[] = []
+  for (const ref of set) {
+    const observer = ref.deref()
+    if (observer === undefined) {
+      set.delete(ref)
+    } else {
+      result.push(observer)
+    }
+  }
+  return result
+}
+
+function hold(observer: object, keep: object | undefined): void {
+  if (keep === undefined) {
+    return
+  }
+  let set = holders.get(keep)
+  if (set === undefined) {
+    set = new Set()
+    holders.set(keep, set)
+  }
+  set.add(observer)
+}
+
+function letGo(observer: object, keep: object | undefined, remaining: Iterable<{ keep: object | undefined }>): void {
+  if (keep !== undefined && ![...remaining].some((other) => other.keep === keep)) {
+    holders.get(keep)?.delete(observer)
+  }
+}
 
 const resized = new WeakSet<Realm>()
 
@@ -111,7 +166,7 @@ export function scheduleRendering(R: Realm): void {
     R,
     () => {
       rendering.scheduled = false
-      updateRendering(R)
+      guarded(R, () => updateRendering(R))
     },
     16,
   )
@@ -176,6 +231,14 @@ export const now = (R: Realm): number =>
 
 const closed = (R: Realm): boolean => R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
 
+function guarded(R: Realm, run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    reportException(R, error)
+  }
+}
+
 function updateRendering(R: Realm): void {
   if (closed(R)) {
     return
@@ -203,7 +266,9 @@ function updateRendering(R: Realm): void {
   const time = now(R)
   setTime(R, rendering, time)
   if (updateAnimations(R)) {
-    afterMicrotasks(() => dispatchAnimationEvents(R, () => finishRendering(R, rendering, time)))
+    afterMicrotasks(() =>
+      guarded(R, () => dispatchAnimationEvents(R, () => guarded(R, () => finishRendering(R, rendering, time)))),
+    )
     return
   }
   finishRendering(R, rendering, time)
@@ -224,9 +289,12 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   if (closed(R)) {
     return
   }
-  const frames = [...rendering.frames.values()]
-  rendering.frames.clear()
-  for (const callback of frames) {
+  for (const id of Array.from(rendering.frames.keys())) {
+    const callback = rendering.frames.get(id)
+    if (callback === undefined) {
+      continue
+    }
+    rendering.frames.delete(id)
     try {
       Reflect.apply(callback, undefined, [time])
     } catch (error) {
@@ -239,27 +307,20 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   const document = R.document
   updateSelectPickers(R)
   syncStates(document)
-  const focused = focusedElement(document)
-  if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
-    blur(R, focused)
-  }
   resnapViewport(document)
   clampScrollers(R, document)
   binding.recordPositionOptions(document)
-  documentRealms.forEach((realm, id) => {
-    for (
-      let parent = realm?.frame?.parent;
-      realm?.document === id && parent !== undefined;
-      parent = parent.frame?.parent
-    ) {
-      if (parent === R) {
-        binding.recordPositionOptions(id)
-        break
-      }
-    }
-  })
+  recordFramePositions(R)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
+  }
+  if (closed(R)) {
+    return
+  }
+  syncStates(document)
+  const focused = focusedElement(document)
+  if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
+    blur(R, focused)
   }
   if (closed(R)) {
     return
@@ -277,6 +338,15 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   }
   loadVisibleImages(R)
   markPaintTiming(R, time)
+}
+
+function recordFramePositions(R: Realm): void {
+  for (const child of R.children) {
+    if (child.frame !== undefined && documentRealms[child.document] === child) {
+      binding.recordPositionOptions(child.document)
+      recordFramePositions(child)
+    }
+  }
 }
 
 const CONTENTFUL = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select'])
@@ -334,14 +404,9 @@ function resnapViewport(document: number): void {
   }
 }
 
-const flatParent = (id: number): number => {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
-
 function depth(id: number): number {
   let result = 0
-  for (let node = flatParent(id); node !== 0; node = flatParent(node)) {
+  for (let node = parentOrHost(id); node !== 0; node = parentOrHost(node)) {
     result++
   }
   return result
@@ -385,7 +450,7 @@ function observedSize(observation: ResizeObservation, measured = boxes(observati
 const resizeState = (self: Platform): ResizeState => StateImpl.state(self as ResizeObserverImpl)
 
 function gather(rendering: Rendering, shallowest: number): void {
-  for (const observer of rendering.resize) {
+  for (const observer of alive(rendering.resize)) {
     const state = resizeState(observer)
     state.active = []
     state.skipped = false
@@ -410,7 +475,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
   let shallowest = -1
   gather(rendering, shallowest)
   for (;;) {
-    const observers = [...rendering.resize].filter((observer) => resizeState(observer).active.length > 0)
+    const observers = alive(rendering.resize).filter((observer) => resizeState(observer).active.length > 0)
     if (observers.length === 0) {
       break
     }
@@ -456,7 +521,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
     shallowest = next
     gather(rendering, shallowest)
   }
-  if ([...rendering.resize].some((observer) => resizeState(observer).skipped)) {
+  if (alive(rendering.resize).some((observer) => resizeState(observer).skipped)) {
     reportException(R, new R.intrinsics.Error('ResizeObserver loop completed with undelivered notifications.'))
   }
 }
@@ -479,23 +544,30 @@ const ResizeObserver = {
       return
     }
     state.observations = state.observations.filter((observation) => observation.target !== id)
-    state.observations.push({ target: id, box, inline: -1, block: -1 })
-    renderingOf(state.realm).resize.add(self as ResizeObserverImpl)
+    const keep = retain(id)
+    state.observations.push({ target: id, keep, box, inline: -1, block: -1 })
+    hold(self, keep)
+    renderingOf(state.realm).resize.add(refOf(self as ResizeObserverImpl))
     scheduleRendering(R)
   },
   unobserve(_: Realm, self: Platform, target: object): void {
     const state = resizeState(self)
     const id = nodeId(target)
+    const removed = state.observations.find((observation) => observation.target === id)
     state.observations = state.observations.filter((observation) => observation.target !== id)
+    letGo(self, removed?.keep, state.observations)
     if (state.observations.length === 0) {
-      renderingOf(state.realm).resize.delete(self as ResizeObserverImpl)
+      renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl))
     }
   },
   disconnect(_: Realm, self: Platform): void {
     const state = resizeState(self)
+    for (const observation of state.observations) {
+      letGo(self, observation.keep, [])
+    }
     state.observations = []
     state.active = []
-    renderingOf(state.realm).resize.delete(self as ResizeObserverImpl)
+    renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl))
   },
 }
 
@@ -518,16 +590,6 @@ const ResizeObserverSize = {
 
 const intersectionState = (self: Platform): IntersectionState => StateImpl.state(self as IntersectionObserverImpl)
 
-const PIXELS_PER_UNIT: Record<string, number> = {
-  px: 1,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  q: 96 / 101.6,
-  in: 96,
-  pt: 96 / 72,
-  pc: 16,
-}
-
 function parseMargin(R: Realm, value: string): string[] {
   const parts = value.trim() === '' ? ['0px'] : value.trim().split(/\s+/)
   const normalized = parts.map((part) => {
@@ -539,7 +601,7 @@ function parseMargin(R: Realm, value: string): string[] {
     if (unit === '%') {
       return part
     }
-    const scale = PIXELS_PER_UNIT[unit ?? 'px']
+    const scale = ABSOLUTE_LENGTHS[unit ?? 'px']
     return scale === undefined ? null : `${Math.trunc(Number(match[1]) * scale)}px`
   })
   if (parts.length > 4 || normalized.some((part) => part === null)) {
@@ -571,26 +633,13 @@ const EMPTY: Box = { left: 0, top: 0, right: 0, bottom: 0 }
 const domRect = (R: Realm, box: Box): object =>
   rect(R, box.left, box.top, box.right - box.left, box.bottom - box.top, IFACE.DOMRectReadOnly)
 
-function clientBox(id: number, padding: boolean): Box | null {
-  const found = metrics(id)
-  if (found === null) {
-    const svg = svgRect(id)
-    return svg === null ? null : { left: svg.x, top: svg.y, right: svg.x + svg.width, bottom: svg.y + svg.height }
-  }
-  const [top, right, bottom, left] = padding ? found.border : [0, 0, 0, 0]
-  const box = viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)
-  return { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height }
+function clientEdges(id: number, padding: boolean): Box | null {
+  const box = clientBox(id, padding)
+  return box === null ? null : { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height }
 }
 
-const overflow = (id: number, axis: string): string => binding.computedValue(id, `overflow-${axis}`) ?? 'visible'
-
 function contentClip(id: number): { x: boolean; y: boolean; scroll: boolean } {
-  const document = ownerDocumentOf(id)
-  const root = documentElementOf(document)
-  const propagated =
-    id === root || (id === bodyOf(document) && overflow(root, 'x') === 'visible' && overflow(root, 'y') === 'visible')
-  const x = propagated ? 'visible' : overflow(id, 'x')
-  const y = propagated ? 'visible' : overflow(id, 'y')
+  const [x, y] = boxOverflow(id)
   return {
     x: x !== 'visible',
     y: y !== 'visible',
@@ -608,16 +657,13 @@ function expand(box: Box, margin: string[]): Box {
 function rootBounds(state: IntersectionState): Box | null {
   const root = state.root === null ? null : nodeId(state.root)
   if (root === null || kindOf(root) !== ELEMENT_NODE) {
-    const view = hooks.defaultView(root ?? topRealm(state.realm).document) as {
-      innerWidth: number
-      innerHeight: number
-    } | null
+    const view = viewOf(root ?? topRealm(state.realm).document)
     return view === null
       ? null
       : expand({ left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }, state.margin)
   }
   const clip = contentClip(root)
-  const bounds = clientBox(root, clip.x || clip.y)
+  const bounds = clientEdges(root, clip.x || clip.y)
   return bounds === null ? null : expand(bounds, state.margin)
 }
 
@@ -644,12 +690,43 @@ const shift = (box: Box, x: number, y: number): Box => ({
 
 const topRealm = (R: Realm): Realm => (R.frame === undefined ? R : topRealm(R.frame.parent))
 
-function containingBlockChain(target: number, root: number): number[] | null {
+interface Clip {
+  x: boolean
+  y: boolean
+  scroll: boolean
+  area: Box | null
+}
+
+interface FrameCache {
+  containers: Map<number, number>
+  clips: Map<number, Clip>
+}
+
+function containingBlockOf(id: number, cache: FrameCache): number {
+  let container = cache.containers.get(id)
+  if (container === undefined) {
+    container = binding.containingBlock(id)
+    cache.containers.set(id, container)
+  }
+  return container
+}
+
+function clipOf(container: number, cache: FrameCache): Clip {
+  let clip = cache.clips.get(container)
+  if (clip === undefined) {
+    const own = contentClip(container)
+    clip = { ...own, area: own.x || own.y ? clientEdges(container, true) : null }
+    cache.clips.set(container, clip)
+  }
+  return clip
+}
+
+function containingBlockChain(target: number, root: number, cache: FrameCache): number[] | null {
   const chain: number[] = []
   for (
-    let container = binding.containingBlock(target);
+    let container = containingBlockOf(target, cache);
     container !== root;
-    container = binding.containingBlock(container)
+    container = containingBlockOf(container, cache)
   ) {
     if (container === 0) {
       return root === 0 ? chain : null
@@ -665,16 +742,16 @@ function computeIntersection(
   box: Box,
   chain: number[],
   bounds: Box,
+  cache: FrameCache,
 ): Box | null {
   let clipped: Box | null = box
   let x = 0
   let y = 0
   for (let node = target; ;) {
     for (const container of chain) {
-      const clip = contentClip(container)
-      const area = clip.x || clip.y ? clientBox(container, true) : null
-      if (area !== null) {
-        clipped = intersect(clipped, clip.scroll ? expand(area, state.scrollMargin) : area, clip.x, clip.y)
+      const clip = clipOf(container, cache)
+      if (clip.area !== null) {
+        clipped = intersect(clipped, clip.scroll ? expand(clip.area, state.scrollMargin) : clip.area, clip.x, clip.y)
         if (clipped === null) {
           return null
         }
@@ -682,7 +759,7 @@ function computeIntersection(
     }
     const document = ownerDocumentOf(node)
     const frame = state.root === null ? documentRealms[document]?.frame : undefined
-    const view = hooks.defaultView(document) as { innerWidth: number; innerHeight: number } | null
+    const view = viewOf(document)
     const found = frame === undefined ? null : metrics(frame.element)
     if (frame === undefined || view === null || found === null) {
       break
@@ -711,7 +788,7 @@ function computeIntersection(
     x += origin.x
     y += origin.y
     node = frame.element
-    chain = containingBlockChain(node, 0) ?? []
+    chain = containingBlockChain(node, 0, cache) ?? []
   }
   const result = intersect(clipped, bounds)
   return result === null ? null : shift(result, -x, -y)
@@ -719,7 +796,8 @@ function computeIntersection(
 
 function updateIntersections(R: Realm, rendering: Rendering, time: number): void {
   let queued = false
-  for (const observer of rendering.intersection) {
+  const cache: FrameCache = { containers: new Map(), clips: new Map() }
+  for (const observer of alive(rendering.intersection)) {
     const state = intersectionState(observer)
     const bounds = rootBounds(state)
     const root = state.root === null ? 0 : nodeId(state.root)
@@ -727,9 +805,10 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
     const rootDocument = root === 0 ? 0 : ownerDocumentOf(root)
     for (const [target, previous] of state.targets) {
       const rendered = binding.isBeingRendered(target) && (root === 0 || ownerDocumentOf(target) === rootDocument)
-      const chain = rendered ? containingBlockChain(target, rootElement) : null
-      const targetBox = chain === null || bounds === null ? null : clientBox(target, false)
-      const intersection = targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!)
+      const chain = rendered ? containingBlockChain(target, rootElement, cache) : null
+      const targetBox = chain === null || bounds === null ? null : clientEdges(target, false)
+      const intersection =
+        targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!, cache)
       let intersecting = intersection !== null
       let ratio = 0
       let index = 0
@@ -774,7 +853,7 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
       R,
       () => {
         rendering.notifying = false
-        for (const observer of rendering.intersection) {
+        for (const observer of alive(rendering.intersection)) {
           const state = intersectionState(observer)
           if (state.queue.length === 0) {
             continue
@@ -842,23 +921,31 @@ const IntersectionObserver = {
     const state = intersectionState(self)
     const id = nodeId(target)
     if (!state.targets.has(id)) {
-      state.targets.set(id, { index: -1, intersecting: false })
+      const keep = retain(id)
+      state.targets.set(id, { keep, index: -1, intersecting: false })
+      hold(self, keep)
     }
-    renderingOf(state.realm).intersection.add(self as IntersectionObserverImpl)
+    renderingOf(state.realm).intersection.add(refOf(self as IntersectionObserverImpl))
     scheduleRendering(R)
   },
   unobserve(_: Realm, self: Platform, target: object): void {
     const state = intersectionState(self)
-    state.targets.delete(nodeId(target))
+    const id = nodeId(target)
+    const removed = state.targets.get(id)
+    state.targets.delete(id)
+    letGo(self, removed?.keep, state.targets.values())
     if (state.targets.size === 0) {
-      renderingOf(state.realm).intersection.delete(self as IntersectionObserverImpl)
+      renderingOf(state.realm).intersection.delete(refOf(self as IntersectionObserverImpl))
     }
   },
   disconnect(_: Realm, self: Platform): void {
     const state = intersectionState(self)
+    for (const observed of state.targets.values()) {
+      letGo(self, observed.keep, [])
+    }
     state.targets.clear()
     state.queue = []
-    renderingOf(state.realm).intersection.delete(self as IntersectionObserverImpl)
+    renderingOf(state.realm).intersection.delete(refOf(self as IntersectionObserverImpl))
   },
   takeRecords(_: Realm, self: Platform): object[] {
     const state = intersectionState(self)

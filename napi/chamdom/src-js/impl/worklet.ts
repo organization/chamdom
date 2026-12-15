@@ -6,19 +6,13 @@ import { modulesSupported } from '../modules.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { baseURL } from './document.ts'
-
-interface PaintDefinition {
-  inputProperties: string[]
-  inputArguments: string[]
-  alpha: boolean
-}
+import { loadSubresource } from './subresource.ts'
 
 interface WorkletState {
   realm: Realm
   scope: vm.Context | null
-  paints: Map<string, PaintDefinition>
+  paints: Set<string>
 }
 
 class WorkletImpl extends StateImpl<WorkletState> {}
@@ -57,9 +51,9 @@ function paintScope(state: WorkletState): vm.Context {
       throw domException(state.realm, 'InvalidModificationError', `'${text}' is already registered.`)
     }
     const ctor = paintCtor as { inputProperties?: unknown; inputArguments?: unknown; contextOptions?: unknown }
-    const inputProperties = strings(ctor.inputProperties)
-    const inputArguments = strings(ctor.inputArguments)
-    const options = ctor.contextOptions as { alpha?: unknown } | undefined
+    strings(ctor.inputProperties)
+    strings(ctor.inputArguments)
+    Boolean((ctor.contextOptions as { alpha?: unknown } | undefined)?.alpha)
     if (!isConstructor(paintCtor)) {
       throw new ScopeTypeError('The paint class must be a constructor.')
     }
@@ -70,19 +64,15 @@ function paintScope(state: WorkletState): vm.Context {
     if (typeof (prototype as { paint?: unknown }).paint !== 'function') {
       throw new ScopeTypeError('The paint class must have a paint method.')
     }
-    state.paints.set(text, { inputProperties, inputArguments, alpha: options?.alpha !== false })
+    state.paints.add(text)
   }
   state.scope = scope
   return scope
 }
 
 async function moduleSource(R: Realm, url: string): Promise<string | null> {
-  if (R.fetchResource === undefined) {
-    return R.loadResource?.(url) ?? null
-  }
-  const result = await R.fetchResource(url, null, R.requests.signal).catch(() => null)
-  const body = resourceBody(result)
-  return body === null ? null : new TextDecoder().decode(body)
+  const loaded = await loadSubresource(R, url, 0, undefined, true)
+  return loaded === null ? null : new TextDecoder().decode(loaded.body)
 }
 
 async function evaluate(scope: vm.Context, source: string, url: string): Promise<void> {
@@ -131,7 +121,7 @@ export const workletImplementations = {
     get_paintWorklet(R: Realm): object {
       let worklet = paintWorklets.get(R)
       if (worklet === undefined) {
-        worklet = create(R, IFACE.Worklet, WorkletImpl, [{ realm: R, scope: null, paints: new Map() }])
+        worklet = create(R, IFACE.Worklet, WorkletImpl, [{ realm: R, scope: null, paints: new Set() }])
         paintWorklets.set(R, worklet)
       }
       return worklet

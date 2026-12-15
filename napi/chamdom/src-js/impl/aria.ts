@@ -3,7 +3,7 @@ import { binding } from '../native.ts'
 import { NodeImpl } from '../objects.ts'
 import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, wrap } from '../wrap.ts'
+import { nodeId, peekWrapper, wrap } from '../wrap.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, splitOnWhitespace } from './element.ts'
 import { idOfSelf } from './node.ts'
 import { enumeratedAttribute } from './reflect.ts'
@@ -21,15 +21,25 @@ const referencesOf = (id: number): References =>
     cached: new Map(),
   }) as References
 
+const explicitReferences = (id: number): Map<string, WeakRef<object>[]> | undefined => {
+  const object = peekWrapper(id)
+  return object === undefined
+    ? undefined
+    : (NodeImpl.extra(Platform.unwrap(object) as NodeImpl).ariaReferences as References | undefined)?.explicit
+}
+
 const contentName = (idl: string): string =>
   `aria-${idl
     .slice(4)
     .replace(/Elements?$/, '')
     .toLowerCase()}`
 
-const REFERENCE_ATTRIBUTES = new Set(
-  (ATTRIBUTES.Element ?? []).filter((name) => /^aria.*Elements?$/.test(name)).map(contentName),
-)
+const REFERENCE_ATTRIBUTES = new Set([
+  ...(ATTRIBUTES.Element ?? []).filter((name) => /^aria.*Elements?$/.test(name)).map(contentName),
+  'popovertarget',
+  'commandfor',
+  'interestfor',
+])
 
 function inReferenceScope(id: number, target: number): boolean {
   const root = rootOf(target)
@@ -49,7 +59,7 @@ export function attrAssociatedElements(id: number, content: string): number[] | 
   if (value === null) {
     return null
   }
-  const explicit = referencesOf(id).explicit.get(content)
+  const explicit = explicitReferences(id)?.get(content)
   if (explicit !== undefined) {
     return explicit
       .map((reference) => reference.deref())
@@ -68,7 +78,7 @@ export function attrAssociatedElement(id: number, content: string): number {
   if (value === null) {
     return 0
   }
-  const explicit = referencesOf(id).explicit.get(content)?.[0]
+  const explicit = explicitReferences(id)?.get(content)?.[0]
   if (explicit !== undefined) {
     const target = explicit.deref()
     return target !== undefined && inReferenceScope(id, nodeId(target)) ? nodeId(target) : 0
@@ -78,12 +88,11 @@ export function attrAssociatedElement(id: number, content: string): number {
 
 export function ariaReferenceChanged(id: number, localName: string): void {
   if (REFERENCE_ATTRIBUTES.has(localName)) {
-    referencesOf(id).explicit.delete(localName)
+    explicitReferences(id)?.delete(localName)
   }
 }
 
-function setExplicit(R: Realm, self: Platform, content: string, value: readonly object[] | null): void {
-  const id = idOfSelf(self)
+export function setExplicit(R: Realm, id: number, content: string, value: readonly object[] | null): void {
   if (value === null) {
     removeAttributeValue(R, id, content)
     referencesOf(id).explicit.delete(content)
@@ -132,12 +141,12 @@ for (const idl of ATTRIBUTES.Element ?? []) {
         attrAssociatedElements(idOfSelf(self), content)?.map((target) => wrap(target)!) ?? null,
       )
     reflection[`set_${idl}`] = (R: Realm, self: Platform, value: readonly object[] | null): void =>
-      setExplicit(R, self, content, value)
+      setExplicit(R, idOfSelf(self), content, value)
   } else if (idl.startsWith('aria') && idl.endsWith('Element')) {
     reflection[`get_${idl}`] = (_: Realm, self: Platform): object | null =>
       wrap(attrAssociatedElement(idOfSelf(self), content))
     reflection[`set_${idl}`] = (R: Realm, self: Platform, value: object | null): void =>
-      setExplicit(R, self, content, value === null ? null : [value])
+      setExplicit(R, idOfSelf(self), content, value === null ? null : [value])
   }
 }
 

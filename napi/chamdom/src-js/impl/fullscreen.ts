@@ -7,19 +7,15 @@ import { documentState } from './document.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
-import {
-  consumeUserActivation,
-  hasTransientActivation,
-  hidePopoversForTopLayer,
-  isShowing,
-  stampTopLayer,
-} from './popover.ts'
+import { hidePopoversForTopLayer, isShowing } from './popover.ts'
 import { scheduleRendering } from './rendering.ts'
 import { retarget } from './shadow.ts'
 import { noteStateChange } from './states.ts'
 import { isShadowRootId, rootOf } from './tree.ts'
+import { consumeUserActivation, hasTransientActivation } from './window.ts'
+import { addToTopLayer, removeFromTopLayer, topLayerOf, topLayers } from './top-layer.ts'
 
-const fullscreenLists = new Map<number, number[]>()
+const fullscreenFlags = new Set<number>()
 const iframeFullscreen = new Set<number>()
 const pendingEvents = new Map<number, [string, number][]>()
 
@@ -27,13 +23,13 @@ const connected = (id: number): boolean => (read(id, KIND) & CONNECTED) !== 0
 
 const fullyActive = (document: number): boolean => documentState(document).browsingContext
 
-const listOf = (document: number): number[] => fullscreenLists.get(document) ?? []
+const listOf = (document: number): number[] => topLayerOf(document).filter((id) => fullscreenFlags.has(id))
 
 export const fullscreenElementOf = (document: number): number => listOf(document).at(-1) ?? 0
 
 export const isFullscreen = (id: number): boolean => listOf(ownerDocumentOf(id)).includes(id)
 
-export const fullscreenElements = (): number[] => [...fullscreenLists.values()].flat()
+export const fullscreenElements = (): number[] => [...fullscreenFlags]
 
 function containerOf(document: number): number {
   const R = documentRealms[document]
@@ -49,28 +45,17 @@ function queueEvent(R: Realm, document: number, type: string, element: number): 
 
 const readyCheck = (id: number): boolean => connected(id) && !isShowing(id)
 
-function fullscreenWithin(R: Realm, document: number, element: number): void {
+function fullscreenWithin(R: Realm, element: number): void {
   hidePopoversForTopLayer(R, element)
-  const list = listOf(document).filter((item) => item !== element)
-  list.push(element)
-  fullscreenLists.set(document, list)
-  stampTopLayer(element, true)
+  fullscreenFlags.add(element)
+  addToTopLayer(element)
   noteStateChange()
 }
 
 function unfullscreenElement(element: number): void {
-  for (const [document, list] of fullscreenLists) {
-    if (list.includes(element)) {
-      const rest = list.filter((item) => item !== element)
-      if (rest.length === 0) {
-        fullscreenLists.delete(document)
-      } else {
-        fullscreenLists.set(document, rest)
-      }
-    }
-  }
+  fullscreenFlags.delete(element)
   iframeFullscreen.delete(element)
-  stampTopLayer(element, false)
+  removeFromTopLayer(element)
   noteStateChange()
 }
 
@@ -166,9 +151,9 @@ export function fullyExitFullscreen(R: Realm, document: number): void {
 }
 
 export function removeDisconnectedFullscreen(): void {
-  for (const [document, list] of fullscreenLists) {
+  for (const [document, list] of topLayers()) {
     for (const element of list) {
-      if (!connected(element) || ownerDocumentOf(element) !== document) {
+      if (fullscreenFlags.has(element) && (!connected(element) || ownerDocumentOf(element) !== document)) {
         if (element === fullscreenElementOf(document)) {
           exitFullscreen(realmOfNode(document), document)
         } else {
@@ -192,9 +177,9 @@ export function runFullscreenSteps(R: Realm, document: number): void {
 }
 
 export function forgetFullscreen(ids: Iterable<number>): void {
-  if (fullscreenLists.size !== 0 || pendingEvents.size !== 0 || iframeFullscreen.size !== 0) {
+  if (fullscreenFlags.size !== 0 || pendingEvents.size !== 0 || iframeFullscreen.size !== 0) {
     for (const id of ids) {
-      fullscreenLists.delete(id)
+      fullscreenFlags.delete(id)
       pendingEvents.delete(id)
       iframeFullscreen.delete(id)
     }
@@ -248,7 +233,7 @@ function requestFullscreen(R: Realm, self: Platform): Promise<undefined> {
           if (element === id && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'iframe') {
             iframeFullscreen.add(id)
           }
-          fullscreenWithin(realmOfNode(element), elementDocument, element)
+          fullscreenWithin(realmOfNode(element), element)
           queueEvent(R, elementDocument, 'fullscreenchange', element)
         }
         resolve(undefined)

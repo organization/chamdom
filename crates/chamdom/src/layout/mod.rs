@@ -55,9 +55,11 @@ use taffy::{
     compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
-pub use self::fonts::FontSetup;
 pub(crate) use self::fonts::PrimaryMetrics;
 use self::fonts::TextContext;
+pub use self::fonts::{
+    FontSetup, derive_font_set, register_font, release_font, release_font_set, set_font_faces,
+};
 use self::paint::Drawable;
 use self::table::TableWrapper;
 use self::text_style::{
@@ -68,11 +70,6 @@ use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
 use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
-
-pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
-    FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    with_context(|context| context.register(family, data, descriptors))
-}
 
 pub fn font_set(setup: FontSetup) -> u32 {
     with_context(|context| context.font_set(setup))

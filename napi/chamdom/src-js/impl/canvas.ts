@@ -11,18 +11,18 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
 import { rect } from './geometry.ts'
-import { syncFontFaces } from './fonts.ts'
+import { fontAttributes, fontSetOf } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
 import { callUserObject, callbackRealm, reportException } from './events.ts'
 import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
-import { documentState, fontSet } from './document.ts'
+import { documentState } from './document.ts'
 import { parentOf } from './tree.ts'
+import { onNodesFreed } from './release.ts'
 import { queueTask } from './window.ts'
 import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
 
-const PATH_FLAG = 0x80000000
 const MAX_BITMAP_AREA = 268_435_456
 const COLOR_SPACES = ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear']
 
@@ -122,15 +122,24 @@ class ImageDataImpl extends StateImpl<ImageDataState> {}
 const released = new FinalizationRegistry<() => void>((release) => release())
 
 const contextHandles = new Map<number, number>()
+const handleElements = new Map<number, number>()
 const tainted = new Set<number>()
 const openLayers = new Set<number>()
 
+function bindContext(element: number, handle: number): void {
+  contextHandles.set(element, handle)
+  handleElements.set(handle, element)
+  binding.drawableSetContext(element, handle, true)
+}
+
 function taint(handle: number): void {
+  if (tainted.has(handle)) {
+    return
+  }
   tainted.add(handle)
-  for (const [element, owned] of contextHandles) {
-    if (owned === handle) {
-      binding.drawableSetContext(element, handle, false)
-    }
+  const element = handleElements.get(handle)
+  if (element !== undefined) {
+    binding.drawableSetContext(element, handle, false)
   }
 }
 
@@ -138,14 +147,14 @@ function untaint(handle: number): void {
   if (!tainted.delete(handle)) {
     return
   }
-  for (const [element, owned] of contextHandles) {
-    if (owned === handle) {
-      binding.drawableSetContext(element, handle, true)
-    }
+  const element = handleElements.get(handle)
+  if (element !== undefined) {
+    binding.drawableSetContext(element, handle, true)
   }
 }
 
 function releaseCanvas(handle: number): void {
+  handleElements.delete(handle)
   tainted.delete(handle)
   openLayers.delete(handle)
   binding.canvasRelease(handle)
@@ -217,19 +226,19 @@ function assertNoLayers(R: Realm, handle: number | undefined): void {
   }
 }
 
-export function forgetCanvases(ids: Uint32Array): void {
-  forgetPlaceholders(ids)
-  if (contextHandles.size === 0) {
+onNodesFreed((ids) => {
+  if (contextHandles.size === 0 && placeholders.size === 0) {
     return
   }
-  for (const id of ids) {
-    const handle = contextHandles.get(id)
+  for (let index = 0; index < ids.length; index++) {
+    placeholders.delete(ids[index])
+    const handle = contextHandles.get(ids[index])
     if (handle !== undefined) {
-      contextHandles.delete(id)
+      contextHandles.delete(ids[index])
       releaseCanvas(handle)
     }
   }
-}
+})
 
 function createContext(
   R: Realm,
@@ -250,8 +259,7 @@ function createContext(
     binding.canvasSetOpaque(handle)
   }
   if (element !== 0) {
-    contextHandles.set(element, handle)
-    binding.drawableSetContext(element, handle, true)
+    bindContext(element, handle)
   }
   const context = create(R, iface, Context2DImpl, [
     { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
@@ -303,7 +311,7 @@ const placeholders = new Map<number, { realm: Realm; state: OffscreenState }>()
 
 export function commitPlaceholders(R: Realm): void {
   for (const [id, { realm, state }] of placeholders) {
-    if (realm !== R || state.detached) {
+    if (realm !== R) {
       continue
     }
     if (canvasWidth(id) !== state.width) {
@@ -318,8 +326,7 @@ export function commitPlaceholders(R: Realm): void {
     let target = contextHandles.get(id)
     if (target === undefined) {
       target = binding.canvasCreate(state.width, state.height, 0)
-      contextHandles.set(id, target)
-      binding.drawableSetContext(id, target, true)
+      bindContext(id, target)
     }
     const image = binding.imageFromCanvas(state.handle)
     binding.canvasClearBitmap(target)
@@ -331,15 +338,6 @@ export function commitPlaceholders(R: Realm): void {
     } else {
       untaint(target)
     }
-  }
-}
-
-export function forgetPlaceholders(ids: Uint32Array): void {
-  if (placeholders.size === 0) {
-    return
-  }
-  for (const id of ids) {
-    placeholders.delete(id)
   }
 }
 
@@ -371,7 +369,6 @@ const HTMLCanvasElement = {
       height: canvasHeight(id),
       context: null,
       handle: 0,
-      detached: false,
       placeholder: id,
     }
     const offscreen = create(R, IFACE.OffscreenCanvas, OffscreenImpl, [state])
@@ -646,9 +643,6 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
   const offscreen = implOf(image, IFACE.OffscreenCanvas)
   if (offscreen !== null) {
     const state = offscreenState(offscreen)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (state.width === 0 || state.height === 0) {
       throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
     }
@@ -677,7 +671,6 @@ interface OffscreenState {
   height: number
   context: object | null
   handle: number
-  detached: boolean
   placeholder?: number
 }
 
@@ -728,37 +721,22 @@ function resizeOffscreen(state: OffscreenState): void {
 
 const OffscreenCanvas = {
   construct(R: Realm, newTarget: Function, width: number, height: number): object {
-    return create(
-      R,
-      IFACE.OffscreenCanvas,
-      OffscreenImpl,
-      [{ width, height, context: null, handle: 0, detached: false }],
-      newTarget,
-    )
+    return create(R, IFACE.OffscreenCanvas, OffscreenImpl, [{ width, height, context: null, handle: 0 }], newTarget)
   },
   get_width: (_: Realm, self: Platform) => offscreenState(self).width,
   set_width(R: Realm, self: Platform, value: number): void {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     state.width = value
     resizeOffscreen(state)
   },
   get_height: (_: Realm, self: Platform) => offscreenState(self).height,
   set_height(R: Realm, self: Platform, value: number): void {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     state.height = value
     resizeOffscreen(state)
   },
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (!['2d', 'webgl', 'webgl2', 'webgpu', 'bitmaprenderer'].includes(contextId)) {
       throw typeError(R, `'${contextId}' is not a valid context type.`)
     }
@@ -781,9 +759,6 @@ const OffscreenCanvas = {
   },
   transferToImageBitmap(R: Realm, self: Platform): object {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (state.context === null) {
       throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no rendering context.')
     }
@@ -795,10 +770,6 @@ const OffscreenCanvas = {
   convertToBlob(R: Realm, self: Platform): Promise<object> {
     const state = offscreenState(self)
     return new R.intrinsics.Promise((resolve, reject) => {
-      if (state.detached) {
-        reject(domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.'))
-        return
-      }
       if (state.width === 0 || state.height === 0) {
         reject(domException(R, 'IndexSizeError', 'The canvas has no pixels.'))
         return
@@ -859,8 +830,7 @@ const ImageBitmapRenderingContext = {
       releaseCanvas(previous)
     }
     const handle = binding.canvasCreate(source.width, source.height, 0)
-    contextHandles.set(id, handle)
-    binding.drawableSetContext(id, handle, true)
+    bindContext(id, handle)
     if (source.handle !== 0) {
       const { width, height } = source
       binding.canvasDrawImage(handle, source.handle, new Float64Array([0, 0, width, height, 0, 0, width, height]))
@@ -1218,7 +1188,7 @@ const textAccessors = Object.fromEntries(
 )
 
 function filterLength(token: string): number | null {
-  return /^[+-]?0+(\.0*)?$/.test(token) ? 0 : resolveSize(token, 10)
+  return /^[+-]?0+(\.0*)?$/.test(token) ? 0 : resolveSize(token, () => 10)
 }
 
 function splitTopLevel(value: string): string[] {
@@ -1574,7 +1544,7 @@ function setFilter(self: Platform, value: unknown): void {
   applyFilter(self, cssFilter(trimmed))
 }
 
-function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
+export function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
   return [width < 0 ? x + width : x, height < 0 ? y + height : y, Math.abs(width), Math.abs(height)]
 }
 
@@ -1603,18 +1573,6 @@ const SIZE_KEYWORDS: Record<string, number> = {
   'xxx-large': 48,
 }
 
-const STRETCH_KEYWORDS: Record<string, number> = {
-  'ultra-condensed': 50,
-  'extra-condensed': 62.5,
-  condensed: 75,
-  'semi-condensed': 87.5,
-  normal: 100,
-  'semi-expanded': 112.5,
-  expanded: 125,
-  'extra-expanded': 150,
-  'ultra-expanded': 200,
-}
-
 interface ResolvedFont {
   family: string
   size: number
@@ -1641,16 +1599,16 @@ function baseLineHeight(element: number, size: number): number {
   return Number.isFinite(parsed) ? parsed : size * 1.2
 }
 
-function resolveSize(value: string, base: number, lineHeight = base * 1.2): number | null {
+function resolveSize(value: string, base: () => number, lineHeight = (): number => base() * 1.2): number | null {
   const keyword = SIZE_KEYWORDS[value]
   if (keyword !== undefined) {
     return keyword
   }
   if (value === 'smaller') {
-    return base / 1.2
+    return base() / 1.2
   }
   if (value === 'larger') {
-    return base * 1.2
+    return base() * 1.2
   }
   const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(value)
   if (match === null) {
@@ -1659,19 +1617,19 @@ function resolveSize(value: string, base: number, lineHeight = base * 1.2): numb
   const number = Number(match[1])
   const unit = match[2].toLowerCase()
   if (unit === '%') {
-    return (number / 100) * base
+    return (number / 100) * base()
   }
   if (unit === 'em') {
-    return number * base
+    return number * base()
   }
   if (unit === 'ex' || unit === 'ch') {
-    return number * base * 0.5
+    return number * base() * 0.5
   }
   if (unit === 'rem') {
     return number * 16
   }
   if (unit === 'lh') {
-    return number * lineHeight
+    return number * lineHeight()
   }
   if (unit === 'rlh') {
     return number * 16 * 1.2
@@ -1680,40 +1638,54 @@ function resolveSize(value: string, base: number, lineHeight = base * 1.2): numb
   return factor === undefined ? null : number * factor
 }
 
+type FontLonghands = Record<'family' | 'size' | 'weight' | 'style' | 'stretch' | 'caps', string>
+
+const parsedFonts = new Map<string, FontLonghands | null>()
+
+function parseFont(context: number, value: string): FontLonghands | null {
+  const key = `${context}\u0000${value}`
+  let parsed = parsedFonts.get(key)
+  if (parsed === undefined) {
+    const block = /^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)
+      ? null
+      : binding.styleSet(context, 0, '', 'font', value, false)
+    const longhand = (name: string): string => binding.styleValue(context, block!, name)
+    parsed =
+      block === null
+        ? null
+        : {
+            family: longhand('font-family'),
+            size: longhand('font-size'),
+            weight: longhand('font-weight'),
+            style: longhand('font-style'),
+            stretch: longhand('font-stretch'),
+            caps: longhand('font-variant-caps'),
+          }
+    if (parsedFonts.size > 256) {
+      parsedFonts.clear()
+    }
+    parsedFonts.set(key, parsed)
+  }
+  return parsed
+}
+
 function resolveFont(context: number, element: number, value: string): ResolvedFont | null {
-  if (/^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)) {
+  const parsed = parseFont(context, value)
+  if (parsed === null) {
     return null
   }
-  const block = binding.styleSet(context, 0, '', 'font', value, false)
-  if (block === null) {
-    return null
-  }
-  const longhand = (name: string): string => binding.styleValue(context, block, name)
-  const base = baseFontSize(element)
-  const size = resolveSize(longhand('font-size'), base, baseLineHeight(element, base))
+  const base = (): number => baseFontSize(element)
+  const size = resolveSize(parsed.size, base, () => baseLineHeight(element, base()))
   if (size === null || !Number.isFinite(size)) {
     return null
   }
-  const family = longhand('font-family')
-  const weightText = longhand('font-weight')
-  const weight =
-    weightText === 'bold' || weightText === 'bolder'
-      ? 700
-      : weightText === 'lighter'
-        ? 100
-        : weightText === 'normal' || weightText === ''
-          ? 400
-          : Number(weightText)
-  const styleText = longhand('font-style')
-  const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
-  const stretchText = longhand('font-stretch')
-  const stretch = STRETCH_KEYWORDS[stretchText] ?? (Number.parseFloat(stretchText) || 100)
-  const caps = longhand('font-variant-caps')
+  const { family, caps } = parsed
+  const [weight, style, stretch] = fontAttributes(parsed.weight, parsed.style, parsed.stretch)
   const parts = [
-    style === 0 ? '' : styleText,
+    style === 0 ? '' : parsed.style,
     caps === 'normal' || caps === '' ? '' : caps,
-    weight === 400 ? '' : weightText,
-    stretchText === 'normal' || stretchText === '' || stretchText === '100%' ? '' : stretchText,
+    weight === 400 ? '' : parsed.weight,
+    parsed.stretch === 'normal' || parsed.stretch === '' || parsed.stretch === '100%' ? '' : parsed.stretch,
     `${Number(size.toFixed(6))}px`,
     family,
   ]
@@ -1739,14 +1711,12 @@ const ALIGN = ['start', 'end', 'left', 'right', 'center']
 const BASELINE = ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom']
 
 function spacing(value: string, size: number): number {
-  const parsed = resolveSize(value, size)
+  const parsed = resolveSize(value, () => size)
   return parsed ?? 0
 }
 
 function textValues(R: Realm, state: ContextState): { family: string; values: Float64Array } {
-  if (R.document !== 0) {
-    syncFontFaces(R.document)
-  }
+  const fonts = fontSetOf(R, state.element === 0 ? R.document : ownerDocumentOf(state.element))
   const font = currentFont(R, state)
   const text = state.styles.text
   let rtl = text.direction === 'rtl'
@@ -1766,7 +1736,7 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
       spacing(text.letterSpacing, font.size),
       spacing(text.wordSpacing, font.size),
       text.fontKerning === 'none' ? 1 : 0,
-      fontSet(R.fonts),
+      fonts,
     ]),
   }
 }

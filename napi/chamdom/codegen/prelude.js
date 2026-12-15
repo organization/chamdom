@@ -175,6 +175,27 @@ function $callbackInterface(value, context) {
   return value
 }
 
+function $unshared(value, context) {
+  if (H.sharedView(value)) {
+    throw new TypeError(`${context} is backed by a SharedArrayBuffer.`)
+  }
+  return value
+}
+
+function $buffer(value, name, shared, context) {
+  if (H.bufferKind(value) !== name) {
+    throw new TypeError(`${context} is not of type '${name}'.`)
+  }
+  return shared ? value : $unshared(value, context)
+}
+
+function $bigint(value, context) {
+  if (typeof value === 'number') {
+    throw new TypeError(`${context} is not a BigInt.`)
+  }
+  return BigInt(value)
+}
+
 function $iface(value, start, end, name, context) {
   if (H.target(value, start, end) === null) {
     throw new TypeError(`${context} is not of type '${name}'.`)
@@ -231,8 +252,21 @@ function $array(value) {
   return $isArray(value) && $getPrototypeOf(value) === $ArrayPrototype ? value : Array.from(value)
 }
 
+const $frozenCopies = new WeakMap()
+
 function $frozen(value) {
-  return Object.isFrozen(value) && $getPrototypeOf(value) === $ArrayPrototype ? value : $freeze(Array.from(value))
+  if (!Object.isFrozen(value)) {
+    return $freeze(Array.from(value))
+  }
+  if ($getPrototypeOf(value) === $ArrayPrototype) {
+    return value
+  }
+  let copy = $frozenCopies.get(value)
+  if (copy === undefined) {
+    copy = $freeze(Array.from(value))
+    $frozenCopies.set(value, copy)
+  }
+  return copy
 }
 
 function $dictionaryBase(value, context) {
@@ -254,19 +288,21 @@ function $isArrayIndex(key) {
 }
 
 function $legacyHandler(spec) {
-  const visible = (target, key) => {
-    if (typeof key !== 'string' || spec.names === undefined || $hasOwn(target, key)) {
-      return false
+  const shadowed = (target, key) => {
+    if ($hasOwn(target, key)) {
+      return true
     }
     if (!spec.overrideBuiltins) {
       for (let proto = $getPrototypeOf(target); proto !== null; proto = $getPrototypeOf(proto)) {
         if ($hasOwn(proto, key)) {
-          return false
+          return true
         }
       }
     }
-    return spec.names(target).includes(key)
+    return false
   }
+  const visible = (target, key) =>
+    typeof key === 'string' && spec.names !== undefined && !shadowed(target, key) && spec.names(target).includes(key)
   const own = (target, key, ignoreNamed) => {
     if (spec.length !== undefined && $isArrayIndex(key)) {
       const index = Number(key)
@@ -372,17 +408,19 @@ function $legacyHandler(spec) {
       if (
         typeof key === 'string' &&
         spec.names !== undefined &&
-        spec.names(target).includes(key) &&
-        !spec.overrideBuiltins
+        spec.unforgeable?.includes(key) !== true &&
+        (spec.overrideBuiltins || !$hasOwn(target, key))
       ) {
-        if (spec.setNamed === undefined) {
+        if (spec.setNamed !== undefined) {
+          if (!$hasOwn(descriptor, 'value') && !$hasOwn(descriptor, 'writable')) {
+            return false
+          }
+          spec.setNamed(target, key, descriptor.value)
+          return true
+        }
+        if (spec.names(target).includes(key)) {
           return false
         }
-        if (!$hasOwn(descriptor, 'value')) {
-          return false
-        }
-        spec.setNamed(target, key, descriptor.value)
-        return true
       }
       return Reflect.defineProperty(target, key, descriptor)
     },
@@ -400,26 +438,24 @@ function $legacyHandler(spec) {
       return Reflect.deleteProperty(target, key)
     },
     ownKeys(target) {
-      const keys = []
+      const keys = new Set()
       if (spec.length !== undefined) {
         const length = spec.length(target)
         for (let i = 0; i < length; i++) {
-          keys.push(`${i}`)
+          keys.add(`${i}`)
         }
       }
       if (spec.names !== undefined) {
         for (const name of spec.names(target)) {
-          if (visible(target, name) && !keys.includes(name)) {
-            keys.push(name)
+          if (!shadowed(target, name)) {
+            keys.add(name)
           }
         }
       }
       for (const key of $ownKeys(target)) {
-        if (!keys.includes(key)) {
-          keys.push(key)
-        }
+        keys.add(key)
       }
-      return keys
+      return Array.from(keys)
     },
     preventExtensions() {
       return false
@@ -439,7 +475,7 @@ function $pairIterator(name, pairs) {
         if (current === undefined) {
           throw new TypeError(`next called on an object that is not a ${name} iterator.`)
         }
-        const list = pairs(current.target)
+        const list = (current.list ??= pairs(current.target))
         if (current.index >= list.length) {
           return { value: undefined, done: true }
         }
@@ -454,7 +490,7 @@ function $pairIterator(name, pairs) {
   $defineProperty(prototype, $toStringTag, { value: `${name} Iterator`, configurable: true })
   return (target, kind) => {
     const iterator = $create(prototype)
-    state.set(iterator, { target, kind, index: 0 })
+    state.set(iterator, { target, kind, index: 0, list: undefined })
     return iterator
   }
 }
