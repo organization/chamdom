@@ -2,7 +2,7 @@ import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { linkOriginClean, linkSheetURL } from '../loader.ts'
 import { check, domException } from '../errors.ts'
 import { binding, elementLocalName, isConnected } from '../native.ts'
-import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
+import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
@@ -825,7 +825,22 @@ interface ContainerQueryListState {
 
 class ContainerQueryListImpl extends EventTargetStateImpl<ContainerQueryListState> {}
 
-const containerLists = new WeakMap<Realm, object[]>()
+interface ContainerEntry {
+  list: WeakRef<object>
+  held: object | undefined
+}
+
+const containerLists = new WeakMap<Realm, Set<ContainerEntry>>()
+
+function listened(list: object): boolean {
+  const listeners = EventTargetImpl.peekListeners(Platform.unwrap(list) as EventTargetImpl)?.values() ?? []
+  for (const entries of listeners) {
+    if (entries.some((listener) => !listener.removed)) {
+      return true
+    }
+  }
+  return false
+}
 
 const containerState = (self: Platform): ContainerQueryListState =>
   EventTargetStateImpl.state(self as ContainerQueryListImpl)
@@ -840,7 +855,14 @@ function containerMatches(state: ContainerQueryListState): boolean {
 
 export function reportContainerChanges(R: Realm): void {
   const changed: object[] = []
-  for (const list of containerLists.get(R) ?? []) {
+  const lists = containerLists.get(R)
+  for (const entry of lists ?? []) {
+    const list = entry.list.deref()
+    if (list === undefined) {
+      lists!.delete(entry)
+      continue
+    }
+    entry.held = listened(list) ? list : undefined
     const state = containerState(Platform.unwrap(list)!)
     if (!documentState(ownerDocumentOf(state.element)).browsingContext) {
       continue
@@ -865,13 +887,13 @@ function matchContainer(R: Realm, self: Platform, query: string): object {
   const element = idOfSelf(self)
   const state = { element, query: binding.containerQueryText(ownerDocumentOf(element), query), matches: false }
   state.matches = containerMatches(state)
-  const list = create(R, IFACE.ContainerQueryList, ContainerQueryListImpl, [state])
+  const list = tie(create(R, IFACE.ContainerQueryList, ContainerQueryListImpl, [state]), element)
   let lists = containerLists.get(R)
   if (lists === undefined) {
-    lists = []
+    lists = new Set()
     containerLists.set(R, lists)
   }
-  lists.push(list)
+  lists.add({ list: new WeakRef(list), held: list })
   return list
 }
 
