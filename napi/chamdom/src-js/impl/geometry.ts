@@ -31,7 +31,7 @@ import { type SvgLayout, outerSvg, svgHits, svgLayout, svgTextRects } from './sv
 import { loadImports } from './style.ts'
 import { cancelFrame, forgetScrollEnd, noteScroll, requestFrame } from './rendering.ts'
 import { onNodesFreed } from './release.ts'
-import { percentDecode, scrolled } from './window.ts'
+import { percentDecodeText, scrolled } from './window.ts'
 import {
   firstChildOf,
   following,
@@ -1017,7 +1017,7 @@ function indicatedElement(document: number, fragment: string): number {
 export function scrollToFragment(R: Realm, document: number, fragment: string): void {
   let target = indicatedElement(document, fragment)
   if (target === 0) {
-    const decoded = percentDecode(fragment)
+    const decoded = percentDecodeText(fragment)
     target = decoded === fragment ? 0 : indicatedElement(document, decoded)
     if (target === 0 && (fragment === '' || decoded.toLowerCase() === 'top')) {
       ;(hooks.defaultView(document) as { scrollTo(x: number, y: number): void } | null)?.scrollTo(0, 0)

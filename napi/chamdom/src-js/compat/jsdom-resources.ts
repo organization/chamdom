@@ -8,7 +8,15 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 
 import { decodeDataUrl } from '../impl/fetch.ts'
 import type { SocketResponse } from '../impl/websocket.ts'
-import { BAD_PORTS, type CookieAccess } from '../redirects.ts'
+import {
+  BAD_PORTS,
+  type CookieStore,
+  type RequestBody,
+  type ResourceFetcher,
+  type StreamedResource,
+  requestCookies,
+  storeCookies,
+} from '../redirects.ts'
 
 export type ResponseHeaders = Record<string, string | string[]>
 
@@ -36,7 +44,7 @@ export interface DispatchOptions {
   method?: string
   headers?: Record<string, string>
   body?: unknown
-  opaque?: { element?: object | null; url?: string; credentials?: boolean }
+  opaque?: { element?: object | null; url?: string }
   [option: string]: unknown
 }
 
@@ -55,8 +63,6 @@ export interface Fetched {
   body: ReadableStream<Uint8Array>
 }
 
-const MAX_REDIRECTS = 20
-
 const DECODERS: Record<string, () => Transform> = {
   gzip: createGunzip,
   'x-gzip': createGunzip,
@@ -69,16 +75,8 @@ const DECODERS: Record<string, () => Transform> = {
 export const first = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value
 
-const hasHeader = (headers: Record<string, string>, name: string): boolean =>
+export const hasHeader = (headers: Record<string, string>, name: string): boolean =>
   Object.keys(headers).some((key) => key.toLowerCase() === name.toLowerCase())
-
-function deleteHeaders(headers: Record<string, string>, names: string[]): void {
-  for (const key of Object.keys(headers)) {
-    if (names.includes(key.toLowerCase())) {
-      delete headers[key]
-    }
-  }
-}
 
 function headersOf(headers: Headers): ResponseHeaders {
   const result: ResponseHeaders = Object.fromEntries(headers)
@@ -379,7 +377,6 @@ function globalDispatcher(): Dispatcher {
 
 export function createDispatch(
   dispatcher: Dispatcher | undefined,
-  cookies: CookieAccess,
   userAgent: string,
   interceptors: Interceptor[],
 ): Dispatch {
@@ -394,162 +391,6 @@ export function createDispatch(
     Accept: '*/*',
     'Accept-Encoding': 'gzip, deflate',
   }
-
-  const follow = (start: URL, options: DispatchOptions, handler: Handler): void => {
-    const context = { finalURL: start.href }
-    const headers = { ...options.headers }
-    const credentials = options.opaque?.credentials !== false
-    let method = options.method ?? 'GET'
-    let body = options.body ?? null
-    let transport: Controller | undefined
-    const hops: Controller[] = []
-    const cancelled = (): Controller | undefined => hops.find((hop) => hop.aborted)
-    const controller: Controller = {
-      abort: (reason) => transport!.abort(reason),
-      pause: () => transport!.pause(),
-      resume: () => transport!.resume(),
-      get paused() {
-        return transport!.paused
-      },
-      get aborted() {
-        return transport!.aborted
-      },
-      get reason() {
-        return transport!.reason
-      },
-    }
-    const fail = (error: unknown): void => handler.onResponseError?.(transport === undefined ? null : controller, error)
-
-    const request = (url: URL, redirects: number): void => {
-      context.finalURL = url.href
-      const requestHeaders = { ...headers }
-      for (const [name, value] of Object.entries(defaults)) {
-        if (!hasHeader(requestHeaders, name)) {
-          requestHeaders[name] = value
-        }
-      }
-      const cookie = credentials ? cookies.get(url.href) : ''
-      if (cookie !== '') {
-        requestHeaders.Cookie = cookie
-      }
-      let phase: 'head' | 'body' | 'done' = 'head'
-      const storeCookies = (responseHeaders: ResponseHeaders): void => {
-        if (credentials) {
-          for (const value of [responseHeaders['set-cookie'] ?? []].flat()) {
-            cookies.set(url.href, value)
-          }
-        }
-      }
-      const redirect = (status: number, location: string): void => {
-        let target: URL
-        try {
-          target = new URL(location, url)
-        } catch {
-          fail(new TypeError('Invalid redirect URL'))
-          return
-        }
-        if (!location.includes('#')) {
-          target.hash = start.hash
-        }
-        if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-          fail(new Error('Cannot redirect to non-HTTP(S) URL'))
-          return
-        }
-        if (redirects >= MAX_REDIRECTS) {
-          fail(new Error(`Too many redirects (max ${MAX_REDIRECTS})`))
-          return
-        }
-        if (
-          ((status === 301 || status === 302) && method === 'POST') ||
-          (status === 303 && method !== 'GET' && method !== 'HEAD')
-        ) {
-          method = 'GET'
-          body = null
-          deleteHeaders(headers, ['content-encoding', 'content-language', 'content-location', 'content-type'])
-        }
-        if (target.origin !== url.origin) {
-          deleteHeaders(headers, ['authorization'])
-        }
-        queueMicrotask(() => request(target, redirects + 1))
-      }
-      try {
-        hop(
-          {
-            ...options,
-            origin: url.origin,
-            path: url.pathname + url.search,
-            query: null,
-            method,
-            headers: requestHeaders,
-            body,
-            opaque: { ...options.opaque, url: url.href },
-          },
-          {
-            onRequestStart(next) {
-              const earlier = cancelled()
-              transport = next
-              hops.push(next)
-              if (hops.length === 1) {
-                handler.onRequestStart?.(controller, context)
-              } else if (earlier !== undefined) {
-                next.abort(earlier.reason)
-              }
-            },
-            onRequestUpgrade(_, status, responseHeaders, socket) {
-              phase = 'done'
-              storeCookies(responseHeaders)
-              handler.onRequestUpgrade?.(controller, status, responseHeaders, socket)
-            },
-            onResponseStart(next, status, responseHeaders, statusText) {
-              const earlier = cancelled()
-              if (earlier !== undefined) {
-                phase = 'done'
-                if (earlier !== next) {
-                  next.abort(earlier.reason)
-                }
-                fail(earlier.reason)
-                return
-              }
-              storeCookies(responseHeaders)
-              const location = first(responseHeaders.location)
-              if (status >= 300 && status < 400 && location !== undefined && options.upgrade === undefined) {
-                phase = 'done'
-                redirect(status, location)
-                return
-              }
-              phase = 'body'
-              handler.onResponseStart?.(controller, status, responseHeaders, statusText ?? '')
-            },
-            onResponseData(next, chunk) {
-              if (phase === 'body' && !next.aborted) {
-                handler.onResponseData?.(controller, chunk)
-              }
-            },
-            onResponseEnd(next, trailers) {
-              if (phase === 'body') {
-                phase = 'done'
-                if (next.aborted) {
-                  fail(next.reason)
-                } else {
-                  handler.onResponseEnd?.(controller, trailers)
-                }
-              }
-            },
-            onResponseError(_, error) {
-              if (phase !== 'done') {
-                phase = 'done'
-                fail(error)
-              }
-            },
-          },
-        )
-      } catch (error) {
-        fail(error)
-      }
-    }
-    request(start, 0)
-  }
-
   return (options, handler) => {
     const href = options.opaque?.url ?? `${options.origin}${options.path}`
     let url: URL
@@ -559,16 +400,15 @@ export function createDispatch(
       handler.onResponseError?.(null, new TypeError(`Invalid URL: ${href}`))
       return false
     }
-    const context = { finalURL: url.href }
     if (url.protocol === 'data:') {
       const data = decodeDataUrl(url.href)
       if (data === null) {
         handler.onResponseError?.(null, new TypeError('Invalid data: URL'))
         return false
       }
-      sendStream(handler, Readable.from([data.bytes]), 200, 'OK', { 'content-type': data.type }, context)
+      sendStream(handler, Readable.from([data.bytes]), 200, 'OK', { 'content-type': data.type })
     } else if (url.protocol === 'file:') {
-      sendStream(handler, createReadStream(fileURLToPath(url)), 200, 'OK', {}, context)
+      sendStream(handler, createReadStream(fileURLToPath(url)), 200, 'OK', {})
     } else if (url.protocol === 'blob:') {
       const blob = resolveObjectURL(url.href)
       if (blob === undefined) {
@@ -576,41 +416,65 @@ export function createDispatch(
         return false
       }
       const stream = Readable.fromWeb(blob.stream() as NodeReadableStream<Uint8Array>)
-      sendStream(handler, stream, 200, 'OK', { 'content-type': blob.type }, context)
+      sendStream(handler, stream, 200, 'OK', { 'content-type': blob.type })
     } else if (url.port !== '' && BAD_PORTS.has(Number(url.port))) {
       handler.onResponseError?.(null, new Error(`URL uses a disallowed port: ${url.port}`))
       return false
     } else {
-      follow(url, options, handler)
+      const headers = { ...options.headers }
+      for (const [name, value] of Object.entries(defaults)) {
+        if (!hasHeader(headers, name)) {
+          headers[name] = value
+        }
+      }
+      try {
+        hop(
+          {
+            ...options,
+            origin: url.origin,
+            path: url.pathname + url.search,
+            query: null,
+            headers,
+            opaque: { ...options.opaque, url: url.href },
+          },
+          handler,
+        )
+      } catch (error) {
+        handler.onResponseError?.(null, error)
+      }
     }
     return true
   }
 }
 
-export function send(
+export async function send(
   dispatch: Dispatch,
   url: string,
   init: {
     method?: string
     headers?: Record<string, string>
-    body?: unknown
+    body?: RequestBody | null
     element?: object | null
-    credentials?: boolean
     signal?: AbortSignal | null
   },
 ): Promise<Fetched> {
+  const { signal } = init
+  const body =
+    init.body instanceof Uint8Array
+      ? init.body
+      : init.body === undefined || init.body === null
+        ? null
+        : new Uint8Array(await init.body.arrayBuffer())
   return new Promise((resolve, reject) => {
-    const { signal } = init
     if (signal?.aborted) {
       reject(signal.reason)
       return
     }
     const parsed = new URL(url)
     let transport: Controller | undefined
-    let context: { finalURL?: string } = {}
     let open = true
     let sink!: ReadableStreamDefaultController<Uint8Array>
-    const body = new ReadableStream<Uint8Array>({
+    const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
         sink = controller
       },
@@ -626,13 +490,12 @@ export function send(
         path: parsed.pathname + parsed.search,
         method: init.method ?? 'GET',
         headers: init.headers ?? {},
-        body: init.body ?? null,
-        opaque: { element: init.element ?? null, url, credentials: init.credentials },
+        body,
+        opaque: { element: init.element ?? null, url },
       },
       {
-        onRequestStart(controller, ctx) {
+        onRequestStart(controller) {
           transport = controller
-          context = (ctx ?? {}) as typeof context
           if (signal?.aborted) {
             controller.abort(signal.reason)
           } else {
@@ -640,7 +503,7 @@ export function send(
           }
         },
         onResponseStart: (_, status, headers, statusText) =>
-          resolve({ status, statusText: statusText ?? '', headers, url: context.finalURL ?? url, body }),
+          resolve({ status, statusText: statusText ?? '', headers, url, body: stream }),
         onResponseData(_, chunk) {
           if (open) {
             sink.enqueue(chunk)
@@ -665,6 +528,25 @@ export function send(
     )
   })
 }
+
+export const dispatchFetcher =
+  (dispatch: Dispatch, cookies: CookieStore): ((...args: Parameters<ResourceFetcher>) => Promise<StreamedResource>) =>
+  async (url, element, signal, request) => {
+    const store = request.credentials === 'include' ? cookies : undefined
+    const headers = { ...request.headers }
+    requestCookies(store, url, headers)
+    const response = await send(dispatch, url, { method: request.method, headers, body: request.body, element, signal })
+    const pairs = headerPairs(response.headers)
+    storeCookies(store, url, pairs)
+    return {
+      body: response.body,
+      status: response.status,
+      statusText: response.statusText,
+      headers: pairs,
+      urls: [url],
+      contentType: first(response.headers['content-type']),
+    }
+  }
 
 export function upgrade(
   dispatch: Dispatch,
@@ -705,15 +587,6 @@ export function upgrade(
       },
     )
   })
-}
-
-export async function readAll(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = body.getReader()
-  const chunks: Uint8Array[] = []
-  for (let read = await reader.read(); !read.done; read = await reader.read()) {
-    chunks.push(read.value)
-  }
-  return Buffer.concat(chunks)
 }
 
 export function headerPairs(headers: ResponseHeaders): [string, string][] {

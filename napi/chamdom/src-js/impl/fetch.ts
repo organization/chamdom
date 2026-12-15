@@ -1,19 +1,38 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer'
+import { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { isAnyArrayBuffer } from 'node:util/types'
 
+import { domException } from '../errors.ts'
+import { documentOrigin } from '../loader.ts'
 import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentState, originOf } from './document.ts'
+import { baseURL } from './document.ts'
+import { abortState } from './events.ts'
+import { IFACE } from '../generated/ids.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
-import { formBoundary, multipart } from './form-encoding.ts'
+import { formBoundary, multipartBlob } from './form-encoding.ts'
 import { formDataEntries } from './submission.ts'
-import { type CookieAccess, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
+import {
+  type FetchRequest,
+  type ResourceBody,
+  type StreamedResource,
+  cancelBody,
+  fetchWithModes,
+  networkFetcher,
+  readBody,
+  responseHeaders,
+} from '../redirects.ts'
 import { queueTask } from './window.ts'
 
-export const httpCookies = (R: Realm): CookieAccess | undefined =>
-  R.cookies === undefined
-    ? undefined
-    : { get: (url) => R.cookies!.get(url, true), set: (url, value) => R.cookies!.set(url, value, true) }
+export const fetchNetwork = (
+  R: Realm,
+  url: string,
+  request: FetchRequest,
+  signal: AbortSignal,
+): Promise<StreamedResource | null> =>
+  fetchWithModes(networkFetcher(R.fetchNetwork, R.cookies), () =>
+    R.document === 0 ? 'null' : documentOrigin(R.document),
+  )(url, null, signal, request)
 
 const TYPES: Record<string, string> = {
   png: 'image/png',
@@ -41,15 +60,21 @@ export function decodeDataUrl(url: string): { bytes: Uint8Array; type: string } 
   if (comma === -1) {
     return null
   }
-  const header = url.slice(5, comma)
+  const header = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
   const body = url.slice(comma + 1)
-  const base64 = /;base64$/i.test(header)
-  const type = (base64 ? header.slice(0, -7) : header).split(';')[0] || 'text/plain'
+  const base64 = /; *base64$/i.test(header)
+  let type = base64 ? header.replace(/; *base64$/i, '') : header
+  if (type.startsWith(';')) {
+    type = `text/plain${type}`
+  }
+  if (!/^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+[\t\n\f\r ]*(;|$)/i.test(type)) {
+    type = 'text/plain;charset=US-ASCII'
+  }
   const bytes = percentDecode(body)
   return { bytes: base64 ? Buffer.from(Buffer.from(bytes).toString('latin1'), 'base64') : bytes, type }
 }
 
-function percentDecode(value: string): Uint8Array {
+export function percentDecode(value: string): Uint8Array {
   const input = Buffer.from(value)
   const bytes: number[] = []
   for (let index = 0; index < input.length; index++) {
@@ -100,60 +125,116 @@ function extractBody(body: unknown): ExtractedBody {
   if (body instanceof URLSearchParams) {
     return extracted(Buffer.from(body.toString(), 'utf8'), 'application/x-www-form-urlencoded;charset=UTF-8')
   }
+  if (body instanceof ReadableStream) {
+    return { bytes: readBody(body as ReadableStream<Uint8Array>), type: null }
+  }
   const target = typeof body === 'object' ? Platform.unwrap(body) : null
   const entries = target === null ? null : formDataEntries(target)
-  if (entries !== null) {
-    const boundary = formBoundary()
-    return {
-      bytes: multipart(entries, 'UTF-8', boundary).then((encoded) => encoded.body),
-      type: `multipart/form-data; boundary=${boundary}`,
-    }
-  }
-  const blob = hostBlobOf(body as object)
+  const boundary = formBoundary()
+  const blob = entries === null ? hostBlobOf(body as object) : multipartBlob(entries, 'UTF-8', boundary)
   return {
     bytes: blob.arrayBuffer().then((buffer) => new Uint8Array(buffer)),
-    type: blob.type === '' ? null : blob.type,
+    type: entries !== null ? `multipart/form-data; boundary=${boundary}` : blob.type === '' ? null : blob.type,
   }
 }
 
+const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304])
+const NORMALIZED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'])
+
+const streamOf = (body: ResourceBody): ReadableStream<Uint8Array> =>
+  body instanceof ReadableStream
+    ? body
+    : (NodeReadableStream.from(body instanceof Uint8Array ? [body] : body) as ReadableStream<Uint8Array>)
+
+function followSignal(value: unknown, controller: AbortController): void {
+  const target = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
+  if (target !== null && Platform.iface(target) === IFACE.AbortSignal) {
+    const state = abortState(target)
+    if (state.aborted) {
+      controller.abort(state.reason)
+    } else {
+      state.algorithms.push(() => controller.abort(state.reason))
+    }
+  } else if (value instanceof AbortSignal) {
+    if (value.aborted) {
+      controller.abort(value.reason)
+    } else {
+      value.addEventListener('abort', () => controller.abort(value.reason), { once: true })
+    }
+  }
+}
+
+interface RequestLike {
+  url?: unknown
+  method?: string
+  headers?: HeadersInit
+  mode?: RequestMode
+  credentials?: RequestCredentials
+  signal?: unknown
+  body?: unknown
+  arrayBuffer?: () => Promise<ArrayBuffer>
+}
+
 export function fetchGlobals(R: Realm): Record<string, unknown> {
+  let fromResource!: (resource: StreamedResource, credentials: string, method: string) => Response
+
   class Response {
-    #body: Promise<Uint8Array>
-    #stream: ReadableStream<Uint8Array> | null
-    readonly #type: string
-    readonly #url: string
-    readonly #status: number
-    readonly #statusText: string
-    readonly #headers: Headers
+    #stream: ReadableStream<Uint8Array> | null = null
+    #type = 'default'
+    #url = ''
+    #redirected = false
+    #status: number
+    #statusText: string
+    #headers: Headers
     #used = false
 
-    constructor(body: unknown = null, init: ResponseInit = {}, url = '') {
+    static {
+      fromResource = (resource, credentials, method) => {
+        const response = new Response()
+        const opaque = resource.tainting === 'opaque'
+        const status = opaque ? 0 : (resource.status ?? 200)
+        response.#type = resource.tainting ?? 'basic'
+        response.#url = opaque ? '' : (resource.urls?.at(-1) ?? '').replace(/#.*$/, '')
+        response.#redirected = !opaque && (resource.urls?.length ?? 1) > 1
+        response.#status = status
+        response.#statusText = opaque ? '' : (resource.statusText ?? '')
+        response.#headers = new Headers(responseHeaders(resource.headers ?? [], resource.tainting, credentials))
+        if (opaque || method === 'HEAD' || NULL_BODY_STATUSES.has(status)) {
+          cancelBody(resource.body)
+        } else {
+          response.#stream = streamOf(resource.body)
+        }
+        return response
+      }
+    }
+
+    constructor(body: unknown = null, init: ResponseInit = {}) {
       const status = init.status ?? 200
       if (status < 200 || status > 599) {
         throw new R.intrinsics.RangeError(`The status ${status} is outside the range [200, 599].`)
       }
+      this.#headers = new Headers(init.headers)
+      this.#status = status
+      this.#statusText = init.statusText ?? ''
+      if (body === null || body === undefined) {
+        return
+      }
       const extractedBody = extractBody(body)
-      this.#body = extractedBody.bytes
+      if (extractedBody.type !== null && !this.#headers.has('content-type')) {
+        this.#headers.set('content-type', extractedBody.type)
+      }
       this.#stream =
-        body === null || body === undefined
-          ? null
+        body instanceof ReadableStream
+          ? (body as ReadableStream<Uint8Array>)
           : new ReadableStream<Uint8Array>(
               {
                 pull: async (controller) => {
-                  controller.enqueue(await this.#consume())
+                  controller.enqueue(await extractedBody.bytes)
                   controller.close()
                 },
               },
               { highWaterMark: 0 },
             )
-      this.#headers = new Headers(init.headers)
-      if (extractedBody.type !== null && !this.#headers.has('content-type')) {
-        this.#headers.set('content-type', extractedBody.type)
-      }
-      this.#type = this.#headers.get('content-type') ?? ''
-      this.#status = status
-      this.#statusText = init.statusText ?? ''
-      this.#url = url
     }
 
     get ok(): boolean {
@@ -177,11 +258,11 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
     }
 
     get type(): string {
-      return 'basic'
+      return this.#type
     }
 
     get redirected(): boolean {
-      return false
+      return this.#redirected
     }
 
     get body(): ReadableStream<Uint8Array> | null {
@@ -197,128 +278,148 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
         return R.intrinsics.Promise.reject(new R.intrinsics.TypeError('The body has already been used.'))
       }
       this.#used = true
-      return R.intrinsics.Promise.resolve(this.#body)
+      return R.intrinsics.Promise.resolve(this.#stream === null ? new Uint8Array() : readBody(this.#stream))
     }
 
     arrayBuffer(): Promise<ArrayBuffer> {
-      return this.#consume().then(
-        (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
-      )
+      return this.#consume().then((bytes) => new R.intrinsics.Uint8Array(bytes).buffer)
     }
 
     bytes(): Promise<Uint8Array> {
-      return this.#consume().then((bytes) => new Uint8Array(bytes))
+      return this.#consume().then((bytes) => new R.intrinsics.Uint8Array(bytes))
     }
 
     text(): Promise<string> {
-      return this.#consume().then((bytes) => Buffer.from(bytes).toString('utf8'))
+      return this.#consume().then((bytes) => new TextDecoder().decode(bytes))
     }
 
     json(): Promise<unknown> {
-      return this.text().then((text) => JSON.parse(text) as unknown)
+      return this.text().then((text) => R.intrinsics.JSON.parse(text) as unknown)
     }
 
     blob(): Promise<object> {
-      return this.#consume().then((bytes) => createBlob(R, new HostBlob([Buffer.from(bytes)], { type: this.#type })))
+      return this.#consume().then((bytes) =>
+        createBlob(R, new HostBlob([Buffer.from(bytes)], { type: this.#headers.get('content-type') ?? '' })),
+      )
     }
 
     clone(): Response {
       if (this.#used) {
         throw new R.intrinsics.TypeError('The body has already been used.')
       }
-      const copy = new Response(
-        null,
-        { status: this.#status, statusText: this.#statusText, headers: this.#headers },
-        this.#url,
-      )
-      copy.#body = this.#body
+      const copy = new Response()
+      copy.#type = this.#type
+      copy.#url = this.#url
+      copy.#redirected = this.#redirected
+      copy.#status = this.#status
+      copy.#statusText = this.#statusText
+      copy.#headers = new Headers(this.#headers)
+      if (this.#stream !== null) {
+        ;[this.#stream, copy.#stream] = this.#stream.tee()
+      }
       return copy
     }
   }
 
-  async function fetchNetwork(url: URL, init: RequestInit | undefined, credentials: string): Promise<Response> {
-    const fetcher: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
-    const headers = new Headers(init?.headers)
-    let requestBody: Buffer | undefined
-    if (init?.body !== undefined && init.body !== null) {
-      const extractedBody = extractBody(init.body)
-      if (extractedBody.type !== null && !headers.has('content-type')) {
-        headers.set('content-type', extractedBody.type)
-      }
-      requestBody = Buffer.from(await extractedBody.bytes)
-    }
-    const sameOrigin = R.document !== 0 && url.origin === URL.parse(originOf(R.document))?.origin
-    const response = await fetcher(
-      url.href,
-      { method: init?.method ?? 'GET', headers, body: requestBody as BodyInit | undefined },
-      credentials === 'include' || (credentials === 'same-origin' && sameOrigin) ? httpCookies(R) : undefined,
+  const local = (url: string, body: Uint8Array | null, headers: [string, string][] = []): Response =>
+    fromResource(
+      body === null
+        ? { body: new Uint8Array(), status: 404, statusText: 'Not Found', urls: [url] }
+        : { body, status: 200, statusText: 'OK', headers, urls: [url] },
+      'omit',
+      'GET',
     )
-    const body =
-      response.body === null ? null : new Uint8Array(await new globalThis.Response(response.body).arrayBuffer())
-    return new Response(
-      body,
-      { status: response.status, statusText: response.statusText, headers: [...response.headers] },
-      response.url,
-    )
-  }
 
-  function fetch(input: unknown, init?: RequestInit): Promise<Response> {
+  function fetch(input: unknown, init: RequestInit = {}): Promise<Response> {
     return new R.intrinsics.Promise<Response>((resolve, reject) => {
-      const source =
-        typeof input === 'object' && input !== null && 'url' in input
-          ? String((input as { url: unknown }).url)
-          : String(input)
+      const source = typeof input === 'object' && input !== null && 'url' in input ? (input as RequestLike) : undefined
+      const given = init.method ?? source?.method ?? 'GET'
+      const method = NORMALIZED_METHODS.has(given.toUpperCase()) ? given.toUpperCase() : given
+      const mode = init.mode ?? source?.mode ?? 'cors'
+      const credentials = init.credentials ?? source?.credentials ?? 'same-origin'
+      const headers = new Headers(init.headers ?? source?.headers)
+      const fail = (message = 'Failed to fetch'): void => reject(new R.intrinsics.TypeError(message))
       let url: URL
       try {
-        url = new URL(source, R.document === 0 ? undefined : documentState(R.document).url)
+        url = new URL(String(source?.url ?? input), R.document === 0 ? undefined : baseURL(R.document))
       } catch {
-        reject(new R.intrinsics.TypeError(`Failed to parse URL from ${source}`))
+        fail(`Failed to parse URL from ${String(source?.url ?? input)}`)
         return
       }
+      if (
+        url.username !== '' ||
+        url.password !== '' ||
+        mode === 'navigate' ||
+        (mode === 'no-cors' && method !== 'GET' && method !== 'HEAD' && method !== 'POST') ||
+        ((method === 'GET' || method === 'HEAD') && init.body !== undefined && init.body !== null)
+      ) {
+        fail(`Failed to execute 'fetch': the request is not valid.`)
+        return
+      }
+      const controller = new AbortController()
+      followSignal(init.signal ?? source?.signal, controller)
+      if (controller.signal.aborted) {
+        reject(controller.signal.reason)
+        return
+      }
+      const signal = AbortSignal.any([controller.signal, R.requests.signal])
+      const aborted = (): void =>
+        reject(
+          controller.signal.aborted
+            ? controller.signal.reason
+            : domException(R, 'AbortError', 'The fetch was aborted.'),
+        )
       const blob = url.protocol === 'blob:' ? resolveObjectURL(url.href) : undefined
+      const body =
+        init.body !== undefined && init.body !== null
+          ? extractBody(init.body)
+          : source?.body !== undefined && source.body !== null && source.arrayBuffer !== undefined
+            ? { bytes: source.arrayBuffer().then((buffer) => new Uint8Array(buffer)), type: null }
+            : null
       queueTask(
         R,
         () => {
-          if (url.protocol === 'data:') {
+          if (signal.aborted) {
+            aborted()
+          } else if (url.protocol === 'data:') {
             const decoded = decodeDataUrl(url.href)
             if (decoded === null) {
-              reject(new R.intrinsics.TypeError('Failed to fetch'))
+              fail()
+            } else {
+              resolve(local(url.href, decoded.bytes, [['content-type', decoded.type]]))
+            }
+          } else if (url.protocol === 'blob:') {
+            if (blob === undefined || method !== 'GET') {
+              fail()
               return
             }
-            resolve(new Response(decoded.bytes, { headers: { 'content-type': decoded.type } }, url.href))
-            return
-          }
-          if (url.protocol === 'blob:') {
-            if (blob === undefined || (init?.method ?? 'GET').toUpperCase() !== 'GET') {
-              reject(new R.intrinsics.TypeError('Failed to fetch'))
-              return
+            const type: [string, string][] = [
+              ['content-type', blob.type],
+              ['content-length', String(blob.size)],
+            ]
+            void blob.arrayBuffer().then((buffer) => resolve(local(url.href, new Uint8Array(buffer), type)))
+          } else if (R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
+            if (body?.type != null && !headers.has('content-type')) {
+              headers.set('content-type', body.type)
             }
-            const headers = { 'content-type': blob.type, 'content-length': String(blob.size) }
-            void blob
-              .arrayBuffer()
-              .then((buffer) => resolve(new Response(new Uint8Array(buffer), { headers }, url.href)))
-            return
+            void Promise.resolve(body?.bytes)
+              .then((bytes) =>
+                fetchNetwork(
+                  R,
+                  url.href,
+                  { headers: Object.fromEntries(headers), method, body: bytes, mode, credentials },
+                  signal,
+                ),
+              )
+              .then(
+                (resource) => (resource === null ? fail() : resolve(fromResource(resource, credentials, method))),
+                () => (signal.aborted ? aborted() : fail()),
+              )
+          } else {
+            const extension = url.pathname.split('.').pop()?.toLowerCase() ?? ''
+            const type: [string, string][] = TYPES[extension] === undefined ? [] : [['content-type', TYPES[extension]]]
+            resolve(local(url.href, R.loadBinary?.(url.href) ?? null, type))
           }
-          if (R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
-            const credentials =
-              init?.credentials ??
-              (typeof input === 'object' && input !== null && 'credentials' in input
-                ? String((input as { credentials: unknown }).credentials)
-                : 'same-origin')
-            fetchNetwork(url, init, credentials).then(resolve, () =>
-              reject(new R.intrinsics.TypeError('Failed to fetch')),
-            )
-            return
-          }
-          const bytes = R.loadBinary?.(url.href) ?? null
-          if (bytes === null) {
-            resolve(new Response(null, { status: 404, statusText: 'Not Found' }, url.href))
-            return
-          }
-          const extension = url.pathname.split('.').pop()?.toLowerCase() ?? ''
-          const headers: Record<string, string> =
-            TYPES[extension] === undefined ? {} : { 'content-type': TYPES[extension] }
-          resolve(new Response(bytes, { headers }, url.href))
         },
         0,
       )
