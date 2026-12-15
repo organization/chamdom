@@ -195,6 +195,7 @@ export function cancelFrame(R: Realm, id: number): void {
 export function renderingWanted(R: Realm): boolean {
   const rendering = renderings.get(R)
   return (
+    rendering?.scheduled === true ||
     focusedElement(R.document) !== 0 ||
     hasAutofocusCandidates(R.document) ||
     hasDeferredImages(R) ||
