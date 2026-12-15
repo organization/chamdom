@@ -568,7 +568,7 @@ const PreferenceObject = {
 const TRANSIENT_ACTIVATION_DURATION = 5000
 const lastActivation = new WeakMap<Realm, number>()
 
-const activationTimestamp = (R: Realm): number => lastActivation.get(R) ?? Infinity
+export const activationTimestamp = (R: Realm): number => lastActivation.get(R) ?? Infinity
 
 export function notifyActivation(R: Realm): void {
   const now = performance.now()

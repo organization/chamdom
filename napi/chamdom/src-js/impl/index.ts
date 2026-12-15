@@ -147,22 +147,15 @@ import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscre
 import {
   HTMLDialogElement,
   forgetModal,
-  forgetOpenElements,
   openElementAttributeChanged,
   noteInsertedNode,
   noteRemovedNode,
   runInsertionSteps,
 } from './dialog.ts'
-import {
-  forgetPopovers,
-  hideRemovedPopovers,
-  popoverAttributeChanged,
-  elementReferenceChanged,
-  interestAttributeChanged,
-  invokerActivation,
-  pointerRemoved,
-  popoverImplementations,
-} from './popover.ts'
+import { forgetPopovers, hideRemovedPopovers, popoverAttributeChanged, popoverImplementations } from './popover.ts'
+import { interestAttributeChanged, interestImplementations } from './interest.ts'
+import { invokerActivation, invokerImplementations } from './invokers.ts'
+import { inputImplementations, pointerRemoved } from './trusted-input.ts'
 import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { animationImplementations, noteStyleAttribute } from './animations.ts'
@@ -195,21 +188,23 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
-  flushSelectedContent,
-  forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
   isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
-  selectedContentInserted,
   radiosInserted,
   forgetPastNames,
-  selectedContentMoved,
-  selectedContentRemoved,
   setLabelClick,
   setWrapperLookup,
 } from './forms.ts'
+import {
+  flushSelectedContent,
+  selectedContentInserted,
+  selectedContentMoved,
+  selectedContentRemoved,
+} from './select.ts'
+import { forgetSubmissionValues } from './submission.ts'
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
@@ -413,7 +408,6 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   } else if (namespace === null && localName === 'inert' && value !== null) {
     inertFixup(id)
   } else if (namespace === null) {
-    elementReferenceChanged(id, localName)
     ariaReferenceChanged(id, localName)
     if ((localName === 'interestfor' || localName === 'id') && oldValue !== value) {
       interestAttributeChanged(id, localName)
@@ -930,6 +924,9 @@ for (const group of [
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  invokerImplementations,
+  interestImplementations,
+  inputImplementations,
   capabilityImplementations,
   fullscreenImplementations,
   elementInternalsImplementations,
@@ -1091,7 +1088,6 @@ function releaseDocuments(documents: number[]): void {
   forgetCapabilities(released)
   forgetPickers(released)
   forgetPastNames(released)
-  forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
   forgetObservedNodes(released)
