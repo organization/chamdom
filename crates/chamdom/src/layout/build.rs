@@ -128,6 +128,7 @@ fn blank(element: NodeId, style: Arc<ComputedValues>) -> LayoutBox {
         hoisted: Vec::new(),
         out_of_flow: false,
         text: None,
+        performed: None,
         intrinsic: Size::ZERO,
         fills_width: false,
         keeps_ratio: false,

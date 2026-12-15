@@ -102,6 +102,7 @@ struct LayoutBox {
     hoisted: Vec<usize>,
     out_of_flow: bool,
     text: Option<Box<TextLayout<u32>>>,
+    performed: Option<(f32, Vec<Size<f32>>)>,
     intrinsic: Size<f32>,
     fills_width: bool,
     keeps_ratio: bool,
