@@ -141,14 +141,6 @@ interface Synced {
 
 const synced = new Map<number, Synced>()
 
-onNodesFreed((ids) => {
-  if (synced.size > 0) {
-    for (let index = 0; index < ids.length; index++) {
-      synced.delete(ids[index])
-    }
-  }
-})
-
 const current = (previous: Synced | undefined): boolean =>
   previous !== undefined &&
   previous.tree === treeVersion() &&
@@ -232,7 +224,42 @@ let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
 let interestTargets = new Set<number>()
 let pointedTargets = new Set<number>()
+let fullscreenTargets = new Set<number>()
 const pointed = { hover: new Map<number, number>(), active: new Map<number, number>() }
+
+onNodesFreed((ids) => {
+  if (synced.size === 0 && pointed.hover.size === 0 && pointed.active.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const id of freed) {
+    synced.delete(id)
+  }
+  for (const targets of [
+    ...Array.from(synced.values(), (entry) => entry.targets),
+    focusTargets,
+    popoverTargets,
+    interestTargets,
+    pointedTargets,
+    fullscreenTargets,
+  ]) {
+    for (const id of freed) {
+      targets.delete(id)
+    }
+  }
+  for (const entry of synced.values()) {
+    if (freed.has(entry.target)) {
+      entry.target = 0
+    }
+  }
+  for (const map of [pointed.hover, pointed.active]) {
+    for (const [document, node] of map) {
+      if (freed.has(document) || freed.has(node)) {
+        map.delete(document)
+      }
+    }
+  }
+})
 
 export function setPointedElement(kind: 'hover' | 'active', document: number, node: number): void {
   const map = pointed[kind]
@@ -265,7 +292,6 @@ function pointedChain(node: number): Set<number> {
   }
   return chain
 }
-let fullscreenTargets = new Set<number>()
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
