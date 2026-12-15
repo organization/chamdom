@@ -944,9 +944,15 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn text_color(&self, brush: u32, owner: &LayoutBox) -> Option<(PaintColor, bool)> {
+    fn text_color(&self, brush: u32, index: usize, offset: usize) -> Option<(PaintColor, bool)> {
         let node = NodeId::new(brush)?;
-        let styles = &self.layout.styles;
+        let layout = self.layout;
+        let owner = &layout.boxes[index];
+        let generated = layout
+            .generated_text
+            .get(&index)
+            .and_then(|runs| runs.iter().find(|(range, _)| range.contains(&offset)))
+            .and_then(|&(_, which)| layout.generated_styles.get(&node)?[which].as_ref());
         let style = if self.tree.node_type(node) == NodeType::Text {
             let parent = self.tree.parent(node)?;
             let element = if self.tree.node_type(parent) == NodeType::Element {
@@ -954,20 +960,13 @@ impl<'a> Painter<'a> {
             } else {
                 self.tree.shadow_host(parent)?
             };
-            styles.get(&element)?.clone()
+            layout.styles.get(&element)?.clone()
+        } else if let Some((style, _)) = generated {
+            style.clone()
         } else if node == owner.element {
-            self.layout
-                .generated_styles
-                .get(&node)
-                .and_then(|pseudos| pseudos.iter().flatten().next())
-                .map_or_else(|| owner.style.clone(), |(style, _)| style.clone())
+            owner.style.clone()
         } else {
-            self.layout
-                .generated_styles
-                .get(&node)
-                .and_then(|pseudos| pseudos.iter().flatten().next())
-                .map(|(style, _)| style.clone())
-                .or_else(|| styles.get(&node).cloned())?
+            layout.styles.get(&node)?.clone()
         };
         let visible = style.get_inherited_box().visibility == Visibility::Visible;
         Some((srgb(&style.get_inherited_text().color), visible))
@@ -1030,7 +1029,13 @@ impl<'a> Painter<'a> {
                 let PositionedLayoutItem::GlyphRun(run) = entry else {
                     continue;
                 };
-                let Some((mut color, visible)) = self.text_color(run.style().brush, item) else {
+                let offset = run
+                    .run()
+                    .clusters()
+                    .find(|cluster| cluster.style_index() == run.style_index())
+                    .map_or(0, |cluster| cluster.text_range().start);
+                let Some((mut color, visible)) = self.text_color(run.style().brush, index, offset)
+                else {
                     continue;
                 };
                 if !visible {
