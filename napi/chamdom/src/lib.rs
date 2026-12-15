@@ -1325,17 +1325,16 @@ pub struct ImportInfo {
 }
 
 #[napi(catch_unwind)]
-pub fn import_info(sheet: u32, key: f64) -> Option<ImportInfo> {
+pub fn import_info(sheet: u32, key: u32) -> Option<ImportInfo> {
     with(|tree| {
-        tree.import_info(sheet, rule_key(key))
-            .map(|info| ImportInfo {
-                href: info.href,
-                media: info.media,
-                layer: info.layer,
-                supports: info.supports,
-                sheet: info.sheet,
-                failed: info.failed,
-            })
+        tree.import_info(sheet, key).map(|info| ImportInfo {
+            href: info.href,
+            media: info.media,
+            layer: info.layer,
+            supports: info.supports,
+            sheet: info.sheet,
+            failed: info.failed,
+        })
     })
 }
 
@@ -1520,182 +1519,180 @@ pub fn sheet_media(sheet: u32) -> String {
     with(|tree| tree.sheet_media(sheet))
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-fn rule_key(key: f64) -> usize {
-    key as usize
-}
-
 #[napi(catch_unwind)]
-#[allow(clippy::cast_precision_loss)]
-pub fn sheet_rules(sheet: u32, parent: f64) -> Vec<f64> {
+pub fn sheet_rules(sheet: u32, parent: u32) -> Vec<u32> {
     with(|tree| {
-        tree.sheet_rules(sheet, rule_key(parent))
+        tree.sheet_rules(sheet, parent)
             .into_iter()
-            .flat_map(|(key, kind)| [key as f64, f64::from(kind)])
+            .flat_map(|(key, kind)| [key, kind])
             .collect()
     })
 }
 
 #[napi(catch_unwind)]
-pub fn rule_text(sheet: u32, key: f64) -> String {
-    with(|tree| tree.rule_text(sheet, rule_key(key)))
+pub fn retain_sheet(sheet: u32) {
+    with(|tree| tree.retain_sheet(sheet));
 }
 
 #[napi(catch_unwind)]
-#[allow(clippy::cast_precision_loss)]
-pub fn insert_rule(sheet: u32, parent: f64, text: String, index: u32) -> f64 {
-    with(
-        |tree| match tree.insert_rule(sheet, rule_key(parent), &text, index as usize) {
-            Ok(key) => key as f64,
-            Err(error) => f64::from(code(error)),
-        },
-    )
+pub fn release_sheet(sheet: u32) {
+    with(|tree| tree.release_sheet(sheet));
 }
 
 #[napi(catch_unwind)]
-pub fn delete_rule(sheet: u32, parent: f64, index: u32) -> i32 {
-    with(|tree| status(tree.delete_rule(sheet, rule_key(parent), index as usize)))
+pub fn forget_rule(sheet: u32, key: u32) {
+    with(|tree| tree.forget_rule(sheet, key));
 }
 
 #[napi(catch_unwind)]
-pub fn rule_selector(sheet: u32, key: f64) -> String {
-    with(|tree| tree.rule_selector(sheet, rule_key(key)))
+pub fn rule_text(sheet: u32, key: u32) -> String {
+    with(|tree| tree.rule_text(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn set_rule_selector(sheet: u32, key: f64, text: String) -> bool {
-    with(|tree| tree.set_rule_selector(sheet, rule_key(key), &text))
+pub fn insert_rule(sheet: u32, parent: u32, text: String, index: u32) -> i32 {
+    with(|tree| status(tree.insert_rule(sheet, parent, &text, index as usize)))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_declarations(sheet: u32, key: f64) -> Option<String> {
-    with(|tree| tree.rule_declarations(sheet, rule_key(key)))
+pub fn delete_rule(sheet: u32, parent: u32, index: u32) -> i32 {
+    with(|tree| status(tree.delete_rule(sheet, parent, index as usize)))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_style_names(sheet: u32, key: f64) -> Vec<String> {
-    with(|tree| tree.rule_style_names(sheet, rule_key(key)))
+pub fn rule_selector(sheet: u32, key: u32) -> String {
+    with(|tree| tree.rule_selector(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_style_value(sheet: u32, key: f64, name: String) -> String {
-    with(|tree| tree.rule_style_value(sheet, rule_key(key), &name))
+pub fn set_rule_selector(sheet: u32, key: u32, text: String) -> bool {
+    with(|tree| tree.set_rule_selector(sheet, key, &text))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_style_important(sheet: u32, key: f64, name: String) -> bool {
-    with(|tree| tree.rule_style_important(sheet, rule_key(key), &name))
+pub fn rule_declarations(sheet: u32, key: u32) -> Option<String> {
+    with(|tree| tree.rule_declarations(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn counter_style_descriptor(sheet: u32, key: f64, name: String) -> String {
-    with(|tree| tree.counter_style_descriptor(sheet, rule_key(key), &name))
+pub fn rule_style_names(sheet: u32, key: u32) -> Vec<String> {
+    with(|tree| tree.rule_style_names(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn set_counter_style_descriptor(sheet: u32, key: f64, name: String, value: String) {
-    with(|tree| tree.set_counter_style_descriptor(sheet, rule_key(key), &name, &value));
+pub fn rule_style_value(sheet: u32, key: u32, name: String) -> String {
+    with(|tree| tree.rule_style_value(sheet, key, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn font_face_text(sheet: u32, key: f64) -> String {
-    with(|tree| tree.font_face_text(sheet, rule_key(key)))
+pub fn rule_style_important(sheet: u32, key: u32, name: String) -> bool {
+    with(|tree| tree.rule_style_important(sheet, key, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn set_font_face_text(sheet: u32, key: f64, text: String) {
-    with(|tree| tree.set_font_face_text(sheet, rule_key(key), &text));
+pub fn counter_style_descriptor(sheet: u32, key: u32, name: String) -> String {
+    with(|tree| tree.counter_style_descriptor(sheet, key, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn font_face_names(sheet: u32, key: f64) -> Vec<String> {
-    with(|tree| tree.font_face_names(sheet, rule_key(key)))
+pub fn set_counter_style_descriptor(sheet: u32, key: u32, name: String, value: String) {
+    with(|tree| tree.set_counter_style_descriptor(sheet, key, &name, &value));
 }
 
 #[napi(catch_unwind)]
-pub fn font_face_descriptor(sheet: u32, key: f64, name: String) -> String {
-    with(|tree| tree.font_face_descriptor(sheet, rule_key(key), &name))
+pub fn font_face_text(sheet: u32, key: u32) -> String {
+    with(|tree| tree.font_face_text(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn set_font_face_descriptor(sheet: u32, key: f64, name: String, value: String) -> bool {
-    with(|tree| tree.set_font_face_descriptor(sheet, rule_key(key), &name, &value))
+pub fn set_font_face_text(sheet: u32, key: u32, text: String) {
+    with(|tree| tree.set_font_face_text(sheet, key, &text));
 }
 
 #[napi(catch_unwind)]
-pub fn remove_font_face_descriptor(sheet: u32, key: f64, name: String) -> String {
-    with(|tree| tree.remove_font_face_descriptor(sheet, rule_key(key), &name))
+pub fn font_face_names(sheet: u32, key: u32) -> Vec<String> {
+    with(|tree| tree.font_face_names(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn set_rule_declarations(sheet: u32, key: f64, css: String) -> bool {
-    with(|tree| tree.set_rule_declarations(sheet, rule_key(key), &css))
+pub fn font_face_descriptor(sheet: u32, key: u32, name: String) -> String {
+    with(|tree| tree.font_face_descriptor(sheet, key, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn set_keyframes_name(sheet: u32, key: f64, name: String) {
-    with(|tree| tree.set_keyframes_name(sheet, rule_key(key), &name));
+pub fn set_font_face_descriptor(sheet: u32, key: u32, name: String, value: String) -> bool {
+    with(|tree| tree.set_font_face_descriptor(sheet, key, &name, &value))
 }
 
 #[napi(catch_unwind)]
-pub fn append_keyframe(sheet: u32, key: f64, text: String) {
-    with(|tree| tree.append_keyframe(sheet, rule_key(key), &text));
+pub fn remove_font_face_descriptor(sheet: u32, key: u32, name: String) -> String {
+    with(|tree| tree.remove_font_face_descriptor(sheet, key, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn delete_keyframe(sheet: u32, key: f64, selector: String) {
-    with(|tree| tree.delete_keyframe(sheet, rule_key(key), &selector));
+pub fn set_rule_declarations(sheet: u32, key: u32, css: String) -> bool {
+    with(|tree| tree.set_rule_declarations(sheet, key, &css))
 }
 
 #[napi(catch_unwind)]
-#[allow(clippy::cast_precision_loss)]
-pub fn find_keyframe(sheet: u32, key: f64, selector: String) -> f64 {
-    with(|tree| tree.find_keyframe(sheet, rule_key(key), &selector) as f64)
+pub fn set_keyframes_name(sheet: u32, key: u32, name: String) {
+    with(|tree| tree.set_keyframes_name(sheet, key, &name));
 }
 
 #[napi(catch_unwind)]
-pub fn set_media(sheet: u32, key: f64, text: String) -> bool {
-    with(|tree| tree.set_media(sheet, rule_key(key), &text))
+pub fn append_keyframe(sheet: u32, key: u32, text: String) {
+    with(|tree| tree.append_keyframe(sheet, key, &text));
 }
 
 #[napi(catch_unwind)]
-pub fn rule_scope(sheet: u32, key: f64) -> Vec<Option<String>> {
-    with(|tree| tree.rule_scope(sheet, rule_key(key)))
+pub fn delete_keyframe(sheet: u32, key: u32, selector: String) {
+    with(|tree| tree.delete_keyframe(sheet, key, &selector));
 }
 
 #[napi(catch_unwind)]
-pub fn rule_names(sheet: u32, key: f64) -> Vec<String> {
-    with(|tree| tree.rule_names(sheet, rule_key(key)))
+pub fn find_keyframe(sheet: u32, key: u32, selector: String) -> u32 {
+    with(|tree| tree.find_keyframe(sheet, key, &selector))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_condition(sheet: u32, key: f64) -> String {
-    with(|tree| tree.rule_condition(sheet, rule_key(key)))
+pub fn set_media(sheet: u32, key: u32, text: String) -> bool {
+    with(|tree| tree.set_media(sheet, key, &text))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_scope(sheet: u32, key: u32) -> Vec<Option<String>> {
+    with(|tree| tree.rule_scope(sheet, key))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_names(sheet: u32, key: u32) -> Vec<String> {
+    with(|tree| tree.rule_names(sheet, key))
+}
+
+#[napi(catch_unwind)]
+pub fn rule_condition(sheet: u32, key: u32) -> String {
+    with(|tree| tree.rule_condition(sheet, key))
 }
 
 #[napi(catch_unwind)]
 pub fn set_rule_property(
     sheet: u32,
-    key: f64,
+    key: u32,
     name: String,
     value: String,
     important: bool,
 ) -> bool {
-    with(|tree| tree.set_rule_property(sheet, rule_key(key), &name, &value, important))
+    with(|tree| tree.set_rule_property(sheet, key, &name, &value, important))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_matches(sheet: u32, key: f64) -> bool {
-    with(|tree| tree.rule_matches(sheet, rule_key(key)))
+pub fn rule_matches(sheet: u32, key: u32) -> bool {
+    with(|tree| tree.rule_matches(sheet, key))
 }
 
 #[napi(catch_unwind)]
-pub fn rule_container_conditions(sheet: u32, key: f64) -> Vec<String> {
-    with(|tree| tree.rule_container_conditions(sheet, rule_key(key)))
+pub fn rule_container_conditions(sheet: u32, key: u32) -> Vec<String> {
+    with(|tree| tree.rule_container_conditions(sheet, key))
 }
 
 #[napi(catch_unwind)]

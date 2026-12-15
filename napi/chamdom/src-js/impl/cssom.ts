@@ -19,6 +19,7 @@ interface SheetState {
   constructed: boolean
   rules: object | null
   media: object | null
+  objects: Map<number, object>
   parent?: object
   ownerRule?: object
 }
@@ -34,6 +35,7 @@ interface RuleState {
   style: object | null
   media: object | null
   names?: readonly string[]
+  child?: object
 }
 
 interface ListState {
@@ -58,8 +60,18 @@ const sheetState = (self: Platform): SheetState => StateImpl.state(self as Style
 const ruleState = (self: Platform): RuleState => StateImpl.state(self as RuleImpl)
 const listState = (self: Platform): ListState => StateImpl.state(self as RuleListImpl)
 
-const sheets = new Map<number, object>()
-const rules = new Map<string, object>()
+const sheets = new Map<number, WeakRef<object>>()
+
+const sheetRegistry = new FinalizationRegistry<number>((sheet) => {
+  if (sheets.get(sheet)?.deref() === undefined) {
+    sheets.delete(sheet)
+  }
+  binding.releaseSheet(sheet)
+})
+
+const ruleRegistry = new FinalizationRegistry<{ sheet: number; key: number }>(({ sheet, key }) => {
+  binding.forgetRule(sheet, key)
+})
 
 const RULE_INTERFACES: Record<number, string> = {
   1: 'CSSStyleRule',
@@ -87,29 +99,30 @@ const RULE_INTERFACES: Record<number, string> = {
 
 const LEGACY_TYPES = new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14])
 
-export function sheetObject(R: Realm, sheet: number, document: number, constructed = false): object {
-  let object = sheets.get(sheet)
-  if (object === undefined) {
-    object = create(R, IFACE.CSSStyleSheet, StyleSheetImpl, [
-      { sheet, document, constructed, rules: null, media: null },
-    ])
-    sheets.set(sheet, object)
+function registerSheet(sheet: number, object: object): object {
+  sheets.set(sheet, new WeakRef(object))
+  sheetRegistry.register(object, sheet)
+  binding.retainSheet(sheet)
+  const owner = binding.sheetOwner(sheet)
+  if (owner !== 0) {
+    NodeImpl.extra(Platform.unwrap(wrap(owner)!) as NodeImpl).ownedSheet = object
   }
   return object
 }
 
-export function forgetSheets(documents: number[]): void {
-  for (const [sheet, object] of sheets) {
-    if (documents.includes(sheetState(Platform.unwrap(object)!).document)) {
-      sheets.delete(sheet)
-      for (const key of rules.keys()) {
-        if (key.startsWith(`${sheet}:`)) {
-          rules.delete(key)
-        }
-      }
-    }
-  }
+export function sheetObject(R: Realm, sheet: number, document: number): object {
+  return (
+    sheets.get(sheet)?.deref() ??
+    registerSheet(
+      sheet,
+      create(R, IFACE.CSSStyleSheet, StyleSheetImpl, [
+        { sheet, document, constructed: false, rules: null, media: null, objects: new Map() },
+      ]),
+    )
+  )
 }
+
+const objectsOf = (parentSheet: object): Map<number, object> => sheetState(Platform.unwrap(parentSheet)!).objects
 
 function ruleObject(
   R: Realm,
@@ -119,15 +132,15 @@ function ruleObject(
   parentRule: object | null,
   parentSheet: object,
 ): object {
-  const id = `${sheet}:${key}`
-  let object = rules.get(id)
+  const objects = objectsOf(parentSheet)
+  let object = objects.get(key)
   if (object === undefined) {
     const name = RULE_INTERFACES[type]
     const iface = (name === undefined ? undefined : (IFACE as Record<string, number>)[name]) ?? IFACE.CSSRule
     object = create(R, iface, RuleImpl, [
       { sheet, key, type, parentRule, parentSheet, rules: null, style: null, media: null },
     ])
-    rules.set(id, object)
+    objects.set(key, object)
   }
   return object
 }
@@ -165,18 +178,27 @@ function insert(R: Realm, sheet: number, parent: number, text: string, index: nu
   return index
 }
 
-function detach(sheet: number, key: number | undefined): void {
-  const rule = key === undefined ? undefined : rules.get(`${sheet}:${key}`)
-  if (rule !== undefined) {
-    ruleState(Platform.unwrap(rule)!).detached = true
-    rules.delete(`${sheet}:${key}`)
+function detach(parentSheet: object, key: number | undefined): void {
+  if (key === undefined || key === 0) {
+    return
   }
+  const sheet = sheetState(Platform.unwrap(parentSheet)!).sheet
+  const objects = objectsOf(parentSheet)
+  const rule = objects.get(key)
+  if (rule === undefined) {
+    binding.forgetRule(sheet, key)
+    return
+  }
+  ruleState(Platform.unwrap(rule)!).detached = true
+  objects.delete(key)
+  ruleRegistry.register(rule, { sheet, key })
 }
 
-function remove(R: Realm, sheet: number, parent: number, index: number): void {
+function remove(R: Realm, parentSheet: object, parent: number, index: number): void {
+  const sheet = sheetState(Platform.unwrap(parentSheet)!).sheet
   const key = entries(sheet, parent)[index * 2]
   check(R, binding.deleteRule(sheet, parent, index))
-  detach(sheet, key)
+  detach(parentSheet, key)
 }
 
 const ownerRuleOf = (state: SheetState): object | null =>
@@ -256,14 +278,16 @@ const CSSStyleSheet = {
       base = parsed.href
     }
     const sheet = binding.createSheet(R.document, media, base)
-    const object = create(
-      R,
-      IFACE.CSSStyleSheet,
-      StyleSheetImpl,
-      [{ sheet, document: R.document, constructed: true, rules: null, media: null }],
-      newTarget,
+    const object = registerSheet(
+      sheet,
+      create(
+        R,
+        IFACE.CSSStyleSheet,
+        StyleSheetImpl,
+        [{ sheet, document: R.document, constructed: true, rules: null, media: null, objects: new Map() }],
+        newTarget,
+      ),
     )
-    sheets.set(sheet, object)
     if (options.disabled === true) {
       binding.setSheetDisabled(sheet, true)
     }
@@ -278,7 +302,8 @@ const CSSStyleSheet = {
   insertRule: (R: Realm, self: Platform, rule: string, index: number) =>
     insert(R, cleanSheetState(R, self).sheet, 0, rule, index),
   deleteRule(R: Realm, self: Platform, index: number): void {
-    remove(R, cleanSheetState(R, self).sheet, 0, index)
+    cleanSheetState(R, self)
+    remove(R, self, 0, index)
   },
   addRule(R: Realm, self: Platform, selector: string, style: string, index?: number): number {
     const sheet = cleanSheetState(R, self).sheet
@@ -286,18 +311,16 @@ const CSSStyleSheet = {
     return -1
   },
   removeRule(R: Realm, self: Platform, index: number): void {
-    remove(R, cleanSheetState(R, self).sheet, 0, index)
+    cleanSheetState(R, self)
+    remove(R, self, 0, index)
   },
   replaceSync(R: Realm, self: Platform, text: string): void {
     const state = sheetState(self)
     if (!state.constructed) {
       throw domException(R, 'NotAllowedError', 'Only constructed stylesheets can be replaced.')
     }
-    for (const [key, rule] of rules) {
-      if (key.startsWith(`${state.sheet}:`)) {
-        ruleState(Platform.unwrap(rule)!).detached = true
-        rules.delete(key)
-      }
+    for (const key of state.objects.keys()) {
+      detach(self, key)
     }
     binding.replaceSheet(state.sheet, text.replace(/@import[^;]*;/gi, ''))
   },
@@ -340,14 +363,14 @@ function childRules(R: Realm, self: Platform): object {
   return (state.rules ??= ruleList(R, state.sheet, state.key, wrapRule(self), state.parentSheet))
 }
 
-const wrapRule = (self: Platform): object => rules.get(`${ruleState(self).sheet}:${ruleState(self).key}`) ?? self
+const wrapRule = (self: Platform): object => objectsOf(ruleState(self).parentSheet).get(ruleState(self).key) ?? self
 
 const CSSGroupingRule = {
   get_cssRules: childRules,
   insertRule: (R: Realm, self: Platform, rule: string, index: number) =>
     insert(R, ruleState(self).sheet, ruleState(self).key, rule, index),
   deleteRule(R: Realm, self: Platform, index: number): void {
-    remove(R, ruleState(self).sheet, ruleState(self).key, index)
+    remove(R, ruleState(self).parentSheet, ruleState(self).key, index)
   },
 }
 
@@ -405,11 +428,13 @@ function replaceRule(R: Realm, self: Platform, text: string): void {
   }
   insert(R, state.sheet, parent, text, index)
   check(R, binding.deleteRule(state.sheet, parent, index + 1))
-  const object = rules.get(`${state.sheet}:${state.key}`)
-  rules.delete(`${state.sheet}:${state.key}`)
+  const objects = objectsOf(state.parentSheet)
+  const object = objects.get(state.key)
+  objects.delete(state.key)
+  binding.forgetRule(state.sheet, state.key)
   state.key = entries(state.sheet, parent)[index * 2]
   if (object !== undefined) {
-    rules.set(`${state.sheet}:${state.key}`, object)
+    objects.set(state.key, object)
   }
 }
 
@@ -551,6 +576,7 @@ const CSSImportRule = {
     const state = sheetState(Platform.unwrap(sheet)!)
     state.parent = ruleState(self).parentSheet
     state.ownerRule = wrapRule(self)
+    ruleState(self).child = sheet
     return sheet
   },
   get_layerName: (_: Realm, self: Platform) => importInfo(self)?.layer ?? null,
@@ -936,7 +962,7 @@ export const cssomImplementations = {
       const state = ruleState(self)
       const key = binding.findKeyframe(state.sheet, state.key, select)
       binding.deleteKeyframe(state.sheet, state.key, select)
-      detach(state.sheet, key)
+      detach(state.parentSheet, key)
     },
     findRule(R: Realm, self: Platform, select: string): object | null {
       const state = ruleState(self)
