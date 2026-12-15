@@ -18,6 +18,7 @@ import { flatParent } from './popover.ts'
 import { enumeratedAttribute } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { hooks } from './hooks.ts'
+import { onDocumentsReleased } from './release.ts'
 import { forEachDescendant, indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface Snapshot {
@@ -49,7 +50,13 @@ const paintStates = new Map<number, CanvasPaintState>()
 const drawableCanvases = new Map<Realm, Set<number>>()
 const transforms = new Map<number, MatrixState>()
 const released = new FinalizationRegistry<number>((handle) => binding.snapshotRelease(handle))
-const loadingImages = new Set<string>()
+const loadingImages = new Map<number, Set<string>>()
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    loadingImages.delete(document)
+  }
+})
 
 const isCanvas = (id: number): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'canvas'
@@ -412,14 +419,21 @@ const originFor = (url: string): string | null => {
 
 function loadCssImages(R: Realm, document: number, urls: string[]): void {
   const origin = originFor(originOf(document))
+  let loading = loadingImages.get(document)
+  if (loading === undefined) {
+    loading = new Set()
+    loadingImages.set(document, loading)
+  }
   for (const url of urls) {
-    if (loadingImages.has(url)) {
+    if (loading.has(url)) {
       continue
     }
     const finish = (bytes: Uint8Array | null, clean: boolean): void => {
-      loadingImages.delete(url)
+      if (loadingImages.get(document)?.delete(url) !== true || isClosed(R)) {
+        return
+      }
       const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-      binding.drawableSetCssImage(url, decoded[0] ?? 0, clean)
+      binding.drawableSetCssImage(document, url, decoded[0] ?? 0, clean)
       if (decoded[0] !== undefined) {
         binding.imageRelease(decoded[0])
       }
@@ -427,7 +441,7 @@ function loadCssImages(R: Realm, document: number, urls: string[]): void {
     }
     const sameOrigin = (target: string): boolean =>
       /^(?:data|blob):/i.test(target) || (origin !== null && originFor(target) === origin)
-    loadingImages.add(url)
+    loading.add(url)
     if (url.startsWith('data:')) {
       finish(decodeDataUrl(url)?.bytes ?? null, true)
     } else if (R.fetchResource !== undefined) {
