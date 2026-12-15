@@ -60,7 +60,7 @@ use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
-use crate::tree::{Header, NaturalSize, NodeId, NodeType, Store, Tree};
+use crate::tree::{NaturalSize, NodeId, NodeType, Store, Tree};
 
 pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
     FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -599,10 +599,10 @@ impl Tree {
 
     fn layout_key(&self, document: NodeId) -> LayoutKey {
         LayoutKey {
-            tree: self.store.header_value(Header::TreeVersion),
-            attributes: self.store.header_value(Header::AttributeVersion),
-            data: self.store.data_version,
-            sheets: self.sheets_version,
+            tree: self.store.versions(document).tree.get(),
+            attributes: self.store.versions(document).attributes.get(),
+            data: self.store.versions(document).data.get(),
+            sheets: self.store.versions(document).sheets.get(),
             fonts: FONT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
             font_set: self.document(document).fonts,
             viewport: self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT),
@@ -654,7 +654,7 @@ impl Tree {
                     break;
                 }
                 if self.store.container_fallbacks.get(&document) != Some(&current.2) {
-                    self.store.bump_attribute_version();
+                    self.store.bump_attribute_version(document);
                 }
                 before_last = Some((
                     self.store
@@ -1260,7 +1260,7 @@ impl Tree {
                 .values()
                 .any(|anchored| anchored.options > 1)
         }) {
-            self.store.data_version = self.store.data_version.wrapping_add(1);
+            self.store.bump_data_version(document);
         }
         if !self.layout_fresh(document) {
             return;
@@ -1285,7 +1285,7 @@ impl Tree {
         if let Some(states) = self.store.container_scroll_states.get_mut(&document) {
             states.extend(changed);
         }
-        self.store.bump_attribute_version();
+        self.store.bump_attribute_version(document);
     }
 
     pub fn layout_metrics(&mut self, element: NodeId, pseudo: Option<&str>) -> Option<Metrics> {

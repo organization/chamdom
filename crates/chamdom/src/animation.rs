@@ -942,22 +942,31 @@ impl Animations {
         self.effects.get(&id)
     }
 
-    pub fn set_timeline_time(&mut self, key: u32, time: Option<f64>) -> bool {
+    pub fn set_timeline_time(&mut self, key: u32, time: Option<f64>) -> Vec<NodeId> {
         let previous = self.timelines.get(&key).copied();
         match time {
             Some(time) => self.timelines.insert(key, time),
             None => self.timelines.remove(&key),
         };
         if previous == time {
-            return false;
+            return Vec::new();
         }
-        self.records.values().any(|animation| {
-            animation
-                .timeline
-                .is_some_and(|(timeline, _)| timeline == key)
-                && animation.effect.is_some()
-                && (animation.hold.is_none() && animation.start.is_some())
-        })
+        let mut targets: Vec<NodeId> = self
+            .records
+            .values()
+            .filter(|animation| {
+                animation
+                    .timeline
+                    .is_some_and(|(timeline, _)| timeline == key)
+                    && animation.hold.is_none()
+                    && animation.start.is_some()
+            })
+            .filter_map(|animation| self.effects.get(&animation.effect?)?.target)
+            .map(|(node, _)| node)
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        targets
     }
 
     fn current_time(&self, animation: &Animation) -> Option<f64> {
@@ -2487,9 +2496,14 @@ const fn nullable(value: f64) -> Option<f64> {
 }
 
 impl Tree {
-    fn animations_changed(&self, changed: bool) {
-        if changed {
-            self.store.bump_attribute_version();
+    fn animation_target(&self, id: u32) -> Option<NodeId> {
+        self.effect_target(self.animations.records.get(&id)?.effect?)
+            .map(|(node, _)| node)
+    }
+
+    fn touch_target(&self, target: Option<NodeId>) {
+        if let Some(target) = target {
+            self.store.bump_attribute_version(target);
         }
     }
 
@@ -2498,8 +2512,11 @@ impl Tree {
     }
 
     pub fn animation_set_effect(&mut self, id: u32, effect: Option<u32>) {
-        let changed = self.animations.set_animation_effect(id, effect);
-        self.animations_changed(changed);
+        let previous = self.animation_target(id);
+        if self.animations.set_animation_effect(id, effect) {
+            self.touch_target(previous);
+            self.touch_target(self.animation_target(id));
+        }
     }
 
     pub fn animation_set_timeline(
@@ -2517,7 +2534,9 @@ impl Tree {
             (timeline != 0).then_some((timeline, origin)),
             range,
         );
-        self.animations_changed(changed);
+        if changed {
+            self.touch_target(self.animation_target(id));
+        }
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -2535,32 +2554,36 @@ impl Tree {
     }
 
     pub fn animation_set_named_ranges(&mut self, id: u32, values: &[f64]) {
-        let changed = self.animations.set_animation_named_ranges(id, values);
-        self.animations_changed(changed);
+        if self.animations.set_animation_named_ranges(id, values) {
+            self.touch_target(self.animation_target(id));
+        }
     }
 
     pub fn animation_set_removed(&mut self, id: u32, removed: bool) {
-        let changed = self.animations.set_animation_removed(id, removed);
-        self.animations_changed(changed);
+        if self.animations.set_animation_removed(id, removed) {
+            self.touch_target(self.animation_target(id));
+        }
     }
 
     pub fn effect_set_iteration_composite(&mut self, id: u32, accumulate: bool) {
         if let Some(effect) = self.animations.effect_mut(id) {
             effect.accumulate = accumulate;
         }
-        self.store.bump_attribute_version();
+        self.touch_target(self.effect_target(id).map(|(node, _)| node));
     }
 
     pub fn animation_set_timing(&mut self, id: u32, start: f64, hold: f64, rate: f64) {
-        let changed =
-            self.animations
-                .set_animation_timing(id, nullable(start), nullable(hold), rate);
-        self.animations_changed(changed);
+        if self
+            .animations
+            .set_animation_timing(id, nullable(start), nullable(hold), rate)
+        {
+            self.touch_target(self.animation_target(id));
+        }
     }
 
     pub fn animation_disown(&mut self, id: u32) {
         self.animations.disown(id);
-        self.store.bump_attribute_version();
+        self.touch_target(self.animation_target(id));
     }
 
     pub fn animation_drop(&mut self, id: u32) {
@@ -2580,8 +2603,11 @@ impl Tree {
         let target = element
             .filter(|&element| self.element(element).is_some())
             .map(|element| (element, pseudo));
-        let changed = self.animations.set_effect_target(id, target);
-        self.animations_changed(changed);
+        let previous = self.effect_target(id).map(|(node, _)| node);
+        if self.animations.set_effect_target(id, target) {
+            self.touch_target(previous);
+            self.touch_target(target.map(|(node, _)| node));
+        }
     }
 
     pub fn effect_set_timing(&mut self, id: u32, values: &[f64], easing: &str, overridden: u32) {
@@ -2615,7 +2641,7 @@ impl Tree {
             easing_text: text,
         };
         effect.overridden |= overridden;
-        self.store.bump_attribute_version();
+        self.touch_target(self.effect_target(id).map(|(node, _)| node));
     }
 
     pub fn effect_timing(&self, id: u32) -> Option<(Vec<f64>, String)> {
@@ -2665,7 +2691,7 @@ impl Tree {
         if let Some(effect) = self.animations.effect_mut(id) {
             effect.composite = composite_from(composite).unwrap_or(Composite::Replace);
         }
-        self.store.bump_attribute_version();
+        self.touch_target(self.effect_target(id).map(|(node, _)| node));
     }
 
     pub fn effect_set_keyframes(&mut self, id: u32, keyframes: Vec<KeyframeInput>) {
@@ -2685,7 +2711,7 @@ impl Tree {
         if let Some(effect) = self.animations.effect_mut(id) {
             effect.keyframes = Keyframes::Script(frames);
         }
-        self.store.bump_attribute_version();
+        self.touch_target(self.effect_target(id).map(|(node, _)| node));
     }
 
     pub fn effect_keyframes(&mut self, id: u32) -> Vec<KeyframeOutput> {
@@ -2799,8 +2825,9 @@ impl Tree {
     }
 
     pub fn set_timeline_time(&mut self, timeline: u32, time: f64) {
-        let changed = self.animations.set_timeline_time(timeline, nullable(time));
-        self.animations_changed(changed);
+        for target in self.animations.set_timeline_time(timeline, nullable(time)) {
+            self.touch_target(Some(target));
+        }
     }
 
     pub fn note_may_animate(&mut self, document: NodeId) {
