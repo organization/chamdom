@@ -1808,6 +1808,7 @@ impl Tree {
             drop(ua);
             drop(author);
             style.invalidate();
+            self.animations.forget_frames();
             if !changed.is_empty() {
                 style.stylist.force_stylesheet_origins_dirty(changed);
                 style.prepared = None;

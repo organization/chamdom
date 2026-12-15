@@ -698,6 +698,7 @@ impl Tree {
     fn touch_sheets(&mut self, document: NodeId) {
         self.sheets_version = self.sheets_version.wrapping_add(1);
         self.store.bump_sheets_version(document);
+        self.animations.forget_frames();
     }
 
     fn touch_sheet(&mut self, handle: u32) {

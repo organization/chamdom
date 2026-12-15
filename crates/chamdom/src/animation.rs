@@ -1,5 +1,7 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
@@ -415,6 +417,14 @@ struct Frame {
     values: Vec<(OwnedPropertyDeclarationId, AnimationValue)>,
 }
 
+struct FrameCache {
+    base: Arc<ComputedValues>,
+    named: Option<[f64; 14]>,
+    easing: TimingFunction,
+    composite: [Composite; 2],
+    frames: Rc<[Frame]>,
+}
+
 pub const OVERRIDE_DELAY: u32 = 1;
 pub const OVERRIDE_FILL: u32 = 1 << 2;
 pub const OVERRIDE_ITERATIONS: u32 = 1 << 4;
@@ -479,6 +489,7 @@ pub struct Animations {
     timelines: HashMap<u32, f64>,
     pub(crate) changes: Vec<Change>,
     pub(crate) documents: HashSet<NodeId>,
+    frames: RefCell<HashMap<u32, FrameCache>>,
 }
 
 fn composite_value(
@@ -830,6 +841,7 @@ impl Animations {
     pub fn drop_effect(&mut self, id: u32) {
         if !self.users.contains_key(&id) {
             self.effects.remove(&id);
+            self.frames.get_mut().remove(&id);
         }
     }
 
@@ -930,12 +942,18 @@ impl Animations {
             return false;
         }
         effect.target = target;
+        self.frames.get_mut().remove(&id);
         self.reindex_effect(id);
         true
     }
 
     pub fn effect_mut(&mut self, id: u32) -> Option<&mut Effect> {
+        self.frames.get_mut().remove(&id);
         self.effects.get_mut(&id)
+    }
+
+    pub(crate) fn forget_frames(&mut self) {
+        self.frames.get_mut().clear();
     }
 
     pub fn effect(&self, id: u32) -> Option<&Effect> {
@@ -1482,16 +1500,16 @@ impl Animations {
         cx: &Cx<'_>,
         element: ElementRef<'_>,
         key: Key,
-        base: &ComputedValues,
+        base: &Arc<ComputedValues>,
         parents: (Option<&ComputedValues>, Option<&ComputedValues>),
         transitions: bool,
     ) -> Option<PropertyDeclarationBlock> {
         let mut map = AnimationValueMap::default();
         for id in self.ordered(key, transitions, None) {
             let animation = &self.records[&id];
-            let Some(effect) = animation
+            let Some((effect_id, effect)) = animation
                 .effect
-                .and_then(|effect| self.effects.get(&effect))
+                .and_then(|id| Some((id, self.effects.get(&id)?)))
             else {
                 continue;
             };
@@ -1499,10 +1517,10 @@ impl Animations {
             let Some(progress) = timing.progress else {
                 continue;
             };
-            let frames = Self::frames(
+            let frames = self.cached_frames(
                 cx,
                 element,
-                key.1.as_ref(),
+                effect_id,
                 effect,
                 base,
                 parents,
@@ -1517,6 +1535,45 @@ impl Animations {
             );
         }
         (!map.is_empty()).then(|| PropertyDeclarationBlock::from_animation_value_map(&map))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cached_frames(
+        &self,
+        cx: &Cx<'_>,
+        element: ElementRef<'_>,
+        id: u32,
+        effect: &Effect,
+        base: &Arc<ComputedValues>,
+        parents: (Option<&ComputedValues>, Option<&ComputedValues>),
+        named: Option<&[f64; 14]>,
+    ) -> Rc<[Frame]> {
+        let pseudo = effect.target.and_then(|(_, pseudo)| pseudo);
+        if matches!(effect.keyframes, Keyframes::Transition(_)) {
+            return Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named).into();
+        }
+        let composite = [effect.composite, effect.css_composite];
+        if let Some(cached) = self.frames.borrow().get(&id)
+            && Arc::ptr_eq(&cached.base, base)
+            && cached.named.as_ref() == named
+            && cached.easing == effect.css_easing
+            && cached.composite == composite
+        {
+            return cached.frames.clone();
+        }
+        let frames: Rc<[Frame]> =
+            Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named).into();
+        self.frames.borrow_mut().insert(
+            id,
+            FrameCache {
+                base: base.clone(),
+                named: named.copied(),
+                easing: effect.css_easing.clone(),
+                composite,
+                frames: frames.clone(),
+            },
+        );
+        frames
     }
 
     #[allow(clippy::too_many_arguments)]
