@@ -357,7 +357,6 @@ function attrNodes(self: Platform): Map<string, object> {
 }
 
 function attrNodeFor(
-  R: Realm,
   element: Platform,
   namespace: string | null,
   prefix: string | null,
@@ -372,7 +371,6 @@ function attrNodeFor(
     attr = createAttr(realmOfNode(id), ownerDocumentOf(id), namespace, prefix, localName, value, id)
     nodes.set(key, attr)
   }
-  void R
   return attr
 }
 
@@ -433,7 +431,7 @@ function setAttributeNode(R: Realm, self: Platform, attr: object): object | null
   const value = state.value
   let old: object | null = null
   if (existing !== undefined) {
-    old = attrNodeFor(R, self, existing.namespace, existing.prefix, existing.localName, existing.value)
+    old = attrNodeFor(self, existing.namespace, existing.prefix, existing.localName, existing.value)
     detachAttr(id, existing.namespace, existing.localName, existing.value)
   }
   if (state.document !== ownerDocumentOf(id)) {
@@ -460,7 +458,7 @@ export const NamedNodeMap = {
     const attribute = attributeList(idOfSelf(element))[index]
     return attribute === undefined
       ? null
-      : attrNodeFor(R, element, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(element, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   getNamedItem(R: Realm, self: Platform, qualifiedName: string): object | null {
     return Element.getAttributeNode(R, mapElement(self), qualifiedName)
@@ -561,11 +559,6 @@ export const GetElements = {
     ),
   getElementsByClassName: (R: Realm, self: Platform, classNames: string) =>
     cachedList(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
-}
-
-function fragmentContext(R: Realm, id: number): number {
-  void R
-  return id
 }
 
 export function insertAdjacent(R: Realm, id: number, where: string, node: number): number | null {
@@ -690,7 +683,7 @@ export const Element = {
     const attribute = findByQualifiedName(idOfSelf(self), qualifiedName)
     return attribute === undefined
       ? null
-      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   getAttributeNodeNS(R: Realm, self: Platform, namespace: string | null, localName: string): object | null {
     const ns = namespace === '' ? null : namespace
@@ -699,7 +692,7 @@ export const Element = {
     )
     return attribute === undefined
       ? null
-      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   setAttributeNode: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
   setAttributeNodeNS: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
@@ -756,8 +749,7 @@ export const Element = {
   },
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
-    const id = idOfSelf(self)
-    setInnerMarkup(R, fragmentContext(R, id), html)
+    setInnerMarkup(R, idOfSelf(self), html)
   },
   get_outerHTML: (_: Realm, self: Platform) => binding.outerHtml(idOfSelf(self)),
   set_outerHTML(R: Realm, self: Platform, html: string): void {
@@ -807,5 +799,3 @@ export const Element = {
   ...ParentNode,
   ...ChildNode,
 }
-
-export { hasHTMLNames, DOMTokenListImpl }

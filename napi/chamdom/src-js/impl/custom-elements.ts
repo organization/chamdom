@@ -21,12 +21,20 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
+import {
+  documentRealms,
+  elementInterfaces,
+  nodeId,
+  ownerDocumentOf,
+  realmOfNode,
+  registerWrapper,
+  wrap,
+} from '../wrap.ts'
 import { attributeList, getAttributeValue } from './element.ts'
 import { callbackRealm, reportException } from './events.ts'
 import { formOwner, isDisabled } from './forms.ts'
 import { hooks } from './hooks.ts'
-import { HTML_ELEMENT_INTERFACES, htmlInterface, isValidCustomElementName } from './html-elements.ts'
+import { htmlInterface, isValidCustomElementName } from './html-elements.ts'
 import { enableMutationLog } from './observers.ts'
 import { noteStateChange } from './states.ts'
 import { bumpAttributeVersion, firstChildOf, following, isShadowRootId, kindOf, parentOf } from './tree.ts'
@@ -633,7 +641,7 @@ export function createElement(
     const restore = activate(definition.constructor, registry)
     try {
       const result = Reflect.construct(definition.constructor, []) as object
-      const id = nodeIdOf(result)
+      const id = nodeId(result)
       if (id === 0 || !isHTMLElementObject(result)) {
         throw typeError(R, 'The custom element constructor did not return an HTMLElement.')
       }
@@ -711,11 +719,6 @@ export function creationOptions(R: Realm, document: number, options: unknown): [
     throw domException(R, 'NotSupportedError', "The registry is not this document's global registry.")
   }
   return [registry, is]
-}
-
-const nodeIdOf = (value: object): number => {
-  const target = Platform.unwrap(value)
-  return target !== null && NodeImpl.isNode(target) ? NodeImpl.id(target) : 0
 }
 
 const isHTMLElementObject = (value: object): boolean => {
@@ -983,14 +986,14 @@ export const CustomElementRegistry = {
     return pending.promise
   },
   upgrade(_: Realm, self: Platform, root: object): void {
-    for (const id of shadowIncludingInclusiveDescendants(nodeIdOf(root))) {
+    for (const id of shadowIncludingInclusiveDescendants(nodeId(root))) {
       if (kindOf(id) === ELEMENT_NODE && registryOf(id) === self) {
         tryUpgrade(id)
       }
     }
   },
   initialize(R: Realm, self: Platform, root: object): void {
-    const id = nodeIdOf(root)
+    const id = nodeId(root)
     const registry = registryState(self)
     const isDocument = kindOf(id) === DOCUMENT_NODE
     if (!registry.scoped && (isDocument || documentRegistry(ownerDocumentOf(id)) !== self)) {
@@ -1018,10 +1021,6 @@ export const CustomElementRegistry = {
     }
   },
 }
-
-export const customElementsGetter = (R: Realm): object => registryFor(R)
-
-export { HTML_ELEMENT_INTERFACES }
 
 export function forgetNodes(ids: Uint32Array): void {
   if (elementStates.size === 0 && nodeRegistries.size === 0 && documentRegistries.size === 0 && registries.size === 0) {

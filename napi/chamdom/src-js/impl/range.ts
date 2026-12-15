@@ -1,7 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { check, domException } from '../errors.ts'
 import {
-  ATTRIBUTE_NODE,
   CDATA_SECTION_NODE,
   COMMENT_NODE,
   DOCUMENT_FRAGMENT_NODE,
@@ -13,14 +12,14 @@ import {
   elementLocalName,
   isXMLDocument,
 } from '../native.ts'
-import { NodeImpl, StateImpl } from '../objects.ts'
+import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { parseMarkupFragment, stripDocumentElements } from './parsing.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
-import { nodeDocument } from './node.ts'
+import { isCharacterData, nodeDocument } from './node.ts'
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
@@ -42,9 +41,6 @@ const isText = (id: number): boolean => {
   const kind = kindOf(id)
   return kind === TEXT_NODE || kind === CDATA_SECTION_NODE
 }
-
-const isCharacterData = (kind: number): boolean =>
-  kind === TEXT_NODE || kind === CDATA_SECTION_NODE || kind === COMMENT_NODE || kind === PROCESSING_INSTRUCTION_NODE
 
 export function nodeLength(id: number): number {
   const kind = kindOf(id)
@@ -717,5 +713,3 @@ export const Range = {
     return wrap(fragment)!
   },
 }
-
-export { ATTRIBUTE_NODE, NodeImpl }

@@ -2,25 +2,16 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
-import {
-  DOCUMENT_FRAGMENT_NODE,
-  DOCUMENT_NODE,
-  ELEMENT_NODE,
-  KIND,
-  PARENT,
-  SHADOW_ROOT,
-  elementLocalName,
-  isHTMLElement,
-  read,
-} from '../native.ts'
+import { DOCUMENT_NODE, ELEMENT_NODE, KIND, PARENT, elementLocalName, isHTMLElement, read } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
 import { Platform, create, proxyOf, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { now } from './rendering.ts'
+import { isShadowIncludingInclusiveAncestor, isShadowRootId, retarget as retargetNode, rootOf } from './tree.ts'
 
 export const NONE = 0
 export const CAPTURING_PHASE = 1
@@ -239,19 +230,6 @@ const isNodeObject = (value: object | null): boolean => {
   return target !== null && NodeImpl.isNode(target)
 }
 
-const nodeIdOfObject = (value: object): number => NodeImpl.id(Platform.unwrap(value) as NodeImpl)
-
-const rootOf = (id: number): number => {
-  let current = id
-  for (let parent = read(current, PARENT); parent !== 0; parent = read(current, PARENT)) {
-    current = parent
-  }
-  return current
-}
-
-const isShadowRoot = (id: number): boolean =>
-  (read(id, KIND) & (0xf | SHADOW_ROOT)) === (DOCUMENT_FRAGMENT_NODE | SHADOW_ROOT)
-
 function parentOf(target: object, event: EventState): object | null {
   const impl = Platform.unwrap(target)
   if (impl === null) {
@@ -279,14 +257,14 @@ function parentOf(target: object, event: EventState): object | null {
     const realm = realmOfNode(id)
     return realm.document === id && realm.window !== undefined ? windowObject(realm.window) : null
   }
-  if (isShadowRoot(id)) {
+  if (isShadowRootId(id)) {
     const first = event.path[0]
     const host = hooks.shadowHost(id)
     if (
       !event.init.composed &&
       first !== undefined &&
       isNodeObject(first.invocationTarget) &&
-      rootOf(nodeIdOfObject(first.invocationTarget)) === id
+      rootOf(nodeId(first.invocationTarget)) === id
     ) {
       return null
     }
@@ -295,36 +273,11 @@ function parentOf(target: object, event: EventState): object | null {
   return wrap(read(id, PARENT))
 }
 
-const isShadowIncludingInclusiveAncestor = (ancestor: number, node: number): boolean => {
-  for (let current = node; current !== 0;) {
-    if (current === ancestor) {
-      return true
-    }
-    const parent = read(current, PARENT)
-    current = parent !== 0 ? parent : isShadowRoot(current) ? hooks.shadowHost(current) : 0
-  }
-  return false
-}
-
-export function retarget(a: object | null, b: object | null): object | null {
-  let current = a
-  for (;;) {
-    if (current === null || !isNodeObject(current)) {
-      return current
-    }
-    const root = rootOf(nodeIdOfObject(current))
-    if (!isShadowRoot(root)) {
-      return current
-    }
-    if (b !== null && isNodeObject(b) && isShadowIncludingInclusiveAncestor(root, nodeIdOfObject(b))) {
-      return current
-    }
-    current = wrap(hooks.shadowHost(root))
-  }
-}
+export const retarget = (a: object | null, b: object | null): object | null =>
+  a === null || !isNodeObject(a) ? a : wrap(retargetNode(nodeId(a), b === null ? 0 : nodeId(b)))
 
 const inShadowTree = (value: object): boolean =>
-  isNodeObject(value) && hooks.anyShadowRoots() && isShadowRoot(rootOf(nodeIdOfObject(value)))
+  isNodeObject(value) && hooks.anyShadowRoots() && isShadowRootId(rootOf(nodeId(value)))
 
 function appendToPath(
   event: EventState,
@@ -333,24 +286,24 @@ function appendToPath(
   relatedTarget: object | null,
   slotInClosedTree: boolean,
 ): void {
-  const id = isNodeObject(invocationTarget) ? nodeIdOfObject(invocationTarget) : 0
+  const id = isNodeObject(invocationTarget) ? nodeId(invocationTarget) : 0
   event.path.push({
     invocationTarget,
-    inShadowTree: id !== 0 && hooks.anyShadowRoots() && isShadowRoot(rootOf(id)),
+    inShadowTree: id !== 0 && hooks.anyShadowRoots() && isShadowRootId(rootOf(id)),
     shadowAdjustedTarget,
     relatedTarget,
-    rootOfClosedTree: id !== 0 && isShadowRoot(id) && hooks.shadowMode(id) === 'closed',
+    rootOfClosedTree: id !== 0 && isShadowRootId(id) && hooks.shadowMode(id) === 'closed',
     slotInClosedTree,
   })
 }
 
 const hasActivationBehavior = (value: object): boolean =>
-  isNodeObject(value) && hooks.hasActivationBehavior(nodeIdOfObject(value))
+  isNodeObject(value) && hooks.hasActivationBehavior(nodeId(value))
 
 const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick'])
 
 const isDisabledFormControl = (value: object): boolean =>
-  isNodeObject(value) && hooks.disabledFormControl(nodeIdOfObject(value))
+  isNodeObject(value) && hooks.disabledFormControl(nodeId(value))
 
 export function dispatch(R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean {
   const state = eventState(event)
@@ -369,8 +322,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
       activationTarget = target
     }
     appendToPath(state, target, targetOverride, relatedTarget, false)
-    let slottable: object | null =
-      isNodeObject(target) && hooks.assignedSlot(nodeIdOfObject(target)) !== 0 ? target : null
+    let slottable: object | null = isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null
     let slotInClosedTree = false
     let parent = parentOf(target, state)
     let currentTarget = target
@@ -380,13 +332,13 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
       }
       if (slottable !== null) {
         slottable = null
-        const parentId = isNodeObject(parent) ? nodeIdOfObject(parent) : 0
+        const parentId = isNodeObject(parent) ? nodeId(parent) : 0
         const root = parentId === 0 ? 0 : rootOf(parentId)
-        if (root !== 0 && isShadowRoot(root) && hooks.shadowMode(root) === 'closed') {
+        if (root !== 0 && isShadowRootId(root) && hooks.shadowMode(root) === 'closed') {
           slotInClosedTree = true
         }
       }
-      if (isNodeObject(parent) && hooks.assignedSlot(nodeIdOfObject(parent)) !== 0) {
+      if (isNodeObject(parent) && hooks.assignedSlot(nodeId(parent)) !== 0) {
         slottable = parent
       }
       relatedTarget = retarget(state.relatedTarget, parent)
@@ -396,7 +348,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
         (isNodeObject(parent) &&
           isNodeObject(currentTarget) &&
           (!hooks.anyShadowRoots() ||
-            isShadowIncludingInclusiveAncestor(rootOf(nodeIdOfObject(currentTarget)), nodeIdOfObject(parent))))
+            isShadowIncludingInclusiveAncestor(rootOf(nodeId(currentTarget)), nodeId(parent))))
       ) {
         if (isActivationEvent && state.init.bubbles && activationTarget === null && hasActivationBehavior(parent)) {
           activationTarget = parent
@@ -430,7 +382,7 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     }
     let preActivation: unknown
     if (activationTarget !== null) {
-      preActivation = hooks.legacyPreActivation(R, nodeIdOfObject(activationTarget), event)
+      preActivation = hooks.legacyPreActivation(R, nodeId(activationTarget), event)
     }
     const activationCandidates = isActivationEvent
       ? state.path
@@ -464,11 +416,11 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
     }
     if ((state.flags & CANCELED) !== 0) {
       if (activationTarget !== null) {
-        hooks.legacyCanceledActivation(R, nodeIdOfObject(activationTarget), event, preActivation)
+        hooks.legacyCanceledActivation(R, nodeId(activationTarget), event, preActivation)
       }
     } else {
       for (const candidate of activationCandidates) {
-        if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeIdOfObject(candidate), event, target)) {
+        if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeId(candidate), event, target)) {
           break
         }
       }
@@ -957,8 +909,7 @@ function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: un
   return undefined
 }
 
-const eventGetter = (name: string) => (R: Realm, self: Platform) => {
-  void R
+const eventGetter = (name: string) => (_: Realm, self: Platform) => {
   const state = eventState(self)
   const value = state.init[name]
   return value === undefined && !(state.trusted && Object.hasOwn(state.init, name)) ? null : value
@@ -1010,7 +961,7 @@ const Event = {
   get_target: (_: Realm, self: Platform) => eventState(self).target,
   get_srcElement: (_: Realm, self: Platform) => eventState(self).target,
   get_currentTarget: (_: Realm, self: Platform) => eventState(self).currentTarget,
-  composedPath(R: Realm, self: Platform): object[] {
+  composedPath(_: Realm, self: Platform): object[] {
     const state = eventState(self)
     const path = state.path
     const composedPath: object[] = []
@@ -1064,7 +1015,6 @@ const Event = {
         }
       }
     }
-    void R
     return composedPath
   },
   get_eventPhase: (_: Realm, self: Platform) => eventState(self).phase,
@@ -1529,5 +1479,3 @@ export const eventImplementations = (): Record<string, Record<string, unknown>> 
   AbortSignal,
   AbortController,
 })
-
-export { ELEMENT_NODE }

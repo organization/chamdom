@@ -2,12 +2,9 @@ import { check, domException } from '../errors.ts'
 import {
   ELEMENT_NODE,
   KIND,
-  NAME,
   NS_HTML,
   NULL_REGISTRY,
-  SHADOW_ROOT,
   TEXT_NODE,
-  TYPE_MASK,
   binding,
   elementLocalName,
   namespaceOf,
@@ -23,14 +20,17 @@ import { hooks } from './hooks.ts'
 import { setInnerMarkup } from './parsing.ts'
 import { enableMutationLog, queueObserverMicrotask } from './observers.ts'
 import { idOfSelf } from './node.ts'
-import { bumpAttributeVersion, childrenOf, following, kindOf, parentOf } from './tree.ts'
-
-const DOCUMENT_FRAGMENT_NODE = 11
-
-export const isShadowRoot = (id: number): boolean =>
-  (read(id, KIND) & (TYPE_MASK | SHADOW_ROOT)) === (DOCUMENT_FRAGMENT_NODE | SHADOW_ROOT)
-
-export const shadowHost = (root: number): number => (isShadowRoot(root) ? read(root, NAME) : 0)
+import {
+  bumpAttributeVersion,
+  childrenOf,
+  following,
+  isShadowRootId,
+  kindOf,
+  parentOf,
+  retarget,
+  rootOf,
+  shadowHost,
+} from './tree.ts'
 
 interface ShadowInfo {
   closed: boolean
@@ -83,14 +83,6 @@ const isSlottable = (id: number): boolean => {
   return kind === ELEMENT_NODE || kind === TEXT_NODE
 }
 
-const rootOf = (id: number): number => {
-  let current = id
-  for (let parent = parentOf(current); parent !== 0; parent = parentOf(current)) {
-    current = parent
-  }
-  return current
-}
-
 const slotName = (id: number): string => getAttributeValue(id, 'name') ?? ''
 
 const slottableName = (id: number): string => (kindOf(id) === ELEMENT_NODE ? (getAttributeValue(id, 'slot') ?? '') : '')
@@ -125,7 +117,7 @@ function findSlot(slottable: number, openOnly: boolean): number {
 
 function findSlottables(slot: number): number[] {
   const root = rootOf(slot)
-  if (!isShadowRoot(root)) {
+  if (!isShadowRootId(root)) {
     return []
   }
   const host = shadowHost(root)
@@ -148,7 +140,7 @@ function findSlottables(slot: number): number[] {
 
 function findFlattened(slot: number): number[] {
   const result: number[] = []
-  if (!isShadowRoot(rootOf(slot))) {
+  if (!isShadowRootId(rootOf(slot))) {
     return result
   }
   const slottables = findSlottables(slot)
@@ -160,7 +152,7 @@ function findFlattened(slot: number): number[] {
     }
   }
   for (const node of slottables) {
-    if (isSlot(node) && isShadowRoot(rootOf(node))) {
+    if (isSlot(node) && isShadowRootId(rootOf(node))) {
       result.push(...findFlattened(node))
     } else {
       result.push(node)
@@ -223,7 +215,7 @@ export function slotTreeChanged(node: number, parent: number): void {
     return
   }
   const root = rootOf(parent)
-  if (isShadowRoot(root)) {
+  if (isShadowRootId(root)) {
     markRoot(root)
   }
   for (let id = node; id !== 0; id = following(id, node)) {
@@ -250,7 +242,7 @@ export function slotAttributeChanged(id: number, localName: string): void {
 export function refreshSlots(): void {
   for (const root of dirtyRoots) {
     dirtyRoots.delete(root)
-    if (!isShadowRoot(root)) {
+    if (!isShadowRootId(root)) {
       shadowRoots.delete(root)
       continue
     }
@@ -263,7 +255,7 @@ export function refreshSlots(): void {
   for (const slot of orphanedSlots) {
     orphanedSlots.delete(slot)
     const nodes = assignedNodes.get(slot)
-    if (nodes === undefined || isShadowRoot(rootOf(slot))) {
+    if (nodes === undefined || isShadowRootId(rootOf(slot))) {
       continue
     }
     if (nodes.length > 0) {
@@ -280,7 +272,7 @@ export function refreshSlots(): void {
 }
 
 export function slotChildrenChanged(parent: number): void {
-  if (shadowRoots.size > 0 && isSlot(parent) && isShadowRoot(rootOf(parent)) && findSlottables(parent).length === 0) {
+  if (shadowRoots.size > 0 && isSlot(parent) && isShadowRootId(rootOf(parent)) && findSlottables(parent).length === 0) {
     signal(parent)
   }
 }
@@ -330,26 +322,6 @@ export function resolveReferenceTarget(id: number): number {
     element = target === '' ? 0 : binding.elementById(root, target)
   }
   return element
-}
-
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let id = node; id !== 0; id = isShadowRoot(id) ? shadowHost(id) : parentOf(id)) {
-    if (id === ancestor) {
-      return true
-    }
-  }
-  return false
-}
-
-export function retarget(target: number, against: number): number {
-  for (let current = target; current !== 0;) {
-    const root = rootOf(current)
-    if (!isShadowRoot(root) || isShadowIncludingInclusiveAncestor(root, against)) {
-      return current
-    }
-    current = shadowHost(root)
-  }
-  return 0
 }
 
 function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): object {
@@ -466,7 +438,7 @@ export function registerParsedShadowRoots(root: number): void {
   }
 }
 
-export { findSlottables, isSlot }
+export { findSlottables, isSlot, retarget, shadowHost }
 
 export function forgetShadowNodes(ids: Uint32Array): void {
   if (shadowRoots.size === 0 && assignedNodes.size === 0 && manualAssignments.size === 0) {

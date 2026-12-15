@@ -23,7 +23,6 @@ import {
   nodeId,
   ownerDocumentOf,
   pinDocument,
-  realmOfNode,
   registerWrapper,
   tie,
   wrap,
@@ -864,7 +863,3 @@ export const HTMLBaseElement = {
   },
   set_href: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'href', value),
 }
-
-export const isDocumentRealm = (R: Realm, document: number): boolean => realmOfNode(document) === R
-
-export { IFACE, ids }
