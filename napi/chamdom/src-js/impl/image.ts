@@ -580,22 +580,8 @@ const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.
 const deferred = new Map<number, () => void>()
 
 export function scriptingEnabled(id: number): boolean {
-  const R = realmOfNode(id)
-  if (!R.runScripts) {
-    return false
-  }
-  if (R.frame === undefined) {
-    return true
-  }
-  const sandbox = getAttributeValue(R.frame.element, 'sandbox')
-  return (
-    (sandbox === null ||
-      sandbox
-        .toLowerCase()
-        .split(/[\t\n\f\r ]+/)
-        .includes('allow-scripts')) &&
-    scriptingEnabled(R.frame.element)
-  )
+  const sandbox = documentState(ownerDocumentOf(id)).sandbox
+  return realmOfNode(id).runScripts && (sandbox === undefined || sandbox.includes('allow-scripts'))
 }
 
 export const lazyAttribute = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'

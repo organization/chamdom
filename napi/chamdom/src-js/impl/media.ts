@@ -9,7 +9,7 @@ import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { cancelBody, resourceHeader } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { originOf, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
 import { fire } from './events.ts'
 import { BlobImpl, hostBlobOf } from './file.ts'
@@ -532,13 +532,8 @@ function setReadyState(R: Realm, state: MediaState, value: number): void {
 }
 
 function sandboxedAutomaticFeatures(id: number): boolean {
-  for (let R = realmOfNode(id); R.frame !== undefined; R = R.frame.parent) {
-    const sandbox = getAttributeValue(R.frame.element, 'sandbox')
-    if (sandbox !== null && !/(?:^|[\t\n\f\r ])allow-scripts(?:$|[\t\n\f\r ])/i.test(sandbox)) {
-      return true
-    }
-  }
-  return false
+  const sandbox = documentState(ownerDocumentOf(id)).sandbox
+  return sandbox !== undefined && !sandbox.includes('allow-scripts')
 }
 
 const PLAYBACK_WHILE_NOT_VISIBLE = 'media-playback-while-not-visible'
