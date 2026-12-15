@@ -383,19 +383,24 @@ function upgrade(definition: Definition, id: number): void {
   }
 }
 
-function markFormAssociated(root: number): void {
+function markFormAssociated(root: number): boolean {
+  let found = false
   for (let id = root; id !== 0; id = following(id, root)) {
     if (formAssociated.has(id)) {
       formAssociatedDirty.add(id)
+      found = true
     }
   }
+  return found
 }
 
 export function formAssociatedTreeChanged(node: number, parent: number): void {
   if (formAssociated.size === 0) {
     return
   }
-  markFormAssociated(node)
+  if (markFormAssociated(node)) {
+    noteStateChange()
+  }
   for (const id of formAttributed) {
     formAssociatedDirty.add(id)
   }

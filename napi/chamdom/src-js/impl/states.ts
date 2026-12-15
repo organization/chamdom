@@ -20,7 +20,7 @@ import {
   isPopoverOpen,
   showingPopovers,
 } from './popover.ts'
-import { forEachDescendant, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
@@ -109,11 +109,6 @@ function changesStates(node: number, parent: number): boolean {
     (binding.matches(node, STATEFUL) === 1 || binding.querySelector(node, STATEFUL) > 0)
   ) {
     return true
-  }
-  for (const id of formAssociatedCustomElements()) {
-    if (isInclusiveAncestor(node, id)) {
-      return true
-    }
   }
   if (parent === 0) {
     return false
