@@ -402,7 +402,23 @@ function scopes(element: number, name: string): boolean {
   return value === 'all' || (value !== 'none' && value.split(/,\s*/).includes(name))
 }
 
+let lookups: Map<string, [number, 'scroll' | 'view'] | null> | null = null
+
+export function sharingTimelineLookups(run: () => void): void {
+  lookups = new Map()
+  try {
+    run()
+  } finally {
+    lookups = null
+  }
+}
+
 function lastDeclaring(root: number, name: string): [number, 'scroll' | 'view'] | null {
+  const key = `${root} ${name}`
+  const cached = lookups?.get(key)
+  if (cached !== undefined) {
+    return cached
+  }
   let found: [number, 'scroll' | 'view'] | null = null
   const stack = [root]
   while (stack.length > 0) {
@@ -422,6 +438,7 @@ function lastDeclaring(root: number, name: string): [number, 'scroll' | 'view'] 
     }
     stack.push(...children.reverse())
   }
+  lookups?.set(key, found)
   return found
 }
 
