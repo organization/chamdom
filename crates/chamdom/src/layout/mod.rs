@@ -8,7 +8,6 @@ mod text_style;
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use euclid::default::Transform3D;
@@ -18,6 +17,8 @@ use parley::{
     LayoutContext, PositionedLayoutItem, StyleProperty, WhiteSpaceCollapse,
 };
 use style::Atom;
+use style::computed_values::isolation::T as Isolation;
+use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::computed_values::position::T as Position;
 use style::computed_values::visibility::T as Visibility;
 use style::dom::TElement;
@@ -31,12 +32,15 @@ use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
 use style::values::computed::position::Inset;
 use style::values::computed::transform::{Matrix3D, TransformOperation};
-use style::values::computed::{Appearance, ContainerType, TransformBox};
+use style::values::computed::{Appearance, ContainerType, Image, Perspective, TransformBox};
+use style::values::generics::basic_shape::GenericClipPath;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 use style::values::generics::position::GenericZIndex;
 use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
-use style::values::specified::box_::{Contain, Display, DisplayInside, DisplayOutside};
+use style::values::specified::box_::{
+    Contain, Display, DisplayInside, DisplayOutside, WillChangeBits,
+};
 use style_dom::ElementState;
 use style_traits::ToCss;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
@@ -1677,66 +1681,18 @@ impl Tree {
             None => (x, y),
         };
         let document = self.owner_document(layout.boxes[context].element);
-        let mut negative = Vec::new();
-        let mut positioned: Vec<(usize, f32, f32, Option<usize>)> = Vec::new();
-        let mut positive = Vec::new();
-        let mut flows: Vec<Vec<(usize, f32, f32)>> = vec![Vec::new()];
-        let mut stack: Vec<(usize, f32, f32, usize)> = self
-            .hit_children(layout, document, context, x, y)
-            .into_iter()
-            .map(|(index, x, y)| (index, x, y, 0))
-            .collect();
-        while let Some((index, x, y, owner)) = stack.pop() {
-            if layout.boxes[index].drawable.is_root() {
-                continue;
-            }
-            let style = &layout.boxes[index].style;
-            if creates_stacking_context(style) {
-                let z = z_index(style).unwrap_or(0);
-                match z.cmp(&0) {
-                    Ordering::Less => negative.push((z, (index, x, y))),
-                    Ordering::Equal => positioned.push((index, x, y, None)),
-                    Ordering::Greater => positive.push((z, (index, x, y))),
-                }
-                continue;
-            }
-            let owner = if style.get_box().position == Position::Static {
-                flows[owner].push((index, x, y));
-                owner
-            } else {
-                flows.push(Vec::new());
-                positioned.push((index, x, y, Some(flows.len() - 1)));
-                flows.len() - 1
-            };
-            stack.extend(
-                self.hit_children(layout, document, index, x, y)
-                    .into_iter()
-                    .map(|(index, x, y)| (index, x, y, owner)),
-            );
+        let order = stacking_order(
+            layout,
+            self.hit_children(layout, document, context, (x, y)),
+            |index, &point| self.hit_children(layout, document, index, point),
+        );
+        for &(index, (x, y)) in order.positioned.iter().chain(&order.positive).rev() {
+            ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
         }
-        negative.sort_by_key(|&(z, _)| z);
-        positive.sort_by_key(|&(z, _)| z);
-        for &(index, x, y, flow) in positive
-            .iter()
-            .rev()
-            .map(|&(_, (index, x, y))| (index, x, y, None))
-            .collect::<Vec<_>>()
-            .iter()
-            .chain(positioned.iter().rev())
-        {
-            if let Some(flow) = flow {
-                for &(index, x, y) in flows[flow].iter().rev() {
-                    self.hit_box(layout, index, x, y, hits);
-                }
-                self.hit_box(layout, index, x, y, hits);
-            } else {
-                ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
-            }
-        }
-        for &(index, x, y) in flows[0].iter().rev() {
+        for &(index, (x, y)) in order.flow.iter().rev() {
             self.hit_box(layout, index, x, y, hits);
         }
-        for &(_, (index, x, y)) in negative.iter().rev() {
+        for &(index, (x, y)) in order.negative.iter().rev() {
             ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
         }
         self.hit_box(layout, context, x, y, hits);
@@ -1747,22 +1703,17 @@ impl Tree {
         layout: &DocumentLayout,
         document: NodeId,
         index: usize,
-        x: f32,
-        y: f32,
-    ) -> Vec<(usize, f32, f32)> {
+        (x, y): (f32, f32),
+    ) -> Vec<(usize, (f32, f32))> {
         let item = &layout.boxes[index];
-        let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
-        let scroller = self.is_element_scroller(layout, document, index);
+        let clips = overflow_clips(self, layout, document, index);
         let port = padding_box(item);
-        let clipped = |overflow: Overflow, value: f32, start: f32, end: f32| {
-            (overflow == Overflow::Clip || (scroller && overflow != Overflow::Visible))
-                && !(value >= start && value < end)
-        };
-        if clipped(overflow.x, x, port.left, port.right)
-            || clipped(overflow.y, y, port.top, port.bottom)
+        if (clips.x && !(x >= port.left && x < port.right))
+            || (clips.y && !(y >= port.top && y < port.bottom))
         {
             return Vec::new();
         }
+        let scroller = self.is_element_scroller(layout, document, index);
         let scroll = |element: Option<NodeId>| {
             element
                 .and_then(|element| self.store.scroll_positions.get(&element))
@@ -1779,7 +1730,6 @@ impl Tree {
                 .fixed;
         let viewport = scroll(self.document_element(document));
         paint_children(layout, index)
-            .rev()
             .map(|child| {
                 let stuck = self.sticky_offset(layout, document, child);
                 let [left, top] = if fixed_root
@@ -1789,7 +1739,7 @@ impl Tree {
                 } else {
                     [left, top]
                 };
-                (child, x + left - stuck.x, y + top - stuck.y)
+                (child, (x + left - stuck.x, y + top - stuck.y))
             })
             .collect()
     }
@@ -2540,14 +2490,110 @@ fn z_index(style: &ComputedValues) -> Option<i32> {
     }
 }
 
-fn creates_stacking_context(style: &ComputedValues) -> bool {
+fn creates_stacking_context(layout: &DocumentLayout, index: usize) -> bool {
+    let item = &layout.boxes[index];
+    let style = &*item.style;
     let box_style = style.get_box();
-    (box_style.position != Position::Static && z_index(style).is_some())
-        || style.get_effects().opacity < 1.0
-        || !box_style.transform.0.is_empty()
-        || box_style.rotate != GenericRotate::None
-        || box_style.scale != GenericScale::None
-        || box_style.translate != GenericTranslate::None
+    let effects = style.get_effects();
+    let grid_or_flex_item = !item.out_of_flow
+        && item
+            .parent
+            .is_some_and(|parent| matches!(layout.boxes[parent].kind, Kind::Flex | Kind::Grid));
+    (z_index(style).is_some() && (box_style.position != Position::Static || grid_or_flex_item))
+        || matches!(box_style.position, Position::Fixed | Position::Sticky)
+        || effects.opacity < 1.0
+        || box_transform(item).is_some()
+        || box_style.perspective != Perspective::None
+        || !effects.filter.0.is_empty()
+        || !effects.backdrop_filter.0.is_empty()
+        || effects.mix_blend_mode != MixBlendMode::Normal
+        || box_style.isolation == Isolation::Isolate
+        || !matches!(style.get_svg().clip_path, GenericClipPath::None)
+        || style
+            .get_svg()
+            .mask_image
+            .0
+            .iter()
+            .any(|image| !matches!(image, Image::None))
+        || box_style
+            .contain
+            .intersects(Contain::PAINT | Contain::LAYOUT)
+        || box_style.container_type.is_size_container_type()
+        || box_style.will_change.bits.intersects(
+            WillChangeBits::STACKING_CONTEXT_UNCONDITIONAL
+                | WillChangeBits::TRANSFORM
+                | WillChangeBits::OPACITY
+                | WillChangeBits::PERSPECTIVE,
+        )
+}
+
+struct StackingOrder<T> {
+    nested: Vec<(usize, T)>,
+    negative: Vec<(usize, T)>,
+    flow: Vec<(usize, T)>,
+    positioned: Vec<(usize, T)>,
+    positive: Vec<(usize, T)>,
+}
+
+fn stacking_order<T>(
+    layout: &DocumentLayout,
+    mut stack: Vec<(usize, T)>,
+    mut children: impl FnMut(usize, &T) -> Vec<(usize, T)>,
+) -> StackingOrder<T> {
+    let mut order = StackingOrder {
+        nested: Vec::new(),
+        negative: Vec::new(),
+        flow: Vec::new(),
+        positioned: Vec::new(),
+        positive: Vec::new(),
+    };
+    let mut layered = Vec::new();
+    stack.reverse();
+    while let Some((index, value)) = stack.pop() {
+        let item = &layout.boxes[index];
+        if item.drawable.is_root() {
+            order.nested.push((index, value));
+        } else if creates_stacking_context(layout, index) {
+            match z_index(&item.style).unwrap_or(0) {
+                0 => order.positioned.push((index, value)),
+                z => layered.push((z, (index, value))),
+            }
+        } else if item.style.get_box().position != Position::Static {
+            order.positioned.push((index, value));
+        } else {
+            let mut nested = children(index, &value);
+            nested.reverse();
+            stack.extend(nested);
+            order.flow.push((index, value));
+        }
+    }
+    layered.sort_by_key(|&(z, _)| z);
+    for (z, entry) in layered {
+        if z < 0 {
+            order.negative.push(entry);
+        } else {
+            order.positive.push(entry);
+        }
+    }
+    order
+}
+
+fn overflow_clips(
+    tree: &Tree,
+    layout: &DocumentLayout,
+    document: NodeId,
+    index: usize,
+) -> Point<bool> {
+    let item = &layout.boxes[index];
+    let overflow = TaffyStyloStyle::new(&*item.style, item.flags).overflow();
+    let scroller = tree.is_element_scroller(layout, document, index);
+    let clips = |overflow: Overflow| {
+        overflow == Overflow::Clip || (scroller && overflow != Overflow::Visible)
+    };
+    Point {
+        x: clips(overflow.x),
+        y: clips(overflow.y),
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)]
