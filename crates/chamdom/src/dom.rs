@@ -819,7 +819,8 @@ impl Tree {
         if old_document == document {
             return;
         }
-        self.store.bump_attribute_version();
+        self.store.bump_attribute_version(old_document);
+        self.store.bump_attribute_version(document);
         let descendants = self.shadow_including_inclusive_descendants(node);
         for descendant in descendants {
             self.store.set_owner_document(descendant, document);
@@ -1116,7 +1117,7 @@ impl Tree {
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
             if emptiness_changed || self.may_affect_auto_direction(parent) {
-                self.store.bump_attribute_version();
+                self.store.bump_attribute_version(node);
             }
         }
     }

@@ -78,7 +78,7 @@ use crate::cssom::push_hint;
 use crate::layout::{FONT_VERSION, font_metrics, takes_size_containment};
 use crate::select::{ElementRef, STATE_KNOWN, URL_DATA};
 use crate::tree::{
-    DocumentRecord, Field, Flags, Header, NodeId, NodeType, Preferences, QuirksMode, Store, Tree,
+    DocumentRecord, Field, Flags, NodeId, NodeType, Preferences, QuirksMode, Store, Tree,
 };
 
 #[derive(Default)]
@@ -1490,12 +1490,13 @@ fn resolve_element<'a>(
 }
 
 impl Tree {
-    fn prepared_key(&self) -> [u32; 5] {
+    fn prepared_key(&self, document: NodeId) -> [u32; 5] {
+        let versions = self.store.versions(document);
         [
-            self.store.header_value(Header::TreeVersion),
-            self.store.header_value(Header::AttributeVersion),
-            self.store.owner_version.load(Relaxed),
-            self.sheets_version,
+            versions.tree.get(),
+            versions.attributes.get(),
+            versions.owners.get(),
+            versions.sheets.get(),
             FONT_VERSION.load(Relaxed),
         ]
     }
@@ -1531,7 +1532,7 @@ impl Tree {
         if self
             .styles
             .get(&document)
-            .is_some_and(|style| style.prepared == Some(self.prepared_key()))
+            .is_some_and(|style| style.prepared == Some(self.prepared_key(document)))
         {
             return;
         }
@@ -1545,11 +1546,11 @@ impl Tree {
         let device = make_device(self.document(document));
         let html = !self.is_xml_document(document);
         let handles = self.collect_sheets(document);
-        let sheets_version = self.sheets_version;
+        let sheets_version = self.store.versions(document).sheets.get();
         let sheets = self.scoped_sheets(&handles);
         let key = StyleKey {
-            tree: self.store.header_value(Header::TreeVersion),
-            attributes: self.store.header_value(Header::AttributeVersion),
+            tree: self.store.versions(document).tree.get(),
+            attributes: self.store.versions(document).attributes.get(),
             fonts: FONT_VERSION.load(Relaxed),
         };
         let lock = self.store.style_lock.clone();
@@ -1616,7 +1617,7 @@ impl Tree {
             style.invalidate();
             style.key = Some(key);
         }
-        let prepared = self.prepared_key();
+        let prepared = self.prepared_key(document);
         if let Some(style) = self.styles.get_mut(&document) {
             style.prepared = Some(prepared);
         }
@@ -1677,7 +1678,7 @@ impl Tree {
 
     fn prepare_shadow_styles(&mut self, document: NodeId) -> bool {
         let mut changed = false;
-        let sheets_version = self.sheets_version;
+        let sheets_version = self.store.versions(document).sheets.get();
         for root in self.connected_shadow_roots(document) {
             let handles = self.collect_sheets(root);
             let sheets = self.scoped_sheets(&handles);
@@ -2144,7 +2145,7 @@ impl Tree {
                 .iter()
                 .map(|state| Atom::from(state.as_str()))
                 .collect();
-            self.store.bump_attribute_version();
+            self.store.bump_attribute_version(element);
         }
     }
 
@@ -2152,7 +2153,7 @@ impl Tree {
         if let Some(record) = self.store.element(element)
             && record.state.swap(state | STATE_KNOWN, Relaxed) != state | STATE_KNOWN
         {
-            self.store.bump_attribute_version();
+            self.store.bump_attribute_version(element);
         }
     }
 

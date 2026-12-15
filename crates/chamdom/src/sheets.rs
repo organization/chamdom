@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::ToCss as _;
 use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
@@ -43,7 +42,7 @@ use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
-use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
+use crate::tree::{DomError, NodeId, NodeType, QuirksMode, Tree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFit {
@@ -683,16 +682,23 @@ impl Tree {
             text.clone_into(&mut record.source);
         }
         self.register_imports(child_handle, id, collector.requests.into_inner());
-        self.touch_sheets();
+        self.touch_sheets(document);
         errors.0.into_inner()
     }
 
-    fn touch_sheets(&mut self) {
+    fn touch_sheets(&mut self, document: NodeId) {
         self.sheets_version = self.sheets_version.wrapping_add(1);
-        self.store.bump_attribute_version();
+        self.store.bump_sheets_version(document);
+    }
+
+    fn touch_sheet(&mut self, handle: u32) {
+        if let Some(document) = self.sheet(handle).map(|record| record.document) {
+            self.touch_sheets(document);
+        }
     }
 
     fn add_sheet(&mut self, record: SheetRecord) -> u32 {
+        let document = record.document;
         let handle = if let Some(handle) = self.free_sheets.pop() {
             self.sheets[handle as usize - 1] = Some(record);
             handle
@@ -700,7 +706,7 @@ impl Tree {
             self.sheets.push(Some(record));
             u32::try_from(self.sheets.len()).expect("fewer than 2^32 stylesheets")
         };
-        self.touch_sheets();
+        self.touch_sheets(document);
         handle
     }
 
@@ -728,10 +734,8 @@ impl Tree {
     }
 
     pub(crate) fn document_base(&self, document: NodeId) -> UrlExtraData {
-        let key = [
-            self.store.header_value(Header::TreeVersion),
-            self.store.header_value(Header::AttributeVersion),
-        ];
+        let versions = self.store.versions(document);
+        let key = [versions.tree.get(), versions.attributes.get()];
         let record = self.document(document);
         if let Some((cached, base)) = &*record.base_cache.borrow()
             && *cached == key
@@ -911,23 +915,24 @@ impl Tree {
         update
     }
 
-    fn sheet_list_key(&self) -> [u32; 3] {
+    fn sheet_list_key(&self, root: NodeId) -> [u32; 3] {
+        let versions = self.store.versions(self.owner_document(root));
         [
-            self.store.header_value(Header::TreeVersion),
-            self.store.owner_version.load(Relaxed),
-            self.sheets_version,
+            versions.tree.get(),
+            versions.owners.get(),
+            versions.sheets.get(),
         ]
     }
 
     pub(crate) fn collect_sheets(&mut self, root: NodeId) -> Vec<u32> {
         if let Some((key, handles)) = self.sheet_lists.get(&root)
-            && *key == self.sheet_list_key()
+            && *key == self.sheet_list_key(root)
         {
             return handles.clone();
         }
         let handles = self.gather_sheets(root);
         self.sheet_lists
-            .insert(root, (self.sheet_list_key(), handles.clone()));
+            .insert(root, (self.sheet_list_key(root), handles.clone()));
         handles
     }
 
@@ -975,7 +980,7 @@ impl Tree {
         if let Some(record) = self.sheets[handle as usize - 1].as_mut() {
             record.owner = None;
         }
-        self.touch_sheets();
+        self.touch_sheet(handle);
     }
 
     pub(crate) fn release_sheets(&mut self, documents: &[NodeId]) {
@@ -1027,7 +1032,7 @@ impl Tree {
             }
             None => self.link_sources.remove(&element),
         };
-        self.touch_sheets();
+        self.touch_sheets(self.owner_document(element));
     }
 
     pub fn sheet_for_owner(&mut self, element: NodeId) -> u32 {
@@ -1077,13 +1082,13 @@ impl Tree {
         let (replacement, _) = self.parse_sheet(record.document, source, None, false, None, base);
         let contents = replacement.0.contents.read_with(&lock.read()).clone();
         *target.0.contents.write_with(&mut lock.write()) = contents;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    pub fn set_adopted_sheets(&mut self, document: NodeId, handles: Vec<u32>) {
-        self.adopted_sheets.insert(document, handles);
-        self.touch_sheets();
+    pub fn set_adopted_sheets(&mut self, root: NodeId, handles: Vec<u32>) {
+        self.adopted_sheets.insert(root, handles);
+        self.touch_sheets(self.owner_document(root));
     }
 
     pub fn sheet_owner(&self, handle: u32) -> Option<NodeId> {
@@ -1094,7 +1099,7 @@ impl Tree {
         if let Some(record) = self.sheet(handle)
             && record.sheet.0.set_disabled(disabled)
         {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
@@ -1139,7 +1144,7 @@ impl Tree {
         let mut guard = self.store.style_lock.write();
         *target.write_with(&mut guard) = list;
         drop(guard);
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
@@ -1196,7 +1201,7 @@ impl Tree {
         };
         let lock = self.store.style_lock.clone();
         rule.write_with(&mut lock.write()).name = KeyframesName::from_ident(name);
-        self.touch_sheets();
+        self.touch_sheet(handle);
     }
 
     pub fn append_keyframe(&mut self, handle: u32, key: usize, text: &str) {
@@ -1211,7 +1216,7 @@ impl Tree {
         };
         if let Ok(keyframe) = parsed {
             rule.write_with(&mut lock.write()).keyframes.push(keyframe);
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
@@ -1225,7 +1230,7 @@ impl Tree {
             .find_rule(&lock.read(), selector);
         if let Some(index) = index {
             rule.write_with(&mut lock.write()).keyframes.remove(index);
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
@@ -1352,7 +1357,7 @@ impl Tree {
         let key = rule_key(&parsed);
         let mut guard = lock.write();
         rules.write_with(&mut guard).0.insert(index, parsed);
-        self.touch_sheets();
+        self.touch_sheet(handle);
         Ok(key)
     }
 
@@ -1369,7 +1374,7 @@ impl Tree {
             .write_with(&mut guard)
             .remove_rule(index)
             .map_err(|error| mutate_error(&error))?;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         Ok(())
     }
 
@@ -1389,7 +1394,7 @@ impl Tree {
     pub fn set_rule_selector(&mut self, handle: u32, key: usize, text: &str) -> bool {
         let rule = match self.rule(handle, key) {
             Some(CssRule::Style(rule)) => rule,
-            Some(CssRule::Page(rule)) => return self.set_page_selector(&rule, text),
+            Some(CssRule::Page(rule)) => return self.set_page_selector(handle, &rule, text),
             Some(_) => return false,
             None => return self.set_keyframe_selector(handle, key, text),
         };
@@ -1422,7 +1427,7 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
@@ -1435,11 +1440,11 @@ impl Tree {
         };
         let lock = self.store.style_lock.clone();
         keyframe.write_with(&mut lock.write()).selector = selector;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    fn set_page_selector(&mut self, rule: &Arc<Locked<PageRule>>, text: &str) -> bool {
+    fn set_page_selector(&mut self, handle: u32, rule: &Arc<Locked<PageRule>>, text: &str) -> bool {
         let context = ParserContext::new(
             Origin::Author,
             &URL_DATA,
@@ -1465,7 +1470,7 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
@@ -1589,7 +1594,7 @@ impl Tree {
         };
         drop(guard);
         if changed {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
         changed
     }
@@ -1675,7 +1680,7 @@ impl Tree {
             .set(id, &context, &mut parser)
             .is_ok();
         if set {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
         set
     }
@@ -1685,7 +1690,7 @@ impl Tree {
         if let (Some(rule), Some(id)) = (self.font_face_rule(handle, key), descriptor_id(name)) {
             let lock = self.store.style_lock.clone();
             if rule.write_with(&mut lock.write()).descriptors.remove(id) {
-                self.touch_sheets();
+                self.touch_sheet(handle);
             }
         }
         previous
@@ -1703,7 +1708,7 @@ impl Tree {
             parse_font_face_block(&context, &mut parser, SourceLocation { line: 0, column: 0 });
         let lock = self.store.style_lock.clone();
         rule.write_with(&mut lock.write()).descriptors = parsed.descriptors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
     }
 
     fn declarations_rule_type(&self, handle: u32, key: usize) -> CssRuleType {
@@ -1738,7 +1743,7 @@ impl Tree {
         };
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = updated;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
@@ -1755,7 +1760,7 @@ impl Tree {
         let parsed = parse_style_attribute(css, &base, None, quirks(mode), rule_type);
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = parsed;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
