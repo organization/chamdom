@@ -42,7 +42,7 @@ pub use self::fonts::{
 use self::paint::Drawable;
 use self::text_style::text_style;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
-use crate::tree::{Header, NodeId, NodeType, Tree};
+use crate::tree::{NodeId, NodeType, Store, Tree};
 
 pub fn font_set(setup: FontSetup) -> u32 {
     with_context(|context| context.font_set(setup))
@@ -177,7 +177,7 @@ fn is_floating(style: &ComputedValues) -> bool {
     )
 }
 
-impl Tree {
+impl Store {
     pub(crate) fn layout_children(&self, node: NodeId) -> Vec<NodeId> {
         if let Some(element) = self.element(node) {
             if let Some(root) = element.shadow_root {
@@ -188,7 +188,7 @@ impl Tree {
                     return Vec::new();
                 }
                 if element.name.local == local_name!("slot") {
-                    let assigned = self.store.assigned_nodes(node);
+                    let assigned = self.assigned_nodes(node);
                     if !assigned.is_empty() {
                         return assigned;
                     }
@@ -197,7 +197,9 @@ impl Tree {
         }
         self.children(node).collect()
     }
+}
 
+impl Tree {
     pub fn in_flat_tree(&self, node: NodeId) -> bool {
         let mut current = node;
         while let Some(parent) = self.layout_parent(current) {
@@ -222,10 +224,10 @@ impl Tree {
 
     fn layout_key(&self, document: NodeId) -> LayoutKey {
         LayoutKey {
-            tree: self.store.header_value(Header::TreeVersion),
-            attributes: self.store.header_value(Header::AttributeVersion),
-            data: self.store.data_version,
-            sheets: self.sheets_version,
+            tree: self.store.versions(document).tree.get(),
+            attributes: self.store.versions(document).attributes.get(),
+            data: self.store.versions(document).data.get(),
+            sheets: self.store.versions(document).sheets.get(),
             fonts: FONT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
             font_set: self.document(document).fonts,
             viewport: self.document(document).viewport.unwrap_or(DEFAULT_VIEWPORT),
@@ -277,7 +279,7 @@ impl Tree {
                     break;
                 }
                 if self.store.container_fallbacks.get(&document) != Some(&current.2) {
-                    self.store.bump_attribute_version();
+                    self.store.bump_attribute_version(document);
                 }
                 before_last = Some((
                     self.store

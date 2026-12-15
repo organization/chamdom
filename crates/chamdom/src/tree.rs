@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::iter;
@@ -212,6 +212,17 @@ pub struct DocumentRecord {
     pub base_override: Option<UrlExtraData>,
     pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
     pub template_source: Option<NodeId>,
+    pub(crate) nodes: usize,
+    pub(crate) versions: Versions,
+}
+
+#[derive(Default)]
+pub(crate) struct Versions {
+    pub(crate) tree: Cell<u32>,
+    pub(crate) attributes: Cell<u32>,
+    pub(crate) data: Cell<u32>,
+    pub(crate) owners: Cell<u32>,
+    pub(crate) sheets: Cell<u32>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -224,6 +235,7 @@ pub struct Preferences {
     pub reduced_data: bool,
 }
 
+#[derive(Default)]
 pub struct Doctype {
     pub name: String,
     pub public_id: String,
@@ -231,6 +243,7 @@ pub struct Doctype {
 }
 
 pub struct Store {
+    root: NonNull<Store>,
     header: Page,
     pages: Vec<Page>,
     allocate: fn(usize) -> Page,
@@ -241,6 +254,7 @@ pub struct Store {
     pub(crate) texts: Vec<String>,
     free_texts: Vec<u32>,
     pub(crate) doctypes: Vec<Doctype>,
+    free_doctypes: Vec<u32>,
     pub(crate) documents: Vec<DocumentRecord>,
     free_documents: Vec<u32>,
     pub(crate) names: Names,
@@ -251,11 +265,12 @@ pub struct Store {
     resources: Vec<u32>,
     removed_frames: Vec<u32>,
     pub(crate) style_lock: SharedRwLock,
-    pub(crate) data_version: u32,
-    pub(crate) owner_version: AtomicU32,
+    stamp: Cell<u32>,
+    script_attributes: Cell<u32>,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
     pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
+    assigned_slots: HashMap<NodeId, NodeId>,
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
     pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
@@ -266,14 +281,48 @@ pub struct Store {
     named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
 }
 
+pub(crate) struct StoreBox(NonNull<Store>);
+
+impl StoreBox {
+    fn new(store: Store) -> Self {
+        Self(NonNull::new(Box::into_raw(Box::new(store))).expect("a box is never null"))
+    }
+}
+
+impl std::ops::Deref for StoreBox {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        // SAFETY: the pointer came from `Box::into_raw` and is freed only on drop, and `&self`
+        // rules out a `&mut Store` from `deref_mut` for as long as the result lives.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl std::ops::DerefMut for StoreBox {
+    fn deref_mut(&mut self) -> &mut Store {
+        // SAFETY: as for `deref`, and `&mut self` makes this the only reference to the store.
+        unsafe { self.0.as_mut() }
+    }
+}
+
+impl Drop for StoreBox {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `Box::into_raw`, and the records that copied it are
+        // dropped with the store.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+    }
+}
+
 pub struct Tree {
-    pub(crate) store: Box<Store>,
+    pub(crate) store: StoreBox,
     pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
     pub(crate) safe_sanitizer: Option<Rc<Sanitizer>>,
     pub(crate) styles: HashMap<NodeId, Box<DocumentStyle>>,
     pub(crate) layouts: HashMap<NodeId, Box<DocumentLayout>>,
-    pub(crate) sheets: Vec<Option<SheetRecord>>,
-    pub(crate) free_sheets: Vec<u32>,
+    pub(crate) sheets: HashMap<u32, SheetRecord>,
+    pub(crate) next_sheet: u32,
+    pub(crate) next_rule: u32,
     pub(crate) sheets_version: u32,
     pub(crate) owner_sheets: HashMap<NodeId, u32>,
     pub(crate) link_sources: HashMap<NodeId, (String, Option<UrlExtraData>)>,
@@ -282,7 +331,8 @@ pub struct Tree {
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
     pub(crate) preferred_sheet_sets: HashMap<NodeId, String>,
     pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
-    pub(crate) imports: Vec<ImportRecord>,
+    pub(crate) imports: HashMap<u32, ImportRecord>,
+    pub(crate) next_import: u32,
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
     pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
@@ -310,7 +360,8 @@ impl Default for Tree {
 impl Tree {
     pub fn with_pages(allocate: fn(usize) -> Page) -> Self {
         crate::styling::enable_preferences();
-        let store = Box::new(Store {
+        let mut store = StoreBox::new(Store {
+            root: NonNull::dangling(),
             header: allocate(Header::COUNT),
             pages: Vec::new(),
             allocate,
@@ -321,6 +372,7 @@ impl Tree {
             texts: Vec::new(),
             free_texts: Vec::new(),
             doctypes: Vec::new(),
+            free_doctypes: Vec::new(),
             documents: Vec::new(),
             free_documents: Vec::new(),
             names: Names::default(),
@@ -329,11 +381,12 @@ impl Tree {
             resources: Vec::new(),
             removed_frames: Vec::new(),
             style_lock: SharedRwLock::new(),
-            data_version: 0,
-            owner_version: AtomicU32::new(0),
+            stamp: Cell::new(0),
+            script_attributes: Cell::new(0),
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
             assigned_nodes: HashMap::new(),
+            assigned_slots: HashMap::new(),
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             container_scroll_states: HashMap::new(),
@@ -344,14 +397,16 @@ impl Tree {
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
+        store.root = store.0;
         Self {
             store,
             parsers: HashMap::new(),
             safe_sanitizer: None,
             styles: HashMap::new(),
             layouts: HashMap::new(),
-            sheets: Vec::new(),
-            free_sheets: Vec::new(),
+            sheets: HashMap::new(),
+            next_sheet: 0,
+            next_rule: 0,
             sheets_version: 0,
             owner_sheets: HashMap::new(),
             link_sources: HashMap::new(),
@@ -360,7 +415,8 @@ impl Tree {
             adopted_sheets: HashMap::new(),
             preferred_sheet_sets: HashMap::new(),
             sheet_lists: HashMap::new(),
-            imports: Vec::new(),
+            imports: HashMap::new(),
+            next_import: 0,
             pending_imports: Vec::new(),
             canvases: crate::canvas::Canvases::default(),
             image_sizes: HashMap::new(),
@@ -552,8 +608,14 @@ impl Store {
     }
 
     pub(crate) fn element_mut(&mut self, node: NodeId) -> &mut ElementRecord {
-        let index = self.get(node, Field::Data) as usize;
+        let index = self.record_index(node, |kind| kind == NodeType::Element);
         &mut self.elements[index]
+    }
+
+    fn record_index(&self, node: NodeId, expected: impl Fn(NodeType) -> bool) -> usize {
+        let kind = self.node_type(node);
+        assert!(expected(kind), "node {} is a {kind:?}", node.get());
+        self.get(node, Field::Data) as usize
     }
 
     pub fn qualified_name(&self, element: NodeId) -> &QualName {
@@ -570,31 +632,31 @@ impl Store {
     }
 
     pub fn data(&self, node: NodeId) -> &str {
-        &self.texts[self.get(node, Field::Data) as usize]
+        &self.texts[self.record_index(node, NodeType::is_character_data)]
     }
 
     pub(crate) fn data_mut(&mut self, node: NodeId) -> &mut String {
-        self.data_version = self.data_version.wrapping_add(1);
+        let index = self.record_index(node, NodeType::is_character_data);
+        self.bump_data_version(node);
         if self
             .parent(node)
             .is_some_and(|parent| self.owns_sheet(parent))
         {
-            self.owner_version.fetch_add(1, Relaxed);
+            self.stamp(node, |versions| &versions.owners);
         }
-        let index = self.get(node, Field::Data) as usize;
         &mut self.texts[index]
     }
 
     pub fn doctype(&self, node: NodeId) -> &Doctype {
-        &self.doctypes[self.get(node, Field::Data) as usize]
+        &self.doctypes[self.record_index(node, |kind| kind == NodeType::DocumentType)]
     }
 
     pub fn document(&self, document: NodeId) -> &DocumentRecord {
-        &self.documents[self.get(document, Field::Data) as usize]
+        &self.documents[self.record_index(document, |kind| kind == NodeType::Document)]
     }
 
     pub(crate) fn document_mut(&mut self, document: NodeId) -> &mut DocumentRecord {
-        let index = self.get(document, Field::Data) as usize;
+        let index = self.record_index(document, |kind| kind == NodeType::Document);
         &mut self.documents[index]
     }
 
@@ -618,9 +680,45 @@ impl Store {
         self.header[Header::PageCount as usize].store(to_u32(self.pages.len()), Relaxed);
     }
 
+    pub(crate) fn versions(&self, document: NodeId) -> &Versions {
+        self.note_script_attributes();
+        &self.document(document).versions
+    }
+
+    fn note_script_attributes(&self) {
+        let header = self.header_value(Header::AttributeVersion);
+        if header != self.script_attributes.replace(header) {
+            let stamp = self.next_stamp();
+            for record in &self.documents {
+                record.versions.attributes.set(stamp);
+            }
+        }
+    }
+
+    fn next_stamp(&self) -> u32 {
+        let stamp = self.stamp.get().wrapping_add(1);
+        self.stamp.set(stamp);
+        stamp
+    }
+
+    fn stamp(&self, node: NodeId, version: impl Fn(&Versions) -> &Cell<u32>) {
+        let stamp = self.next_stamp();
+        version(self.versions(self.owner_document(node))).set(stamp);
+    }
+
+    pub(crate) fn bump_data_version(&self, node: NodeId) {
+        self.stamp(node, |versions| &versions.data);
+    }
+
+    pub(crate) fn bump_sheets_version(&self, document: NodeId) {
+        self.stamp(document, |versions| &versions.sheets);
+        self.bump_attribute_version(document);
+    }
+
     pub(crate) fn bump_tree_version(&self, parent: NodeId) {
         let version = &self.header[Header::TreeVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+        self.stamp(parent, |versions| &versions.tree);
         self.set(
             parent,
             Field::ChildVersion,
@@ -649,16 +747,45 @@ impl Store {
         }
         self.set(node, Field::Kind, kind);
         self.set_link(node, Field::OwnerDocument, owner);
+        if let Some(owner) = owner {
+            self.document_mut(owner).nodes += 1;
+        }
         node
+    }
+
+    pub(crate) fn set_owner_document(&mut self, node: NodeId, document: NodeId) {
+        let previous = self.owner_document(node);
+        if previous != document {
+            self.document_mut(previous).nodes -= 1;
+            self.document_mut(document).nodes += 1;
+            self.set_link(node, Field::OwnerDocument, Some(document));
+        }
     }
 
     pub(crate) fn store_shadow_root(&mut self, record: ShadowRootRecord) -> u32 {
         recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record)
     }
 
+    fn shadow_index(&self, root: NodeId) -> usize {
+        assert!(
+            self.is_shadow_root(root),
+            "node {} is not a shadow root",
+            root.get()
+        );
+        self.get(root, Field::Data) as usize
+    }
+
+    pub fn shadow_record(&self, root: NodeId) -> &ShadowRootRecord {
+        &self.shadow_roots[self.shadow_index(root)]
+    }
+
     pub(crate) fn shadow_record_mut(&mut self, root: NodeId) -> &mut ShadowRootRecord {
-        let index = self.get(root, Field::Data) as usize;
+        let index = self.shadow_index(root);
         &mut self.shadow_roots[index]
+    }
+
+    pub(crate) fn store_doctype(&mut self, doctype: Doctype) -> u32 {
+        recycle(&mut self.doctypes, &mut self.free_doctypes, doctype)
     }
 
     pub(crate) fn store_text(&mut self, text: String) -> u32 {
@@ -679,7 +806,7 @@ impl Store {
         name: QualName,
         attributes: Vec<Attribute>,
     ) -> u32 {
-        let record = ElementRecord::new(node, NonNull::from(&*self), name, attributes);
+        let record = ElementRecord::new(node, self.root, name, attributes);
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
 
@@ -697,18 +824,21 @@ impl Store {
         self.header[field as usize].load(Relaxed)
     }
 
-    pub(crate) fn bump_attribute_version(&self) {
-        let version = &self.header[Header::AttributeVersion as usize];
-        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    pub(crate) fn bump_attribute_version(&self, node: NodeId) {
+        self.note_script_attributes();
+        let next = self.header_value(Header::AttributeVersion).wrapping_add(1);
+        self.header[Header::AttributeVersion as usize].store(next, Relaxed);
+        self.script_attributes.set(next);
+        self.stamp(node, |versions| &versions.attributes);
     }
 
     pub(crate) fn attribute_changed(&mut self, element: NodeId) {
-        self.bump_attribute_version();
+        self.bump_attribute_version(element);
         if self.is_connected(element) {
             self.index_named(element, true);
         }
         if self.owns_sheet(element) {
-            self.owner_version.fetch_add(1, Relaxed);
+            self.stamp(element, |versions| &versions.owners);
         }
     }
 
@@ -843,38 +973,58 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
-        let mut released = Vec::new();
-        for slot in 1..self.next_slot {
-            let Some(node) = NodeId::new(slot) else {
-                continue;
-            };
-            if self.get(node, Field::Kind) == 0 {
-                continue;
+    fn owned_nodes(&self, documents: &[NodeId]) -> Vec<NodeId> {
+        let owned = |node: NodeId| documents.contains(&self.owner_document(node));
+        let mut nodes = Vec::new();
+        let mut stack = documents.to_vec();
+        while let Some(node) = stack.pop() {
+            if self.node_type(node) != NodeType::Document && owned(node) {
+                nodes.push(node);
             }
-            let owner = if self.node_type(node) == NodeType::Document {
-                node
-            } else {
-                self.owner_document(node)
-            };
-            if documents.contains(&owner) {
-                self.release(node);
-                released.push(node);
+            stack.extend(self.children(node));
+            if let Some(element) = self.element(node) {
+                stack.extend(element.shadow_root);
+                stack.extend(element.template_contents);
             }
         }
-        released
+        let expected: usize = documents
+            .iter()
+            .map(|&document| self.document(document).nodes)
+            .sum();
+        if nodes.len() != expected {
+            nodes = (1..self.next_slot)
+                .filter_map(NodeId::new)
+                .filter(|&node| {
+                    let kind = self.get(node, Field::Kind) & Flags::TYPE;
+                    kind != 0 && kind != NodeType::Document as u32 && owned(node)
+                })
+                .collect();
+        }
+        nodes.extend_from_slice(documents);
+        nodes
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
-        self.bump_attribute_version();
+        self.bump_attribute_version(node);
         let data = self.get(node, Field::Data);
-        match self.node_type(node) {
+        let kind = self.node_type(node);
+        let owner = self.owner_document(node);
+        if owner != node && self.get(owner, Field::Kind) & Flags::TYPE == NodeType::Document as u32
+        {
+            self.document_mut(owner).nodes -= 1;
+        }
+        self.assign_slot(node, Vec::new());
+        if let Some(slot) = self.assigned_slots.remove(&node)
+            && let Some(nodes) = self.assigned_nodes.get_mut(&slot)
+        {
+            nodes.retain(|&other| other != node);
+        }
+        match kind {
             NodeType::Element => {
                 self.index_named(node, false);
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
                 self.control_values.remove(&node);
-                self.assigned_nodes.remove(&node);
                 self.scroll_positions.remove(&node);
             }
             NodeType::Document => {
@@ -887,6 +1037,10 @@ impl Store {
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();
                 self.free_texts.push(data);
+            }
+            NodeType::DocumentType => {
+                self.doctypes[data as usize] = Doctype::default();
+                self.free_doctypes.push(data);
             }
             NodeType::DocumentFragment if self.is_shadow_root(node) => {
                 self.free_shadow_roots.push(data);
@@ -909,20 +1063,46 @@ impl Tree {
         let changed = self.store.control_values.get(&element) != Some(&value);
         self.store.control_values.insert(element, value);
         if automatic && changed {
-            self.store.bump_attribute_version();
+            self.store.bump_attribute_version(element);
         }
+    }
+}
+
+impl Store {
+    pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
+        self.assigned_slots.get(&node).copied()
+    }
+
+    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
+        self.assigned_nodes.get(&slot).cloned().unwrap_or_default()
+    }
+
+    fn assign_slot(&mut self, slot: NodeId, nodes: Vec<NodeId>) -> bool {
+        let previous = if nodes.is_empty() {
+            self.assigned_nodes.remove(&slot)
+        } else {
+            self.assigned_nodes.insert(slot, nodes.clone())
+        }
+        .unwrap_or_default();
+        if previous == nodes {
+            return false;
+        }
+        for node in previous {
+            if self.assigned_slots.get(&node) == Some(&slot) {
+                self.assigned_slots.remove(&node);
+            }
+        }
+        for node in nodes {
+            self.assigned_slots.insert(node, slot);
+        }
+        true
     }
 }
 
 impl Tree {
     pub fn set_assigned_nodes(&mut self, slot: NodeId, nodes: Vec<NodeId>) {
-        let changed = if nodes.is_empty() {
-            self.store.assigned_nodes.remove(&slot).is_some()
-        } else {
-            self.store.assigned_nodes.insert(slot, nodes.clone()) != Some(nodes)
-        };
-        if changed {
-            self.store.bump_attribute_version();
+        if self.store.assign_slot(slot, nodes) {
+            self.store.bump_attribute_version(slot);
         }
     }
 }
@@ -953,12 +1133,14 @@ impl Tree {
     }
 
     pub fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
-        let mut all = documents.to_vec();
-        for &document in documents {
-            self.parsers.remove(&document);
-            self.styles.remove(&document);
-            self.release_layouts(document);
-            self.sheet_lists.remove(&document);
+        let mut all: Vec<NodeId> = documents
+            .iter()
+            .copied()
+            .filter(|&document| {
+                self.get(document, Field::Kind) & Flags::TYPE == NodeType::Document as u32
+            })
+            .collect();
+        for document in all.clone() {
             if let Some(owner) = self.document(document).template_owner
                 && self.document(owner).template_source == Some(document)
                 && !all.contains(&owner)
@@ -966,45 +1148,37 @@ impl Tree {
                 all.push(owner);
             }
         }
-        self.release_sheets(&all);
-        let released = self.store.release_documents(&all);
-        let live = |store: &Store, node: NodeId| {
-            let kind = store.get(node, Field::Kind) & Flags::TYPE;
-            kind == 9 || (kind != 0 && store.is_shadow_root(node))
-        };
-        let store = &*self.store;
-        self.link_sources
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.script_lines
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.locations
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.image_sizes
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.anchor_memory
-            .retain(|&(node, _), _| store.get(node, Field::Kind) != 0);
-        self.implicit_anchors.retain(|&node, &mut anchor| {
-            store.get(node, Field::Kind) != 0 && store.get(anchor, Field::Kind) != 0
-        });
-        self.drawables
-            .retain(|node| store.get(node, Field::Kind) != 0);
-        self.is_values
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.sheet_lists.retain(|&root, _| live(store, root));
-        self.adopted_sheets.retain(|&root, _| live(store, root));
-        let dead: Vec<NodeId> = self
-            .store
-            .shadow_styles
-            .keys()
-            .copied()
-            .filter(|&root| !live(&self.store, root))
-            .collect();
-        for root in dead {
-            self.store.shadow_styles.remove(&root);
+        for &document in &all {
+            self.parsers.remove(&document);
+            self.styles.remove(&document);
+            self.release_layouts(document);
         }
-        let forgotten: HashSet<NodeId> = released.iter().copied().collect();
-        self.animations.forget_nodes(&forgotten);
+        self.release_sheets(&all);
+        let released = self.store.owned_nodes(&all);
+        self.forget_nodes(&released);
         released
+    }
+
+    pub(crate) fn forget_nodes(&mut self, nodes: &[NodeId]) {
+        for &node in nodes {
+            self.forget_owner(node);
+            self.locations.remove(&node);
+            self.implicit_anchors.remove(&node);
+            self.store.shadow_styles.remove(&node);
+        }
+        let (documents, others): (Vec<NodeId>, Vec<NodeId>) = nodes
+            .iter()
+            .partition(|&&node| self.node_type(node) == NodeType::Document);
+        for node in others.into_iter().chain(documents) {
+            self.store.release(node);
+        }
+        let released: HashSet<NodeId> = nodes.iter().copied().collect();
+        self.implicit_anchors
+            .retain(|_, anchor| !released.contains(anchor));
+        self.anchor_memory
+            .retain(|(node, _), _| !released.contains(node));
+        self.drawables.retain(|node| !released.contains(&node));
+        self.animations.forget_nodes(&released);
     }
 
     pub fn set_image_size(&mut self, element: NodeId, size: Option<NaturalSize>) {
@@ -1012,7 +1186,7 @@ impl Tree {
             Some(size) => self.image_sizes.insert(element, size),
             None => self.image_sizes.remove(&element),
         };
-        self.store.bump_attribute_version();
+        self.store.bump_attribute_version(element);
     }
 
     pub fn set_implicit_anchor(&mut self, element: NodeId, anchor: Option<NodeId>) {
@@ -1021,7 +1195,7 @@ impl Tree {
             None => self.implicit_anchors.remove(&element).is_some(),
         };
         if changed {
-            self.store.bump_attribute_version();
+            self.store.bump_attribute_version(element);
         }
     }
 

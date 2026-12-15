@@ -3,7 +3,8 @@ import type { Realm } from '../realm.ts'
 import { ownerDocumentOf } from '../wrap.ts'
 import { getAttributeValue } from './element.ts'
 import { documentState, originOf, parseURL } from './document.ts'
-import { fetchFollowingRedirects } from '../redirects.ts'
+import { cancelBody } from '../redirects.ts'
+import { fetchNetwork } from './fetch.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase } from './node.ts'
 import { isHTML } from './forms.ts'
@@ -92,12 +93,13 @@ function sendPings(R: Realm, id: number, document: number, target: string): void
       (policy === 'same-origin' && url.origin !== origin)
         ? 'null'
         : origin
-    void (R.fetchNetwork ?? fetchFollowingRedirects)(
+    void fetchNetwork(
+      R,
       url.href,
-      { method: 'POST', headers, body: 'PING' },
-      R.cookies,
+      { headers, method: 'POST', body: new TextEncoder().encode('PING'), mode: 'no-cors', credentials: 'include' },
+      R.requests.signal,
     ).then(
-      (response) => response.body?.cancel(),
+      (result) => result !== null && cancelBody(result.body),
       () => {},
     )
   }
