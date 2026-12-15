@@ -297,10 +297,6 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   const document = R.document
   updateSelectPickers(R)
   syncStates(document)
-  const focused = focusedElement(document)
-  if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
-    blur(R, focused)
-  }
   resnapViewport(document)
   clampScrollers(R, document)
   binding.recordPositionOptions(document)
@@ -318,6 +314,14 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   })
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
+  }
+  if (closed(R)) {
+    return
+  }
+  syncStates(document)
+  const focused = focusedElement(document)
+  if (focused !== 0 && ownerDocumentOf(focused) === document && !isFocusable(focused)) {
+    blur(R, focused)
   }
   if (closed(R)) {
     return
