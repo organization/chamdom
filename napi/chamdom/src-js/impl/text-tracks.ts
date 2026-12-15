@@ -194,14 +194,16 @@ function cuesChanged(R: Realm, track: TrackState): void {
   }
 }
 
-function addCue(R: Realm, track: TrackState, cue: CueState): void {
+function addCue(R: Realm, track: TrackState, cue: CueState, sort = true): void {
   if (cue.track !== null) {
     removeCue(cue.track, cue)
   }
   cue.track = track
   cue.order = ++cueOrder
   track.cues.push(cue)
-  sortCues(track)
+  if (sort) {
+    sortCues(track)
+  }
   const media = mediaOfTrack(track)
   if (media !== null) {
     tracksData(media).introduced.add(cue)
@@ -339,19 +341,25 @@ function top(R: Realm, track: TrackState): void {
         }
         for (const parsed of cues) {
           const { id, startTime, endTime, text: body, ...settings } = parsed
-          addCue(R, track, {
-            track: null,
-            id,
-            startTime,
-            endTime,
-            pauseOnExit: false,
-            text: body,
-            settings,
-            order: 0,
-            active: false,
-            object: null,
-          })
+          addCue(
+            R,
+            track,
+            {
+              track: null,
+              id,
+              startTime,
+              endTime,
+              pauseOnExit: false,
+              text: body,
+              settings,
+              order: 0,
+              active: false,
+              object: null,
+            },
+            false,
+          )
         }
+        sortCues(track)
         cuesChanged(R, track)
         settle(R, track, LOADED)
       },
