@@ -292,13 +292,13 @@ function sweep(): void {
     placeDetached(id, object, rootOf(id))
   }
   let members = 0
-  for (const ref of [...detached.values()]) {
+  for (const ref of Array.from(detached.values())) {
     const group = ref.deref()
     if (group === undefined) {
       continue
     }
     members += group.members.size
-    for (const id of [...group.members.keys()]) {
+    for (const id of group.members.keys()) {
       if ((read(id, KIND) & CONNECTED) !== 0) {
         strengthen(id)
       } else if (rootOf(id) !== group.held.root) {

@@ -14,7 +14,9 @@ export class Platform {
   }
 
   static keep(target: Platform, value: object | undefined): void {
-    target.#kept = value
+    if (target.#kept !== value) {
+      target.#kept = value
+    }
   }
 
   static target(value: unknown, start: number, end: number): Platform | null {
