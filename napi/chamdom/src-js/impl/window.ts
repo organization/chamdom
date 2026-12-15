@@ -3,7 +3,7 @@ import vm from 'node:vm'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { EventTargetStateImpl, StateImpl, WindowImpl, type WindowState } from '../objects.ts'
+import { EventTargetImpl, EventTargetStateImpl, StateImpl, WindowImpl, type WindowState } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { binding, isHTMLElement } from '../native.ts'
@@ -34,7 +34,7 @@ import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import { type ActiveScript, activeScript, scriptOptions } from '../modules.ts'
-import { runWindowClosed } from './release.ts'
+import { onWindowClosed, runWindowClosed } from './release.ts'
 import { percentDecode } from './fetch.ts'
 import { trustworthy } from '../redirects.ts'
 import {
@@ -208,12 +208,22 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 }
 
 export function closeWindow(state: WindowState): void {
+  if (state.closed) {
+    return
+  }
   state.closed = true
+  const children = [...state.realm.children]
+  setImmediate(() => children.forEach((child) => closeWindow(windowState(child.window!))))
   abortSmoothScrolls(state.realm)
   revokeRealmURLs(state.realm)
   closeSockets(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
+  clearTimers(state)
+  runWindowClosed(state.realm)
+}
+
+export function clearTimers(state: WindowState): void {
   const data = runtime(state)
   for (const timer of data.timers.values()) {
     if (timer.repeat) {
@@ -223,7 +233,6 @@ export function closeWindow(state: WindowState): void {
     }
   }
   data.timers.clear()
-  runWindowClosed(state.realm)
 }
 
 const forgivingBase64Decode = (R: Realm, data: string): string => {
@@ -1003,10 +1012,11 @@ const Window = {
     ])
     let lists = mediaLists.get(R)
     if (lists === undefined) {
-      lists = []
+      lists = { all: [], held: new Set() }
       mediaLists.set(R, lists)
     }
-    lists.push(list)
+    lists.all.push(new WeakRef(list))
+    lists.held.add(list)
     return list
   },
 }
@@ -1064,7 +1074,12 @@ interface MediaQueryListState {
   matches: boolean
 }
 
-const mediaLists = new WeakMap<Realm, object[]>()
+const mediaLists = new WeakMap<Realm, { all: WeakRef<object>[]; held: Set<object> }>()
+
+const listens = (target: Platform): boolean =>
+  EventTargetImpl.peekListeners(target as EventTargetImpl)
+    ?.get('change')
+    ?.some((listener) => !listener.removed) === true
 
 export function reportMediaChanges(R: Realm): void {
   const lists = mediaLists.get(R)
@@ -1073,8 +1088,16 @@ export function reportMediaChanges(R: Realm): void {
   }
   const results = new Map<string, boolean>()
   const changed: [object, MediaQueryListState][] = []
-  for (const list of lists) {
-    const state = mediaState(Platform.unwrap(list)!)
+  lists.all = lists.all.filter((ref) => ref.deref() !== undefined)
+  for (const ref of lists.all) {
+    const list = ref.deref()!
+    const target = Platform.unwrap(list)!
+    if (listens(target)) {
+      lists.held.add(list)
+    } else {
+      lists.held.delete(list)
+    }
+    const state = mediaState(target)
     let matches = results.get(state.media)
     if (matches === undefined) {
       matches = binding.matchMedia(windowState(state.window).document, state.media)
@@ -1131,6 +1154,14 @@ interface ChannelState {
 class BroadcastChannelImpl extends EventTargetStateImpl<ChannelState> {}
 
 const channels = new Set<BroadcastChannelImpl>()
+
+onWindowClosed((R) => {
+  for (const channel of channels) {
+    if (EventTargetStateImpl.state(channel).realm === R) {
+      channels.delete(channel)
+    }
+  }
+})
 
 const channelState = (self: Platform): ChannelState => EventTargetStateImpl.state(self as BroadcastChannelImpl)
 

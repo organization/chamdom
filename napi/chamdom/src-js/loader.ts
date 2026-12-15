@@ -68,7 +68,7 @@ import {
   TYPE_MASK,
   write,
 } from './native.ts'
-import type { EventTargetImpl } from './objects.ts'
+import { type EventTargetImpl, EventTargetStateImpl, type WindowState } from './objects.ts'
 import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import type { SanitizerConfig } from './impl/sanitizer.ts'
@@ -80,6 +80,7 @@ import {
   referrerPolicy,
   resourceBody,
 } from './redirects.ts'
+import { onWindowClosed } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
@@ -519,10 +520,18 @@ function evaluate(
 }
 
 function executeScript(R: Realm, script: number, session?: ParserSession): void {
-  const job = prepared.get(script)!
+  const job = prepared.get(script)
+  if (job === undefined) {
+    return
+  }
   prepared.delete(script)
   try {
-    if (job.code === CANCELED || job.code === undefined || ownerDocumentOf(script) !== job.document) {
+    if (
+      job.code === CANCELED ||
+      job.code === undefined ||
+      ownerDocumentOf(script) !== job.document ||
+      !isActive(R, job.document)
+    ) {
       return
     }
     if (job.code === null) {
@@ -704,6 +713,14 @@ export function setScriptAsync(script: number): void {
 
 export function forgetResources(ids: Iterable<number>): void {
   for (const id of ids) {
+    prepared.delete(id)
+    implicitlyBlocking.delete(id)
+    inOrderScripts.delete(id)
+    blockingSheets.delete(id)
+    loadingSheets.delete(id)
+    sheetWaiters.delete(id)
+    renderBlocking.delete(id)
+    expectLinks.delete(id)
     asyncCleared.delete(id)
     linkURLs.delete(id)
     dirtyLinks.delete(id)
@@ -955,8 +972,11 @@ function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
       return
     }
     scripts.forEach((script, index) => {
-      prepared.get(script)!.code = codes[index]
-      executeScript(R, script, session)
+      const job = prepared.get(script)
+      if (job !== undefined) {
+        job.code = codes[index]
+        executeScript(R, script, session)
+      }
     })
     then()
   }
@@ -1195,7 +1215,11 @@ function runStreamDeferred(R: Realm, scripts: number[]): void {
     return
   }
   void fetchScript(R, script).then((code) => {
-    prepared.get(script)!.code = code
+    const job = prepared.get(script)
+    if (job === undefined) {
+      return
+    }
+    job.code = code
     hooks.setTimeout(
       R,
       () => {
@@ -1315,8 +1339,17 @@ export function abortHTMLStream(stream: HTMLStream): Promise<void> | undefined {
   })
 }
 
-const isActive = (R: Realm | undefined, document: number): R is Realm =>
-  R !== undefined && R.window !== undefined && R.document === document
+onWindowClosed((R) => {
+  if (R.document !== 0) {
+    sessions.delete(documentState(R.document))
+  }
+})
+
+export const isActive = (R: Realm | undefined, document: number): R is Realm =>
+  R !== undefined &&
+  R.window !== undefined &&
+  R.document === document &&
+  !EventTargetStateImpl.state<WindowState>(R.window).closed
 
 export function loadLink(id: number, changed = false): void {
   const document = ownerDocumentOf(id)

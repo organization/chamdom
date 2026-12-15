@@ -57,12 +57,14 @@ import {
   readBody,
   resourceHeader,
 } from './redirects.ts'
+import { onWindowClosed } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
   delayLoad,
   documentOrigin,
   feedParser,
+  isActive,
   loadDocument,
   runScript,
   startParser,
@@ -503,9 +505,6 @@ const frames = new Map<number, Realm>()
 let seenFrames = -1
 
 const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!)
-
-const isActive = (R: Realm | undefined, document: number): R is Realm =>
-  R !== undefined && R.window !== undefined && R.document === document && !windowOf(R).closed
 
 function referrerFor(source: number, target: string): string {
   const referrer = new URL(documentState(source).url)
@@ -1720,15 +1719,25 @@ hooks.forgetFrames = (R) => {
 
 hooks.frames = frameList
 
+function scheduleRelease(state: WindowState): void {
+  if (state.released !== true) {
+    state.released = true
+    setImmediate(() => releaseRealm(state.realm))
+  }
+}
+
+onWindowClosed((R) => {
+  if (R.frame === undefined && R.auxiliary === undefined) {
+    scheduleRelease(windowOf(R))
+  }
+})
+
 export function closeChamdomWindow(window: object): void {
   const target = Platform.unwrap(window)
   if (target instanceof WindowImpl) {
     const state = EventTargetStateImpl.state(target)
     closeWindow(state)
-    if (state.released !== true) {
-      state.released = true
-      setImmediate(() => releaseRealm(state.realm))
-    }
+    scheduleRelease(state)
   }
 }
 
