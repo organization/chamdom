@@ -698,16 +698,17 @@ impl<'a> Painter<'a> {
             });
         }
         self.content(index, transform);
-        for &(child, moved) in &order.flow {
-            self.clipped(child, index, transform, |painter| {
-                painter.decorations(child, moved);
-                painter.content(child, moved);
-            });
-        }
-        for &(child, moved) in &order.positioned {
-            self.clipped(child, index, transform, |painter| {
-                painter.context(child, moved);
-            });
+        self.flow(index, transform, &order.flows[0]);
+        for &(child, moved, flow) in &order.positioned {
+            match flow {
+                Some(flow) => {
+                    self.flow(index, transform, &[(child, moved)]);
+                    self.flow(index, transform, &order.flows[flow]);
+                }
+                None => self.clipped(child, index, transform, |painter| {
+                    painter.context(child, moved);
+                }),
+            }
         }
         for &(child, moved) in &order.positive {
             self.clipped(child, index, transform, |painter| {
@@ -719,6 +720,15 @@ impl<'a> Painter<'a> {
         }
         if layered {
             self.items.push(Item::Pop);
+        }
+    }
+
+    fn flow(&mut self, context: usize, transform: Affine, boxes: &[(usize, Affine)]) {
+        for &(child, moved) in boxes {
+            self.clipped(child, context, transform, |painter| {
+                painter.decorations(child, moved);
+                painter.content(child, moved);
+            });
         }
     }
 
