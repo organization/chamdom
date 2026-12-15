@@ -174,6 +174,7 @@ pub(crate) struct DocumentLayout {
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
     text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
+    generated_text: HashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
     generated: HashMap<(NodeId, usize), usize>,
     key: LayoutKey,
     extent: Size<f32>,
@@ -695,6 +696,7 @@ impl Tree {
             principal: HashMap::new(),
             inline_roots: HashMap::new(),
             text_offsets: HashMap::new(),
+            generated_text: HashMap::new(),
             generated_boxes: HashMap::new(),
             blocks: HashMap::new(),
             queue: Vec::new(),
@@ -717,6 +719,7 @@ impl Tree {
             principal: builder.principal,
             inline_roots: builder.inline_roots,
             text_offsets: builder.text_offsets,
+            generated_text: builder.generated_text,
             generated: builder.generated_boxes,
             key,
             extent: Size::ZERO,
@@ -2632,6 +2635,7 @@ struct Builder<'a> {
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
     text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
+    generated_text: HashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
     generated_boxes: HashMap<(NodeId, usize), usize>,
     blocks: HashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
@@ -3150,24 +3154,18 @@ impl Builder<'_> {
                         self.after_space = text.ends_with(is_white_space);
                     }
                     builder.push_style_span(text_style(element.get(), &style));
+                    let start = builder.text().len();
                     builder.push_text(&text);
+                    let end = builder.text().len();
+                    self.generated_text
+                        .entry(root)
+                        .or_default()
+                        .push((start..end, which));
                     builder.pop_style_span();
                 } else if let Some(child) = self.generated_box(element, which) {
                     *content = true;
                     self.boxes[root].children.push(child);
-                    builder.push_inline_box(InlineBox {
-                        id: child as u64,
-                        kind: if is_out_of_flow(&style) {
-                            InlineBoxKind::OutOfFlow
-                        } else {
-                            InlineBoxKind::InFlow
-                        },
-                        index: 0,
-                        width: 0.0,
-                        height: 0.0,
-                        baseline: None,
-                        vertical_align: vertical_align(&style),
-                    });
+                    builder.push_inline_box(inline_box(child, is_out_of_flow(&style), &style));
                 }
             }
             Item::Element(element) => {
@@ -3179,15 +3177,7 @@ impl Builder<'_> {
                 if is_out_of_flow(&style) {
                     if let Some(child) = self.element_box(element) {
                         self.boxes[root].children.push(child);
-                        builder.push_inline_box(InlineBox {
-                            id: child as u64,
-                            kind: InlineBoxKind::OutOfFlow,
-                            index: 0,
-                            width: 0.0,
-                            height: 0.0,
-                            baseline: None,
-                            vertical_align: vertical_align(&style),
-                        });
+                        builder.push_inline_box(inline_box(child, true, &style));
                     }
                 } else if self.tree.is_html_element(element, &local_name!("br")) {
                     self.inline_roots.insert(element, root);
@@ -3206,18 +3196,26 @@ impl Builder<'_> {
                 } else if let Some(child) = self.element_box(element) {
                     *content = true;
                     self.boxes[root].children.push(child);
-                    builder.push_inline_box(InlineBox {
-                        id: child as u64,
-                        kind: InlineBoxKind::InFlow,
-                        index: 0,
-                        width: 0.0,
-                        height: 0.0,
-                        baseline: None,
-                        vertical_align: vertical_align(&style),
-                    });
+                    builder.push_inline_box(inline_box(child, false, &style));
                 }
             }
         }
+    }
+}
+
+fn inline_box(child: usize, out_of_flow: bool, style: &ComputedValues) -> InlineBox {
+    InlineBox {
+        id: child as u64,
+        kind: if out_of_flow {
+            InlineBoxKind::OutOfFlow
+        } else {
+            InlineBoxKind::InFlow
+        },
+        index: 0,
+        width: 0.0,
+        height: 0.0,
+        baseline: None,
+        vertical_align: vertical_align(style),
     }
 }
 
