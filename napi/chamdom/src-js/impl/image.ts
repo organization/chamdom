@@ -13,6 +13,7 @@ import { delayLoad, potentialCORS } from '../loader.ts'
 import { enableMutationLog } from './observers.ts'
 import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
+import { onNodesFreed } from './release.ts'
 import { loadSubresource } from './subresource.ts'
 import {
   firstElementChildOf,
@@ -189,6 +190,67 @@ export function svgNatural(bytes: Uint8Array): Natural | null {
     binding.releaseDocuments([document])
   }
 }
+
+interface AvailableImage {
+  handle: number
+  width: number
+  height: number
+  natural: Natural
+  clean: boolean
+}
+
+const MAX_AVAILABLE_IMAGES = 64
+
+const availableImages = new Map<number, Map<string, AvailableImage>>()
+
+function decodeImage(bytes: Uint8Array, clean: boolean): AvailableImage | null {
+  const decoded = binding.imageDecode(bytes)
+  const svg = bytes[bytes.findIndex((byte) => byte > 0x20)] === 0x3c ? svgNatural(bytes) : null
+  const natural: Natural | null =
+    svg ??
+    (decoded.length >= 3
+      ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
+      : null)
+  if (natural === null) {
+    return null
+  }
+  return { handle: decoded[0] ?? 0, width: decoded[1] ?? 0, height: decoded[2] ?? 0, natural, clean }
+}
+
+function forgetAvailable(image: AvailableImage | undefined): void {
+  if (image !== undefined && image.handle !== 0) {
+    binding.imageRelease(image.handle)
+  }
+}
+
+function remember(document: number, key: string, image: AvailableImage): void {
+  let available = availableImages.get(document)
+  if (available === undefined) {
+    available = new Map()
+    availableImages.set(document, available)
+  }
+  forgetAvailable(available.get(key))
+  available.delete(key)
+  available.set(key, image)
+  if (available.size > MAX_AVAILABLE_IMAGES) {
+    const oldest = available.keys().next().value!
+    forgetAvailable(available.get(oldest))
+    available.delete(oldest)
+  }
+}
+
+onNodesFreed((ids) => {
+  if (availableImages.size === 0) {
+    return
+  }
+  for (let index = 0; index < ids.length; index++) {
+    const available = availableImages.get(ids[index])
+    if (available !== undefined) {
+      available.forEach(forgetAvailable)
+      availableImages.delete(ids[index])
+    }
+  }
+})
 
 function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
   const pending = state.decodes.splice(0)
@@ -508,9 +570,10 @@ export function updateImageData(id: number): void {
       settleDecodes(R, state, false)
       return
     }
-    const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
+    const available = availableImages.get(ownerDocumentOf(id))?.get(key)
     if (available !== undefined) {
-      decode(available.bytes, available.clean)
+      present(available)
+      loaded()
       return
     }
     if (isLazy(id) && !nearViewport(id)) {
@@ -524,47 +587,43 @@ export function updateImageData(id: number): void {
       .then((loaded) => signal.aborted || decode(loaded?.body ?? null, loaded?.clean ?? false))
       .finally(release)
   }
-  const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
-    const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-    const svg = bytes !== null && bytes[bytes.findIndex((byte) => byte > 0x20)] === 0x3c ? svgNatural(bytes) : null
-    const natural: Natural | null =
-      svg ??
-      (decoded.length >= 3
-        ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
-        : null)
-    if (natural === null) {
-      fail()
-      return false
-    }
-    state.handle = decoded[0] ?? 0
-    state.width = decoded[1] ?? 0
-    state.height = decoded[2] ?? 0
+  const present = (image: AvailableImage): void => {
+    const { natural, clean } = image
+    state.handle = image.handle === 0 ? 0 : binding.imageClone(image.handle)
+    state.width = image.width
+    state.height = image.height
     state.natural = natural
     state.density = selected!.density
     state.state = 'available'
     state.clean = clean
     binding.drawableSetImage(id, state.handle, clean)
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(key, { bytes: bytes!, clean })
     const density = state.density
     binding.setImageSize(id, [
       (natural.width ?? Number.NaN) / density,
       (natural.height ?? Number.NaN) / density,
       natural.ratio ?? Number.NaN,
     ])
-    return true
   }
   const loaded = (): void => {
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
   }
   const decode = (bytes: Uint8Array | null, clean: boolean): void => {
-    if (state.generation === generation && present(bytes, clean)) {
-      loaded()
+    if (state.generation !== generation) {
+      return
     }
+    const image = bytes === null ? null : decodeImage(bytes, clean)
+    if (image === null) {
+      fail()
+      return
+    }
+    remember(ownerDocumentOf(id), key, image)
+    present(image)
+    loaded()
   }
-  const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
+  const available = availableImages.get(ownerDocumentOf(id))?.get(key)
   if (available !== undefined && R.loadSubresources && !usesSourceSet(id)) {
-    present(available.bytes, available.clean)
+    present(available)
     queueTask(R, loaded, 0)
     return
   }
