@@ -23,6 +23,7 @@ import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
 import { attributeChanged, isCustom, registryAttributeRoots } from './custom-elements.ts'
+import { slotAttributeChanged } from './shadow.ts'
 import {
   ChildNode,
   ParentNode,
@@ -164,6 +165,9 @@ const changed = (
   }
   queueAttributeRecord(id, localName, namespace, oldValue)
   attributeChanged(id, localName, namespace, oldValue, value)
+  if (namespace === null && (localName === 'slot' || localName === 'name')) {
+    slotAttributeChanged(id, localName)
+  }
   hooks.attributeChanged(R, id, localName, namespace, oldValue, value)
 }
 

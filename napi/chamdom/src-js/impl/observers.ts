@@ -8,6 +8,8 @@ import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, retain, syncAdopted, t
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
+import { formAssociatedTreeChanged } from './custom-elements.ts'
+import { slotTreeChanged } from './shadow.ts'
 import { noteTreeChange } from './states.ts'
 import { iteratorPreRemove, type NodeIteratorImpl } from './traversal.ts'
 import { parentOf, rootOf } from './tree.ts'
@@ -160,6 +162,12 @@ function rangeInsertSteps(parent: number, index: number, count: number): void {
   }
 }
 
+function treeChanged(node: number, parent: number): void {
+  noteTreeChange(node, parent)
+  slotTreeChanged(node, parent)
+  formAssociatedTreeChanged(node, parent)
+}
+
 let logBuffer = new Uint32Array(1024)
 let draining = false
 
@@ -225,7 +233,7 @@ function readLog(log: Uint32Array, length: number): void {
           }
         }
         addTransientObservers(node, parent)
-        noteTreeChange(node, parent)
+        treeChanged(node, parent)
         hooks.slotChildrenChanged(parent)
         if (!moving) {
           hooks.removedFromLog(node, parent, log[i + 4], log[i + 5])
@@ -234,13 +242,13 @@ function readLog(log: Uint32Array, length: number): void {
         break
       }
       case LOG_MOVED:
-        noteTreeChange(log[i + 1], parentOf(log[i + 1]))
+        treeChanged(log[i + 1], parentOf(log[i + 1]))
         hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.movedFromLog(log[i + 1])
         i += 2
         break
       case LOG_INSERTED:
-        noteTreeChange(log[i + 1], parentOf(log[i + 1]))
+        treeChanged(log[i + 1], parentOf(log[i + 1]))
         hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.insertedFromLog(log[i + 1])
         i += 2
