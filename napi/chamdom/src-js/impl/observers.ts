@@ -4,12 +4,12 @@ import { CONNECTED, KIND, binding, read } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, syncAdopted, tie, wrap } from '../wrap.ts'
+import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, retain, syncAdopted, tie, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
 import { iteratorPreRemove, type NodeIteratorImpl } from './traversal.ts'
-import { parentOf } from './tree.ts'
+import { parentOf, rootOf } from './tree.ts'
 
 const LOG_RANGE_INSERT = 1
 const LOG_REMOVE = 2
@@ -74,6 +74,7 @@ export function registerRange(range: LiveRange): void {
 }
 
 export function rangeMoved(range: LiveRange): void {
+  range.keep = retain(rootOf(range.start))
   const holder = range.holder
   const document = ownerDocumentOf(range.start)
   if (holder !== undefined && holder.document !== document) {
