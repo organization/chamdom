@@ -1023,6 +1023,7 @@ impl<'a> Painter<'a> {
                 }
                 if let Some(style) = line_style
                     && NodeId::new(run.style().brush)
+                        .filter(|&node| self.tree.node_type(node) == NodeType::Text)
                         .and_then(|node| self.tree.parent(node))
                         .is_some_and(|parent| parent == item.element)
                 {
