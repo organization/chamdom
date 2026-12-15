@@ -134,6 +134,7 @@ export function addEventListener(
   callback: object | null,
   options: unknown,
 ): void {
+  ensureAttributeHandler(R, target, type)
   const flags = listenerFlags(options)
   const signal = flags.signal === null ? null : (Platform.unwrap(flags.signal as object) as AbortSignalImpl)
   if (signal !== null && abortState(signal).aborted) {
@@ -163,7 +164,6 @@ export function addEventListener(
   if (signal !== null) {
     abortState(signal).algorithms.push(() => removeListener(target, listener))
   }
-  void R
 }
 
 export function removeListener(target: EventTargetImpl, listener: Listener): void {
@@ -816,7 +816,7 @@ function ensureAttributeHandler(R: Realm, target: EventTargetImpl, type: string)
   }
   const body = getAttributeValue(element, `on${type.toLowerCase()}`)
   if (body !== null) {
-    setEventHandler(R, target, type, new RawHandler(body, element, type))
+    setHandlerValue(R, target, type, new RawHandler(body, element, type))
   }
 }
 
@@ -877,20 +877,28 @@ export function getEventHandler(R: Realm, target: EventTargetImpl, name: string)
 export function setEventHandler(R: Realm, target: EventTargetImpl, name: string, value: unknown): void {
   const type = HANDLER_TYPES[name] ?? name
   const owner = eventHandlerOwner(target, type)
+  ensureAttributeHandler(R, owner, type)
+  setHandlerValue(R, owner, type, value)
+}
+
+function setHandlerValue(R: Realm, owner: EventTargetImpl, type: string, value: unknown): void {
   const handlers = EventTargetImpl.handlers(owner)
   const callable = typeof value === 'object' || typeof value === 'function' ? value : null
   const existing = handlers.get(type) as Handler | undefined
-  if (callable === null) {
-    if (existing !== undefined) {
-      existing.value = null
-    }
-    return
-  }
   if (existing !== undefined) {
     existing.value = callable
+    if (callable === null) {
+      removeListener(owner, existing.listener)
+      return
+    }
+    if (!existing.listener.removed) {
+      return
+    }
+  } else if (callable === null) {
     return
   }
-  const handler: Handler = { value: callable, listener: undefined as unknown as Listener }
+  const handler: Handler = existing ?? { value: callable, listener: undefined as unknown as Listener }
+  handlers.set(type, handler)
   const callback = function (this: unknown, event: unknown): unknown {
     if (handler.value instanceof RawHandler) {
       handler.value = compileHandler(R, handler.value, owner)
@@ -899,7 +907,6 @@ export function setEventHandler(R: Realm, target: EventTargetImpl, name: string,
   }
   addEventListener(R, owner, type, callback, false)
   handler.listener = EventTargetImpl.listeners(owner).get(type)!.at(-1)!
-  handlers.set(type, handler)
   hooks.eventHandlerSet(owner, type)
 }
 
