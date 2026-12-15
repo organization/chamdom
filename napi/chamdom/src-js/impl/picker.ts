@@ -4,11 +4,9 @@ import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
+import { controlState, isDisabled, isHTML, setUserValidity } from './forms.ts'
 import {
-  controlState,
   displaySize,
-  isDisabled,
-  isHTML,
   isMultiple,
   isOptionSelected,
   optionText,
@@ -18,9 +16,8 @@ import {
   selectOption,
   selectedOptionOf,
   setSelected,
-  setUserValidity,
   updateSelectedContents,
-} from './forms.ts'
+} from './select.ts'
 import { clientBox, metrics, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'

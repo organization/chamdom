@@ -5,14 +5,8 @@ import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../w
 import { hooks } from './hooks.ts'
 import { bodyOf, documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
-import {
-  commitUserInput,
-  isDisabled,
-  isRadioNavigationTarget,
-  labeledControl,
-  rendersAsDropDown,
-  selectOf,
-} from './forms.ts'
+import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
+import { rendersAsDropDown, selectOf } from './select.ts'
 import { isListBoxBase, isPickerOpen, isSelectButton, listBoxTabStop, selectPickerOf } from './picker.ts'
 import { fire } from './events.ts'
 import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'

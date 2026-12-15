@@ -14,7 +14,7 @@ import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
 import { baseURL, documentState, originOf, parseURL } from './document.ts'
 import { highlightRegistry, metrics } from './geometry.ts'
-import { rendersAsDropDown } from './forms.ts'
+import { rendersAsDropDown } from './select.ts'
 import { selectPickerOf } from './picker.ts'
 
 interface StyleState {

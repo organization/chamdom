@@ -7,16 +7,9 @@ import type { Realm } from '../realm.ts'
 import { nodeId, wrap } from '../wrap.ts'
 import { cachedFrozenArray } from './aria.ts'
 import { internalsError, isFormAssociatedCustomElement, isPrecustomizedOrCustom } from './custom-elements.ts'
-import {
-  checkValidity,
-  elementValidationMessage,
-  formOwner,
-  isCandidateForValidation,
-  labelsList,
-  setElementValidity,
-  setSubmissionValue,
-  validityStateOf,
-} from './forms.ts'
+import { checkValidity, elementValidationMessage, isCandidateForValidation, setElementValidity } from './validation.ts'
+import { formOwner, labelsList, validityStateOf } from './forms.ts'
+import { setSubmissionValue } from './submission.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { shadowHost, shadowInfo } from './shadow.ts'
