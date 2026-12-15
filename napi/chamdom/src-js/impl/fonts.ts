@@ -6,11 +6,10 @@ import { attributeVersion, binding, treeVersion } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { documentRealms } from '../wrap.ts'
 import { documentState } from './document.ts'
-import { decodeDataUrl } from './fetch.ts'
 import { idOfSelf } from './node.ts'
+import { loadSubresource } from './subresource.ts'
 import { queueTask } from './window.ts'
 
 const DESCRIPTORS = [
@@ -109,18 +108,6 @@ function sourceUrls(source: string): string[] {
     urls.push(match[1] ?? match[2] ?? match[3] ?? '')
   }
   return urls
-}
-
-function readBytes(R: Realm, url: string): Uint8Array | null {
-  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
-}
-
-async function fetchFont(R: Realm, url: string): Promise<Uint8Array | null> {
-  const bytes = readBytes(R, url)
-  if (bytes !== null || url.startsWith('data:') || R.fetchResource === undefined) {
-    return bytes
-  }
-  return R.fetchResource(url, null, R.requests.signal).then(resourceBody, () => null)
 }
 
 function settle(state: FaceState, face: object, ok: boolean): void {
@@ -238,7 +225,7 @@ function startLoad(face: object): void {
       } catch {
         continue
       }
-      if (register(face, await fetchFont(R, url))) {
+      if (register(face, (await loadSubresource(R, url, 0))?.body ?? null)) {
         return true
       }
     }
@@ -251,7 +238,10 @@ function startLoad(face: object): void {
         settle(state, face, register(face, state.source))
         return
       }
-      void load(state.source).then((ok) => settle(state, face, ok))
+      void load(state.source).then(
+        (ok) => settle(state, face, ok),
+        () => settle(state, face, false),
+      )
     },
     0,
   )

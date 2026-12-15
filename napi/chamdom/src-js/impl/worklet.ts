@@ -6,8 +6,8 @@ import { modulesSupported } from '../modules.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { baseURL } from './document.ts'
+import { loadSubresource } from './subresource.ts'
 
 interface PaintDefinition {
   inputProperties: string[]
@@ -77,12 +77,8 @@ function paintScope(state: WorkletState): vm.Context {
 }
 
 async function moduleSource(R: Realm, url: string): Promise<string | null> {
-  if (R.fetchResource === undefined) {
-    return R.loadResource?.(url) ?? null
-  }
-  const result = await R.fetchResource(url, null, R.requests.signal).catch(() => null)
-  const body = resourceBody(result)
-  return body === null ? null : new TextDecoder().decode(body)
+  const loaded = await loadSubresource(R, url, 0, undefined, true)
+  return loaded === null ? null : new TextDecoder().decode(loaded.body)
 }
 
 async function evaluate(scope: vm.Context, source: string, url: string): Promise<void> {
