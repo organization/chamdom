@@ -7,7 +7,7 @@ mod table;
 mod text_style;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -153,6 +153,7 @@ struct LayoutBox {
     anchor_center: Point<Option<f32>>,
     overflow_limit: Option<Rect<f32>>,
     layer: Layer,
+    scrollable_overflow: OnceCell<Option<Rect<f32>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2451,6 +2452,12 @@ fn scroll_size(layout: &DocumentLayout, index: usize, extent: Size<f32>) -> [f32
 }
 
 fn scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {
+    *layout.boxes[index]
+        .scrollable_overflow
+        .get_or_init(|| own_scrollable_overflow(layout, index))
+}
+
+fn own_scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {
     let item = &layout.boxes[index];
     let own = padding_box(item);
     let scroller = is_scroll_container(item);
@@ -2711,6 +2718,7 @@ impl Builder<'_> {
             anchor_center: Point { x: None, y: None },
             overflow_limit: None,
             layer,
+            scrollable_overflow: OnceCell::new(),
         });
         self.boxes.len() - 1
     }
