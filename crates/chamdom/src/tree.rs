@@ -215,6 +215,7 @@ pub struct DocumentRecord {
     pub template_source: Option<NodeId>,
     pub(crate) nodes: usize,
     pub(crate) versions: Versions,
+    pub(crate) schemes_key: Option<[u32; 2]>,
 }
 
 #[derive(Default)]
@@ -224,6 +225,7 @@ pub(crate) struct Versions {
     pub(crate) data: Cell<u32>,
     pub(crate) owners: Cell<u32>,
     pub(crate) sheets: Cell<u32>,
+    pub(crate) meta: Cell<u32>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -771,6 +773,10 @@ impl Store {
         }
     }
 
+    pub(crate) fn has_shadow_roots(&self) -> bool {
+        self.shadow_roots.len() > self.free_shadow_roots.len()
+    }
+
     pub(crate) fn store_shadow_root(&mut self, record: ShadowRootRecord) -> u32 {
         recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record)
     }
@@ -856,6 +862,9 @@ impl Store {
         }
         if self.owns_sheet(element) {
             self.stamp(element, |versions| &versions.owners);
+        }
+        if self.is_element_named(element, &local_name!("meta")) {
+            self.stamp(element, |versions| &versions.meta);
         }
     }
 
@@ -1193,11 +1202,24 @@ impl Tree {
             forget(&mut self.implicit_anchors, node);
             forget(&mut self.store.shadow_styles, node);
         }
+        let mut owners: Vec<NodeId> = nodes
+            .iter()
+            .map(|&node| self.owner_document(node))
+            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let tracked: Vec<Option<NodeId>> = owners
+            .into_iter()
+            .map(|document| self.tracked_document(document))
+            .collect();
         let (documents, others): (Vec<NodeId>, Vec<NodeId>) = nodes
             .iter()
             .partition(|&&node| self.node_type(node) == NodeType::Document);
         for node in others.into_iter().chain(documents) {
             self.store.release(node);
+        }
+        for document in tracked {
+            self.style_changed(document);
         }
         let released: HashSet<NodeId> = nodes.iter().copied().collect();
         self.implicit_anchors
@@ -1213,7 +1235,9 @@ impl Tree {
             Some(size) => self.image_sizes.insert(element, size),
             None => self.image_sizes.remove(&element),
         };
+        let tracked = self.will_change_children(element);
         self.store.bump_attribute_version(element);
+        self.style_changed(tracked);
     }
 
     pub fn set_implicit_anchor(&mut self, element: NodeId, anchor: Option<NodeId>) {

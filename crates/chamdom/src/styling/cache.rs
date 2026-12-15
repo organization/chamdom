@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{local_name, ns};
@@ -6,15 +9,16 @@ use style::animation::DocumentAnimationSet;
 use style::author_styles::AuthorStyles;
 use style::computed_value_flags::ComputedValueFlags;
 use style::context::{SharedStyleContext, StyleContext, ThreadLocalStyleContext};
-use style::data::{ElementData, ElementStyles};
+use style::data::{ElementData, ElementDataFlags, ElementStyles};
 use style::device::Device;
 use style::dom::{TElement, TNode};
 use style::driver::traverse_dom;
 use style::global_style_data::GLOBAL_STYLE_DATA;
+use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::{ComputedValues, parse_style_attribute};
 use style::selector_parser::{PseudoElement, SnapshotMap};
 use style::servo_arc::Arc;
-use style::shared_lock::StylesheetGuards;
+use style::shared_lock::{SharedRwLockReadGuard, StylesheetGuards};
 use style::style_resolver::{PseudoElementResolution, StyleResolverForElement};
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
 use style::stylesheets::{CssRuleType, CustomMediaMap, DocumentStyleSheet, Origin, OriginSet};
@@ -24,6 +28,7 @@ use style::traversal::{DomTraversal, UndisplayedStyleCache, recalc_style_at};
 use style::traversal_flags::TraversalFlags;
 
 use super::element::{NodeRef, opaque_element};
+use super::restyle::PendingRestyle;
 use super::setup::{
     DeviceInputs, NoPainters, USER_AGENT, device_inputs, make_device, selector_quirks_mode,
 };
@@ -46,6 +51,15 @@ pub(crate) struct ShadowStyle {
     version: u32,
 }
 
+#[derive(Default)]
+pub(super) struct Lazy {
+    pub(super) active: bool,
+    pub(super) nodes: Vec<NodeId>,
+    pub(super) stash: HashMap<NodeId, Option<ElementStyles>>,
+    pub(super) undisplayed: Vec<NodeId>,
+    pub(super) style_queries: bool,
+}
+
 pub(crate) struct DocumentStyle {
     pub(super) stylist: Stylist,
     pub(super) inputs: DeviceInputs,
@@ -54,7 +68,10 @@ pub(crate) struct DocumentStyle {
     sheets_version: u32,
     pub(super) cache: UndisplayedStyleCache,
     pub(super) pseudos: HashMap<NodeId, EagerPseudos>,
-    traversed: bool,
+    pub(super) lazy: Lazy,
+    pub(super) pending: Option<Box<PendingRestyle>>,
+    pub(super) orphans: Vec<NodeId>,
+    pub(super) traversed: bool,
     key: Option<StyleKey>,
     pub(super) prepared: Option<[u32; 5]>,
 }
@@ -64,6 +81,10 @@ impl DocumentStyle {
         self.cache.clear();
         self.pseudos.clear();
         self.traversed = false;
+        self.lazy = Lazy::default();
+        if let Some(pending) = self.pending.take() {
+            self.orphans.extend(pending.snapshot_elements);
+        }
     }
 }
 
@@ -99,8 +120,42 @@ fn note_root_style(device: &Device, style: &Arc<ComputedValues>) {
     }
 }
 
-struct Restyle<'a> {
-    shared: SharedStyleContext<'a>,
+pub(super) fn shared_context<'a>(
+    stylist: &'a Stylist,
+    author: &'a SharedRwLockReadGuard<'a>,
+    ua: &'a SharedRwLockReadGuard<'a>,
+    snapshot_map: &'a SnapshotMap,
+) -> SharedStyleContext<'a> {
+    SharedStyleContext {
+        stylist,
+        visited_styles_enabled: false,
+        options: GLOBAL_STYLE_DATA.options.clone(),
+        guards: StylesheetGuards {
+            author,
+            ua_or_user: ua,
+        },
+        current_time_for_animations: 0.0,
+        traversal_flags: TraversalFlags::empty(),
+        snapshot_map,
+        animations: DocumentAnimationSet::default(),
+        registered_speculative_painters: &NoPainters,
+    }
+}
+
+pub(super) struct Restyle<'a> {
+    pub(super) shared: SharedStyleContext<'a>,
+    pub(super) full: bool,
+    pub(super) restyled: Mutex<Vec<(NodeId, ElementStyles)>>,
+    pub(super) noted: Mutex<Vec<NodeId>>,
+    pub(super) style_queries: AtomicBool,
+}
+
+fn uses_style_queries(styles: &ElementStyles) -> bool {
+    styles.primary.as_ref().is_some_and(|style| {
+        style
+            .flags
+            .contains(ComputedValueFlags::DEPENDS_ON_CONTAINER_STYLE_QUERY)
+    })
 }
 
 impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
@@ -113,8 +168,53 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
         if let Some(element) = node.as_element() {
             // SAFETY: the traversal owns this element while it processes it.
             let mut data = unsafe { element.ensure_data() };
-            *data = ElementData::default();
-            recalc_style_at(self, context, element, &mut data, note_child);
+            if self.full {
+                *data = ElementData::default();
+            }
+            let old = data.styles.clone();
+            let mut note_child = note_child;
+            let mut noted = self
+                .noted
+                .lock()
+                .expect("the style traversal runs on one thread");
+            noted.clear();
+            recalc_style_at(self, context, element, &mut data, |child: NodeRef<'a>| {
+                noted.push(child.id);
+                note_child(child);
+            });
+            let restyled =
+                old.primary.is_none() || data.flags.contains(ElementDataFlags::WAS_RESTYLED);
+            if restyled
+                && !self.full
+                && (is_container(old.primary.as_ref())
+                    || is_container(data.styles.primary.as_ref()))
+                && !data.styles.is_display_none()
+            {
+                for child in element.traversal_children() {
+                    let Some(child_element) = child.as_element() else {
+                        continue;
+                    };
+                    if let Some(mut child_data) = child_element.mutate_data() {
+                        child_data.hint.insert(RestyleHint::restyle_subtree());
+                    }
+                    if !noted.contains(&child.id) {
+                        note_child(child);
+                    }
+                }
+            }
+            drop(noted);
+            if restyled && uses_style_queries(&data.styles) {
+                self.style_queries.store(true, Relaxed);
+            }
+            data.clear_restyle_flags_and_damage();
+            // SAFETY: as above.
+            unsafe { element.unset_dirty_descendants() };
+            if restyled && !self.full {
+                self.restyled
+                    .lock()
+                    .expect("the style traversal runs on one thread")
+                    .push((element.0.node(), old));
+            }
         }
     }
 
@@ -131,7 +231,13 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
     }
 }
 
-fn specifies_animations(style: Option<&Arc<ComputedValues>>) -> bool {
+fn is_container(style: Option<&Arc<ComputedValues>>) -> bool {
+    style.is_some_and(|style| {
+        !style.get_container_type().is_empty() || !style.get_container_name().is_none()
+    })
+}
+
+pub(super) fn specifies_animations(style: Option<&Arc<ComputedValues>>) -> bool {
     style.is_some_and(|style| {
         let ui = style.get_ui();
         ui.specifies_animations() || ui.specifies_transitions()
@@ -140,7 +246,7 @@ fn specifies_animations(style: Option<&Arc<ComputedValues>>) -> bool {
 
 pub(super) type EagerPseudos = [Option<Arc<ComputedValues>>; 4];
 
-fn eager_pseudos(styles: &ElementStyles) -> EagerPseudos {
+pub(super) fn eager_pseudos(styles: &ElementStyles) -> EagerPseudos {
     [
         PseudoElement::Before,
         PseudoElement::After,
@@ -150,7 +256,7 @@ fn eager_pseudos(styles: &ElementStyles) -> EagerPseudos {
     .map(|pseudo| styles.pseudos.get(&pseudo).cloned())
 }
 
-fn collect_traversed(
+pub(super) fn collect_traversed(
     cache: &mut UndisplayedStyleCache,
     pseudos: &mut HashMap<NodeId, EagerPseudos>,
     root: ElementRef<'_>,
@@ -273,6 +379,7 @@ fn resolve_element<'a>(
     context: &mut StyleContext<'_, ElementRef<'a>>,
     cache: &mut UndisplayedStyleCache,
     pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    lazy: &mut Lazy,
     animations: &mut Animations,
     cx: &Cx<'_>,
     element: ElementRef<'a>,
@@ -320,15 +427,122 @@ fn resolve_element<'a>(
         {
             note_root_style(context.shared.stylist.device(), styles.primary());
         }
-        cache.insert(opaque_element(element.0.node()), styles.primary().clone());
-        pseudos.insert(element.0.node(), eager_pseudos(&styles));
+        let node = element.0.node();
+        let undisplayed = parent_style
+            .as_ref()
+            .is_some_and(|style| style.get_box().display.is_none())
+            || !ancestors_rendered(cache, element);
+        cache.insert(opaque_element(node), styles.primary().clone());
+        pseudos.insert(node, eager_pseudos(&styles));
+        if lazy.active
+            || undisplayed
+            || !element.as_node_ref().is_in_document()
+            || animations.has_document(cx.document)
+        {
+            lazy.nodes.push(node);
+        }
+        if undisplayed {
+            lazy.undisplayed.push(node);
+        }
+        lazy.style_queries |= uses_style_queries(&styles);
+        if lazy.active
+            && let Entry::Vacant(entry) = lazy.stash.entry(node)
+        {
+            entry.insert(element.borrow_data().map(|data| data.styles.clone()));
+        }
         // SAFETY: no traversal runs while lazy resolution does, so nothing else holds this data.
         unsafe { element.ensure_data() }.styles = styles;
     }
     cache[&opaque_element(element.0.node())].clone()
 }
 
+fn new_document_style(
+    inputs: DeviceInputs,
+    device: Device,
+    quirks: QuirksMode,
+    html: bool,
+    sheets_version: u32,
+) -> Box<DocumentStyle> {
+    let user_agent = &*USER_AGENT;
+
+    let mut stylist = Stylist::new(device, selector_quirks_mode(quirks));
+    let guard = user_agent.lock.read();
+    for sheet in &user_agent.common {
+        stylist.append_stylesheet(sheet.clone(), &guard);
+    }
+    if html {
+        stylist.append_stylesheet(user_agent.html.clone(), &guard);
+    }
+    if quirks == QuirksMode::Quirks {
+        stylist.append_stylesheet(user_agent.quirks.clone(), &guard);
+    }
+    Box::new(DocumentStyle {
+        stylist,
+        inputs,
+        author: Vec::new(),
+        author_sheets: Vec::new(),
+        sheets_version: sheets_version.wrapping_sub(1),
+        cache: UndisplayedStyleCache::default(),
+        pseudos: HashMap::new(),
+        lazy: Lazy::default(),
+        pending: None,
+        orphans: Vec::new(),
+        traversed: false,
+        key: None,
+        prepared: None,
+    })
+}
+
+fn forget_undisplayed_data(store: &Store, lazy: &mut Lazy) {
+    for node in lazy.undisplayed.drain(..) {
+        if let Some(element) = ElementRef::new(store, node) {
+            // SAFETY: no traversal runs, and only lazy resolution created this data.
+            unsafe { element.clear_data() };
+        }
+    }
+}
+
+fn unrefreshed(store: &Store, cache: &UndisplayedStyleCache, nodes: Vec<NodeId>) -> Vec<NodeId> {
+    nodes
+        .into_iter()
+        .filter(|&node| {
+            let entry = cache.get(&opaque_element(node));
+            !store.is_connected(node)
+                || ElementRef::new(store, node)
+                    .and_then(|element| element.borrow_data()?.styles.primary.clone())
+                    .is_none_or(|primary| entry.is_none_or(|entry| !Arc::ptr_eq(entry, &primary)))
+        })
+        .collect()
+}
+
 impl Tree {
+    fn prepare_full_traversal(&mut self, document: NodeId, root: NodeId) -> bool {
+        let full = self
+            .styles
+            .get(&document)
+            .is_some_and(|style| !style.traversed)
+            && ElementRef::new(&self.store, root)
+                .is_some_and(|element| element.as_node_ref().traversal_parent().is_none());
+        if full {
+            self.refresh_inline_styles(document, root);
+            self.clear_orphans(document);
+        }
+        full
+    }
+
+    fn refresh_inline_styles(&mut self, document: NodeId, root: NodeId) {
+        let quirks = self.document(document).quirks_mode;
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if let Some(element) = self.element(node) {
+                let shadow = element.shadow_root;
+                self.refresh_inline_style(node, quirks);
+                stack.extend(self.children(node));
+                stack.extend(shadow.into_iter().flat_map(|root| self.children(root)));
+            }
+        }
+    }
+
     fn prepared_key(&self, document: NodeId) -> [u32; 5] {
         let versions = self.store.versions(document);
         [
@@ -359,49 +573,35 @@ impl Tree {
         {
             return;
         }
-        let schemes = self.page_color_schemes(document);
-        if self.document(document).page_color_schemes != schemes {
-            self.store.document_mut(document).page_color_schemes = schemes;
-            self.update_device(document);
-        }
-        let quirks = self.document(document).quirks_mode;
-        let inputs = device_inputs(self.document(document));
-        let device = make_device(self.document(document));
-        let html = !self.is_xml_document(document);
-        let handles = self.collect_sheets(document);
-        let sheets_version = self.store.versions(document).sheets.get();
-        let sheets = self.scoped_sheets(&handles);
         let key = StyleKey {
             tree: self.store.versions(document).tree.get(),
             attributes: self.store.versions(document).attributes.get(),
             fonts: FONT_VERSION.load(Relaxed),
         };
+        let tracked = self.styles.get(&document).is_some_and(|style| {
+            style.key.is_some_and(|old| old.fonts == key.fonts)
+                && style
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.expected == [key.tree, key.attributes])
+        });
+        self.refresh_color_schemes(document, key.tree);
+        let quirks = self.document(document).quirks_mode;
+        let created = (!self.styles.contains_key(&document)).then(|| {
+            (
+                device_inputs(self.document(document)),
+                make_device(self.document(document)),
+            )
+        });
+        let html = !self.is_xml_document(document);
+        let handles = self.collect_sheets(document);
+        let sheets_version = self.store.versions(document).sheets.get();
+        let sheets = self.scoped_sheets(&handles);
         let lock = self.store.style_lock.clone();
         let user_agent = &*USER_AGENT;
         let style = self.styles.entry(document).or_insert_with(|| {
-            let mut stylist = Stylist::new(device, selector_quirks_mode(quirks));
-            let guard = user_agent.lock.read();
-            for sheet in &user_agent.common {
-                stylist.append_stylesheet(sheet.clone(), &guard);
-            }
-            if html {
-                stylist.append_stylesheet(user_agent.html.clone(), &guard);
-            }
-            if quirks == QuirksMode::Quirks {
-                stylist.append_stylesheet(user_agent.quirks.clone(), &guard);
-            }
-            Box::new(DocumentStyle {
-                stylist,
-                inputs,
-                author: Vec::new(),
-                author_sheets: Vec::new(),
-                sheets_version: sheets_version.wrapping_sub(1),
-                cache: UndisplayedStyleCache::default(),
-                pseudos: HashMap::new(),
-                traversed: false,
-                key: None,
-                prepared: None,
-            })
+            let (inputs, device) = created.expect("a new document style has a device");
+            new_document_style(inputs, device, quirks, html, sheets_version)
         });
         let author_guard = lock.read();
         let sheets_changed = style.author != handles
@@ -437,8 +637,12 @@ impl Tree {
             .get_mut(&document)
             .expect("the document style was just created");
         if sheets_changed || shadows_changed || style.key != Some(key) {
-            style.invalidate();
             style.key = Some(key);
+            self.restyle_changes(
+                document,
+                [key.tree, key.attributes],
+                tracked && !sheets_changed && !shadows_changed,
+            );
         }
         let prepared = self.prepared_key(document);
         if let Some(style) = self.styles.get_mut(&document) {
@@ -539,7 +743,7 @@ impl Tree {
         changed
     }
 
-    fn refresh_inline_style(&mut self, element: NodeId, quirks: QuirksMode) {
+    pub(super) fn refresh_inline_style(&mut self, element: NodeId, quirks: QuirksMode) {
         let lock = self.store.style_lock.clone();
         let Some(record) = self.store.element(element) else {
             return;
@@ -604,24 +808,13 @@ impl Tree {
             stylist,
             cache,
             pseudos,
+            lazy,
             ..
         } = &mut **style;
         let author = self.store.style_lock.read();
         let ua = USER_AGENT.lock.read();
-        let shared = SharedStyleContext {
-            stylist,
-            visited_styles_enabled: false,
-            options: GLOBAL_STYLE_DATA.options.clone(),
-            guards: StylesheetGuards {
-                author: &author,
-                ua_or_user: &ua,
-            },
-            current_time_for_animations: 0.0,
-            traversal_flags: TraversalFlags::empty(),
-            snapshot_map: &SnapshotMap::new(),
-            animations: DocumentAnimationSet::default(),
-            registered_speculative_painters: &NoPainters,
-        };
+        let snapshots = SnapshotMap::new();
+        let shared = shared_context(stylist, &author, &ua, &snapshots);
         let target = ElementRef::new(&self.store, element)?;
         let depth = target.as_node_ref().depth();
         thread_state::enter(ThreadState::LAYOUT);
@@ -640,6 +833,7 @@ impl Tree {
             &mut context,
             cache,
             pseudos,
+            lazy,
             &mut self.animations,
             &cx,
             target,
@@ -657,16 +851,9 @@ impl Tree {
     ) -> Vec<(NodeId, Arc<ComputedValues>)> {
         let document = self.owner_document(root);
         self.prepare_styles(document);
-        let quirks = self.document(document).quirks_mode;
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            if let Some(element) = self.element(node) {
-                let shadow = element.shadow_root;
-                self.refresh_inline_style(node, quirks);
-                stack.extend(self.children(node));
-                stack.extend(shadow.into_iter().flat_map(|root| self.children(root)));
-            }
-        }
+        let full = self.prepare_full_traversal(document, root);
+        let versions = self.style_versions(document);
+        let shadows = self.store.has_shadow_roots();
         let Self {
             store,
             styles,
@@ -681,32 +868,29 @@ impl Tree {
             stylist,
             cache,
             pseudos,
+            lazy,
+            pending,
             traversed,
             ..
         } = &mut **style;
         let author = store.style_lock.read();
         let ua = USER_AGENT.lock.read();
+        let snapshots = SnapshotMap::new();
         let traversal = Restyle {
-            shared: SharedStyleContext {
-                stylist,
-                visited_styles_enabled: false,
-                options: GLOBAL_STYLE_DATA.options.clone(),
-                guards: StylesheetGuards {
-                    author: &author,
-                    ua_or_user: &ua,
-                },
-                current_time_for_animations: 0.0,
-                traversal_flags: TraversalFlags::empty(),
-                snapshot_map: &SnapshotMap::new(),
-                animations: DocumentAnimationSet::default(),
-                registered_speculative_painters: &NoPainters,
-            },
+            shared: shared_context(stylist, &author, &ua, &snapshots),
+            full: true,
+            restyled: Mutex::default(),
+            noted: Mutex::default(),
+            style_queries: AtomicBool::new(false),
         };
         thread_state::enter(ThreadState::LAYOUT);
-        if !*traversed
-            && let Some(element) = ElementRef::new(store, root)
-            && element.as_node_ref().traversal_parent().is_none()
-        {
+        if !full {
+            forget_undisplayed_data(store, lazy);
+        }
+        if full && let Some(element) = ElementRef::new(store, root) {
+            let mut earlier: Vec<NodeId> = pseudos.keys().copied().collect();
+            earlier.append(&mut lazy.nodes);
+            *lazy = Lazy::default();
             // SAFETY: no other code reads or writes style data while the traversal runs.
             unsafe { element.clear_data() };
             let token = Restyle::pre_traverse(element, &traversal.shared);
@@ -714,7 +898,11 @@ impl Tree {
                 traverse_dom(&traversal, token, None);
             }
             collect_traversed(cache, pseudos, element, animations);
+            lazy.style_queries = traversal.style_queries.load(Relaxed);
+            lazy.nodes = unrefreshed(store, cache, earlier);
             *traversed = true;
+            lazy.active = true;
+            *pending = PendingRestyle::arm(versions, traversal.shared.stylist, shadows);
         }
         let mut thread_local = ThreadLocalStyleContext::new();
         let mut context = StyleContext {
@@ -741,6 +929,7 @@ impl Tree {
                     &mut context,
                     cache,
                     pseudos,
+                    lazy,
                     animations,
                     &cx,
                     element,
@@ -776,6 +965,9 @@ impl Tree {
         if let Some(style) = self.styles.get_mut(&document) {
             let [before, after] = found.clone();
             style.pseudos.insert(element, [before, after, None, None]);
+            if style.lazy.active {
+                style.lazy.nodes.push(element);
+            }
         }
         found
     }
