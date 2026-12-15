@@ -4,7 +4,7 @@ import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import { serializableInterfaces } from '../structured-clone.ts'
 import type { Realm } from '../realm.ts'
-import { ANGLES } from './units.ts'
+import { ABSOLUTE_LENGTHS, ANGLES, parseDimension, parseNumber } from './units.ts'
 
 export interface MatrixState {
   m: number[]
@@ -346,6 +346,23 @@ export function initValues(init: MatrixInit): MatrixState {
   }
 }
 
+const NUMBER = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*)$/i
+
+const isCalc = (part: string): boolean => /^calc\(/i.test(part)
+
+function dimension(part: string, units: Record<string, number>): number | null {
+  if (isCalc(part)) {
+    return parseDimension(part, units)
+  }
+  const found = NUMBER.exec(part)
+  if (found === null) {
+    return null
+  }
+  const value = Number(found[1])
+  const scale = found[2] === '' ? (value === 0 ? 1 : undefined) : units[found[2].toLowerCase()]
+  return scale === undefined ? null : value * scale
+}
+
 function parseTransformList(R: Realm, text: string): MatrixState {
   const source = text.trim()
   if (source === '' || source.toLowerCase() === 'none') {
@@ -353,7 +370,7 @@ function parseTransformList(R: Realm, text: string): MatrixState {
   }
   let m = identity()
   let is2D = true
-  const pattern = /\s*([a-zA-Z0-9]+)\(([^)]*)\)\s*/y
+  const pattern = /\s*([a-zA-Z0-9]+)\(/y
   let index = 0
   const fail = (): Error => domException(R, 'SyntaxError', `Failed to parse '${text}' as a transform list.`)
   while (index < source.length) {
@@ -362,28 +379,33 @@ function parseTransformList(R: Realm, text: string): MatrixState {
     if (match === null) {
       throw fail()
     }
-    index = pattern.lastIndex
+    let end = pattern.lastIndex
+    for (let depth = 1; depth > 0; end++) {
+      if (end === source.length) {
+        throw fail()
+      }
+      depth += source[end] === '(' ? 1 : source[end] === ')' ? -1 : 0
+    }
     const name = match[1].toLowerCase()
-    const parts = match[2].split(',').map((part) => part.trim())
-    const length = (part: string): number => {
-      const found = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px)?$/i.exec(part)
-      if (found === null || (found[2] === undefined && Number(found[1]) !== 0)) {
+    const parts = source
+      .slice(pattern.lastIndex, end - 1)
+      .split(',')
+      .map((part) => part.trim())
+    index = end
+    const checked = (value: number | null): number => {
+      if (value === null) {
         throw fail()
       }
-      return Number(found[1])
+      return value
     }
+    const length = (part: string): number => checked(dimension(part, ABSOLUTE_LENGTHS))
+    const angle = (part: string): number => checked(dimension(part, ANGLES))
     const number = (part: string): number => {
-      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(part)) {
-        throw fail()
+      if (isCalc(part)) {
+        return checked(parseNumber(part))
       }
-      return Number(part)
-    }
-    const angle = (part: string): number => {
-      const found = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(part)
-      if (found === null || (found[2] === undefined && Number(found[1]) !== 0)) {
-        throw fail()
-      }
-      return Number(found[1]) * (found[2] === undefined ? 1 : ANGLES[found[2].toLowerCase()])
+      const found = NUMBER.exec(part)
+      return checked(found !== null && found[2] === '' ? Number(found[1]) : null)
     }
     const count = (min: number, max = min): void => {
       if (parts.length < min || parts.length > max) {
