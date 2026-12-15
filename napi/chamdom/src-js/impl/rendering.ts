@@ -300,18 +300,7 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   resnapViewport(document)
   clampScrollers(R, document)
   binding.recordPositionOptions(document)
-  documentRealms.forEach((realm, id) => {
-    for (
-      let parent = realm?.frame?.parent;
-      realm?.document === id && parent !== undefined;
-      parent = parent.frame?.parent
-    ) {
-      if (parent === R) {
-        binding.recordPositionOptions(id)
-        break
-      }
-    }
-  })
+  recordFramePositions(R)
   if (rendering.resize.size > 0) {
     broadcastResize(R, rendering)
   }
@@ -339,6 +328,15 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   }
   loadVisibleImages(R)
   markPaintTiming(R, time)
+}
+
+function recordFramePositions(R: Realm): void {
+  for (const child of R.children) {
+    if (child.frame !== undefined && documentRealms[child.document] === child) {
+      binding.recordPositionOptions(child.document)
+      recordFramePositions(child)
+    }
+  }
 }
 
 const CONTENTFUL = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select'])
