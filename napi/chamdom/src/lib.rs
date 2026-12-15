@@ -200,6 +200,11 @@ pub fn set_scripting(document: u32, scripting: bool) {
 }
 
 #[napi(catch_unwind)]
+pub fn document_scripting(document: u32) -> bool {
+    with(|tree| tree.document(node(document)).scripting)
+}
+
+#[napi(catch_unwind)]
 pub fn set_declarative_shadow_roots(document: u32, allow: bool) {
     with(|tree| tree.set_declarative_shadow_roots(node(document), allow));
 }
