@@ -138,7 +138,10 @@ impl Tree {
     }
 
     pub(crate) fn template_owner(&mut self, document: NodeId) -> NodeId {
-        if let Some(owner) = self.document(document).template_owner {
+        if let Some(owner) = self.document(document).template_owner
+            && self.is_live_document(owner)
+            && self.document(owner).template_owner == Some(owner)
+        {
             return owner;
         }
         let owner = self.create_document(self.is_xml_document(document));
