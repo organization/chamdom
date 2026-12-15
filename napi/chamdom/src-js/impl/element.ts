@@ -714,7 +714,9 @@ export const Element = {
     return attr
   },
   closest(R: Realm, self: Platform, selectors: string): object | null {
-    syncStates(idOfSelf(self))
+    if (selectors.includes(':')) {
+      syncStates(idOfSelf(self))
+    }
     const result = binding.closest(idOfSelf(self), selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
@@ -723,7 +725,9 @@ export const Element = {
   },
   matches(R: Realm, self: Platform, selectors: string): boolean {
     const id = idOfSelf(self)
-    syncStates(id)
+    if (selectors.includes(':')) {
+      syncStates(id)
+    }
     const cache = selectors.includes('empty') ? undefined : matchesFor(selectors)
     const known = cache?.get(id)
     if (known !== undefined) {

@@ -580,7 +580,9 @@ export const ParentNode = {
   },
   querySelector(R: Realm, self: Platform, selectors: string): object | null {
     const root = idOfSelf(self)
-    syncStates(root)
+    if (selectors.includes(':')) {
+      syncStates(root)
+    }
     const entry = cachedQuery(root, selectors)
     if (entry?.first !== undefined) {
       return wrap(entry.first)
@@ -596,7 +598,9 @@ export const ParentNode = {
   },
   querySelectorAll(R: Realm, self: Platform, selectors: string): object {
     const root = idOfSelf(self)
-    syncStates(root)
+    if (selectors.includes(':')) {
+      syncStates(root)
+    }
     const entry = cachedQuery(root, selectors)
     if (entry?.all !== undefined) {
       return staticNodeList(R, entry.all.slice())
