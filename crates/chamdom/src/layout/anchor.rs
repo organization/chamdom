@@ -32,9 +32,11 @@ use taffy::{
     compute_oof_layout_for_area,
 };
 
+use super::pass::{Pass, place, taffy_id, to_physical};
+use super::query::containing_area;
+use super::scroll::is_scroll_container;
 use super::{
-    DocumentLayout, LayoutBox, Pass, border_box, box_transform, containing_area, content_size,
-    is_scroll_container, margin_box, place, relative_offset, taffy_id, to_physical,
+    DocumentLayout, LayoutBox, border_box, box_transform, content_size, margin_box, relative_offset,
 };
 use crate::select::ElementRef;
 use crate::tree::{NodeId, Tree};
@@ -310,18 +312,7 @@ impl Context {
             position += 1;
             stack.extend(layout.boxes[index].children.iter().rev().copied());
         }
-        let mut containers = vec![None; count];
-        for (container, item) in layout.boxes.iter().enumerate() {
-            for &child in &item.hoisted {
-                let claims = TaffyStyloStyle::new(&*item.style, item.flags).is_containing_block();
-                let claimed = if layout.boxes[child].style.get_box().position == Position::Fixed {
-                    claims.fixed
-                } else {
-                    claims.absolute
-                };
-                containers[child] = (item.parent.is_some() || claimed).then_some(container);
-            }
-        }
+        let mut containers = layout.containers.clone();
         for (container, item) in containers.iter_mut().zip(&layout.boxes) {
             if !item.out_of_flow {
                 *container = item.parent;

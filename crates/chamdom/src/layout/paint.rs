@@ -11,7 +11,7 @@ use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use style::values::computed::{BorderStyle, Image as StyloImage};
-use taffy::{CoreStyle, Overflow};
+use taffy::CoreStyle;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{
     self, Affine, BezPath, PathEl, Point, Rect, RoundedRect, RoundedRectRadii, Shape,
@@ -22,14 +22,16 @@ use vello_cpu::{
     RenderMode, Resources, TargetInit,
 };
 
+use super::stacking::{overflow_clips, stacking_order};
 use super::{
-    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box,
-    creates_stacking_context, padding_box, paint_children, text_rect, z_index,
+    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box, padding_box,
+    paint_children, text_rect,
 };
 use crate::canvas::Bitmap;
 use crate::tree::{NodeId, NodeType, Tree};
 
 const MAX_RASTER_SIDE: f64 = 8192.0;
+const UNCLIPPED: f64 = 1e7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Drawable {
@@ -316,7 +318,7 @@ pub(crate) struct Drawables {
     contexts: HashMap<NodeId, (u32, bool)>,
     frames: HashMap<NodeId, (NodeId, bool)>,
     sources: HashMap<NodeId, String>,
-    css_images: HashMap<String, Option<(Bitmap, bool)>>,
+    css_images: HashMap<(NodeId, String), Option<(Bitmap, bool)>>,
     scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
 }
@@ -334,6 +336,7 @@ impl Drawables {
         self.frames
             .retain(|&node, &mut (document, _)| live(node) && live(document));
         self.sources.retain(|&node, _| live(node));
+        self.css_images.retain(|&(document, _), _| live(document));
     }
 
     fn insert(&mut self, snapshot: StdArc<Snapshot>) -> u32 {
@@ -537,31 +540,26 @@ fn fill_rule(svg: &style::properties::style_structs::InheritedSVG) -> Fill {
     }
 }
 
-fn has_mask(style: &ComputedValues) -> bool {
-    style
-        .get_svg()
-        .mask_image
-        .0
-        .iter()
-        .any(|image| !matches!(image, StyloImage::None))
-}
-
-fn clips_overflow(item: &LayoutBox) -> bool {
-    let overflow = stylo_taffy::TaffyStyloStyle::new(&*item.style, item.flags).overflow();
-    overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
-}
-
 struct Painter<'a> {
     tree: &'a Tree,
+    document: NodeId,
     layout: &'a DocumentLayout,
     root: usize,
     items: Vec<Item>,
     missing: Vec<String>,
     canvases: Vec<NodeId>,
     propagated: Option<usize>,
+    references: Vec<NodeId>,
 }
 
 impl<'a> Painter<'a> {
+    fn css_image(&self, url: &str) -> Option<&'a Option<(Bitmap, bool)>> {
+        self.tree
+            .drawables
+            .css_images
+            .get(&(self.document, url.to_owned()))
+    }
+
     fn scroll_offset(&self, index: usize) -> (f64, f64) {
         let item = &self.layout.boxes[index];
         let document = self.tree.owner_document(item.element);
@@ -618,12 +616,20 @@ impl<'a> Painter<'a> {
             }
             current = boxes[ancestor].parent;
         }
+        let document = self.tree.owner_document(boxes[index].element);
         let mut clip: Option<Rect> = None;
         let (mut x, mut y) = (0.0, 0.0);
         for &ancestor in chain.iter().rev() {
             let item = &boxes[ancestor];
-            if clips_overflow(item) {
-                let area = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+            let clips = overflow_clips(self.tree, self.layout, document, ancestor);
+            if clips.x || clips.y {
+                let port = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+                let area = Rect::new(
+                    if clips.x { port.x0 } else { -UNCLIPPED },
+                    if clips.y { port.y0 } else { -UNCLIPPED },
+                    if clips.x { port.x1 } else { UNCLIPPED },
+                    if clips.y { port.y1 } else { UNCLIPPED },
+                );
                 clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
             }
             let (left, top) = self.scroll_offset(ancestor);
@@ -675,68 +681,37 @@ impl<'a> Painter<'a> {
             });
         }
         let masked = self.push_mask(index, transform);
-        let mut negative = Vec::new();
-        let mut flow = Vec::new();
-        let mut positioned = Vec::new();
-        let mut positive = Vec::new();
-        let mut stack: Vec<(usize, Affine)> = self.children(index, transform);
-        stack.reverse();
-        while let Some((child, moved)) = stack.pop() {
+        let order = stacking_order(layout, self.children(index, transform), |child, &moved| {
+            self.children(child, moved)
+        });
+        for &(child, moved) in &order.nested {
             let child_box = &layout.boxes[child];
-            if child_box.drawable.is_root() {
-                self.items.push(Item::Nested {
-                    transform: moved,
-                    origin: Point::new(
-                        f64::from(child_box.origin.x),
-                        f64::from(child_box.origin.y),
-                    ),
-                    element: child_box.element.get(),
-                });
-                continue;
-            }
-            let style = &child_box.style;
-            if creates_stacking_context(style)
-                || box_transform(child_box).is_some()
-                || has_mask(style)
-            {
-                let z = z_index(style).unwrap_or(0);
-                match z.cmp(&0) {
-                    std::cmp::Ordering::Less => negative.push((z, (child, moved))),
-                    std::cmp::Ordering::Equal => positioned.push((child, moved)),
-                    std::cmp::Ordering::Greater => positive.push((z, (child, moved))),
-                }
-                continue;
-            }
-            if style.get_box().position != style::computed_values::position::T::Static {
-                positioned.push((child, moved));
-                continue;
-            }
-            flow.push((child, moved));
-            let mut nested = self.children(child, moved);
-            nested.reverse();
-            stack.extend(nested);
+            self.items.push(Item::Nested {
+                transform: moved,
+                origin: Point::new(f64::from(child_box.origin.x), f64::from(child_box.origin.y)),
+                element: child_box.element.get(),
+            });
         }
-        negative.sort_by_key(|&(z, _)| z);
-        positive.sort_by_key(|&(z, _)| z);
         self.decorations(index, transform);
-        for &(_, (child, moved)) in &negative {
+        for &(child, moved) in &order.negative {
             self.clipped(child, index, transform, |painter| {
                 painter.context(child, moved);
             });
         }
         self.content(index, transform);
-        for &(child, moved) in &flow {
-            self.clipped(child, index, transform, |painter| {
-                painter.decorations(child, moved);
-                painter.content(child, moved);
-            });
+        self.flow(index, transform, &order.flows[0]);
+        for &(child, moved, flow) in &order.positioned {
+            match flow {
+                Some(flow) => {
+                    self.flow(index, transform, &[(child, moved)]);
+                    self.flow(index, transform, &order.flows[flow]);
+                }
+                None => self.clipped(child, index, transform, |painter| {
+                    painter.context(child, moved);
+                }),
+            }
         }
-        for &(child, moved) in &positioned {
-            self.clipped(child, index, transform, |painter| {
-                painter.context(child, moved);
-            });
-        }
-        for &(_, (child, moved)) in &positive {
+        for &(child, moved) in &order.positive {
             self.clipped(child, index, transform, |painter| {
                 painter.context(child, moved);
             });
@@ -746,6 +721,15 @@ impl<'a> Painter<'a> {
         }
         if layered {
             self.items.push(Item::Pop);
+        }
+    }
+
+    fn flow(&mut self, context: usize, transform: Affine, boxes: &[(usize, Affine)]) {
+        for &(child, moved) in boxes {
+            self.clipped(child, context, transform, |painter| {
+                painter.decorations(child, moved);
+                painter.content(child, moved);
+            });
         }
     }
 
@@ -764,10 +748,7 @@ impl<'a> Painter<'a> {
         else {
             return false;
         };
-        let image = match url
-            .as_ref()
-            .map(|url| (url, self.tree.drawables.css_images.get(url)))
-        {
+        let image = match url.as_ref().map(|url| (url, self.css_image(url))) {
             Some((_, Some(Some((image, true))))) => Some(image.pixmap.clone()),
             Some((url, None)) => {
                 self.missing.push(url.clone());
@@ -831,7 +812,7 @@ impl<'a> Painter<'a> {
             })
             .collect();
         for url in images.iter().rev() {
-            match self.tree.drawables.css_images.get(url) {
+            match self.css_image(url) {
                 Some(Some((image, true))) => {
                     let image = image.clone();
                     let origin = rect(padding_box(item));
@@ -943,9 +924,15 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn text_color(&self, brush: u32, owner: &LayoutBox) -> Option<(PaintColor, bool)> {
+    fn text_color(&self, brush: u32, index: usize, offset: usize) -> Option<(PaintColor, bool)> {
         let node = NodeId::new(brush)?;
-        let styles = &self.layout.styles;
+        let layout = self.layout;
+        let owner = &layout.boxes[index];
+        let generated = layout
+            .generated_text
+            .get(&index)
+            .and_then(|runs| runs.iter().find(|(range, _)| range.contains(&offset)))
+            .and_then(|&(_, which)| layout.generated_styles.get(&node)?[which].as_ref());
         let style = if self.tree.node_type(node) == NodeType::Text {
             let parent = self.tree.parent(node)?;
             let element = if self.tree.node_type(parent) == NodeType::Element {
@@ -953,20 +940,13 @@ impl<'a> Painter<'a> {
             } else {
                 self.tree.shadow_host(parent)?
             };
-            styles.get(&element)?.clone()
+            layout.styles.get(&element)?.clone()
+        } else if let Some((style, _)) = generated {
+            style.clone()
         } else if node == owner.element {
-            self.layout
-                .generated_styles
-                .get(&node)
-                .and_then(|pseudos| pseudos.iter().flatten().next())
-                .map_or_else(|| owner.style.clone(), |(style, _)| style.clone())
+            owner.style.clone()
         } else {
-            self.layout
-                .generated_styles
-                .get(&node)
-                .and_then(|pseudos| pseudos.iter().flatten().next())
-                .map(|(style, _)| style.clone())
-                .or_else(|| styles.get(&node).cloned())?
+            layout.styles.get(&node)?.clone()
         };
         let visible = style.get_inherited_box().visibility == Visibility::Visible;
         Some((srgb(&style.get_inherited_text().color), visible))
@@ -1029,7 +1009,13 @@ impl<'a> Painter<'a> {
                 let PositionedLayoutItem::GlyphRun(run) = entry else {
                     continue;
                 };
-                let Some((mut color, visible)) = self.text_color(run.style().brush, item) else {
+                let offset = run
+                    .run()
+                    .clusters()
+                    .find(|cluster| cluster.style_index() == run.style_index())
+                    .map_or(0, |cluster| cluster.text_range().start);
+                let Some((mut color, visible)) = self.text_color(run.style().brush, index, offset)
+                else {
                     continue;
                 };
                 if !visible {
@@ -1037,6 +1023,7 @@ impl<'a> Painter<'a> {
                 }
                 if let Some(style) = line_style
                     && NodeId::new(run.style().brush)
+                        .filter(|&node| self.tree.node_type(node) == NodeType::Text)
                         .and_then(|node| self.tree.parent(node))
                         .is_some_and(|parent| parent == item.element)
                 {
@@ -1120,18 +1107,12 @@ impl<'a> Painter<'a> {
         let attributes = svg_attributes(self.tree, root);
         let view_box = attributes
             .get("viewBox")
-            .map(|text| crate::canvas::svg::numbers(text))
-            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+            .and_then(|text| crate::canvas::svg::view_box(text));
         let (base, viewport) = match view_box {
-            Some(values) => {
-                let scale = (area.width() / values[2]).min(area.height() / values[3]);
-                let x = area.x0 + (area.width() - values[2] * scale) / 2.0 - values[0] * scale;
-                let y = area.y0 + (area.height() - values[3] * scale) / 2.0 - values[1] * scale;
-                (
-                    Affine::new([scale, 0.0, 0.0, scale, x, y]),
-                    (values[2], values[3]),
-                )
-            }
+            Some(view_box) => (
+                crate::canvas::svg::view_box_transform(view_box, area),
+                (view_box.width(), view_box.height()),
+            ),
             None => (
                 Affine::translate((area.x0, area.y0)),
                 (area.width(), area.height()),
@@ -1142,33 +1123,23 @@ impl<'a> Painter<'a> {
             clip: Some(area.to_path(0.1)),
             alpha: 1.0,
         });
-        self.svg_children(root, transform * base, viewport, 0);
+        self.svg_children(root, transform * base, viewport);
         self.items.push(Item::Pop);
     }
 
-    fn svg_children(
-        &mut self,
-        parent: NodeId,
-        transform: Affine,
-        viewport: (f64, f64),
-        depth: usize,
-    ) {
-        if depth > 64 {
+    fn svg_children(&mut self, parent: NodeId, transform: Affine, viewport: (f64, f64)) {
+        if self.references.len() > 64 {
             return;
         }
+        self.references.push(parent);
         let children: Vec<NodeId> = self.tree.children(parent).collect();
         for child in children {
-            self.svg_element(child, transform, viewport, depth);
+            self.svg_element(child, transform, viewport);
         }
+        self.references.pop();
     }
 
-    fn svg_element(
-        &mut self,
-        child: NodeId,
-        transform: Affine,
-        viewport: (f64, f64),
-        depth: usize,
-    ) {
+    fn svg_element(&mut self, child: NodeId, transform: Affine, viewport: (f64, f64)) {
         let tree = self.tree;
         let Some(record) = tree.element(child) else {
             return;
@@ -1206,21 +1177,23 @@ impl<'a> Painter<'a> {
             crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
         };
         match name.as_str() {
-            "g" | "a" | "switch" => self.svg_children(child, local, viewport, depth + 1),
+            "g" | "a" | "switch" => self.svg_children(child, local, viewport),
             "svg" => {
                 let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
-                self.svg_children(child, local * offset, viewport, depth + 1);
+                self.svg_children(child, local * offset, viewport);
             }
             "use" => {
                 let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
-                if depth < 16
+                self.references.push(child);
+                if self.references.len() < 16
                     && let Some(target) = attributes
                         .get("href")
                         .and_then(|href| self.svg_reference(child, href))
-                    && target != child
+                    && !self.references.contains(&target)
                 {
-                    self.svg_element(target, local * offset, viewport, depth + 1);
+                    self.svg_element(target, local * offset, viewport);
                 }
+                self.references.pop();
             }
             "image" => {
                 if style.get_inherited_box().visibility == Visibility::Visible
@@ -1251,7 +1224,7 @@ impl<'a> Painter<'a> {
                 if style.get_inherited_box().visibility == Visibility::Visible
                     && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
                 {
-                    self.svg_shape(child, &style, &path, local, viewport, depth);
+                    self.svg_shape(child, &style, &path, local, viewport);
                 }
             }
         }
@@ -1266,13 +1239,12 @@ impl<'a> Painter<'a> {
         url: &str,
         bounds: Rect,
         viewport: (f64, f64),
-        depth: usize,
     ) -> Option<(Rect, Vec<Item>)> {
-        if depth > 16 {
-            return None;
-        }
         let tree = self.tree;
         let element = self.svg_reference(from, url)?;
+        if self.references.len() > 16 || self.references.contains(&element) {
+            return None;
+        }
         let root = self.layout.boxes[self.root].element;
         if !tree
             .inclusive_ancestors(element)
@@ -1318,14 +1290,13 @@ impl<'a> Painter<'a> {
         }
         let view_box = attributes
             .get("viewBox")
-            .map(|text| crate::canvas::svg::numbers(text))
-            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+            .and_then(|text| crate::canvas::svg::view_box(text));
         let content = Affine::translate((x, y))
             * match view_box {
-                Some(values) => {
-                    Affine::scale_non_uniform(width / values[2], height / values[3])
-                        * Affine::translate((-values[0], -values[1]))
-                }
+                Some(view_box) => crate::canvas::svg::view_box_transform(
+                    view_box,
+                    Rect::new(0.0, 0.0, width, height),
+                ),
                 None if attributes
                     .get("patternContentUnits")
                     .is_some_and(|units| units == "objectBoundingBox") =>
@@ -1335,7 +1306,7 @@ impl<'a> Painter<'a> {
                 None => Affine::IDENTITY,
             };
         let saved = std::mem::take(&mut self.items);
-        self.svg_children(element, content, viewport, depth + 1);
+        self.svg_children(element, content, viewport);
         let items = std::mem::replace(&mut self.items, saved);
         Some((Rect::new(x, y, x + width, y + height), items))
     }
@@ -1473,7 +1444,6 @@ impl<'a> Painter<'a> {
         path: &BezPath,
         transform: Affine,
         viewport: (f64, f64),
-        depth: usize,
     ) {
         use style::values::generics::svg::{SVGLength, SVGOpacity, SVGPaintKind};
         let svg = style.get_inherited_svg();
@@ -1484,7 +1454,7 @@ impl<'a> Painter<'a> {
         if let SVGPaintKind::PaintServer(url) = &svg.fill.kind
             && let Some(url) = url.url()
             && let Some((tile, items)) =
-                self.svg_pattern(element, url.as_str(), path.bounding_box(), viewport, depth)
+                self.svg_pattern(element, url.as_str(), path.bounding_box(), viewport)
         {
             self.items.push(Item::Pattern {
                 transform,
@@ -1591,12 +1561,14 @@ impl<'a> Painter<'a> {
         }
         let mut nested = Painter {
             tree: self.tree,
+            document: self.document,
             layout,
             root,
             items: std::mem::take(&mut self.items),
             missing: std::mem::take(&mut self.missing),
             canvases: std::mem::take(&mut self.canvases),
             propagated,
+            references: Vec::new(),
         };
         nested.context(root, transform * Affine::translate((area.x0, area.y0)));
         self.items = nested.items;
@@ -1628,7 +1600,7 @@ impl<'a> Painter<'a> {
                 });
             }
         } else if let Some(url) = tree.drawables.sources.get(&element) {
-            match tree.drawables.css_images.get(url) {
+            match self.css_image(url) {
                 Some(Some((image, true))) => self.items.push(Item::Image {
                     transform,
                     rect: area,
@@ -2237,12 +2209,14 @@ impl Tree {
         let origin = item.origin;
         let mut painter = Painter {
             tree: self,
+            document,
             layout,
             root: index,
             items: Vec::new(),
             missing: Vec::new(),
             canvases: Vec::new(),
             propagated: None,
+            references: Vec::new(),
         };
         painter.context(
             index,
@@ -2388,8 +2362,8 @@ impl Tree {
         };
     }
 
-    pub fn set_css_image(&mut self, url: String, image: Option<(Bitmap, bool)>) {
-        self.drawables.css_images.insert(url, image);
+    pub fn set_css_image(&mut self, document: NodeId, url: String, image: Option<(Bitmap, bool)>) {
+        self.drawables.css_images.insert((document, url), image);
     }
 }
 

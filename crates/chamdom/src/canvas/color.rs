@@ -86,7 +86,7 @@ pub(super) fn channel(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn parse_absolute(text: &str, current: &AbsoluteColor, exact: bool) -> Option<AbsoluteColor> {
+fn parse_absolute(text: &str, current: &AbsoluteColor) -> Option<AbsoluteColor> {
     crate::styling::enable_preferences();
     let context = ParserContext::new(
         Origin::Author,
@@ -101,19 +101,15 @@ fn parse_absolute(text: &str, current: &AbsoluteColor, exact: bool) -> Option<Ab
     );
     let mut parser = Parser::new(text);
     let computed = SpecifiedColor::parse_and_compute(&context, &mut parser, None).ok()?;
-    if exact && parser.expect_exhausted().is_err() {
-        return None;
-    }
     Some(computed.resolve_to_absolute(current))
 }
 
 pub fn parse(text: &str, current: Color) -> Option<Color> {
-    parse_absolute(text, &current.0, false).map(Color)
+    parse_absolute(text, &current.0).map(Color)
 }
 
-/// <https://html.spec.whatwg.org/multipage/input.html#serialize-a-color-well-control-color>
 pub fn color_well_value(text: &str, alpha: bool, display_p3: bool) -> String {
-    let color = parse_absolute(text, &AbsoluteColor::BLACK, true).unwrap_or(AbsoluteColor::BLACK);
+    let color = parse_absolute(text, &AbsoluteColor::BLACK).unwrap_or(AbsoluteColor::BLACK);
     let space = if display_p3 {
         ColorSpace::DisplayP3
     } else {

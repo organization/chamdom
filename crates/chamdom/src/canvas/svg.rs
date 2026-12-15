@@ -69,6 +69,22 @@ pub(crate) fn numbers(text: &str) -> Vec<f64> {
         .collect()
 }
 
+pub(crate) fn view_box(text: &str) -> Option<Rect> {
+    match numbers(text)[..] {
+        [x, y, width, height] if width > 0.0 && height > 0.0 => {
+            Some(Rect::new(x, y, x + width, y + height))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn view_box_transform(view_box: Rect, area: Rect) -> Affine {
+    let scale = (area.width() / view_box.width()).min(area.height() / view_box.height());
+    let x = area.x0 + (area.width() - view_box.width() * scale) / 2.0 - view_box.x0 * scale;
+    let y = area.y0 + (area.height() - view_box.height() * scale) / 2.0 - view_box.y0 * scale;
+    Affine::new([scale, 0.0, 0.0, scale, x, y])
+}
+
 pub(crate) fn transform(text: &str) -> Affine {
     let mut affine = Affine::IDENTITY;
     for item in text.split_inclusive(')') {
@@ -173,7 +189,7 @@ fn draw(context: &mut Context2D, shared: &Shared, path: &BezPath, style: &Style)
         context.set_paint(false, Paint::Color(fill.multiply_alpha(style.fill_opacity)));
         context.fill_path(shared, &(style.transform * path.clone()), style.fill_rule);
     }
-    if let Some(stroke) = style.stroke {
+    if let Some(stroke) = style.stroke.filter(|_| style.stroke_width > 0.0) {
         context.set_transform(style.transform);
         context.set_paint(
             true,
@@ -254,32 +270,29 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
             if name.as_ref() != "svg" {
                 return None;
             }
-            let view_box = attributes.get("viewBox").map(|text| numbers(text));
-            let view_box = view_box.filter(|values| values.len() == 4);
+            let view_box = attributes.get("viewBox").and_then(|text| view_box(text));
             let (width, height) = match (
                 number(attributes.get("width")),
                 number(attributes.get("height")),
-                &view_box,
+                view_box,
             ) {
                 (Some(width), Some(height), _) => (width, height),
-                (width, height, Some(values)) => {
-                    (width.unwrap_or(values[2]), height.unwrap_or(values[3]))
-                }
+                (width, height, Some(view_box)) => (
+                    width.unwrap_or(view_box.width()),
+                    height.unwrap_or(view_box.height()),
+                ),
                 (width, height, None) => (width.unwrap_or(300.0), height.unwrap_or(150.0)),
             };
             let (width, height) = (width.clamp(0.0, MAX_SIDE), height.clamp(0.0, MAX_SIDE));
-            viewport = view_box
-                .as_ref()
-                .map_or((width, height), |values| (values[2], values[3]));
-            let transform = view_box
-                .filter(|values| values[2] > 0.0 && values[3] > 0.0)
-                .map_or(Affine::IDENTITY, |values| {
-                    Affine::scale_non_uniform(width / values[2], height / values[3])
-                        * Affine::translate((-values[0], -values[1]))
-                });
+            viewport = view_box.map_or((width, height), |view_box| {
+                (view_box.width(), view_box.height())
+            });
+            let transform = view_box.map_or(Affine::IDENTITY, |view_box| {
+                view_box_transform(view_box, Rect::new(0.0, 0.0, width, height))
+            });
             context = Some(Context2D::new(
-                width.ceil() as u16,
-                height.ceil() as u16,
+                width.ceil() as u32,
+                height.ceil() as u32,
                 Profile::srgb(),
                 false,
             ));

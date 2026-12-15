@@ -110,7 +110,8 @@ fn curve(tag: &[u8]) -> Option<Curve> {
 }
 
 fn icc_tag<'a>(data: &'a [u8], signature: &[u8]) -> Option<&'a [u8]> {
-    (0..read_u32(data, 128)?).find_map(|index| {
+    let count = read_u32(data, 128)?.min(data.len().saturating_sub(132) / 12);
+    (0..count).find_map(|index| {
         let entry = 132 + index * 12;
         if data.get(entry..entry + 4)? != signature {
             return None;
