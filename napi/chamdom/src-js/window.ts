@@ -57,7 +57,7 @@ import {
   readBody,
   resourceHeader,
 } from './redirects.ts'
-import { onDocumentsReleased, onWindowClosed } from './impl/release.ts'
+import { onDocumentsReleased } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
@@ -1733,12 +1733,6 @@ function scheduleRelease(state: WindowState): void {
   }
 }
 
-onWindowClosed((R) => {
-  if (R.frame === undefined && R.auxiliary === undefined) {
-    scheduleRelease(windowOf(R))
-  }
-})
-
 const collectable = new Map<number, Realm>()
 
 onDocumentsReleased((documents) => {
@@ -1749,6 +1743,7 @@ onDocumentsReleased((documents) => {
       R.document = 0
       windowOf(R).document = 0
       closeWindow(windowOf(R))
+      scheduleRelease(windowOf(R))
     }
   }
 })
