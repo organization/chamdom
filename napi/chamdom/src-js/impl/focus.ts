@@ -13,13 +13,7 @@ import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
-import {
-  flatParent,
-  inTopLayer,
-  isShadowIncludingInclusiveAncestor,
-  popoverTrigger,
-  showingPopovers,
-} from './popover.ts'
+import { flatParent, isShadowIncludingInclusiveAncestor, popoverTrigger, showingPopovers } from './popover.ts'
 import { handleInterestChange } from './interest.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
@@ -29,6 +23,7 @@ import { enableMutationLog } from './observers.ts'
 import { isUserScrollable, scrollIntoView } from './geometry.ts'
 import { hasTransientActivation } from './window.ts'
 import { topLevelDocument } from './fullscreen.ts'
+import { inTopLayer } from './top-layer.ts'
 
 const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
 

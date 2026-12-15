@@ -31,6 +31,7 @@ import {
   resetInterestState,
 } from './interest.ts'
 import { commandState, hasButtonState, POPOVER_COMMANDS } from './invokers.ts'
+import { addToTopLayer, removeFromTopLayer, topLayerOf, topLayers } from './top-layer.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
 
@@ -70,7 +71,6 @@ interface PopoverState {
 }
 
 interface DocumentPopovers {
-  topLayer: number[]
   showing: boolean
   hiding: number
   hintParent: number
@@ -108,7 +108,7 @@ export function popoverState(id: number): PopoverState {
 function documentPopovers(document: number): DocumentPopovers {
   let state = documents.get(document)
   if (state === undefined) {
-    state = { topLayer: [], showing: false, hiding: 0, hintParent: 0, pointerdown: 0 }
+    state = { showing: false, hiding: 0, hintParent: 0, pointerdown: 0 }
     documents.set(document, state)
   }
   return state
@@ -118,7 +118,6 @@ export function forgetPopovers(ids: Iterable<number>): void {
   for (const id of ids) {
     popovers.delete(id)
     documents.delete(id)
-    topLayerStamps.delete(id)
   }
 }
 
@@ -149,20 +148,15 @@ export const isPopoverOpen = (id: number): boolean => isShowing(id) && popoverTy
 
 export const popoverTrigger = (id: number): number => (isShowing(id) ? popovers.get(id)!.trigger : 0)
 
-export function showingPopovers(): number[] {
-  const ids: number[] = []
-  for (const state of documents.values()) {
-    ids.push(...state.topLayer)
-  }
-  return ids
-}
+export const showingPopovers = (): number[] =>
+  topLayers().flatMap(([, list]) => list.filter((id) => popovers.get(id)?.showing === true))
 
 export const connected = (id: number): boolean => (read(id, KIND) & CONNECTED) !== 0
 
 export const fullyActive = (document: number): boolean => documentState(document).browsingContext
 
 const showingList = (document: number, mode: 'auto' | 'hint'): number[] =>
-  documentPopovers(document).topLayer.filter((id) => popovers.get(id)?.mode === mode)
+  topLayerOf(document).filter((id) => popovers.get(id)?.mode === mode)
 
 export function validity(id: number, expectedToBeShowing: boolean, expectedDocument: number): Validity {
   if (popoverType(id) === null) {
@@ -455,40 +449,6 @@ function popoverFocusingSteps(R: Realm, id: number): void {
   }
 }
 
-const topLayerStamps = new Map<number, number>()
-
-let topLayerClock = 0
-
-export function stampTopLayer(id: number, inTopLayer: boolean): void {
-  if (inTopLayer) {
-    topLayerStamps.set(id, ++topLayerClock)
-  } else {
-    topLayerStamps.delete(id)
-  }
-}
-
-export const inTopLayer = (id: number): boolean => topLayerStamps.has(id)
-
-export function topLayerPosition(node: number): number {
-  if (topLayerStamps.size === 0) {
-    return 0
-  }
-  for (let current = node; current !== 0; current = flatParent(current)) {
-    const stamp = topLayerStamps.get(current)
-    if (stamp !== undefined) {
-      return stamp
-    }
-  }
-  return 0
-}
-
-function addToTopLayer(document: number, id: number): void {
-  const state = documentPopovers(document)
-  state.topLayer = state.topLayer.filter((item) => item !== id)
-  state.topLayer.push(id)
-  stampTopLayer(id, true)
-}
-
 export function showPopover(R: Realm, id: number, throwExceptions: boolean, source: number): void {
   const document = ownerDocumentOf(id)
   const shared = documentPopovers(document)
@@ -553,7 +513,7 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
     }
     state.previous = 0
     const originallyFocused = focusedElement(document)
-    addToTopLayer(document, id)
+    addToTopLayer(id)
     if (effectiveType === 'hint' && ancestor !== 0 && popovers.get(ancestor)?.mode === 'auto') {
       shared.hintParent = ancestor
     }
@@ -631,8 +591,7 @@ export function hidePopover(
         }
       }
     }
-    shared.topLayer = shared.topLayer.filter((item) => item !== id)
-    stampTopLayer(id, false)
+    removeFromTopLayer(id)
     const interested = interestSources.get(id)
     if (interested !== undefined && (!fireEvents || !interestReady(interested, id))) {
       resetInterestState(interested)
@@ -734,9 +693,9 @@ export function popoverAttributeChanged(R: Realm, id: number): void {
 }
 
 export function hideRemovedPopovers(R: Realm): void {
-  for (const [document, state] of documents) {
-    for (const id of state.topLayer) {
-      if (!connected(id) || ownerDocumentOf(id) !== document) {
+  for (const [document, list] of topLayers()) {
+    for (const id of list) {
+      if (popovers.get(id)?.showing === true && (!connected(id) || ownerDocumentOf(id) !== document)) {
         hidePopover(R, id, false, false, false, 0)
       }
     }
