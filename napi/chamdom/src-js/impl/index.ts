@@ -139,7 +139,7 @@ import {
   pictureChildInserted,
   pictureChildRemoved,
 } from './image.ts'
-import { fontImplementations, forgetFonts } from './fonts.ts'
+import { fontImplementations } from './fonts.ts'
 import { typedOMImplementations } from './typed-om.ts'
 import { workletImplementations } from './worklet.ts'
 import { noteAttribute } from './states.ts'
@@ -1079,7 +1079,6 @@ function releaseDocuments(documents: number[]): void {
   forgetModal(documents)
   forgetAutofocus(documents)
   forgetPopovers(documents)
-  forgetFonts(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)

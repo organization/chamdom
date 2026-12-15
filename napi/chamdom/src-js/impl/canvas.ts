@@ -11,13 +11,13 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
 import { rect } from './geometry.ts'
-import { syncFontFaces } from './fonts.ts'
+import { fontSetOf } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
 import { callUserObject, callbackRealm, reportException } from './events.ts'
 import { noteDrawableCanvas } from './drawable.ts'
 import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
-import { documentState, fontSet } from './document.ts'
+import { documentState } from './document.ts'
 import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
@@ -1738,9 +1738,7 @@ function spacing(value: string, size: number): number {
 }
 
 function textValues(R: Realm, state: ContextState): { family: string; values: Float64Array } {
-  if (R.document !== 0) {
-    syncFontFaces(R.document)
-  }
+  const fonts = fontSetOf(R, state.element === 0 ? R.document : ownerDocumentOf(state.element))
   const font = currentFont(R, state)
   const text = state.styles.text
   let rtl = text.direction === 'rtl'
@@ -1760,7 +1758,7 @@ function textValues(R: Realm, state: ContextState): { family: string; values: Fl
       spacing(text.letterSpacing, font.size),
       spacing(text.wordSpacing, font.size),
       text.fontKerning === 'none' ? 1 : 0,
-      fontSet(R.fonts),
+      fonts,
     ]),
   }
 }

@@ -1219,12 +1219,32 @@ pub fn register_font(
     weight: f64,
     style: f64,
     stretch: f64,
-) -> bool {
+) -> Option<u32> {
     chamdom::register_font(
         &family,
         data.to_vec(),
         [weight as f32, style as f32, stretch as f32],
     )
+}
+
+#[napi(catch_unwind)]
+pub fn release_font(face: u32) {
+    chamdom::release_font(face);
+}
+
+#[napi(catch_unwind)]
+pub fn derive_font_set(base: u32) -> u32 {
+    chamdom::derive_font_set(base)
+}
+
+#[napi(catch_unwind)]
+pub fn set_font_faces(set: u32, faces: Vec<u32>) {
+    chamdom::set_font_faces(set, faces);
+}
+
+#[napi(catch_unwind)]
+pub fn release_font_set(set: u32) {
+    chamdom::release_font_set(set);
 }
 
 #[napi(object)]

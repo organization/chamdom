@@ -55,7 +55,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Text
 
 - The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element and `lh` relative to its line height, and serializes the font without `line-height`.
-- Parley shapes the text with the font collection of the canvas's window: system fonts by default, or the window's `fonts` option, with `sans-serif` appended as the last family. The collection also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
+- Parley shapes the text with the font collection of the canvas's window: system fonts by default, or the window's `fonts` option, with `sans-serif` appended as the last family. The collection also holds the loaded fonts in the `document.fonts` of the canvas's document. vello draws the glyph runs.
 - Text is laid out with the context's `direction` as its bidi base direction.
 - The alphabetic, hanging and ideographic baselines come from the font's BASE table, and the em box is the ascent and descent scaled to sum to 1em. Without a BASE table the hanging baseline sits at 0.8 of the ascent and the ideographic baseline at the descent. `maxWidth` scales the text horizontally around the anchor, and `fontKerning: "none"` turns kerning off.
 - `measureText` returns the advance width, the ink bounds from skrifa's glyph metrics, and the font's ascent and descent.
@@ -98,8 +98,8 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Fonts
 
-- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and registering a face again replaces the earlier font.
-- Registered fonts are shared by all windows on the same JavaScript thread, not kept per document.
+- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
+- A document whose `document.fonts` holds a loaded face gets its own copy of its window's font collection with those faces added. Other documents do not see them, `delete()` and `clear()` take a face out, and releasing the document frees its collection and its `@font-face` faces. A `FontFace` object's font data is freed when the object is garbage collected.
 - `document.fonts.ready` resolves when no font load is pending.
 
 ## Not implemented
