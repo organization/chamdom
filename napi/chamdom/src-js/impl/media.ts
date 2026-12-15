@@ -234,8 +234,14 @@ export function awaitStableState(steps: () => void): void {
 }
 
 export function provideStableState(): void {
-  for (let steps = stableStates.shift(); steps !== undefined; steps = stableStates.shift()) {
-    steps()
+  try {
+    for (let steps = stableStates.shift(); steps !== undefined; steps = stableStates.shift()) {
+      steps()
+    }
+  } finally {
+    if (stableStates.length > 0) {
+      queueMicrotask(provideStableState)
+    }
   }
 }
 
@@ -248,8 +254,9 @@ export function queueMediaTask(R: Realm, state: MediaState, steps: () => void, s
   queueTask(
     R,
     () => {
-      if (entry !== null) {
-        state.settles.splice(state.settles.indexOf(entry), 1)
+      const index = entry === null ? -1 : state.settles.indexOf(entry)
+      if (index !== -1) {
+        state.settles.splice(index, 1)
       }
       if (state.tasks === tasks) {
         steps()
