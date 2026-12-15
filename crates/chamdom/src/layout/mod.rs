@@ -1686,10 +1686,21 @@ impl Tree {
             self.hit_children(layout, document, context, (x, y)),
             |index, &point| self.hit_children(layout, document, index, point),
         );
-        for &(index, (x, y)) in order.positioned.iter().chain(&order.positive).rev() {
+        for &(index, (x, y)) in order.positive.iter().rev() {
             ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits));
         }
-        for &(index, (x, y)) in order.flow.iter().rev() {
+        for &(index, (x, y), flow) in order.positioned.iter().rev() {
+            match flow {
+                Some(flow) => {
+                    for &(index, (x, y)) in order.flows[flow].iter().rev() {
+                        self.hit_box(layout, index, x, y, hits);
+                    }
+                    self.hit_box(layout, index, x, y, hits);
+                }
+                None => ensure_sufficient_stack(|| self.hit_context(layout, index, x, y, hits)),
+            }
+        }
+        for &(index, (x, y)) in order.flows[0].iter().rev() {
             self.hit_box(layout, index, x, y, hits);
         }
         for &(index, (x, y)) in order.negative.iter().rev() {
@@ -2530,42 +2541,58 @@ fn creates_stacking_context(layout: &DocumentLayout, index: usize) -> bool {
 struct StackingOrder<T> {
     nested: Vec<(usize, T)>,
     negative: Vec<(usize, T)>,
-    flow: Vec<(usize, T)>,
-    positioned: Vec<(usize, T)>,
+    flows: Vec<Vec<(usize, T)>>,
+    positioned: Vec<(usize, T, Option<usize>)>,
     positive: Vec<(usize, T)>,
 }
 
 fn stacking_order<T>(
     layout: &DocumentLayout,
-    mut stack: Vec<(usize, T)>,
-    mut children: impl FnMut(usize, &T) -> Vec<(usize, T)>,
+    children: Vec<(usize, T)>,
+    mut descend: impl FnMut(usize, &T) -> Vec<(usize, T)>,
 ) -> StackingOrder<T> {
     let mut order = StackingOrder {
         nested: Vec::new(),
         negative: Vec::new(),
-        flow: Vec::new(),
+        flows: vec![Vec::new()],
         positioned: Vec::new(),
         positive: Vec::new(),
     };
     let mut layered = Vec::new();
-    stack.reverse();
-    while let Some((index, value)) = stack.pop() {
+    let mut stack: Vec<(usize, T, usize)> = children
+        .into_iter()
+        .rev()
+        .map(|(index, value)| (index, value, 0))
+        .collect();
+    while let Some((index, value, owner)) = stack.pop() {
         let item = &layout.boxes[index];
         if item.drawable.is_root() {
             order.nested.push((index, value));
-        } else if creates_stacking_context(layout, index) {
+            continue;
+        }
+        if creates_stacking_context(layout, index) {
             match z_index(&item.style).unwrap_or(0) {
-                0 => order.positioned.push((index, value)),
+                0 => order.positioned.push((index, value, None)),
                 z => layered.push((z, (index, value))),
             }
-        } else if item.style.get_box().position != Position::Static {
-            order.positioned.push((index, value));
-        } else {
-            let mut nested = children(index, &value);
-            nested.reverse();
-            stack.extend(nested);
-            order.flow.push((index, value));
+            continue;
         }
+        let nested = descend(index, &value);
+        let owner = if item.style.get_box().position == Position::Static {
+            order.flows[owner].push((index, value));
+            owner
+        } else {
+            order.flows.push(Vec::new());
+            let flow = order.flows.len() - 1;
+            order.positioned.push((index, value, Some(flow)));
+            flow
+        };
+        stack.extend(
+            nested
+                .into_iter()
+                .rev()
+                .map(|(index, value)| (index, value, owner)),
+        );
     }
     layered.sort_by_key(|&(z, _)| z);
     for (z, entry) in layered {
