@@ -1120,18 +1120,12 @@ impl<'a> Painter<'a> {
         let attributes = svg_attributes(self.tree, root);
         let view_box = attributes
             .get("viewBox")
-            .map(|text| crate::canvas::svg::numbers(text))
-            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+            .and_then(|text| crate::canvas::svg::view_box(text));
         let (base, viewport) = match view_box {
-            Some(values) => {
-                let scale = (area.width() / values[2]).min(area.height() / values[3]);
-                let x = area.x0 + (area.width() - values[2] * scale) / 2.0 - values[0] * scale;
-                let y = area.y0 + (area.height() - values[3] * scale) / 2.0 - values[1] * scale;
-                (
-                    Affine::new([scale, 0.0, 0.0, scale, x, y]),
-                    (values[2], values[3]),
-                )
-            }
+            Some(view_box) => (
+                crate::canvas::svg::view_box_transform(view_box, area),
+                (view_box.width(), view_box.height()),
+            ),
             None => (
                 Affine::translate((area.x0, area.y0)),
                 (area.width(), area.height()),
@@ -1318,14 +1312,13 @@ impl<'a> Painter<'a> {
         }
         let view_box = attributes
             .get("viewBox")
-            .map(|text| crate::canvas::svg::numbers(text))
-            .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0);
+            .and_then(|text| crate::canvas::svg::view_box(text));
         let content = Affine::translate((x, y))
             * match view_box {
-                Some(values) => {
-                    Affine::scale_non_uniform(width / values[2], height / values[3])
-                        * Affine::translate((-values[0], -values[1]))
-                }
+                Some(view_box) => crate::canvas::svg::view_box_transform(
+                    view_box,
+                    Rect::new(0.0, 0.0, width, height),
+                ),
                 None if attributes
                     .get("patternContentUnits")
                     .is_some_and(|units| units == "objectBoundingBox") =>

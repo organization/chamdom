@@ -297,20 +297,15 @@ fn concrete_size(natural: NaturalSize, width: Option<f32>, height: Option<f32>) 
     }
 }
 
+#[allow(clippy::cast_possible_truncation)]
 fn svg_natural_size(tree: &Tree, element: NodeId) -> NaturalSize {
     let width = number_attribute(tree, element, &local_name!("width"));
     let height = number_attribute(tree, element, &local_name!("height"));
     let view_box = tree
         .element(element)
         .and_then(|record| record.attribute(&ns!(), &LocalName::from("viewBox")))
-        .map(|text| {
-            text.split(|c: char| c == ',' || c.is_ascii_whitespace())
-                .filter(|part| !part.is_empty())
-                .filter_map(|part| part.parse::<f32>().ok())
-                .collect::<Vec<_>>()
-        })
-        .filter(|values| values.len() == 4 && values[2] > 0.0 && values[3] > 0.0)
-        .map(|values| values[2] / values[3]);
+        .and_then(crate::canvas::svg::view_box)
+        .map(|view_box| (view_box.width() / view_box.height()) as f32);
     let ratio = view_box.or_else(|| {
         width
             .zip(height)
