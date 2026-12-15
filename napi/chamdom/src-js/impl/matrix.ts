@@ -487,8 +487,6 @@ const matrixState = (self: Platform): MatrixState => StateImpl.state(self as Mat
 export const createMatrix = (R: Realm, state: MatrixState, readOnly = false): object =>
   create(R, readOnly ? IFACE.DOMMatrixReadOnly : IFACE.DOMMatrix, MatrixImpl, [state])
 
-export const matrixValues = (value: object): MatrixState => matrixState(value as Platform)
-
 function construct(R: Realm, readOnly: boolean, newTarget: Function, init: unknown): object {
   let state: MatrixState
   if (init === undefined) {

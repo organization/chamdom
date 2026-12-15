@@ -953,10 +953,6 @@ function applyCssTimeline(state: AnimationState): void {
   updateRange(state)
 }
 
-export function syncAnimations(): void {
-  sync()
-}
-
 const fill = (value: string): string => (value === 'auto' ? 'none' : value)
 
 function checkTiming(R: Realm, timing: Record<string, unknown>): void {
@@ -1110,10 +1106,6 @@ function computeOffsets(keyframes: Keyframe[]): void {
   }
 }
 
-function iterate(R: Realm, value: object): unknown[] {
-  return Array.from(value as Iterable<unknown>, (item) => item)
-}
-
 function processKeyframes(R: Realm, input: object | null): Keyframe[] {
   if (input === null) {
     return []
@@ -1124,7 +1116,7 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
     if (typeof method !== 'function') {
       throw new R.intrinsics.TypeError('The keyframes iterator must be callable.')
     }
-    keyframes = iterate(R, input).map((item) => {
+    keyframes = Array.from(input as Iterable<unknown>).map((item) => {
       if (item !== null && item !== undefined && typeof item !== 'object' && typeof item !== 'function') {
         throw new R.intrinsics.TypeError('Each keyframe must be an object.')
       }
@@ -1493,7 +1485,7 @@ function flushed(state: AnimationState): AnimationState {
   return state
 }
 
-function animationsIn(R: Realm, include: (target: number, pseudo: string | null) => boolean): object[] {
+function animationsIn(include: (target: number, pseudo: string | null) => boolean): object[] {
   const result: AnimationState[] = []
   for (const [realm, states] of live) {
     if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
@@ -1511,7 +1503,6 @@ function animationsIn(R: Realm, include: (target: number, pseudo: string | null)
       }
     }
   }
-  void R
   return result.sort(compareComposite).map((state) => state.self)
 }
 
@@ -1935,7 +1926,7 @@ const Animatable = {
         throw domException(R, 'SyntaxError', `'${options.pseudoElement}' is not a valid pseudo-element selector.`)
       }
     }
-    return animationsIn(R, (target, effectPseudo) => {
+    return animationsIn((target, effectPseudo) => {
       if (subtree) {
         return isDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
       }
@@ -1948,7 +1939,7 @@ const DocumentOrShadowRoot = {
   getAnimations(R: Realm, self: Platform): object[] {
     const id = NodeImpl.id(self as NodeImpl)
     flush(ownerDocumentOf(id))
-    return animationsIn(R, (target) => target !== id && isDescendantOf(target, id))
+    return animationsIn((target) => target !== id && isDescendantOf(target, id))
   },
 }
 

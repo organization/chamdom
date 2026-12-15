@@ -707,10 +707,6 @@ const ViewTimeline = {
   get_endOffset: (R: Realm, self: Platform) => coverOffset(R, self, 1),
 }
 
-export function timelineDuration(R: Realm, timeline: object): object | null {
-  return timelineState(timeline).progress === null ? null : unitValue(R, 100, 'percent')
-}
-
 export const scrollTimelineImplementations: Record<string, Record<string, unknown>> = {
   ScrollTimeline,
   ViewTimeline,
