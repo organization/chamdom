@@ -5,6 +5,7 @@
   "scripts": {
     "bench": "node boundary.ts",
     "baseline": "node --expose-gc baseline.ts",
+    "check": "node --expose-gc check.ts",
     "startup": "node startup.ts",
     "memory": "node memory.ts",
     "large": "node large.ts"

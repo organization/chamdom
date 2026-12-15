@@ -44,3 +44,18 @@ jobs:
           python-version: '3.12'
       - run: scripts/fetch-wpt.sh
       - run: node wpt/run.ts dom domparsing html/syntax
+
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm bench:check
