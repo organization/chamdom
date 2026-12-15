@@ -27,6 +27,7 @@ import {
   showPopover,
   wrapOrNull,
 } from './popover.ts'
+import { onNodesFreed } from './release.ts'
 
 interface Interest {
   target: number
@@ -36,11 +37,19 @@ interface Interest {
   explicit: boolean
 }
 
-export const interests = new Map<number, Interest>()
+const interests = new Map<number, Interest>()
 
 export const interestSources = new Map<number, number>()
 
-export const designated = new Map<number, number>()
+const designated = new Map<number, number>()
+
+onNodesFreed((ids) => {
+  for (const id of Array.from(ids)) {
+    interests.delete(id)
+    interestSources.delete(id)
+    designated.delete(id)
+  }
+})
 
 export function interestOf(id: number): Interest {
   let state = interests.get(id)
@@ -300,7 +309,7 @@ export function noteDesignatedElement(R: Realm, document: number, node: number):
   })
 }
 
-export const INTEREST_INVOKER = {
+const INTEREST_INVOKER = {
   get_interestForElement: (_: Realm, self: Platform) =>
     wrapOrNull(attrAssociatedElement(idOfSelf(self), 'interestfor')),
   set_interestForElement: (R: Realm, self: Platform, value: object | null) =>

@@ -23,10 +23,8 @@ import { isFullscreen } from './fullscreen.ts'
 import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { isSelectPicker, selectPickerHidden, selectPickerOf } from './picker.ts'
 import {
-  designated,
   interestOf,
   interestReady,
-  interests,
   interestSources,
   interestTarget,
   loseInterest,
@@ -121,9 +119,6 @@ export function forgetPopovers(ids: Iterable<number>): void {
     popovers.delete(id)
     documents.delete(id)
     topLayerStamps.delete(id)
-    interests.delete(id)
-    interestSources.delete(id)
-    designated.delete(id)
   }
 }
 
