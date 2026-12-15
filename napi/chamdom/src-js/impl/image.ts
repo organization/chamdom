@@ -926,7 +926,7 @@ export function forgetImages(ids: Uint32Array): void {
   }
 }
 
-const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
+export const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
   name === 'width'
     ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
     : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]
