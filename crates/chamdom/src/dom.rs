@@ -497,6 +497,7 @@ impl Tree {
             }
         }
         self.unlink(node, old_parent);
+        self.store.bump_base_version();
         if let Some(child) = child {
             self.log_range_insert(parent, child, 1);
         }
@@ -775,6 +776,9 @@ impl Tree {
             }
             if connected && store.is_resource(descendant) {
                 resources.push(descendant);
+            }
+            if store.is_html_element(descendant, &local_name!("base")) {
+                store.bump_base_version();
             }
             if (connected && store.named_keys(descendant) != [None, None])
                 || (!connected && store.is_named_indexed(descendant))
