@@ -156,7 +156,7 @@ export function scheduleRendering(R: Realm): void {
     R,
     () => {
       rendering.scheduled = false
-      updateRendering(R)
+      guarded(R, () => updateRendering(R))
     },
     16,
   )
@@ -221,6 +221,14 @@ export const now = (R: Realm): number =>
 
 const closed = (R: Realm): boolean => R.window !== undefined && EventTargetStateImpl.state(R.window).closed === true
 
+function guarded(R: Realm, run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    reportException(R, error)
+  }
+}
+
 function updateRendering(R: Realm): void {
   if (closed(R)) {
     return
@@ -248,7 +256,9 @@ function updateRendering(R: Realm): void {
   const time = now(R)
   setTime(R, rendering, time)
   if (updateAnimations(R)) {
-    afterMicrotasks(() => dispatchAnimationEvents(R, () => finishRendering(R, rendering, time)))
+    afterMicrotasks(() =>
+      guarded(R, () => dispatchAnimationEvents(R, () => guarded(R, () => finishRendering(R, rendering, time)))),
+    )
     return
   }
   finishRendering(R, rendering, time)
