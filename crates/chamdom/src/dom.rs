@@ -670,10 +670,12 @@ impl Tree {
             || self.last_child(parent),
             |child| self.previous_sibling(child),
         );
+        let tracked = self.will_change_children(parent);
         self.link(node, parent, previous, child);
         if self.is_connected(parent) {
             self.set_connected(node, true);
         }
+        self.inserted_node(tracked, node, parent);
         if let Some(log) = &mut self.store.log {
             log.extend([LOG_INSERTED, node.get()]);
         }
@@ -699,10 +701,12 @@ impl Tree {
                 ]);
             }
         }
+        let tracked = self.will_remove_node(node, parent);
         self.unlink(node, parent);
         if self.is_connected(node) {
             self.set_connected(node, false);
         }
+        self.removed_node(tracked, parent, next);
         self.children_changed(parent, false);
         if !suppress {
             self.log_record(parent, &[], &[node], previous, next);
@@ -822,8 +826,15 @@ impl Tree {
         if old_document == document {
             return;
         }
+        let tracked = [
+            self.tracked_document(old_document),
+            self.tracked_document(document),
+        ];
         self.store.bump_attribute_version(old_document);
         self.store.bump_attribute_version(document);
+        for document in tracked {
+            self.style_changed(document);
+        }
         let descendants = self.shadow_including_inclusive_descendants(node);
         for descendant in descendants {
             self.store.set_owner_document(descendant, document);
@@ -935,6 +946,15 @@ impl Tree {
         } else {
             qualified_name
         };
+        let name = self
+            .attributes(element)
+            .iter()
+            .find(|attribute| attribute.has_qualified_name(qualified_name))
+            .map_or_else(
+                || QualName::new(None, ns!(), LocalName::from(qualified_name)),
+                |attribute| attribute.name.clone(),
+            );
+        let tracked = self.will_change_attribute(element, &name.ns, &name.local);
         let record = self.store.element_mut(element);
         let plain = if let Some(attribute) = record
             .attributes
@@ -952,6 +972,7 @@ impl Tree {
         };
         record.refresh_selectors();
         self.store.attribute_changed(element);
+        self.style_changed(tracked);
         Ok(plain)
     }
 
@@ -964,6 +985,7 @@ impl Tree {
     ) -> Result<(), DomError> {
         let (namespace, prefix, local) =
             validate_and_extract(namespace, qualified_name, NameContext::Attribute)?;
+        let tracked = self.will_change_attribute(element, &namespace, &local);
         let record = self.store.element_mut(element);
         match record
             .attributes
@@ -978,6 +1000,7 @@ impl Tree {
         }
         record.refresh_selectors();
         self.store.attribute_changed(element);
+        self.style_changed(tracked);
         Ok(())
     }
 
@@ -994,6 +1017,7 @@ impl Tree {
             Namespace::from(namespace.unwrap_or_default()),
             LocalName::from(local),
         );
+        let tracked = self.will_change_attribute(element, &name.ns, &name.local);
         let record = self.store.element_mut(element);
         match record
             .attributes
@@ -1011,6 +1035,7 @@ impl Tree {
         }
         record.refresh_selectors();
         self.store.attribute_changed(element);
+        self.style_changed(tracked);
     }
 
     pub fn remove_attribute(&mut self, element: NodeId, qualified_name: &str) -> bool {
@@ -1019,6 +1044,15 @@ impl Tree {
         } else {
             qualified_name.to_owned()
         };
+        let Some(name) = self
+            .attributes(element)
+            .iter()
+            .find(|attribute| attribute.has_qualified_name(&qualified_name))
+            .map(|attribute| attribute.name.clone())
+        else {
+            return false;
+        };
+        let tracked = self.will_change_attribute(element, &name.ns, &name.local);
         let record = self.store.element_mut(element);
         let Some(index) = record
             .attributes
@@ -1030,6 +1064,7 @@ impl Tree {
         record.attributes.remove(index);
         record.refresh_selectors();
         self.store.attribute_changed(element);
+        self.style_changed(tracked);
         true
     }
 
@@ -1041,6 +1076,14 @@ impl Tree {
     ) -> bool {
         let namespace = Namespace::from(namespace.unwrap_or_default());
         let local = LocalName::from(local);
+        if !self
+            .attributes(element)
+            .iter()
+            .any(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
+        {
+            return false;
+        }
+        let tracked = self.will_change_attribute(element, &namespace, &local);
         let record = self.store.element_mut(element);
         let Some(index) = record
             .attributes
@@ -1052,6 +1095,7 @@ impl Tree {
         record.attributes.remove(index);
         record.refresh_selectors();
         self.store.attribute_changed(element);
+        self.style_changed(tracked);
         true
     }
 
@@ -1120,12 +1164,14 @@ impl Tree {
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
             if emptiness_changed || self.may_affect_auto_direction(parent) {
+                let tracked = self.will_change_emptiness(parent);
                 self.store.bump_attribute_version(node);
+                self.style_changed(tracked);
             }
         }
     }
 
-    fn may_affect_auto_direction(&self, node: NodeId) -> bool {
+    pub(crate) fn may_affect_auto_direction(&self, node: NodeId) -> bool {
         let mut current = Some(node);
         while let Some(node) = current {
             if let Some(element) = self.element(node)

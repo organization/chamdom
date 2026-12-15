@@ -36,7 +36,7 @@ use style_dom::ElementState;
 use super::setup::selector_quirks_mode;
 use crate::cssom::push_hint;
 use crate::layout::takes_size_containment;
-use crate::select::ElementRef;
+use crate::select::{ElementRef, STATE_KNOWN};
 use crate::tree::{Field, Flags, NodeId, NodeType, Store};
 
 #[derive(Default)]
@@ -328,7 +328,11 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn state(&self) -> ElementState {
-        let mut state = ElementState::from_bits_truncate(self.0.state.load(Relaxed));
+        let raw = self.0.state.load(Relaxed);
+        let mut state = ElementState::from_bits_truncate(raw);
+        if raw & STATE_KNOWN == 0 {
+            state.insert(ElementState::READONLY);
+        }
         state.set(
             ElementState::DEFINED,
             self.0.store().flags(self.0.node()) & Flags::NOT_DEFINED == 0,
@@ -433,7 +437,7 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn has_snapshot(&self) -> bool {
-        false
+        self.0.has_snapshot.load(Relaxed)
     }
 
     fn handled_snapshot(&self) -> bool {
@@ -690,7 +694,8 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
-        ElementSelectorFlags::empty()
+        ElementSelectorFlags::from_bits_retain(self.0.selector_flags.load(Relaxed))
+            & ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
     }
 
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
