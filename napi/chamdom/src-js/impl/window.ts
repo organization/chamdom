@@ -29,7 +29,7 @@ import {
   windowObject,
   withIncumbent,
 } from './events.ts'
-import { abortSmoothScrolls, metrics, performScroll } from './geometry.ts'
+import { abortSmoothScrolls, metrics, performScroll, scrollArguments } from './geometry.ts'
 import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
@@ -1030,20 +1030,9 @@ export function scrolled(R: Realm, promise: Promise<unknown> | undefined): Promi
 
 export function scrollWindow(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> {
   const data = runtime(windowState(self))
-  let x: number | undefined
-  let y: number | undefined
-  let behavior: unknown
-  if (args.length >= 2) {
-    x = Number(args[0])
-    y = Number(args[1])
-  } else if (typeof args[0] === 'object' && args[0] !== null) {
-    const options = args[0] as { left?: unknown; top?: unknown; behavior?: unknown }
-    x = options.left === undefined ? undefined : Number(options.left)
-    y = options.top === undefined ? undefined : Number(options.top)
-    behavior = options.behavior
-  }
-  const nextX = x === undefined ? data.scrollX : (relative ? data.scrollX : 0) + (Number.isFinite(x) ? x : 0)
-  const nextY = y === undefined ? data.scrollY : (relative ? data.scrollY : 0) + (Number.isFinite(y) ? y : 0)
+  const { left: x, top: y, behavior } = scrollArguments(args)
+  const nextX = x === undefined ? data.scrollX : (relative ? data.scrollX : 0) + x
+  const nextY = y === undefined ? data.scrollY : (relative ? data.scrollY : 0) + y
   const root = documentElementOf(windowState(self).document)
   const extent = root === 0 ? null : metrics(root)
   const maxX = extent === null ? 0 : Math.max(0, extent.scrollWidth - data.innerWidth)
