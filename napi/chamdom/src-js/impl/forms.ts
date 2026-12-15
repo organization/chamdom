@@ -249,6 +249,7 @@ export function setInputValue(R: Realm, id: number, value: string): void {
       state.dirtyValue = true
       state.userEdited = false
       if (old !== state.value) {
+        opaqueRangeReplacement(id, old, 0, old.length, state.value.length)
         state.selectionStart = state.value.length
         state.selectionEnd = state.value.length
         state.selectionDirection = 'none'
@@ -969,6 +970,7 @@ const HTMLTextAreaElement = {
     state.dirtyValue = true
     state.userEdited = false
     if (old !== state.value) {
+      opaqueRangeReplacement(id, old, 0, old.length, state.value.length)
       state.selectionStart = state.value.length
       state.selectionEnd = state.value.length
       state.selectionDirection = 'none'
