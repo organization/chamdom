@@ -19,13 +19,13 @@ use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{AvailableSpace, Cache, CoreStyle, Layout, Point, Size, compute_root_layout};
 
 use super::paint::Drawable;
+use super::pass::{Pass, place, taffy_id, to_physical};
 use super::replaced::{fills_width, keeps_ratio, replaced_size};
 use super::table::TableWrapper;
 use super::text_style::{text_style, transform_text, vertical_align, white_space_collapse};
 use super::{
-    DocumentLayout, Kind, Layer, LayoutBox, Pass, base_direction, content_size, inline_flow,
-    inline_outside, is_floating, is_out_of_flow, is_white_space, place, taffy_id, to_physical,
-    with_text,
+    DocumentLayout, Kind, Layer, LayoutBox, base_direction, content_size, inline_flow,
+    inline_outside, is_floating, is_out_of_flow, is_white_space, with_text,
 };
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;

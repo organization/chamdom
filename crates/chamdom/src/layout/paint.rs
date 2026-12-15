@@ -22,9 +22,10 @@ use vello_cpu::{
     RenderMode, Resources, TargetInit,
 };
 
+use super::stacking::{overflow_clips, stacking_order};
 use super::{
-    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box, overflow_clips,
-    padding_box, paint_children, stacking_order, text_rect,
+    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box, padding_box,
+    paint_children, text_rect,
 };
 use crate::canvas::Bitmap;
 use crate::tree::{NodeId, NodeType, Tree};

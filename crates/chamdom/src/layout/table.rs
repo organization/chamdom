@@ -25,7 +25,7 @@ use style::values::generics::transform::{Rotate, Scale, Transform, Translate};
 use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
-use super::unsigned_attribute;
+use super::replaced::unsigned_attribute;
 use crate::tree::{NodeId, NodeType, Tree};
 
 type Styles = HashMap<NodeId, Arc<ComputedValues>>;
