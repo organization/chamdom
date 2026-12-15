@@ -506,8 +506,7 @@ const ceWrap = (member: { extAttrs: W.ExtendedAttribute[] }, body: string): stri
     ? body
     : `H.cePush()\n    try {\n      ${body}\n    } finally {\n      H.cePop()\n    }`
 
-const receiver = (iface: Interface, isGlobal: boolean, name: string, lenient: boolean): string => {
-  void isGlobal
+const receiver = (iface: Interface, name: string, lenient: boolean): string => {
   const value = 'this ?? R.global'
   if (lenient) {
     return `const self = H.target(${value}, ${iface.index}, ${iface.end})
@@ -861,7 +860,7 @@ function emitInterface(iface: Interface): string {
       if (extAttr(member, 'Unscopable') !== undefined) {
         unscopable.push(member.name)
       }
-      lines.push(...emitAttribute(iface, member, destination, global))
+      lines.push(...emitAttribute(iface, member, destination))
       if (member.special === 'stringifier') {
         lines.push(`  if ($hasOwn(${destination}, ${json(member.name)})) {`)
         lines.push(`    const getter = $getOwnPropertyDescriptor(${destination}, ${json(member.name)}).get`)
@@ -875,7 +874,7 @@ function emitInterface(iface: Interface): string {
     if (member.type === 'operation') {
       if (member.special === 'stringifier' && (member.name === null || member.name === '')) {
         lines.push(`  if (${impl}.toString !== undefined) $method(${target}, 'toString', { toString() {`)
-        lines.push(`    ${receiver(iface, global, 'toString', false)}`)
+        lines.push(`    ${receiver(iface, 'toString', false)}`)
         lines.push(`    return ${impl}.toString(R, self)`)
         lines.push('  } }.toString)')
         continue
@@ -900,7 +899,7 @@ function emitInterface(iface: Interface): string {
       const implName = isStatic ? `static_${member.name}` : member.name
       if (member.name === 'toJSON' && extAttr(member, 'Default') !== undefined) {
         lines.push(`  $method(${target}, 'toJSON', { toJSON() {`)
-        lines.push(`    ${receiver(iface, global, 'toJSON', false)}`)
+        lines.push(`    ${receiver(iface, 'toJSON', false)}`)
         lines.push(`    const result = {}`)
         for (const name of jsonAttributes(iface)) {
           lines.push(`    result[${json(name)}] = this[${json(name)}]`)
@@ -915,7 +914,7 @@ function emitInterface(iface: Interface): string {
           : `${impl}[${json(implName)}](R, self${args === '' ? '' : `, ${args}`})`,
       )
       const destination = isStatic ? 'X' : unforgeableMember ? 'U' : target
-      const prefix = isStatic ? '' : `${receiver(iface, global, member.name, false)}\n    `
+      const prefix = isStatic ? '' : `${receiver(iface, member.name, false)}\n    `
       const rejects = overloads.every(
         (operation) => operation.idlType !== null && resolve(operation.idlType).generic === 'Promise',
       )
@@ -1026,12 +1025,7 @@ function jsonAttributes(iface: Interface): string[] {
   return names
 }
 
-function emitAttribute(
-  iface: Interface,
-  member: W.AttributeMemberType,
-  destination: string,
-  global: boolean,
-): string[] {
+function emitAttribute(iface: Interface, member: W.AttributeMemberType, destination: string): string[] {
   const impl = `I.${iface.name}`
   const lines: string[] = []
   const name = member.name
@@ -1041,7 +1035,7 @@ function emitAttribute(
   const isEventHandler = !resolvedType.union && EVENT_HANDLER_TYPES.has(member.idlType.idlType as string)
   const reflected = isEventHandler ? undefined : reflection(member)
   const isStatic = member.special === 'static'
-  const self = isStatic ? '' : `${receiver(iface, global, name, lenient)}\n    `
+  const self = isStatic ? '' : `${receiver(iface, name, lenient)}\n    `
   const implMember = (prefix: string): string =>
     /^[A-Za-z_$][\w$]*$/.test(name) ? `${impl}.${prefix}${name}` : `${impl}[${json(prefix + name)}]`
   const implGet = implMember(isStatic ? 'static_get_' : 'get_')
