@@ -21,6 +21,7 @@ import {
   rangeFrom,
   rangeValue,
   resolveRange,
+  sharingTimelineLookups,
   unresolvedTimeline,
   updateProgressTimelines,
 } from './scroll-timelines.ts'
@@ -2113,11 +2114,13 @@ export function updateAnimations(R: Realm): boolean {
     flush(document)
   }
   const states = [...(live.get(R) ?? [])]
-  for (const state of states) {
-    if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
-      applyCssTimeline(state)
+  sharingTimelineLookups(() => {
+    for (const state of states) {
+      if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
+        applyCssTimeline(state)
+      }
     }
-  }
+  })
   updateProgressTimelines(R)
   for (const state of states) {
     if (isProgress(state)) {
