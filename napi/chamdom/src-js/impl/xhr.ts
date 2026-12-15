@@ -443,7 +443,13 @@ function receive(R: Realm, self: Platform, response: RawResponse): void {
   finishResponse(R, self)
 }
 
-async function pump(R: Realm, self: Platform, generation: number, body: AsyncIterable<Uint8Array>): Promise<void> {
+async function pump(
+  self: Platform,
+  generation: number,
+  body: AsyncIterable<Uint8Array>,
+  failed: () => void,
+): Promise<void> {
+  const R = stateOf(self).realm
   const iterator = body[Symbol.asyncIterator]()
   try {
     for (;;) {
@@ -459,7 +465,7 @@ async function pump(R: Realm, self: Platform, generation: number, body: AsyncIte
     }
     queueTask(R, () => stale(self, generation) || finishResponse(R, self), 0)
   } catch {
-    queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0)
+    failed()
   }
 }
 
@@ -604,7 +610,19 @@ function sendAsync(R: Realm, self: Platform, request: Request): void {
   state.controller = controller
   live.set(R, (live.get(R) ?? new Set()).add(state))
   startTimer(R, self, controller)
-  load(R, request, controller.signal).then(
+  const stopped = R.requests.signal
+  const signal = AbortSignal.any([controller.signal, stopped])
+  const failed = (): void => {
+    if (stopped.aborted) {
+      if (!stale(self, generation)) {
+        terminate(state)
+        state.send = false
+      }
+    } else {
+      queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0)
+    }
+  }
+  load(R, request, signal).then(
     (response) =>
       queueTask(
         R,
@@ -623,13 +641,13 @@ function sendAsync(R: Realm, self: Platform, request: Request): void {
             if (stale(self, generation)) {
               cancelBody(stream)
             } else {
-              void pump(R, self, generation, stream)
+              void pump(self, generation, stream, failed)
             }
           }
         },
         0,
       ),
-    () => queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0),
+    failed,
   )
 }
 
