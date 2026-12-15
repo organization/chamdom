@@ -57,7 +57,7 @@ import {
   readBody,
   resourceHeader,
 } from './redirects.ts'
-import { onWindowClosed } from './impl/release.ts'
+import { onDocumentsReleased, onWindowClosed } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
@@ -332,7 +332,12 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   return window
 }
 
-function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = true): Window & typeof globalThis {
+function openWindow(
+  options: WindowOptions,
+  frame: Realm['frame'],
+  fireLoad = true,
+  pinned = true,
+): Window & typeof globalThis {
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
@@ -373,11 +378,12 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
       contentType,
       encoding,
       readyState: 'complete',
-      browsingContext: true,
+      browsingContext: pinned,
       referrer: options.referrer ?? '',
     },
     xml ? IFACE.XMLDocument : undefined,
   )
+  documentState(document).browsingContext = true
   R.document = document
   const width = options.width ?? 1024
   const height = options.height ?? 768
@@ -1731,6 +1737,52 @@ onWindowClosed((R) => {
     scheduleRelease(windowOf(R))
   }
 })
+
+const collectable = new Map<number, Realm>()
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    const R = collectable.get(document)
+    if (R !== undefined) {
+      collectable.delete(document)
+      R.document = 0
+      windowOf(R).document = 0
+      closeWindow(windowOf(R))
+    }
+  }
+})
+
+const SELF = new Set<PropertyKey>(['window', 'self', 'globalThis', 'frames'])
+
+export function createCollectableWindow(options: WindowOptions): Window & typeof globalThis {
+  const window = openWindow(options, undefined, true, false)
+  const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
+  const document = wrap(R.document)
+  collectable.set(R.document, R)
+  const methods = new WeakMap<Function, Function>()
+  const view: object = new Proxy(window, {
+    get(target, key) {
+      if (key === 'document') {
+        return document
+      }
+      if (SELF.has(key)) {
+        return view
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== 'function' || (typeof key === 'string' && /^[A-Z]/.test(key))) {
+        return value
+      }
+      let bound = methods.get(value)
+      if (bound === undefined) {
+        bound = value.bind(target) as Function
+        methods.set(value, bound)
+      }
+      return bound
+    },
+    set: (target, key, value) => Reflect.set(target, key, value, target),
+  })
+  return view as Window & typeof globalThis
+}
 
 export function closeChamdomWindow(window: object): void {
   const target = Platform.unwrap(window)
