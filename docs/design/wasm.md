@@ -49,8 +49,8 @@ Tested on 2026-10-28 on macOS arm64 with Node 26.11.1, Rust 1.99.1 and @napi-rs/
 - emnapi's `napi_get_value_string_utf8` (`stringToUTF8` in `@emnapi/core`) treats every surrogate as the first half of a pair and combines it with the next code unit. V8 replaces a lone surrogate with U+FFFD. `"a\uD800bc"` reaches Rust as `a`, U+10062, `c`, and a lone surrogate at the end of a string becomes U+10000.
 - The bytes stay valid UTF-8, so napi-rs's `String::from_utf8_unchecked` is still sound. Rust sees a wrong character and loses the code unit after it.
 - @emnapi/core 2.0.0-beta.2, 1.11.3 (the latest stable release) and emnapi's main branch as of 2026-10-16 have the same code. The fix belongs in `stringToUTF8` and `lengthBytesUTF8` in emnapi's `packages/emnapi/src/string.ts`: combine only a high surrogate followed by a low one, and write U+FFFD otherwise.
-- Until then, `src-js/native.ts` works around it. When the loader reports a target other than `native`, `binding` wraps every function of the loaded module so that string arguments go through `String.prototype.toWellFormed()`, which replaces lone surrogates with U+FFFD as V8 does. Binding functions take strings only as plain arguments, never inside arrays or objects, so this covers every string JS passes to Rust.
-- On native, `binding` is the loaded module itself, so native calls do not change.
+- Until then, `src-js/native.ts` works around it. When the loader reports a target other than `native`, `binding` wraps every function of the loaded module so that string arguments go through `String.prototype.toWellFormed()`, which replaces lone surrogates with U+FFFD as V8 does. Strings inside arrays and plain objects are rewritten too, because several bindings take them there: `setCustomStates`, `effectSetKeyframes`, the sanitizer configs, `canvasSetFilter`, `webSocketConnect` and `webSocketUpgrade`. Typed arrays and `ArrayBuffer`s are passed unchanged.
+- On native, `binding` is the loaded module itself, so native calls do not change. Native builds cannot keep lone surrogates either (`docs/design/boundary.md`, "Lone surrogates").
 
 ## Packaging
 

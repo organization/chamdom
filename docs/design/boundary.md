@@ -76,6 +76,12 @@ C loses to linkedom on single small writes and on `getAttribute`; each costs one
 - Decision: inputs shorter than 8 bytes use a scalar loop, longer inputs use memchr-n (`SIMD_MIN_LEN = 8` in `crates/chamdom/src/escape.rs`). Escaping follows the current HTML Standard: `&`, U+00A0, `<` and `>` in all modes, plus `"` in attribute mode.
 - The attribute memchr-n run at 4 bytes reported 40.76 ns in two runs with only 100 iterations; it was the first benchmark in the run and the number is a measurement artifact.
 
+## Lone surrogates
+
+- napi-rs reads every `String` argument with `napi_get_value_string_utf8`. V8 writes U+FFFD for each lone surrogate, so a DOM string that passes through Rust cannot keep one: `createTextNode('a\uD800b').data` is `a\uFFFDb`, and the same happens to attribute values and other text stored in the tree. `dom/nodes/CharacterData-surrogates.html` passes 2 of 8 subtests.
+- Keeping lone surrogates would need UTF-16 strings at the boundary (`napi_get_value_string_utf16`) and a tree that stores WTF-8 or UTF-16 text.
+- The wasm build replaces lone surrogates with U+FFFD in JS before every call so that it matches native (`docs/design/wasm.md`).
+
 ## Page memory
 
 - On native targets, V8 allocates every page. The binding's allocator (`napi/chamdom/src/pages.rs`) calls `napi_create_arraybuffer`, keeps a strong reference (`napi_create_reference`) to the buffer, and gives the tree the buffer's memory as a page. `header()` and `page(n)` return the buffer held by that reference without creating new buffers, so several JS module instances (such as Vitest re-evaluating modules per test file) get the same buffer.
@@ -84,7 +90,7 @@ C loses to linkedom on single small writes and on `getAttribute`; each costs one
 - Pointer lifetime: `napi_create_arraybuffer` returns `buffer->Data()` of a new `v8::ArrayBuffer`, and the memory starts zeroed. The Node-API docs say the buffer manages that memory and recommend a reference to control its lifetime. A fixed-length `ArrayBuffer`'s store does not move.
 - Env: pages are allocated deep inside tree operations that have no `Env`. A `#[napi(module_exports)]` hook runs at module registration on each thread, records the env in a thread-local, and creates that thread's tree. An env cleanup hook drops the tree first and then deletes the references. Worker threads each have their own env and tree.
 - More than one env on a thread: Node creates a new `napi_env` each time the addon is loaded (for example `process.dlopen` twice), and they share the thread's tree. The newest env holds the references. When the env that holds them is torn down while another is still attached, the references move to a remaining one, because Node resets an env's references at teardown.
-- Constraint: the buffers must never be detached or transferred (`postMessage` transfer list, `structuredClone` with transfer, `ArrayBuffer.prototype.transfer`), because Rust would keep using memory that the new owner frees. chamdom's public API never exposes them: only `src-js/native.ts` holds the `Uint32Array` views, in module scope. They are reachable through `header()` and `page()` on the internal `chamdom/binding.js` entry.
+- Constraint: the buffers must never be detached or transferred (`postMessage` transfer list, `structuredClone` with transfer, `ArrayBuffer.prototype.transfer`), because Rust would keep using memory that the new owner frees. chamdom's public API never exposes them: only `src-js/native.ts` holds the `Uint32Array` views, in module scope. The package does not export the `binding.js` loader that `napi build` writes, so only code that loads the `.node` file by its path can call `header()` and `page()`. `bench/spike/dom.ts` imports `binding.js` by a relative path.
 - Decision: all native runtimes use V8-allocated pages, not only the ones that refuse external buffers. That leaves one code path, and it has no measurable cost.
 - Measurements: the build before the change and the build after it ran alternately in fresh Node 26.13.0 processes on an Apple M5 Pro that was under other load, so compare the two columns with each other and not with other tables.
   - 10000-child `firstChild`/`nextSibling` walk, median of 12 runs each: 65.3 µs before and 64.2 µs after with the spike wrappers, 365.8 µs before and 366.9 µs after with chamdom's wrappers.

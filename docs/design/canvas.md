@@ -55,7 +55,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Text
 
 - The font string is parsed by Stylo's `font` shorthand through the same functions that CSSOM uses. JavaScript resolves the size to pixels, with `em` and percentages relative to the canvas element's computed font size or 10px without an element and `lh` relative to its line height, and serializes the font without `line-height`.
-- Parley shapes the text with the font collection of the canvas's window: system fonts by default, or the window's `fonts` option, with `sans-serif` appended as the last family. The collection also holds fonts registered from `@font-face` rules and `FontFace` objects. vello draws the glyph runs.
+- Parley shapes the text with the font collection of the canvas's window: system fonts by default, or the window's `fonts` option, with `sans-serif` appended as the last family. The collection also holds the loaded fonts in the `document.fonts` of the canvas's document. vello draws the glyph runs.
 - Text is laid out with the context's `direction` as its bidi base direction.
 - The alphabetic, hanging and ideographic baselines come from the font's BASE table, and the em box is the ascent and descent scaled to sum to 1em. Without a BASE table the hanging baseline sits at 0.8 of the ascent and the ideographic baseline at the descent. `maxWidth` scales the text horizontally around the anchor, and `fontKerning: "none"` turns kerning off.
 - `measureText` returns the advance width, the ink bounds from skrifa's glyph metrics, and the font's ascent and descent.
@@ -63,7 +63,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Images and bitmaps
 
-- `img` elements load through the window's `loadBinary` option in a queued task (`data:` URLs always work), fire `load` or `error`, and pass their natural size to layout. Images created by the parser start loading when they are connected.
+- `img` elements load in a queued task through the window's `fetchResource` option, or `loadBinary` when it is not set (`data:` and `blob:` URLs always work), fire `load` or `error`, and pass their natural size to layout. Images created by the parser start loading when they are connected.
 - `drawImage` and `createPattern` accept `img`, `canvas`, `OffscreenCanvas` and `ImageBitmap`. A broken image throws `InvalidStateError`, and an image that has not loaded draws nothing.
 - `createImageBitmap` also accepts `ImageData` and `Blob`, and crops, resizes and flips through a temporary context.
 - `OffscreenCanvas` uses the same context code with the `OffscreenCanvasRenderingContext2D` interface. `transferToImageBitmap` takes a snapshot of the bitmap and clears it without resetting the context state.
@@ -88,18 +88,18 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Media elements
 
 - `crates/chamdom/src/media.rs` reads container headers for WebM/Matroska, MP4 (including fragmented MP4), Ogg (Vorbis, Opus, FLAC, Theora), WAV, FLAC and MP3. It extracts duration, the size of the first video track, audio and video track counts, and WebVTT track kinds inside WebM. It does not decode media.
-- The whole resource is fetched through `fetchResource`, `data:`, `blob:`, or a `Blob` in `srcObject` before its header is read.
+- `fetchResource` delivers the resource as it arrives, and the header is read once enough bytes are in; only those bytes are kept. `loadBinary`, `data:`, `blob:` and a `Blob` in `srcObject` deliver the whole resource at once.
 - The HTML media steps run for metadata, `readyState` changes and events, autoplay, suspending on `preload="none"`, `play()` and `pause()` promises, and `load()` resolving or rejecting pending play promises.
 - A playback clock advances `currentTime` in real time with `playbackRate`. `timeupdate` fires every 250 ms. `seeking`, `seeked`, `loop` and `ended` work. `buffered`, `played` and `seekable` return ranges, and a `#t=` media fragment sets the start position.
 - Poster images give a video its size, and lazy posters wait until the video is visible. `controlsList`, `AudioTrack` lists and `VideoTrack` lists are implemented. Media elements removed from the document pause, and playing elements are kept alive from garbage collection.
 - Text tracks support `TextTrack`, `TextTrackList`, `TextTrackCueList`, `VTTCue` with `getCueAsHTML`, `<track>` loading steps, automatic text track selection and a WebVTT parser. The cue processing algorithm runs on the playback clock, firing `enter`, `exit` and `cuechange` events and handling `pauseOnExit`. Character references in cue text are decoded with html5ever's table in `crates/chamdom/src/escape.rs`.
 - Under the tentative permissions policy for media playback while not visible, when an iframe allow attribute disables the feature and an ancestor frame is not rendered, has `visibility: hidden`, or has an empty content box, `play()` rejects with `NotAllowedError` and playing media pauses.
-- Media elements do not decode video frames or play audio. The full resource is fetched at once, so streaming, `stalled` events and partial buffered ranges are not supported. Text track loading does not perform CORS checks, so a cross-origin track without a `crossorigin` attribute fails. `MediaSource` and Web Audio are not implemented, and video frames cannot be used as canvas image sources.
+- Media elements do not decode video frames or play audio. Without decoding, `buffered` is the share of bytes received. Text track loading does not perform CORS checks, so a cross-origin track without a `crossorigin` attribute fails. `MediaSource` and Web Audio are not implemented, and video frames cannot be used as canvas image sources.
 
 ## Fonts
 
-- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and registering a face again replaces the earlier font.
-- Registered fonts are shared by all windows on the same JavaScript thread, not kept per document.
+- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets. After a `<style>` or `<link>` sheet is applied, and whenever `document.fonts` or canvas text is used, JavaScript loads each source in a queued task (the window's `load` event waits for these loads) and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
+- A document whose `document.fonts` holds a loaded face gets its own copy of its window's font collection with those faces added. Other documents do not see them, `delete()` and `clear()` take a face out, and releasing the document frees its collection and its `@font-face` faces. A `FontFace` object's font data is freed when the object is garbage collected.
 - `document.fonts.ready` resolves when no font load is pending.
 
 ## Not implemented

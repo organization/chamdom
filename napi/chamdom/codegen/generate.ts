@@ -38,17 +38,18 @@ const BUFFER_TYPES = new Set([
   'Float16Array',
   'Float32Array',
   'Float64Array',
-  'ArrayBufferView',
-  'BufferSource',
-  'AllowSharedBufferSource',
 ])
 
 const json = (value: unknown): string => JSON.stringify(value)
 
-const withNullable = (type: W.IDLTypeDescription, nullable: boolean): W.IDLTypeDescription =>
+const withNullable = (
+  type: W.IDLTypeDescription,
+  nullable: boolean,
+  extAttrs: W.ExtendedAttribute[] = type.extAttrs,
+): W.IDLTypeDescription =>
   ({
     type: type.type,
-    extAttrs: type.extAttrs,
+    extAttrs,
     generic: type.generic,
     union: type.union,
     idlType: type.idlType,
@@ -76,9 +77,23 @@ const typeName = (type: W.IDLTypeDescription): string => {
   return `${type.idlType as string}${type.nullable ? '?' : ''}`
 }
 
-const flatten = (type: W.IDLTypeDescription): W.IDLTypeDescription[] => {
+const flatten = (type: W.IDLTypeDescription, inherited: W.ExtendedAttribute[] = []): W.IDLTypeDescription[] => {
   const resolved = resolve(type)
-  return resolved.union ? (resolved.idlType as W.IDLTypeDescription[]).flatMap(flatten) : [resolved]
+  const attributes = [...inherited, ...type.extAttrs]
+  if (resolved.union) {
+    return (resolved.idlType as W.IDLTypeDescription[]).flatMap((member) => flatten(member, attributes))
+  }
+  return attributes.length === 0
+    ? [resolved]
+    : [withNullable(resolved, resolved.nullable, [...attributes, ...resolved.extAttrs])]
+}
+
+const allowsShared = (attributes: W.ExtendedAttribute[]): boolean =>
+  attributes.some((attribute) => attribute.name === 'AllowShared')
+
+const bufferKinds = (members: W.IDLTypeDescription[]): string => {
+  const names = members.map((member) => member.idlType as string)
+  return helper(`kinds:${names.join()}`, (name) => `const ${name} = new Set(${json(names)})`)
 }
 
 const includesNullable = (type: W.IDLTypeDescription): boolean => {
@@ -195,8 +210,11 @@ function convert(
   if (name === 'object') {
     return `$object(${value}, ${context})`
   }
-  if (name === 'symbol' || name === 'bigint' || BUFFER_TYPES.has(name)) {
-    return value
+  if (name === 'bigint') {
+    return `$bigint(${value}, ${context})`
+  }
+  if (BUFFER_TYPES.has(name)) {
+    return `$buffer(${value}, ${json(name)}, ${allowsShared(all)}, ${context})`
   }
   if (model.enums.has(name)) {
     return `${enumHelper(name)}(${value}, ${context})`
@@ -302,7 +320,8 @@ function unionHelper(type: W.IDLTypeDescription): string {
     }
     const buffers = members.filter((member) => BUFFER_TYPES.has(member.idlType as string))
     if (buffers.length > 0) {
-      lines.push('  if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) return v')
+      const shared = buffers.some((member) => allowsShared(member.extAttrs))
+      lines.push(`  if (${bufferKinds(buffers)}.has(H.bufferKind(v))) return ${shared ? 'v' : '$unshared(v, c)'}`)
     }
     const callback = members.find((member) => model.callbacks.has(member.idlType as string))
     if (callback !== undefined) {
@@ -506,8 +525,7 @@ const ceWrap = (member: { extAttrs: W.ExtendedAttribute[] }, body: string): stri
     ? body
     : `H.cePush()\n    try {\n      ${body}\n    } finally {\n      H.cePop()\n    }`
 
-const receiver = (iface: Interface, isGlobal: boolean, name: string, lenient: boolean): string => {
-  void isGlobal
+const receiver = (iface: Interface, name: string, lenient: boolean): string => {
   const value = 'this ?? R.global'
   if (lenient) {
     return `const self = H.target(${value}, ${iface.index}, ${iface.end})
@@ -568,9 +586,12 @@ function typeTest(type: W.IDLTypeDescription, value: string): string {
   const resolved = resolve(type)
   const name = resolved.generic === '' ? (resolved.idlType as string) : resolved.generic
   if (resolved.union) {
-    return flatten(resolved)
-      .map((member) => typeTest(member, value))
-      .join(' || ')
+    const members = flatten(resolved)
+    const buffers = members.filter((member) => BUFFER_TYPES.has(member.idlType as string))
+    return [
+      ...(buffers.length === 0 ? [] : [`${bufferKinds(buffers)}.has(H.bufferKind(${value}))`]),
+      ...members.filter((member) => !buffers.includes(member)).map((member) => typeTest(member, value)),
+    ].join(' || ')
   }
   if (model.interfaces.has(name)) {
     const [start, end] = ranges(name)
@@ -586,10 +607,7 @@ function typeTest(type: W.IDLTypeDescription, value: string): string {
     return `($isObject(${value}) && typeof ${value}[$iterator] === 'function')`
   }
   if (BUFFER_TYPES.has(name)) {
-    if (name.endsWith('Array') && !name.endsWith('BufferArray')) {
-      return `(ArrayBuffer.isView(${value}) && ${value}[$toStringTag] === ${json(name)})`
-    }
-    return `(ArrayBuffer.isView(${value}) || ${value} instanceof ArrayBuffer)`
+    return `H.bufferKind(${value}) === ${json(name)}`
   }
   if (name === 'boolean') {
     return `typeof ${value} === 'boolean'`
@@ -674,7 +692,7 @@ function operationBody(
     lines.push('}')
   }
   lines.push(`throw new TypeError(${json(`No overload of ${iface.name}.${name} matches the arguments.`)})`)
-  return { params: '', body: lines.join('\n    ') }
+  return { params: Array.from({ length: minimum }, (_, index) => `_${index}`).join(', '), body: lines.join('\n    ') }
 }
 
 const isLegacyPlatformObject = (iface: Interface): boolean => {
@@ -761,6 +779,22 @@ function legacyHandler(iface: Interface): string {
   }
   if (extAttr(iface, 'LegacyUnenumerableNamedProperties') !== undefined) {
     entries.push('unenumerableNamed: true')
+  }
+  const unforgeable: string[] = []
+  for (let current: Interface | undefined = iface; current !== undefined;) {
+    for (const member of current.members) {
+      if (
+        (member.type === 'attribute' || member.type === 'operation') &&
+        member.name &&
+        extAttr(member, 'LegacyUnforgeable') !== undefined
+      ) {
+        unforgeable.push(member.name)
+      }
+    }
+    current = current.inheritance === null ? undefined : model.interfaces.get(current.inheritance)
+  }
+  if (named !== undefined && unforgeable.length > 0) {
+    entries.push(`unforgeable: ${json(unforgeable)}`)
   }
   const conditions = [
     ...(indexed === undefined ? [] : [`typeof ${implName(indexed, 'indexedGetter')} === 'function'`]),
@@ -861,7 +895,7 @@ function emitInterface(iface: Interface): string {
       if (extAttr(member, 'Unscopable') !== undefined) {
         unscopable.push(member.name)
       }
-      lines.push(...emitAttribute(iface, member, destination, global))
+      lines.push(...emitAttribute(iface, member, destination))
       if (member.special === 'stringifier') {
         lines.push(`  if ($hasOwn(${destination}, ${json(member.name)})) {`)
         lines.push(`    const getter = $getOwnPropertyDescriptor(${destination}, ${json(member.name)}).get`)
@@ -875,7 +909,7 @@ function emitInterface(iface: Interface): string {
     if (member.type === 'operation') {
       if (member.special === 'stringifier' && (member.name === null || member.name === '')) {
         lines.push(`  if (${impl}.toString !== undefined) $method(${target}, 'toString', { toString() {`)
-        lines.push(`    ${receiver(iface, global, 'toString', false)}`)
+        lines.push(`    ${receiver(iface, 'toString', false)}`)
         lines.push(`    return ${impl}.toString(R, self)`)
         lines.push('  } }.toString)')
         continue
@@ -900,7 +934,7 @@ function emitInterface(iface: Interface): string {
       const implName = isStatic ? `static_${member.name}` : member.name
       if (member.name === 'toJSON' && extAttr(member, 'Default') !== undefined) {
         lines.push(`  $method(${target}, 'toJSON', { toJSON() {`)
-        lines.push(`    ${receiver(iface, global, 'toJSON', false)}`)
+        lines.push(`    ${receiver(iface, 'toJSON', false)}`)
         lines.push(`    const result = {}`)
         for (const name of jsonAttributes(iface)) {
           lines.push(`    result[${json(name)}] = this[${json(name)}]`)
@@ -915,7 +949,7 @@ function emitInterface(iface: Interface): string {
           : `${impl}[${json(implName)}](R, self${args === '' ? '' : `, ${args}`})`,
       )
       const destination = isStatic ? 'X' : unforgeableMember ? 'U' : target
-      const prefix = isStatic ? '' : `${receiver(iface, global, member.name, false)}\n    `
+      const prefix = isStatic ? '' : `${receiver(iface, member.name, false)}\n    `
       const rejects = overloads.every(
         (operation) => operation.idlType !== null && resolve(operation.idlType).generic === 'Promise',
       )
@@ -1026,12 +1060,7 @@ function jsonAttributes(iface: Interface): string[] {
   return names
 }
 
-function emitAttribute(
-  iface: Interface,
-  member: W.AttributeMemberType,
-  destination: string,
-  global: boolean,
-): string[] {
+function emitAttribute(iface: Interface, member: W.AttributeMemberType, destination: string): string[] {
   const impl = `I.${iface.name}`
   const lines: string[] = []
   const name = member.name
@@ -1041,7 +1070,7 @@ function emitAttribute(
   const isEventHandler = !resolvedType.union && EVENT_HANDLER_TYPES.has(member.idlType.idlType as string)
   const reflected = isEventHandler ? undefined : reflection(member)
   const isStatic = member.special === 'static'
-  const self = isStatic ? '' : `${receiver(iface, global, name, lenient)}\n    `
+  const self = isStatic ? '' : `${receiver(iface, name, lenient)}\n    `
   const implMember = (prefix: string): string =>
     /^[A-Za-z_$][\w$]*$/.test(name) ? `${impl}.${prefix}${name}` : `${impl}[${json(prefix + name)}]`
   const implGet = implMember(isStatic ? 'static_get_' : 'get_')
@@ -1150,14 +1179,42 @@ function emitIterable(iface: Interface, member: W.IterableDeclarationMemberType)
   return lines
 }
 
+const declarationArgument = (
+  iface: Interface,
+  operation: string,
+  type: W.IDLTypeDescription,
+  position: number,
+): string =>
+  convert(
+    type,
+    position === 0 ? 'key' : 'value',
+    json(`Failed to execute '${operation}' on '${iface.name}': parameter ${position + 1}`),
+  )
+
+const declarationMethods = (
+  iface: Interface,
+  check: string,
+  operations: [name: string, params: string, args: string][],
+): string[] => {
+  const impl = `I.${iface.name}`
+  const own = (name: string): boolean =>
+    iface.members.some((item) => item.type === 'operation' && (item as W.OperationMemberType).name === name)
+  return operations
+    .filter(([name]) => !own(name))
+    .map(
+      ([name, params, args]) =>
+        `    if (typeof ${impl}.${name} === 'function') $method(P, '${name}', { ${name}(${params}) { ${check}\n      return ${impl}.${name}(R, self${args === '' ? '' : `, ${args}`}) } }.${name})`,
+    )
+}
+
 function emitSetlike(iface: Interface, member: W.DeclarationMemberType): string[] {
   const impl = `I.${iface.name}`
   const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`
-  const own = (name: string): boolean =>
-    iface.members.some((item) => item.type === 'operation' && (item as W.OperationMemberType).name === name)
+  const element = member.idlType[0]
   const lines = ['  {']
+  lines.push(`    const backing = ${impl}.backingSet`)
   lines.push(
-    `    const make = ${impl}.backingSet === undefined ? $pairIterator(${json(iface.name)}, (t) => ${impl}.values(R, t).map((v) => [v, v])) : (t, kind) => $apply(kind === 2 ? $SetPrototype.entries : $SetPrototype.values, ${impl}.backingSet(R, t), [])`,
+    `    const make = backing === undefined ? $pairIterator(${json(iface.name)}, (t) => ${impl}.values(R, t).map((v) => [v, v])) : (t, kind) => $apply(kind === 2 ? $SetPrototype.entries : $SetPrototype.values, backing(R, t), [])`,
   )
   lines.push(`    $method(P, 'entries', { entries() { ${check}\n      return make(self, 2) } }.entries)`)
   lines.push(`    $method(P, 'values', { values() { ${check}\n      return make(self, 1) } }.values)`)
@@ -1169,16 +1226,20 @@ function emitSetlike(iface: Interface, member: W.DeclarationMemberType): string[
   lines.push(`      const list = ${impl}.values(R, self)`)
   lines.push('      for (let i = 0; i < list.length; i++) $apply(callback, thisArg, [list[i], list[i], this])')
   lines.push('    } }.forEach)')
-  lines.push(`    $accessor(P, 'size', { get size() { ${check}\n      return ${impl}.values(R, self).length } })`)
   lines.push(
-    `    $method(P, 'has', { has(value) { ${check}\n      return ${impl}.values(R, self).includes(value) } }.has)`,
+    `    $accessor(P, 'size', { get size() { ${check}\n      return backing === undefined ? ${impl}.values(R, self).length : backing(R, self).size } })`,
+  )
+  lines.push(
+    `    $method(P, 'has', { has(key) { ${check}\n      key = ${declarationArgument(iface, 'has', element, 0)}\n      return backing === undefined ? ${impl}.values(R, self).includes(key) : backing(R, self).has(key) } }.has)`,
   )
   if (!member.readonly) {
-    for (const name of ['add', 'delete', 'clear'].filter((name) => !own(name))) {
-      lines.push(
-        `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(value) { ${check}\n      return ${impl}[${json(name)}](R, self, value) } }[${json(name)}])`,
-      )
-    }
+    lines.push(
+      ...declarationMethods(iface, check, [
+        ['add', 'key', declarationArgument(iface, 'add', element, 0)],
+        ['delete', 'key', declarationArgument(iface, 'delete', element, 0)],
+        ['clear', '', ''],
+      ]),
+    )
   }
   lines.push('  }')
   return lines
@@ -1187,11 +1248,10 @@ function emitSetlike(iface: Interface, member: W.DeclarationMemberType): string[
 function emitMaplike(iface: Interface, member: W.DeclarationMemberType): string[] {
   const impl = `I.${iface.name}`
   const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`
-  const own = (name: string): boolean =>
-    iface.members.some((item) => item.type === 'operation' && (item as W.OperationMemberType).name === name)
+  const [keyType, valueType] = member.idlType
   const lines = ['  {']
   lines.push(`    const make = $pairIterator(${json(iface.name)}, (t) => ${impl}.pairs(R, t))`)
-  lines.push(`    const find = (t, key) => ${impl}.pairs(R, t).find((pair) => pair[0] === \`\${key}\`)`)
+  lines.push(`    const find = (t, key) => ${impl}.pairs(R, t).find((pair) => pair[0] === key)`)
   lines.push(`    $method(P, 'entries', { entries() { ${check}\n      return make(self, 2) } }.entries)`)
   lines.push(`    $method(P, 'keys', { keys() { ${check}\n      return make(self, 0) } }.keys)`)
   lines.push(`    $method(P, 'values', { values() { ${check}\n      return make(self, 1) } }.values)`)
@@ -1203,14 +1263,23 @@ function emitMaplike(iface: Interface, member: W.DeclarationMemberType): string[
   lines.push('      for (let i = 0; i < list.length; i++) $apply(callback, thisArg, [list[i][1], list[i][0], this])')
   lines.push('    } }.forEach)')
   lines.push(`    $accessor(P, 'size', { get size() { ${check}\n      return ${impl}.pairs(R, self).length } })`)
-  lines.push(`    $method(P, 'get', { get(key) { ${check}\n      return find(self, key)?.[1] } }.get)`)
-  lines.push(`    $method(P, 'has', { has(key) { ${check}\n      return find(self, key) !== undefined } }.has)`)
+  for (const name of ['get', 'has']) {
+    lines.push(
+      `    $method(P, ${json(name)}, { ${json(name)}(key) { ${check}\n      const pair = find(self, ${declarationArgument(iface, name, keyType, 0)})\n      return ${name === 'get' ? 'pair?.[1]' : 'pair !== undefined'} } }[${json(name)}])`,
+    )
+  }
   if (!member.readonly) {
-    for (const name of ['set', 'delete', 'clear'].filter((name) => !own(name))) {
-      lines.push(
-        `    if (typeof ${impl}[${json(name)}] === 'function') $method(P, ${json(name)}, { ${json(name)}(key, value) { ${check}\n      return ${impl}[${json(name)}](R, self, \`\${key}\`, value) } }[${json(name)}])`,
-      )
-    }
+    lines.push(
+      ...declarationMethods(iface, check, [
+        [
+          'set',
+          'key, value',
+          `${declarationArgument(iface, 'set', keyType, 0)}, ${declarationArgument(iface, 'set', valueType, 1)}`,
+        ],
+        ['delete', 'key', declarationArgument(iface, 'delete', keyType, 0)],
+        ['clear', '', ''],
+      ]),
+    )
   }
   lines.push('  }')
   return lines

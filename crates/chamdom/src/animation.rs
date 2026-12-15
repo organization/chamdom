@@ -998,6 +998,19 @@ impl Animations {
     }
 
     pub fn forget_nodes(&mut self, released: &HashSet<NodeId>) {
+        let mut unannounced = Vec::new();
+        self.changes.retain(|change| match change {
+            Change::Animation { id, key, .. } | Change::Transition { id, key, .. }
+                if released.contains(&key.0) =>
+            {
+                unannounced.push(*id);
+                false
+            }
+            _ => true,
+        });
+        for id in unannounced {
+            self.drop_animation(id);
+        }
         self.before_change.forget(released);
         self.after_change.retain(|node, _| !released.contains(node));
         if !self.completed.is_empty() {

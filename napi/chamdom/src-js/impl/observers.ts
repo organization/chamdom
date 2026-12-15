@@ -4,12 +4,16 @@ import { CONNECTED, KIND, binding, read } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, syncAdopted, tie, wrap } from '../wrap.ts'
+import { nodeId, onAdopted, ownerDocumentOf, retain, syncAdopted, tie, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
+import { formAssociatedTreeChanged } from './custom-elements.ts'
+import { slotTreeChanged } from './shadow.ts'
+import { noteTreeChange } from './states.ts'
+import { onDocumentsReleased } from './release.ts'
 import { iteratorPreRemove, type NodeIteratorImpl } from './traversal.ts'
-import { parentOf } from './tree.ts'
+import { parentOf, rootOf } from './tree.ts'
 
 const LOG_RANGE_INSERT = 1
 const LOG_REMOVE = 2
@@ -27,8 +31,6 @@ export const enableMutationLog = (): void => {
     binding.setMutationLog(true)
   }
 }
-
-export const isLogging = (): boolean => logging
 
 export interface LiveRange {
   start: number
@@ -74,6 +76,7 @@ export function registerRange(range: LiveRange): void {
 }
 
 export function rangeMoved(range: LiveRange): void {
+  range.keep = retain(rootOf(range.start))
   const holder = range.holder
   const document = ownerDocumentOf(range.start)
   if (holder !== undefined && holder.document !== document) {
@@ -83,8 +86,14 @@ export function rangeMoved(range: LiveRange): void {
   }
 }
 
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    ranges.delete(document)
+  }
+})
+
 onAdopted((previous) => {
-  for (const holder of [...(ranges.get(previous) ?? [])]) {
+  for (const holder of ranges.get(previous) ?? []) {
     const range = holder.ref.deref()
     if (range !== undefined) {
       rangeMoved(range)
@@ -158,6 +167,12 @@ function rangeInsertSteps(parent: number, index: number, count: number): void {
   }
 }
 
+function treeChanged(node: number, parent: number): void {
+  noteTreeChange(node, parent)
+  slotTreeChanged(node, parent)
+  formAssociatedTreeChanged(node, parent)
+}
+
 let logBuffer = new Uint32Array(1024)
 let draining = false
 
@@ -223,6 +238,7 @@ function readLog(log: Uint32Array, length: number): void {
           }
         }
         addTransientObservers(node, parent)
+        treeChanged(node, parent)
         hooks.slotChildrenChanged(parent)
         if (!moving) {
           hooks.removedFromLog(node, parent, log[i + 4], log[i + 5])
@@ -231,11 +247,13 @@ function readLog(log: Uint32Array, length: number): void {
         break
       }
       case LOG_MOVED:
+        treeChanged(log[i + 1], parentOf(log[i + 1]))
         hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.movedFromLog(log[i + 1])
         i += 2
         break
       case LOG_INSERTED:
+        treeChanged(log[i + 1], parentOf(log[i + 1]))
         hooks.slotChildrenChanged(parentOf(log[i + 1]))
         hooks.insertedFromLog(log[i + 1])
         i += 2
@@ -284,13 +302,14 @@ interface ObserverState {
   callback: Function
   queue: object[]
   nodes: Set<number>
+  order: number
 }
 
 export class MutationObserverImpl extends StateImpl<ObserverState> {}
 
 const registrations = new Map<number, Registration[]>()
-const observers = new Set<MutationObserverImpl>()
 const pending = new Set<MutationObserverImpl>()
+let created = 0
 let observedTargets = 0
 let microtaskQueued = false
 
@@ -440,28 +459,36 @@ export function queueObserverMicrotask(): void {
   queueMicrotask(notifyObservers)
 }
 
+function dropRegistrations(observer: MutationObserverImpl, keep: (registered: Registration) => boolean): void {
+  const nodes = observerState(observer).nodes
+  for (const node of nodes) {
+    const list = registrations.get(node)
+    if (list === undefined) {
+      nodes.delete(node)
+      continue
+    }
+    const kept = list.filter(keep)
+    if (kept.length === 0) {
+      registrations.delete(node)
+      observedTargets--
+    } else if (kept.length !== list.length) {
+      registrations.set(node, kept)
+    }
+    if (!kept.some((registered) => registered.observer === observer)) {
+      nodes.delete(node)
+    }
+  }
+}
+
 function notifyObservers(): void {
   microtaskQueued = false
-  const notifySet = [...observers].filter((observer) => pending.has(observer))
+  const notifySet = [...pending].sort((a, b) => observerState(a).order - observerState(b).order)
   pending.clear()
   const signalSet = hooks.takeSignalSlots()
   for (const observer of notifySet) {
     const state = observerState(observer)
     const records = state.queue.splice(0)
-    for (const node of state.nodes) {
-      const list = registrations.get(node)
-      if (list !== undefined) {
-        const kept = list.filter((registered) => registered.observer !== observer || registered.source === null)
-        if (kept.length !== list.length) {
-          if (kept.length === 0) {
-            registrations.delete(node)
-            observedTargets--
-          } else {
-            registrations.set(node, kept)
-          }
-        }
-      }
-    }
+    dropRegistrations(observer, (registered) => registered.observer !== observer || registered.source === null)
     if (records.length > 0) {
       const object = proxyOf(observer)
       try {
@@ -476,15 +503,13 @@ function notifyObservers(): void {
 
 export const MutationObserver = {
   construct(R: Realm, newTarget: Function, callback: Function): object {
-    const observer = create(
+    return create(
       R,
       IFACE.MutationObserver,
       MutationObserverImpl,
-      [{ realm: R, callback, queue: [], nodes: new Set() }],
+      [{ realm: R, callback, queue: [], nodes: new Set(), order: created++ }],
       newTarget,
     )
-    observers.add(observer as MutationObserverImpl)
-    return observer
   },
   observe(R: Realm, self: Platform, target: object, init: Partial<ObserverOptions>): void {
     enableMutationLog()
@@ -539,15 +564,7 @@ export const MutationObserver = {
     }
     const existing = list.find((registered) => registered.observer === observer && registered.source === null)
     if (existing !== undefined) {
-      for (const node of state.nodes) {
-        const nodeList = registrations.get(node)
-        if (nodeList !== undefined) {
-          registrations.set(
-            node,
-            nodeList.filter((registered) => registered.source !== existing),
-          )
-        }
-      }
+      dropRegistrations(observer, (registered) => registered.source !== existing)
       existing.options = normalized
     } else {
       list.push({ observer, options: normalized, source: null })
@@ -556,21 +573,8 @@ export const MutationObserver = {
   },
   disconnect(_: Realm, self: Platform): void {
     const observer = self as MutationObserverImpl
-    const state = observerState(observer)
-    for (const node of state.nodes) {
-      const list = registrations.get(node)
-      if (list !== undefined) {
-        const kept = list.filter((registered) => registered.observer !== observer)
-        if (kept.length === 0) {
-          registrations.delete(node)
-          observedTargets--
-        } else {
-          registrations.set(node, kept)
-        }
-      }
-    }
-    state.nodes.clear()
-    state.queue.length = 0
+    dropRegistrations(observer, (registered) => registered.observer !== observer)
+    observerState(observer).queue.length = 0
   },
   takeRecords: (_: Realm, self: Platform) => observerState(self).queue.splice(0),
 }
@@ -598,15 +602,18 @@ export const MutationRecord = {
   get_oldValue: (_: Realm, self: Platform) => recordState(self).oldValue,
 }
 
-export { realmOfNode }
-
 export function forgetObservedNodes(ids: Uint32Array): void {
   if (registrations.size === 0) {
     return
   }
   for (const id of ids) {
-    if (registrations.delete(id)) {
+    const list = registrations.get(id)
+    if (list !== undefined) {
+      registrations.delete(id)
       observedTargets--
+      for (const registered of list) {
+        observerState(registered.observer).nodes.delete(id)
+      }
     }
   }
 }

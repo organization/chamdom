@@ -1,4 +1,4 @@
-import { ATTRIBUTES, IFACE } from '../generated/ids.ts'
+import { ATTRIBUTES, END, IFACE, NAMES } from '../generated/ids.ts'
 import { typeError } from '../errors.ts'
 import { binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
@@ -105,7 +105,7 @@ const NON_REPLACEABLE: Name[] = [
 
 const EVENT_HANDLER_ATTRIBUTES: Name[] = [
   ...new Set(
-    ['HTMLElement', 'HTMLBodyElement', 'HTMLFrameSetElement', 'SVGElement'].flatMap((iface) =>
+    NAMES.slice(IFACE.Element, END[IFACE.Element]).flatMap((iface) =>
       (ATTRIBUTES[iface] ?? []).filter((name) => name.startsWith('on')),
     ),
   ),

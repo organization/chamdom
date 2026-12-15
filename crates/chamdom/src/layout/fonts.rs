@@ -33,7 +33,20 @@ impl Default for FontSetup {
 
 struct FontSet {
     setup: FontSetup,
+    derived: bool,
+    faces: Vec<u32>,
     fonts: Option<FontContext>,
+}
+
+impl FontSet {
+    fn new(setup: FontSetup, derived: bool) -> Self {
+        Self {
+            setup,
+            derived,
+            faces: Vec::new(),
+            fonts: None,
+        }
+    }
 }
 
 struct Face {
@@ -44,8 +57,8 @@ struct Face {
 
 pub(crate) struct TextContext {
     pub(crate) layout: LayoutContext<u32>,
-    sets: Vec<FontSet>,
-    faces: Vec<Face>,
+    sets: Vec<Option<FontSet>>,
+    faces: Vec<Option<Face>>,
 }
 
 pub(crate) struct PrimaryMetrics {
@@ -103,7 +116,7 @@ fn register_face(collection: &mut Collection, face: &Face) -> bool {
         .is_empty()
 }
 
-fn build(setup: &FontSetup, faces: &[Face]) -> FontContext {
+fn build<'a>(setup: &FontSetup, faces: impl Iterator<Item = &'a Face>) -> FontContext {
     let mut collection = if setup.system {
         system_collection()
     } else {
@@ -151,43 +164,63 @@ fn build(setup: &FontSetup, faces: &[Face]) -> FontContext {
     }
 }
 
+fn vacant<T>(slots: &mut Vec<Option<T>>, value: T) -> u32 {
+    let index = slots.iter().position(Option::is_none).unwrap_or_else(|| {
+        slots.push(None);
+        slots.len() - 1
+    });
+    slots[index] = Some(value);
+    u32::try_from(index).unwrap_or(0)
+}
+
+fn slot<T>(slots: &mut [Option<T>], index: u32) -> Option<&mut Option<T>> {
+    slots.get_mut(usize::try_from(index).ok()?)
+}
+
 impl TextContext {
     pub(crate) fn new() -> Self {
         Self {
             layout: LayoutContext::new(),
-            sets: vec![FontSet {
-                setup: FontSetup::default(),
-                fonts: None,
-            }],
+            sets: vec![Some(FontSet::new(FontSetup::default(), false))],
             faces: Vec::new(),
         }
     }
 
     pub(crate) fn font_set(&mut self, setup: FontSetup) -> u32 {
-        let index = self
-            .sets
-            .iter()
-            .position(|set| set.setup == setup)
-            .unwrap_or_else(|| {
-                self.sets.push(FontSet { setup, fonts: None });
-                self.sets.len() - 1
-            });
-        u32::try_from(index).unwrap_or(0)
+        let found = self.sets.iter().position(|set| {
+            set.as_ref()
+                .is_some_and(|set| !set.derived && set.setup == setup)
+        });
+        match found {
+            Some(index) => u32::try_from(index).unwrap_or(0),
+            None => vacant(&mut self.sets, FontSet::new(setup, false)),
+        }
     }
 
     pub(crate) fn fonts(&mut self, set: u32) -> (&mut FontContext, &mut LayoutContext<u32>) {
         let index = usize::try_from(set)
             .ok()
-            .filter(|&index| index < self.sets.len())
+            .filter(|&index| self.sets.get(index).is_some_and(Option::is_some))
             .unwrap_or(0);
-        let set = &mut self.sets[index];
-        let fonts = set
-            .fonts
-            .get_or_insert_with(|| build(&set.setup, &self.faces));
+        let faces = &self.faces;
+        let set = self.sets[index].get_or_insert_with(|| FontSet::new(FontSetup::default(), false));
+        let fonts = set.fonts.get_or_insert_with(|| {
+            build(
+                &set.setup,
+                set.faces
+                    .iter()
+                    .filter_map(|&face| faces.get(usize::try_from(face).ok()?)?.as_ref()),
+            )
+        });
         (fonts, &mut self.layout)
     }
 
-    pub(crate) fn register(&mut self, family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
+    pub(crate) fn register(
+        &mut self,
+        family: &str,
+        data: Vec<u8>,
+        descriptors: [f32; 3],
+    ) -> Option<u32> {
         let face = Face {
             family: family.to_owned(),
             blob: Blob::new(Arc::new(data)),
@@ -197,20 +230,67 @@ impl TextContext {
             shared: false,
             system_fonts: false,
         });
-        if !register_face(&mut check, &face) {
+        register_face(&mut check, &face).then(|| vacant(&mut self.faces, face))
+    }
+
+    pub(crate) fn release_face(&mut self, face: u32) {
+        if let Some(slot) = slot(&mut self.faces, face) {
+            *slot = None;
+        }
+    }
+
+    pub(crate) fn derive(&mut self, base: u32) -> u32 {
+        let setup = usize::try_from(base)
+            .ok()
+            .and_then(|index| self.sets.get(index)?.as_ref())
+            .map(|set| set.setup.clone())
+            .unwrap_or_default();
+        vacant(&mut self.sets, FontSet::new(setup, true))
+    }
+
+    fn derived(&mut self, set: u32) -> Option<&mut Option<FontSet>> {
+        slot(&mut self.sets, set).filter(|slot| slot.as_ref().is_some_and(|set| set.derived))
+    }
+
+    pub(crate) fn set_faces(&mut self, set: u32, faces: Vec<u32>) -> bool {
+        let Some(Some(set)) = self.derived(set) else {
+            return false;
+        };
+        if set.faces == faces {
             return false;
         }
-        for set in &mut self.sets {
-            if let Some(fonts) = &mut set.fonts {
-                register_face(&mut fonts.collection, &face);
-            }
-        }
-        let key = face.descriptors.map(f32::to_bits);
-        self.faces
-            .retain(|old| old.family != face.family || old.descriptors.map(f32::to_bits) != key);
-        self.faces.push(face);
+        set.faces = faces;
+        set.fonts = None;
         true
     }
+
+    pub(crate) fn release_set(&mut self, set: u32) {
+        if let Some(slot) = self.derived(set) {
+            *slot = None;
+        }
+    }
+}
+
+pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> Option<u32> {
+    super::with_context(|context| context.register(family, data, descriptors))
+}
+
+pub fn release_font(face: u32) {
+    super::with_context(|context| context.release_face(face));
+}
+
+pub fn derive_font_set(base: u32) -> u32 {
+    super::with_context(|context| context.derive(base))
+}
+
+pub fn set_font_faces(set: u32, faces: Vec<u32>) {
+    if super::with_context(|context| context.set_faces(set, faces)) {
+        super::FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn release_font_set(set: u32) {
+    super::with_context(|context| context.release_set(set));
 }
 
 fn advance(font: &FontRef<'_>, glyph: GlyphId, vertical: bool) -> Option<f32> {

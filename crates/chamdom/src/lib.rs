@@ -8,7 +8,10 @@ mod escape;
 mod layout;
 pub mod media;
 
-pub use layout::{FontSetup, font_set, register_font};
+pub use layout::{
+    FontSetup, derive_font_set, font_set, register_font, release_font, release_font_set,
+    set_font_faces,
+};
 mod names;
 mod parse;
 mod patch;

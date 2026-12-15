@@ -20,18 +20,29 @@ import { bodyOf, sameOriginDomain } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { frameOf, isInert } from './focus.ts'
 import { isEditingHost } from './html.ts'
-import { inTopLayer, topLayerPosition } from './popover.ts'
+import { inTopLayer, topLayerPosition } from './top-layer.ts'
 import { hooks } from './hooks.ts'
 import { imageMapAreaAt } from './image.ts'
 import { eventState, retarget } from './events.ts'
-import { createPoint, invert, multiply, pointValues, translation } from './matrix.ts'
+import { createPoint, invert, multiply, pointBounds, pointValues, rectCorners, translation } from './matrix.ts'
 import { documentElementOf, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { type SvgLayout, outerSvg, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, forgetScrollEnd, noteScroll, requestFrame } from './rendering.ts'
-import { scrolled } from './window.ts'
-import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { onNodesFreed } from './release.ts'
+import { percentDecode, scrolled } from './window.ts'
+import {
+  firstChildOf,
+  following,
+  followingSkippingChildren,
+  indexOf,
+  isShadowRootId,
+  kindOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
 import { isOpaqueRange, opaqueRangeText, textEntryValue } from './opaque-range.ts'
 
@@ -106,7 +117,9 @@ interface Viewport {
 
 const NO_VIEWPORT: Viewport = { innerWidth: 0, innerHeight: 0, scrollX: 0, scrollY: 0 }
 
-const viewport = (document: number): Viewport => (hooks.defaultView(document) as Viewport | null) ?? NO_VIEWPORT
+export const viewOf = (document: number): Viewport | null => hooks.defaultView(document) as Viewport | null
+
+const viewport = (document: number): Viewport => viewOf(document) ?? NO_VIEWPORT
 
 export interface Metrics {
   x: number
@@ -179,7 +192,7 @@ function clientRects(id: number): number[] {
   return binding.layoutClientRects(id)
 }
 
-const flatParent = (id: number): number => {
+export const parentOrHost = (id: number): number => {
   const parent = parentOf(id)
   return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
 }
@@ -195,7 +208,7 @@ const storedScroll = (id: number): { top: number; left: number } | undefined => 
 export function scrollShift(id: number): { x: number; y: number } {
   const shift = { x: 0, y: 0 }
   let fixed = false
-  for (let node = kindOf(id) === ELEMENT_NODE ? id : flatParent(id); node !== 0 && kindOf(node) === ELEMENT_NODE;) {
+  for (let node = kindOf(id) === ELEMENT_NODE ? id : parentOrHost(id); node !== 0 && kindOf(node) === ELEMENT_NODE;) {
     const container = binding.containingBlock(node)
     if (container === 0) {
       fixed = position(node) === 'fixed'
@@ -221,23 +234,33 @@ const apply = (matrix: number[], x: number, y: number): [number, number] => {
   return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
 }
 
-export function viewportRect(id: number, x: number, y: number, width: number, height: number): RectState {
+function toViewport(
+  id: number,
+  transform = binding.layoutTransform(id),
+): (x: number, y: number, width: number, height: number) => RectState {
   const shift = scrollShift(id)
-  const transform = binding.layoutTransform(id)
-  if (transform.length === 0) {
-    return { x: x - shift.x, y: y - shift.y, width, height }
+  return (x, y, width, height) => {
+    const box =
+      transform.length === 0
+        ? { x, y, width, height }
+        : pointBounds(rectCorners(x, y, width, height).map(([px, py]) => apply(transform, px, py)))
+    return { x: box.x - shift.x, y: box.y - shift.y, width: box.width, height: box.height }
   }
-  const corners = [
-    apply(transform, x, y),
-    apply(transform, x + width, y),
-    apply(transform, x + width, y + height),
-    apply(transform, x, y + height),
-  ]
-  const xs = corners.map(([cx]) => cx)
-  const ys = corners.map(([, cy]) => cy)
-  const left = Math.min(...xs)
-  const top = Math.min(...ys)
-  return { x: left - shift.x, y: top - shift.y, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
+export const viewportRect = (id: number, x: number, y: number, width: number, height: number): RectState =>
+  toViewport(id)(x, y, width, height)
+
+function viewportRects(id: number, values: number[]): RectState[] {
+  if (values.length < 4) {
+    return []
+  }
+  const place = toViewport(id)
+  const rects: RectState[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(place(values[index], values[index + 1], values[index + 2], values[index + 3]))
+  }
+  return rects
 }
 
 function nearViewport(id: number): boolean {
@@ -269,27 +292,17 @@ export function svgRect(id: number, given?: SvgLayout): RectState | null {
   if (layout === null) {
     return null
   }
-  const shift = scrollShift(id)
   const { box, matrix } = layout
-  const corners = [
-    apply(matrix, box.x, box.y),
-    apply(matrix, box.x + box.width, box.y),
-    apply(matrix, box.x + box.width, box.y + box.height),
-    apply(matrix, box.x, box.y + box.height),
-  ]
-  const left = Math.min(...corners.map(([x]) => x))
-  const top = Math.min(...corners.map(([, y]) => y))
-  return {
-    x: left - shift.x,
-    y: top - shift.y,
-    width: Math.max(...corners.map(([x]) => x)) - left,
-    height: Math.max(...corners.map(([, y]) => y)) - top,
-  }
+  return toViewport(id, matrix)(box.x, box.y, box.width, box.height)
 }
 
-export function clientBox(id: number): RectState | null {
+export function clientBox(id: number, insetBorder = false): RectState | null {
   const found = metrics(id)
-  return found === null ? svgRect(id) : viewportRect(id, found.x, found.y, found.width, found.height)
+  if (found === null) {
+    return svgRect(id)
+  }
+  const [top, right, bottom, left] = insetBorder ? found.border : [0, 0, 0, 0]
+  return viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)
 }
 
 function getBoundingClientRect(R: Realm, self: Platform): object {
@@ -300,11 +313,7 @@ function getBoundingClientRect(R: Realm, self: Platform): object {
 function getClientRects(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
   const values = clientRects(id)
-  const rects: object[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
-    rects.push(rect(R, box.x, box.y, box.width, box.height))
-  }
+  const rects = viewportRects(id, values).map((box) => rect(R, box.x, box.y, box.width, box.height))
   const svg = values.length === 0 ? svgRect(id) : null
   if (svg !== null) {
     rects.push(rect(R, svg.x, svg.y, svg.width, svg.height))
@@ -359,7 +368,7 @@ function offsetParent(id: number): number {
     }
     return true
   }
-  const flatTreeParent = (node: number): number => hooks.assignedSlot(node) || flatParent(node)
+  const flatTreeParent = (node: number): number => hooks.assignedSlot(node) || parentOrHost(node)
   for (
     let ancestor = flatTreeParent(id);
     ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
@@ -608,6 +617,12 @@ export function performScroll(
 
 const scrolledElements = new Set<number>()
 
+onNodesFreed((ids) => {
+  for (let index = 0; index < ids.length && scrolledElements.size > 0; index++) {
+    scrolledElements.delete(ids[index])
+  }
+})
+
 export function clampScrollers(R: Realm, document: number): void {
   for (const id of scrolledElements) {
     if (!isConnected(id)) {
@@ -634,14 +649,14 @@ function clampScroll(id: number, axis: 'top' | 'left', value: number): number {
   return Math.max(min, Math.min(Number.isFinite(value) ? value : 0, max))
 }
 
-function hasScrollingBox(id: number): boolean {
+export function boxOverflow(id: number): string[] {
   const document = ownerDocumentOf(id)
   const root = documentElementOf(document)
-  if (id === root || (id === bodyOf(document) && overflows(root).every((value) => value === 'visible'))) {
-    return false
-  }
-  return overflows(id).some((value) => SCROLLING.has(value))
+  const propagated = id === root || (id === bodyOf(document) && overflows(root).every((value) => value === 'visible'))
+  return propagated ? ['visible', 'visible'] : overflows(id)
 }
+
+const hasScrollingBox = (id: number): boolean => boxOverflow(id).some((value) => SCROLLING.has(value))
 
 export function isUserScrollable(id: number): boolean {
   if (isViewportElement(id) || !hasScrollingBox(id)) {
@@ -761,7 +776,7 @@ const KEY_SCROLLS: Record<string, [number, number, 'line' | 'page' | 'end']> = {
 }
 
 function editable(id: number): boolean {
-  for (let node = id; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+  for (let node = id; node !== 0 && kindOf(node) === ELEMENT_NODE; node = parentOrHost(node)) {
     if (isEditingHost(node)) {
       return true
     }
@@ -773,7 +788,7 @@ const KEY_SCROLL_IGNORED = new Set(['input', 'textarea', 'select', 'button', 'su
 
 export function keyboardScroll(R: Realm, node: number, key: string, shift: boolean): void {
   const scroll = KEY_SCROLLS[key]
-  const start = kindOf(node) === ELEMENT_NODE ? node : flatParent(node)
+  const start = kindOf(node) === ELEMENT_NODE ? node : parentOrHost(node)
   if (
     scroll === undefined ||
     start === 0 ||
@@ -823,19 +838,28 @@ export function keyboardScroll(R: Realm, node: number, key: string, shift: boole
 const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
   void (axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined))
 
-function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> | undefined {
-  let left: number | undefined
-  let top: number | undefined
-  let behavior: unknown
+const finite = (value: unknown): number => {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : 0
+}
+
+export function scrollArguments(args: unknown[]): { left?: number; top?: number; behavior?: unknown } {
   if (args.length >= 2) {
-    left = Number(args[0])
-    top = Number(args[1])
-  } else if (typeof args[0] === 'object' && args[0] !== null) {
-    const options = args[0] as { left?: number; top?: number; behavior?: unknown }
-    left = options.left === undefined ? undefined : Number(options.left)
-    top = options.top === undefined ? undefined : Number(options.top)
-    behavior = options.behavior
+    return { left: finite(args[0]), top: finite(args[1]) }
   }
+  if (typeof args[0] !== 'object' || args[0] === null) {
+    return {}
+  }
+  const options = args[0] as { left?: unknown; top?: unknown; behavior?: unknown }
+  return {
+    left: options.left === undefined ? undefined : finite(options.left),
+    top: options.top === undefined ? undefined : finite(options.top),
+    behavior: options.behavior,
+  }
+}
+
+function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> | undefined {
+  const { left, top, behavior } = scrollArguments(args)
   const current = isViewportElement(idOfSelf(self))
     ? { left: scrollValue(self, 'left'), top: scrollValue(self, 'top') }
     : scrollOffsets(self)
@@ -884,9 +908,9 @@ const Element = {
       return false
     }
     for (
-      let ancestor = flatParent(id);
+      let ancestor = parentOrHost(id);
       ancestor !== 0 && kindOf(ancestor) === ELEMENT_NODE;
-      ancestor = flatParent(ancestor)
+      ancestor = parentOrHost(ancestor)
     ) {
       const contentVisibility = binding.computedValue(ancestor, 'content-visibility')
       if (
@@ -993,10 +1017,7 @@ function indicatedElement(document: number, fragment: string): number {
 export function scrollToFragment(R: Realm, document: number, fragment: string): void {
   let target = indicatedElement(document, fragment)
   if (target === 0) {
-    let decoded = fragment
-    try {
-      decoded = decodeURIComponent(fragment)
-    } catch {}
+    const decoded = percentDecode(fragment)
     target = decoded === fragment ? 0 : indicatedElement(document, decoded)
     if (target === 0 && (fragment === '' || decoded.toLowerCase() === 'top')) {
       ;(hooks.defaultView(document) as { scrollTo(x: number, y: number): void } | null)?.scrollTo(0, 0)
@@ -1060,14 +1081,9 @@ function scrollRectIntoView(
       break
     }
     fixed ||= position(ancestor) === 'fixed'
-    const document = ownerDocumentOf(ancestor)
-    const propagated =
-      ancestor === bodyOf(document) &&
-      ['overflow-x', 'overflow-y'].every(
-        (property) => binding.computedValue(documentElementOf(document), property) === 'visible',
-      )
-    const vertical = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-y') ?? '')
-    const horizontal = !propagated && SCROLLING.has(binding.computedValue(ancestor, 'overflow-x') ?? '')
+    const [overflowX, overflowY] = boxOverflow(ancestor)
+    const vertical = SCROLLING.has(overflowY)
+    const horizontal = SCROLLING.has(overflowX)
     const box = metrics(ancestor)
     if ((!vertical && !horizontal) || box === null) {
       continue
@@ -1268,12 +1284,8 @@ const pointOf = (R: Realm, init: PointInit = {}): object =>
 const quad = (R: Realm, points: PointInit[], newTarget?: Function): object =>
   create(R, IFACE.DOMQuad, QuadImpl, [{ points: points.map((point) => pointOf(R, point)) }], newTarget)
 
-const rectQuad = (x: number, y: number, width: number, height: number): PointInit[] => [
-  { x, y },
-  { x: x + width, y },
-  { x: x + width, y: y + height },
-  { x, y: y + height },
-]
+const rectQuad = (x: number, y: number, width: number, height: number): PointInit[] =>
+  rectCorners(x, y, width, height).map(([px, py]) => ({ x: px, y: py }))
 
 for (const iface of [IFACE.DOMRectReadOnly, IFACE.DOMRect]) {
   serializableInterfaces.set(iface, {
@@ -1303,12 +1315,13 @@ const DOMQuad = {
   get_p3: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[2],
   get_p4: (_: Realm, self: Platform) => StateImpl.state(self as QuadImpl).points[3],
   getBounds(R: Realm, self: Platform): object {
-    const points = StateImpl.state(self as QuadImpl).points.map((point) => pointValues(point))
-    const xs = points.map((point) => point.x)
-    const ys = points.map((point) => point.y)
-    const left = Math.min(...xs)
-    const top = Math.min(...ys)
-    return rect(R, left, top, Math.max(...xs) - left, Math.max(...ys) - top)
+    const box = pointBounds(
+      StateImpl.state(self as QuadImpl).points.map((point): [number, number] => {
+        const { x, y } = pointValues(point)
+        return [x, y]
+      }),
+    )
+    return rect(R, box.x, box.y, box.width, box.height)
   },
 }
 
@@ -1316,17 +1329,12 @@ type BoxType = 'margin' | 'border' | 'padding' | 'content'
 
 const IDENTITY = translation(0, 0, 0)
 
-function textParent(id: number): number {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
-
 function localToViewport(id: number): { matrix: number[]; box: Metrics | null } | null {
   if (kindOf(id) === DOCUMENT_NODE) {
     return { matrix: IDENTITY, box: null }
   }
   if (kindOf(id) !== ELEMENT_NODE) {
-    const parent = textParent(id)
+    const parent = parentOrHost(id)
     const local = parent === 0 || kindOf(parent) !== ELEMENT_NODE ? null : localToViewport(parent)
     return local === null ? null : { matrix: local.matrix, box: null }
   }
@@ -1402,13 +1410,9 @@ function getBoxQuads(R: Realm, self: Platform, options: { box?: BoxType; relativ
     return [convertQuad(R, target, rectQuad(0, 0, view.innerWidth, view.innerHeight), wrap(document)!)]
   }
   if (kindOf(id) !== ELEMENT_NODE) {
-    const values = clientRects(id)
-    const result: object[] = []
-    for (let index = 0; index + 3 < values.length; index += 4) {
-      const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
-      result.push(convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!))
-    }
-    return result
+    return viewportRects(id, clientRects(id)).map((box) =>
+      convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!),
+    )
   }
   const found = metrics(id)
   const node = wrap(id)!
@@ -1460,22 +1464,12 @@ const GeometryUtils = {
 
 function textRects(id: number, start: number, end: number): RectState[] {
   syncStates(id)
-  const values = binding.layoutTextRects(id, start, end)
-  const rects: RectState[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3]))
-  }
-  return rects
+  return viewportRects(id, binding.layoutTextRects(id, start, end))
 }
 
 function controlRects(element: number, value: string, start: number, end: number): RectState[] {
   syncStates(element)
-  const values = binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea'))
-  const rects: RectState[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(viewportRect(element, values[index], values[index + 1], values[index + 2], values[index + 3]))
-  }
-  return rects
+  return viewportRects(element, binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea')))
 }
 
 function rangeRects(self: Platform): RectState[] {
@@ -1494,7 +1488,16 @@ function rangeRects(self: Platform): RectState[] {
     comparePoints(id, nodeLength(id), end, endOffset) === -1
   const rects: RectState[] = []
   const root = rootOf(start)
-  for (let node = root; node !== 0; node = following(node, root)) {
+  const boundary = (node: number, offset: number): number => {
+    let child = firstChildOf(node)
+    for (let index = 0; index < offset && child !== 0; index++) {
+      child = nextSiblingOf(child)
+    }
+    return child !== 0 ? child : followingSkippingChildren(node, root)
+  }
+  const first = isText(start) ? start : boundary(start, startOffset)
+  const stop = boundary(end, endOffset)
+  for (let node = first; node !== 0 && node !== stop; node = following(node, root)) {
     if (isText(node) && (node === start || node === end || contained(node))) {
       const from = node === start ? startOffset : 0
       const to = node === end ? endOffset : nodeLength(node)
@@ -1507,9 +1510,7 @@ function rangeRects(self: Platform): RectState[] {
       }
     } else if (kindOf(node) === ELEMENT_NODE && contained(node) && !contained(parentOf(node))) {
       const values = clientRects(node)
-      for (let index = 0; index + 3 < values.length; index += 4) {
-        rects.push(viewportRect(node, values[index], values[index + 1], values[index + 2], values[index + 3]))
-      }
+      rects.push(...viewportRects(node, values))
       const svg = values.length === 0 ? svgRect(node) : null
       if (svg !== null) {
         rects.push(svg)
@@ -1734,7 +1735,7 @@ function eventOrigin(target: object | null, axis: 0 | 1): number | null {
   }
   let id = NodeImpl.id(node as NodeImpl)
   if (kindOf(id) !== ELEMENT_NODE) {
-    id = flatParent(id)
+    id = parentOrHost(id)
   }
   const outer = metrics(id) === null ? outerSvg(id) : 0
   const found = metrics(outer === 0 ? id : outer)
