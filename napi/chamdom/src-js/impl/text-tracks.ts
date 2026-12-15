@@ -5,13 +5,10 @@ import { NS_HTML, elementLocalName, namespaceOf } from '../native.ts'
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
-import { resolveObjectURL } from './file.ts'
 import {
   type MediaState,
   advanceReadyState,
@@ -25,6 +22,7 @@ import {
   queueMediaTask,
 } from './media.ts'
 import { idOfSelf } from './node.ts'
+import { loadSubresource } from './subresource.ts'
 import { firstElementChildOf, nextElementSiblingOf, parentOf } from './tree.ts'
 import { type CueSettings, cueFragment, defaultSettings, parseWebVTT } from './webvtt.ts'
 import { queueTask } from './window.ts'
@@ -196,14 +194,16 @@ function cuesChanged(R: Realm, track: TrackState): void {
   }
 }
 
-function addCue(R: Realm, track: TrackState, cue: CueState): void {
+function addCue(R: Realm, track: TrackState, cue: CueState, sort = true): void {
   if (cue.track !== null) {
     removeCue(cue.track, cue)
   }
   cue.track = track
   cue.order = ++cueOrder
   track.cues.push(cue)
-  sortCues(track)
+  if (sort) {
+    sortCues(track)
+  }
   const media = mediaOfTrack(track)
   if (media !== null) {
     tracksData(media).introduced.add(cue)
@@ -311,22 +311,11 @@ function settle(R: Realm, track: TrackState, readiness: number): void {
 }
 
 async function fetchText(R: Realm, element: number, url: string): Promise<string | null> {
-  let bytes: Uint8Array | null = null
-  if (url.startsWith('data:')) {
-    bytes = decodeDataUrl(url)?.bytes ?? null
-  } else if (url.startsWith('blob:')) {
-    const blob = resolveObjectURL(url)
-    bytes = blob === undefined ? null : new Uint8Array(await blob.arrayBuffer())
-  } else if (R.loadBinary !== undefined) {
-    bytes = R.loadBinary(url)
-  } else if (R.fetchResource !== undefined && R.loadSubresources && /^https?:/.test(url)) {
-    const parent = parentOf(element)
-    const cors = potentialCORS(parent === 0 ? null : getAttributeValue(parent, 'crossorigin'), true)
-    const request = resourceRequest(ownerDocumentOf(element), url, '', undefined, undefined, cors)
-    const result = await R.fetchResource(url, wrap(element), R.requests.signal, request).catch(() => null)
-    bytes = resourceBody(result)
-  }
-  return bytes === null ? null : new TextDecoder().decode(bytes)
+  const parent = parentOf(element)
+  const cors = potentialCORS(parent === 0 ? null : getAttributeValue(parent, 'crossorigin'), true)
+  const request = resourceRequest(ownerDocumentOf(element), url, '', undefined, undefined, cors)
+  const loaded = await loadSubresource(R, url, element, request)
+  return loaded === null ? null : new TextDecoder().decode(loaded.body)
 }
 
 function top(R: Realm, track: TrackState): void {
@@ -352,19 +341,25 @@ function top(R: Realm, track: TrackState): void {
         }
         for (const parsed of cues) {
           const { id, startTime, endTime, text: body, ...settings } = parsed
-          addCue(R, track, {
-            track: null,
-            id,
-            startTime,
-            endTime,
-            pauseOnExit: false,
-            text: body,
-            settings,
-            order: 0,
-            active: false,
-            object: null,
-          })
+          addCue(
+            R,
+            track,
+            {
+              track: null,
+              id,
+              startTime,
+              endTime,
+              pauseOnExit: false,
+              text: body,
+              settings,
+              order: 0,
+              active: false,
+              object: null,
+            },
+            false,
+          )
         }
+        sortCues(track)
         cuesChanged(R, track)
         settle(R, track, LOADED)
       },

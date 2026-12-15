@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
@@ -102,11 +102,30 @@ const INTRINSICS = [
 ] as const
 
 let script: vm.Script | undefined
+let cacheFile: string | undefined
 let cacheWritten = false
 
-const cacheFile = join(tmpdir(), `chamdom-${hash}-${process.version}-${process.arch}.v8cache`)
+function privateDirectory(): string | undefined {
+  const uid = process.getuid?.()
+  if (uid === undefined) {
+    return tmpdir()
+  }
+  const directory = join(tmpdir(), `chamdom-${uid}`)
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const stat = lstatSync(directory)
+    return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0 ? directory : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function readCache(): Buffer | undefined {
+  const directory = privateDirectory()
+  if (directory === undefined) {
+    return undefined
+  }
+  cacheFile = join(directory, `chamdom-${hash}-${process.version}-${process.arch}.v8cache`)
   try {
     return readFileSync(cacheFile)
   } catch {
@@ -118,7 +137,7 @@ function compiled(): vm.Script {
   if (script === undefined) {
     const cachedData = readCache()
     script = new vm.Script(source, { filename: 'chamdom:interfaces.js', cachedData })
-    cacheWritten = cachedData !== undefined && !script.cachedDataRejected
+    cacheWritten = cacheFile === undefined || (cachedData !== undefined && !script.cachedDataRejected)
   }
   return script
 }
@@ -127,8 +146,8 @@ function writeCache(): void {
   cacheWritten = true
   const temporary = `${cacheFile}.${process.pid}`
   try {
-    writeFileSync(temporary, script!.createCachedData())
-    renameSync(temporary, cacheFile)
+    writeFileSync(temporary, script!.createCachedData(), { flag: 'wx' })
+    renameSync(temporary, cacheFile!)
   } catch {
     rmSync(temporary, { force: true })
   }

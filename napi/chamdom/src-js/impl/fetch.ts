@@ -6,7 +6,7 @@ import type { Realm } from '../realm.ts'
 import { documentState, originOf } from './document.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { formBoundary, multipart } from './form-encoding.ts'
-import { formDataEntries } from './forms.ts'
+import { formDataEntries } from './submission.ts'
 import { type CookieAccess, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 import { queueTask } from './window.ts'
 

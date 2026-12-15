@@ -1,4 +1,4 @@
-import { IFACE } from './generated/ids.ts'
+import { IFACE, PARENT as PARENT_INTERFACE } from './generated/ids.ts'
 import { htmlInterface, svgInterface } from './impl/html-elements.ts'
 import {
   CDATA_SECTION_NODE,
@@ -135,11 +135,16 @@ function groupOf(document: number): Group {
 export function pinDocument(document: number): void {
   pinned[document] = true
   const group = groups[document]?.deref()
-  if (group !== undefined) {
-    for (const [id, object] of group.wrappers) {
-      wrappers[id] = object
-    }
-    group.wrappers.clear()
+  if (group === undefined) {
+    return
+  }
+  registry.unregister(group.token)
+  tokens[document] = undefined
+  groups[document] = undefined
+  for (const [id, object] of group.wrappers) {
+    Platform.keep(Platform.unwrap(object)!, undefined)
+    wrappers[id] = object
+    strongLive++
   }
 }
 
@@ -287,13 +292,13 @@ function sweep(): void {
     placeDetached(id, object, rootOf(id))
   }
   let members = 0
-  for (const ref of [...detached.values()]) {
+  for (const ref of Array.from(detached.values())) {
     const group = ref.deref()
     if (group === undefined) {
       continue
     }
     members += group.members.size
-    for (const id of [...group.members.keys()]) {
+    for (const id of group.members.keys()) {
       if ((read(id, KIND) & CONNECTED) !== 0) {
         strengthen(id)
       } else if (rootOf(id) !== group.held.root) {
@@ -500,25 +505,14 @@ function createWrapper(id: number): object {
   const R = realmOfNode(id)
   let iface = interfaceOf(id, kind)
   while (R.classes[iface] === undefined) {
-    iface = parentInterface(iface)
+    iface = PARENT_INTERFACE[iface]
   }
   const object = create(R, iface, NodeImpl, [id])
   registerWrapper(id, object)
   return object
 }
 
-const parentInterface = (iface: number): number => {
-  if (iface >= IFACE.HTMLElement && iface !== IFACE.HTMLElement) {
-    return IFACE.HTMLElement
-  }
-  return IFACE.Element
-}
-
 export const nodeId = (value: object): number => {
   const target = Platform.unwrap(value)
   return target !== null && NodeImpl.isNode(target) ? NodeImpl.id(target) : 0
 }
-
-export const idOf = (self: Platform): number => NodeImpl.id(self as NodeImpl)
-
-export const wrapSelf = (self: Platform): object => peekWrapper(NodeImpl.id(self as NodeImpl)) ?? self

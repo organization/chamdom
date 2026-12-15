@@ -4,11 +4,9 @@ import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { getAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { focus, focusedElement, isFocusable } from './focus.ts'
+import { controlState, isDisabled, isHTML, setUserValidity } from './forms.ts'
 import {
-  controlState,
   displaySize,
-  isDisabled,
-  isHTML,
   isMultiple,
   isOptionSelected,
   optionText,
@@ -18,9 +16,8 @@ import {
   selectOption,
   selectedOptionOf,
   setSelected,
-  setUserValidity,
   updateSelectedContents,
-} from './forms.ts'
+} from './select.ts'
 import { clientBox, metrics, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'
@@ -303,8 +300,11 @@ function typeahead(select: number, from: number, key: string, options = focusabl
   const now = performance.now()
   const text = typed.select === select && now - typed.time < 1000 ? typed.text + key.toLowerCase() : key.toLowerCase()
   typed = { select, text, time: now }
+  if (options.length === 0) {
+    return 0
+  }
   const start = options.indexOf(from)
-  for (let offset = text.length > 1 ? 0 : 1; offset <= options.length; offset++) {
+  for (let offset = text.length > 1 && start >= 0 ? 0 : 1; offset <= options.length; offset++) {
     const option = options[(start + offset) % options.length]
     if (optionText(option).toLowerCase().startsWith(text)) {
       return option

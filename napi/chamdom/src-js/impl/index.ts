@@ -29,11 +29,10 @@ import {
   realmOf,
   retain,
   retainDocument,
-  tie,
   wrap,
 } from '../wrap.ts'
 import { Attr, createAttr } from './attr.ts'
-import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
+import { HTMLCollection, NodeList } from './collections.ts'
 import {
   DOMImplementation,
   Document,
@@ -106,7 +105,7 @@ import {
   syncResources,
 } from '../loader.ts'
 import { modulesSupported } from '../modules.ts'
-import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
@@ -118,8 +117,8 @@ import { fileImplementations } from './file.ts'
 import { webSocketImplementations } from './websocket.ts'
 import { xhrImplementations } from './xhr.ts'
 import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
-import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
-import { drawableImplementations, forgetDrawables, noteDrawableChange } from './drawable.ts'
+import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from './canvas.ts'
+import { drawableImplementations, noteDrawableChange } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -133,13 +132,12 @@ import {
 import { matrixImplementations } from './matrix.ts'
 import {
   HTMLImageElement,
-  forgetImages,
   imageAttributeChanged,
   imagesAdopted,
   pictureChildInserted,
   pictureChildRemoved,
 } from './image.ts'
-import { fontImplementations, forgetFonts } from './fonts.ts'
+import { fontImplementations } from './fonts.ts'
 import { typedOMImplementations } from './typed-om.ts'
 import { workletImplementations } from './worklet.ts'
 import { noteAttribute } from './states.ts'
@@ -147,22 +145,15 @@ import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscre
 import {
   HTMLDialogElement,
   forgetModal,
-  forgetOpenElements,
   openElementAttributeChanged,
   noteInsertedNode,
   noteRemovedNode,
   runInsertionSteps,
 } from './dialog.ts'
-import {
-  forgetPopovers,
-  hideRemovedPopovers,
-  popoverAttributeChanged,
-  elementReferenceChanged,
-  interestAttributeChanged,
-  invokerActivation,
-  pointerRemoved,
-  popoverImplementations,
-} from './popover.ts'
+import { forgetPopovers, hideRemovedPopovers, popoverAttributeChanged, popoverImplementations } from './popover.ts'
+import { interestAttributeChanged, interestImplementations } from './interest.ts'
+import { invokerActivation, invokerImplementations } from './invokers.ts'
+import { inputImplementations, pointerRemoved } from './trusted-input.ts'
 import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { animationImplementations, noteStyleAttribute } from './animations.ts'
@@ -188,21 +179,23 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
-  flushSelectedContent,
-  forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
   isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
-  selectedContentInserted,
   radiosInserted,
   forgetPastNames,
-  selectedContentMoved,
-  selectedContentRemoved,
   setLabelClick,
   setWrapperLookup,
 } from './forms.ts'
+import {
+  flushSelectedContent,
+  selectedContentInserted,
+  selectedContentMoved,
+  selectedContentRemoved,
+} from './select.ts'
+import { forgetSubmissionValues } from './submission.ts'
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
@@ -406,7 +399,6 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   } else if (namespace === null && localName === 'inert' && value !== null) {
     inertFixup(id)
   } else if (namespace === null) {
-    elementReferenceChanged(id, localName)
     ariaReferenceChanged(id, localName)
     if ((localName === 'interestfor' || localName === 'id') && oldValue !== value) {
       interestAttributeChanged(id, localName)
@@ -500,17 +492,6 @@ hooks.windowDocument = (target) => {
 }
 hooks.adoptRealm = (document, R) => {
   hooks.registerRealm(document, R)
-}
-hooks.nodeListOf = (R, self, key, filter) => {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const collections = (extra.collections ??= new Map())
-  let list = collections.get(key)
-  if (list === undefined) {
-    const root = NodeImpl.id(self as NodeImpl)
-    list = staticNodeListLive(R, root, filter)
-    collections.set(key, list)
-  }
-  return list
 }
 const isCookieAverse = (document: number): boolean => {
   const { browsingContext, url } = documentState(document)
@@ -923,6 +904,9 @@ for (const group of [
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  invokerImplementations,
+  interestImplementations,
+  inputImplementations,
   capabilityImplementations,
   fullscreenImplementations,
   elementInternalsImplementations,
@@ -937,26 +921,6 @@ for (const group of [
   for (const [name, entry] of Object.entries(group)) {
     implementations[name] = { ...implementations[name], ...entry }
   }
-}
-
-function staticNodeListLive(R: Realm, root: number, filter: (id: number) => boolean): object {
-  const list = tie(staticNodeList(R, []), root)
-  const state = StateImpl.state(
-    Platform.unwrap(list) as StateImpl<{ parent: number; ids: number[] | null; version: number }>,
-  )
-  Object.defineProperty(state, 'ids', {
-    get() {
-      const ids: number[] = []
-      forEachDescendant(root, (id) => {
-        if ((read(id, KIND) & 0xf) === 1 && filter(id)) {
-          ids.push(id)
-        }
-      })
-      return ids
-    },
-    set() {},
-  })
-  return list
 }
 
 export { namespaceOf, NS_HTML, elementLocalName }
@@ -1071,7 +1035,6 @@ function releaseDocuments(documents: number[]): void {
   forgetModal(documents)
   forgetAutofocus(documents)
   forgetPopovers(documents)
-  forgetFonts(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)
@@ -1083,14 +1046,10 @@ function releaseDocuments(documents: number[]): void {
   forgetCapabilities(released)
   forgetPickers(released)
   forgetPastNames(released)
-  forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
-  forgetCanvases(released)
-  forgetDrawables(released)
-  forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
   runDocumentsReleased(documents)
@@ -1108,9 +1067,6 @@ onNodesReleased((ids) => {
   forgetPastNames(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
-  forgetCanvases(ids)
-  forgetDrawables(ids)
-  forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)
   runNodesFreed(ids)
