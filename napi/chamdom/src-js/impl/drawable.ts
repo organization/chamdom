@@ -19,7 +19,7 @@ import { flatParent } from './popover.ts'
 import { enumeratedAttribute } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { hooks } from './hooks.ts'
-import { onRealmReleased, onWindowClosed } from './release.ts'
+import { onNodesFreed, onRealmReleased, onWindowClosed } from './release.ts'
 import { forEachDescendant, indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface Snapshot {
@@ -702,8 +702,9 @@ function paintRealm(R: Realm, repainted: Set<number>, events: PaintEvent[]): voi
   }
 }
 
-export function forgetDrawables(ids: Uint32Array): void {
-  for (const id of ids) {
+onNodesFreed((ids) => {
+  for (let index = 0; index < ids.length; index++) {
+    const id = ids[index]
     for (const canvases of drawableCanvases.values()) {
       canvases.delete(id)
     }
@@ -716,7 +717,7 @@ export function forgetDrawables(ids: Uint32Array): void {
     }
     transforms.delete(id)
   }
-}
+})
 
 export const drawableImplementations = (): Record<string, Record<string, unknown>> => ({
   HTMLCanvasElement,

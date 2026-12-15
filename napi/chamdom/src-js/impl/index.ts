@@ -118,8 +118,8 @@ import { fileImplementations } from './file.ts'
 import { webSocketImplementations } from './websocket.ts'
 import { xhrImplementations } from './xhr.ts'
 import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
-import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
-import { drawableImplementations, forgetDrawables, noteDrawableChange } from './drawable.ts'
+import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from './canvas.ts'
+import { drawableImplementations, noteDrawableChange } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -133,7 +133,6 @@ import {
 import { matrixImplementations } from './matrix.ts'
 import {
   HTMLImageElement,
-  forgetImages,
   imageAttributeChanged,
   imagesAdopted,
   pictureChildInserted,
@@ -1095,9 +1094,6 @@ function releaseDocuments(documents: number[]): void {
   forgetFullscreen(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
-  forgetCanvases(released)
-  forgetDrawables(released)
-  forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
   runDocumentsReleased(documents)
@@ -1115,9 +1111,6 @@ onNodesReleased((ids) => {
   forgetPastNames(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
-  forgetCanvases(ids)
-  forgetDrawables(ids)
-  forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)
   runNodesFreed(ids)
