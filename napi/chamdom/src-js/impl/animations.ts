@@ -10,6 +10,7 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { onRealmReleased } from './release.ts'
+import { syncStates } from './states.ts'
 import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { afterMicrotasks, documentTimeline, renderingTime, scheduleRendering, timelineState } from './rendering.ts'
 import {
@@ -1483,6 +1484,7 @@ function relevant(state: AnimationState): boolean {
 }
 
 function flush(document: number): void {
+  syncStates(document)
   sync()
   binding.flushAnimations(document)
   sync()
