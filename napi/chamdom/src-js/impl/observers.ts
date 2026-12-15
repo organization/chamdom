@@ -4,7 +4,7 @@ import { CONNECTED, KIND, binding, read } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, onAdopted, ownerDocumentOf, realmOfNode, retain, syncAdopted, tie, wrap } from '../wrap.ts'
+import { nodeId, onAdopted, ownerDocumentOf, retain, syncAdopted, tie, wrap } from '../wrap.ts'
 import { staticNodeList } from './collections.ts'
 import { reportException } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -30,8 +30,6 @@ export const enableMutationLog = (): void => {
     binding.setMutationLog(true)
   }
 }
-
-export const isLogging = (): boolean => logging
 
 export interface LiveRange {
   start: number
@@ -596,8 +594,6 @@ export const MutationRecord = {
   get_attributeNamespace: (_: Realm, self: Platform) => recordState(self).namespace,
   get_oldValue: (_: Realm, self: Platform) => recordState(self).oldValue,
 }
-
-export { realmOfNode }
 
 export function forgetObservedNodes(ids: Uint32Array): void {
   if (registrations.size === 0) {

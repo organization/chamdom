@@ -1,10 +1,10 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { DOCUMENT_TYPE_NODE, ELEMENT_NODE, binding } from '../native.ts'
+import { DOCUMENT_TYPE_NODE, binding } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { nodeId, wrap } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { fire } from './events.ts'
 import { isInert } from './focus.ts'
@@ -12,7 +12,7 @@ import { inputType, textareaValue, inputValue } from './forms.ts'
 import { hooks } from './hooks.ts'
 import { type LiveRange, rangeMoved } from './observers.ts'
 import { RangeImpl, comparePoints, createRange, nodeLength, stringify } from './range.ts'
-import { indexOf, isInclusiveAncestor, kindOf, parentOf, rootOf } from './tree.ts'
+import { indexOf, kindOf, parentOf, rootOf, shadowIncludingRoot } from './tree.ts'
 import { isHTMLName } from './html.ts'
 
 interface SelectionState {
@@ -145,14 +145,6 @@ function checkBoundary(R: Realm, node: number, offset: number): void {
   if (offset > nodeLength(node)) {
     throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
   }
-}
-
-function shadowIncludingRoot(node: number): number {
-  let root = rootOf(node)
-  for (let host = hooks.shadowHost(root); host !== 0; host = hooks.shadowHost(root)) {
-    root = rootOf(host)
-  }
-  return root
 }
 
 const inDocument = (state: SelectionState, node: number): boolean => shadowIncludingRoot(node) === state.document
@@ -378,11 +370,10 @@ export const Selection = {
     setRange(state, id, 0, id, nodeLength(id), 'forwards')
   },
   modify: () => {},
-  deleteFromDocument(R: Realm, self: Platform): void {
+  deleteFromDocument(_: Realm, self: Platform): void {
     const range = selectionState(self).range
     if (range !== null) {
       Reflect.apply(Reflect.get(range, 'deleteContents') as Function, range, [])
-      void R
     }
   },
   containsNode(_: Realm, self: Platform, node: object, allowPartial: boolean): boolean {
@@ -425,5 +416,3 @@ export const Selection = {
 }
 
 export const getSelection = (R: Realm, document: number): object | null => selectionFor(R, document)
-
-export { ELEMENT_NODE, isInclusiveAncestor, ownerDocumentOf }
