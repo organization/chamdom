@@ -441,7 +441,7 @@ function $pairIterator(name, pairs) {
         if (current === undefined) {
           throw new TypeError(`next called on an object that is not a ${name} iterator.`)
         }
-        const list = pairs(current.target)
+        const list = (current.list ??= pairs(current.target))
         if (current.index >= list.length) {
           return { value: undefined, done: true }
         }
@@ -456,7 +456,7 @@ function $pairIterator(name, pairs) {
   $defineProperty(prototype, $toStringTag, { value: `${name} Iterator`, configurable: true })
   return (target, kind) => {
     const iterator = $create(prototype)
-    state.set(iterator, { target, kind, index: 0 })
+    state.set(iterator, { target, kind, index: 0, list: undefined })
     return iterator
   }
 }
