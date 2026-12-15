@@ -117,8 +117,8 @@ import { fileImplementations } from './file.ts'
 import { webSocketImplementations } from './websocket.ts'
 import { xhrImplementations } from './xhr.ts'
 import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
-import { canvasAttributeChanged, canvasImplementations, createImageBitmap, forgetCanvases } from './canvas.ts'
-import { drawableImplementations, forgetDrawables, noteDrawableChange } from './drawable.ts'
+import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from './canvas.ts'
+import { drawableImplementations, noteDrawableChange } from './drawable.ts'
 import { tableImplementations } from './tables.ts'
 import { elementInternalsImplementations } from './element-internals.ts'
 import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
@@ -132,13 +132,12 @@ import {
 import { matrixImplementations } from './matrix.ts'
 import {
   HTMLImageElement,
-  forgetImages,
   imageAttributeChanged,
   imagesAdopted,
   pictureChildInserted,
   pictureChildRemoved,
 } from './image.ts'
-import { fontImplementations, forgetFonts } from './fonts.ts'
+import { fontImplementations } from './fonts.ts'
 import { typedOMImplementations } from './typed-om.ts'
 import { workletImplementations } from './worklet.ts'
 import { noteAttribute } from './states.ts'
@@ -1044,7 +1043,6 @@ function releaseDocuments(documents: number[]): void {
   forgetModal(documents)
   forgetAutofocus(documents)
   forgetPopovers(documents)
-  forgetFonts(documents)
   for (const document of documents) {
     focusedDocuments().delete(document)
     forgetSelection(document)
@@ -1060,9 +1058,6 @@ function releaseDocuments(documents: number[]): void {
   forgetFullscreen(released)
   forgetObservedNodes(released)
   forgetShadowNodes(released)
-  forgetCanvases(released)
-  forgetDrawables(released)
-  forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
   runDocumentsReleased(documents)
@@ -1080,9 +1075,6 @@ onNodesReleased((ids) => {
   forgetPastNames(ids)
   forgetObservedNodes(ids)
   forgetShadowNodes(ids)
-  forgetCanvases(ids)
-  forgetDrawables(ids)
-  forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)
   runNodesFreed(ids)

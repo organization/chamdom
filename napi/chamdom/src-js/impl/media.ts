@@ -7,19 +7,20 @@ import { NS_HTML, binding, elementLocalName, isConnected, namespaceOf } from '..
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { cancelBody, resourceBody, resourceHeader } from '../redirects.ts'
+import { cancelBody, resourceHeader } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { originOf, parseURL } from './document.ts'
+import { documentState, originOf, parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
 import { fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
-import { BlobImpl, hostBlobOf, resolveObjectURL } from './file.ts'
+import { BlobImpl, hostBlobOf } from './file.ts'
 import { metrics } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
-import { deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
+import { contentSize, deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
+import { onNodesFreed } from './release.ts'
 import { noteStateChange } from './states.ts'
+import { loadSubresource } from './subresource.ts'
 import {
   addResourceTextTracks,
   deactivateCues,
@@ -234,8 +235,14 @@ export function awaitStableState(steps: () => void): void {
 }
 
 export function provideStableState(): void {
-  for (let steps = stableStates.shift(); steps !== undefined; steps = stableStates.shift()) {
-    steps()
+  try {
+    for (let steps = stableStates.shift(); steps !== undefined; steps = stableStates.shift()) {
+      steps()
+    }
+  } finally {
+    if (stableStates.length > 0) {
+      queueMicrotask(provideStableState)
+    }
   }
 }
 
@@ -248,8 +255,9 @@ export function queueMediaTask(R: Realm, state: MediaState, steps: () => void, s
   queueTask(
     R,
     () => {
-      if (entry !== null) {
-        state.settles.splice(state.settles.indexOf(entry), 1)
+      const index = entry === null ? -1 : state.settles.indexOf(entry)
+      if (index !== -1) {
+        state.settles.splice(index, 1)
       }
       if (state.tasks === tasks) {
         steps()
@@ -300,6 +308,8 @@ const now = (): number => performance.now()
 
 const endOf = (state: MediaState): number => (Number.isNaN(state.duration) ? 0 : state.duration)
 
+const loops = (state: MediaState): boolean => hasAttribute(state, 'loop') && endOf(state) > 0
+
 const clampPosition = (state: MediaState, position: number): number => Math.min(Math.max(position, 0), endOf(state))
 
 export function currentPosition(state: MediaState): number {
@@ -314,7 +324,7 @@ function endedPlayback(state: MediaState, position = currentPosition(state)): bo
     return false
   }
   if (state.playbackRate >= 0) {
-    return position >= endOf(state) && !hasAttribute(state, 'loop')
+    return position >= endOf(state) && !loops(state)
   }
   return position <= 0
 }
@@ -395,7 +405,7 @@ function tick(R: Realm, state: MediaState): void {
 function reachedEnd(R: Realm, state: MediaState, forwards: boolean): void {
   stopClock(state)
   state.position = forwards ? endOf(state) : 0
-  if (forwards && hasAttribute(state, 'loop')) {
+  if (forwards && loops(state)) {
     seek(R, state, 0)
     return
   }
@@ -523,13 +533,10 @@ function setReadyState(R: Realm, state: MediaState, value: number): void {
 }
 
 function sandboxedAutomaticFeatures(id: number): boolean {
-  for (let R = realmOfNode(id); R.frame !== undefined; R = R.frame.parent) {
-    const sandbox = getAttributeValue(R.frame.element, 'sandbox')
-    if (sandbox !== null && !/(?:^|[\t\n\f\r ])allow-scripts(?:$|[\t\n\f\r ])/i.test(sandbox)) {
-      return true
-    }
-  }
-  return false
+  // HACK: a frame's initial about:blank document records no sandbox flags, so media inserted into it can autoplay
+  // even in a sandboxed iframe; recording the iframe's flags when openWindow creates that document would remove this.
+  const sandbox = documentState(ownerDocumentOf(id)).sandbox
+  return sandbox !== undefined && !sandbox.includes('allow-scripts')
 }
 
 const PLAYBACK_WHILE_NOT_VISIBLE = 'media-playback-while-not-visible'
@@ -561,8 +568,8 @@ const shown = (frame: number): boolean => {
     isBeingRendered(frame) &&
     binding.computedValue(frame, 'visibility') === 'visible' &&
     box !== null &&
-    box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3] > 0 &&
-    box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2] > 0
+    contentSize(box, 'width') > 0 &&
+    contentSize(box, 'height') > 0
   )
 }
 
@@ -596,21 +603,7 @@ async function fetchBytes(R: Realm, id: number, source: URL | object): Promise<U
   if (!(source instanceof URL)) {
     return new Uint8Array(await hostBlobOf(source).arrayBuffer())
   }
-  if (source.protocol === 'data:') {
-    return decodeDataUrl(source.href)?.bytes ?? null
-  }
-  if (source.protocol === 'blob:') {
-    const blob = resolveObjectURL(source.href)
-    return blob === undefined ? null : new Uint8Array(await blob.arrayBuffer())
-  }
-  const local = R.loadBinary?.(source.href)
-  if (local !== undefined && local !== null) {
-    return local
-  }
-  if (R.fetchResource === undefined || !R.loadSubresources || !/^https?:$/.test(source.protocol)) {
-    return null
-  }
-  return R.fetchResource(source.href, wrap(id), R.requests.signal).then(resourceBody, () => null)
+  return (await loadSubresource(R, source.href, id))?.body ?? null
 }
 
 function sourceFailure(R: Realm, state: MediaState): void {
@@ -687,10 +680,9 @@ function loadResource(R: Realm, state: MediaState, source: URL | object, failed:
   const start = (): void => {
     if (
       source instanceof URL &&
-      /^https?:$/.test(source.protocol) &&
+      !/^(?:data|blob):$/.test(source.protocol) &&
       R.fetchStream !== undefined &&
-      R.loadSubresources &&
-      R.loadBinary === undefined
+      R.loadSubresources
     ) {
       streamResource(R, state, source, failed)
       return
@@ -771,13 +763,16 @@ function streamResource(R: Realm, state: MediaState, url: URL, failed: () => voi
           return
         }
         waitForData()
-        chunks.push(chunk)
         state.received += chunk.length
+        if (info === null) {
+          chunks.push(chunk)
+        }
         if (info === null && state.received >= probed * 2) {
           probed = state.received
           const found = binding.mediaProbe(Buffer.concat(chunks))
           if (found.length >= 5 && found.join() === previous) {
             info = found
+            chunks.length = 0
             queueMediaTask(R, state, () => metadata(R, state, found))
           }
           previous = found.join()
@@ -1176,6 +1171,18 @@ export function mediaRemoved(node: number): void {
 }
 
 const parserOpen = new Set<MediaState>()
+
+onNodesFreed((ids) => {
+  if (parserOpen.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const state of parserOpen) {
+    if (freed.has(state.id)) {
+      parserOpen.delete(state)
+    }
+  }
+})
 
 export function mediaParserProgress(document: number, step: number): void {
   for (const state of parserOpen) {
