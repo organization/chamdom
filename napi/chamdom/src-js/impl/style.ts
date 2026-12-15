@@ -13,6 +13,7 @@ import { asciiLowercase, idOfSelf } from './node.ts'
 import { syncStates } from './states.ts'
 import { inTopLayer } from './popover.ts'
 import { baseURL, documentState, originOf, parseURL } from './document.ts'
+import { scheduleFontSync } from './fonts.ts'
 import { highlightRegistry, metrics } from './geometry.ts'
 import { rendersAsDropDown } from './forms.ts'
 import { selectPickerOf } from './picker.ts'
@@ -482,6 +483,7 @@ function reportSyntaxErrors(R: Realm | undefined, sheetText: string, errors: str
 
 export function updateStyleBlock(id: number): void {
   const document = ownerDocumentOf(id)
+  scheduleFontSync(document)
   const R = documentRealms[document]
   if (R?.onCSSError === undefined) {
     return

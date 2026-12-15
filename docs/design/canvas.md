@@ -98,7 +98,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Fonts
 
-- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets, and JavaScript loads each source in a queued task and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
+- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets. After a `<style>` or `<link>` sheet is applied, and whenever `document.fonts` or canvas text is used, JavaScript loads each source in a queued task (the window's `load` event waits for these loads) and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
 - A document whose `document.fonts` holds a loaded face gets its own copy of its window's font collection with those faces added. Other documents do not see them, `delete()` and `clear()` take a face out, and releasing the document frees its collection and its `@font-face` faces. A `FontFace` object's font data is freed when the object is garbage collected.
 - `document.fonts.ready` resolves when no font load is pending.
 
