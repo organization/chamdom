@@ -32,9 +32,11 @@ use taffy::{
     compute_oof_layout_for_area,
 };
 
+use super::pass::{Pass, place, taffy_id, to_physical};
+use super::query::containing_area;
+use super::scroll::is_scroll_container;
 use super::{
-    DocumentLayout, LayoutBox, Pass, border_box, box_transform, containing_area, content_size,
-    is_scroll_container, margin_box, place, relative_offset, taffy_id, to_physical,
+    DocumentLayout, LayoutBox, border_box, box_transform, content_size, margin_box, relative_offset,
 };
 use crate::select::ElementRef;
 use crate::tree::{NodeId, Tree};
