@@ -29,7 +29,7 @@ import {
 } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { collectionIds, collectionState, createCollection } from './collections.ts'
-import { GetElements, getAttributeValue, setAttributeValue } from './element.ts'
+import { GetElements, getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { eventImplementations } from './events.ts'
 import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
@@ -589,8 +589,7 @@ export const Document = {
     if (id === 0) {
       const state = attrState(impl)
       if (state.element !== 0) {
-        binding.removeAttributeNs(state.element, state.namespace, state.localName)
-        state.element = 0
+        removeAttributeValue(R, state.element, state.localName, state.namespace)
       }
       state.document = docOf(self)
       return node
