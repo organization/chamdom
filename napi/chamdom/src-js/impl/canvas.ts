@@ -22,7 +22,6 @@ import { parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
 
-const PATH_FLAG = 0x80000000
 const MAX_BITMAP_AREA = 268_435_456
 const COLOR_SPACES = ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear']
 
@@ -311,7 +310,7 @@ const placeholders = new Map<number, { realm: Realm; state: OffscreenState }>()
 
 export function commitPlaceholders(R: Realm): void {
   for (const [id, { realm, state }] of placeholders) {
-    if (realm !== R || state.detached) {
+    if (realm !== R) {
       continue
     }
     if (canvasWidth(id) !== state.width) {
@@ -378,7 +377,6 @@ const HTMLCanvasElement = {
       height: canvasHeight(id),
       context: null,
       handle: 0,
-      detached: false,
       placeholder: id,
     }
     const offscreen = create(R, IFACE.OffscreenCanvas, OffscreenImpl, [state])
@@ -651,9 +649,6 @@ function imageSource(R: Realm, image: unknown): ImageSource | null {
   const offscreen = implOf(image, IFACE.OffscreenCanvas)
   if (offscreen !== null) {
     const state = offscreenState(offscreen)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (state.width === 0 || state.height === 0) {
       throw domException(R, 'InvalidStateError', 'The canvas has no pixels.')
     }
@@ -682,7 +677,6 @@ interface OffscreenState {
   height: number
   context: object | null
   handle: number
-  detached: boolean
   placeholder?: number
 }
 
@@ -733,37 +727,22 @@ function resizeOffscreen(state: OffscreenState): void {
 
 const OffscreenCanvas = {
   construct(R: Realm, newTarget: Function, width: number, height: number): object {
-    return create(
-      R,
-      IFACE.OffscreenCanvas,
-      OffscreenImpl,
-      [{ width, height, context: null, handle: 0, detached: false }],
-      newTarget,
-    )
+    return create(R, IFACE.OffscreenCanvas, OffscreenImpl, [{ width, height, context: null, handle: 0 }], newTarget)
   },
   get_width: (_: Realm, self: Platform) => offscreenState(self).width,
   set_width(R: Realm, self: Platform, value: number): void {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     state.width = value
     resizeOffscreen(state)
   },
   get_height: (_: Realm, self: Platform) => offscreenState(self).height,
   set_height(R: Realm, self: Platform, value: number): void {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     state.height = value
     resizeOffscreen(state)
   },
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (!['2d', 'webgl', 'webgl2', 'webgpu', 'bitmaprenderer'].includes(contextId)) {
       throw typeError(R, `'${contextId}' is not a valid context type.`)
     }
@@ -786,9 +765,6 @@ const OffscreenCanvas = {
   },
   transferToImageBitmap(R: Realm, self: Platform): object {
     const state = offscreenState(self)
-    if (state.detached) {
-      throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.')
-    }
     if (state.context === null) {
       throw domException(R, 'InvalidStateError', 'The OffscreenCanvas has no rendering context.')
     }
@@ -800,10 +776,6 @@ const OffscreenCanvas = {
   convertToBlob(R: Realm, self: Platform): Promise<object> {
     const state = offscreenState(self)
     return new R.intrinsics.Promise((resolve, reject) => {
-      if (state.detached) {
-        reject(domException(R, 'InvalidStateError', 'The OffscreenCanvas has been detached.'))
-        return
-      }
       if (state.width === 0 || state.height === 0) {
         reject(domException(R, 'IndexSizeError', 'The canvas has no pixels.'))
         return
