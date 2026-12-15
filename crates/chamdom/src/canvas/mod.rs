@@ -701,6 +701,33 @@ impl Bitmap {
     }
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn overlap(
+    (canvas_width, canvas_height): (u16, u16),
+    (x, y): (i64, i64),
+    (left, top, width, height): (i64, i64, i64, i64),
+    stride: u32,
+) -> impl Iterator<Item = (usize, usize)> {
+    let canvas_width = i64::from(canvas_width);
+    let columns = left.max(x.saturating_neg())
+        ..left
+            .saturating_add(width)
+            .min(canvas_width.saturating_sub(x));
+    let rows = top.max(y.saturating_neg())
+        ..top
+            .saturating_add(height)
+            .min(i64::from(canvas_height).saturating_sub(y));
+    let stride = i64::from(stride);
+    rows.flat_map(move |row| {
+        columns.clone().map(move |column| {
+            (
+                (row * stride + column) as usize,
+                ((y + row) * canvas_width + x + column) as usize,
+            )
+        })
+    })
+}
+
 fn render_context(width: u16, height: u16) -> RenderContext {
     RenderContext::new(width.max(1), height.max(1))
 }
@@ -1633,38 +1660,40 @@ impl Context2D {
         outline.winding(local) != 0 || on_edge(&outline, local)
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn read_float(&mut self, (x, y): (i64, i64), width: u32, profile: &Profile, out: &mut [f32]) {
+    fn read_float(&mut self, origin: (i64, i64), width: u32, profile: &Profile, out: &mut [f32]) {
         self.flush();
-        let canvas_width = i64::from(self.width);
-        let canvas_height = i64::from(self.height);
         let conversion = profile::Conversion::new(&self.profile, profile);
-        let rows = out.as_chunks_mut::<4>().0.chunks_mut(width as usize);
-        for (source_y, line) in (y..).zip(rows) {
-            for (source_x, target) in (x..).zip(line) {
-                if source_x < 0
-                    || source_y < 0
-                    || source_x >= canvas_width
-                    || source_y >= canvas_height
-                {
-                    *target = [0.0; 4];
-                    continue;
-                }
-                let index = (source_y * canvas_width + source_x) as usize;
-                let pixel = match &self.float {
-                    Some(float) => image::unpremultiply_f32(float[index]),
-                    None => image::unpremultiply(self.bitmap.data()[index])
-                        .map(|channel| f32::from(channel) / 255.0),
-                };
-                let [red, green, blue, alpha] = pixel;
-                let [red, green, blue] = conversion
-                    .as_ref()
-                    .map_or([red, green, blue], |conversion| {
-                        conversion.rgb_f32([red, green, blue])
-                    });
-                *target = [red, green, blue, alpha];
-            }
+        let out = out.as_chunks_mut::<4>().0;
+        out.fill([0.0; 4]);
+        for (target, source) in self.read_overlap(origin, width, out.len()) {
+            let [red, green, blue, alpha] = match &self.float {
+                Some(float) => image::unpremultiply_f32(float[source]),
+                None => image::unpremultiply(self.bitmap.data()[source])
+                    .map(|channel| f32::from(channel) / 255.0),
+            };
+            let [red, green, blue] = conversion
+                .as_ref()
+                .map_or([red, green, blue], |conversion| {
+                    conversion.rgb_f32([red, green, blue])
+                });
+            out[target] = [red, green, blue, alpha];
         }
+    }
+
+    fn read_overlap(
+        &self,
+        origin: (i64, i64),
+        width: u32,
+        pixels: usize,
+    ) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let rows = pixels.checked_div(width as usize).unwrap_or(0);
+        let area = (
+            0,
+            0,
+            i64::from(width),
+            i64::try_from(rows).unwrap_or(i64::MAX),
+        );
+        overlap((self.width, self.height), origin, area, width)
     }
 
     pub fn get_image_data_f32(
@@ -1677,46 +1706,32 @@ impl Context2D {
         self.read_float(origin, width, profile, out);
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn get_image_data(
         &mut self,
-        (x, y): (i64, i64),
+        origin: (i64, i64),
         width: u32,
         profile: &Profile,
         out: &mut [u8],
     ) {
         if self.float.is_some() {
             let mut float = vec![0.0; out.len()];
-            self.read_float((x, y), width, profile, &mut float);
+            self.read_float(origin, width, profile, &mut float);
             for (target, value) in out.iter_mut().zip(float) {
                 *target = color::channel(value);
             }
             return;
         }
         self.flush();
-        let canvas_width = i64::from(self.width);
-        let canvas_height = i64::from(self.height);
-        let pixels = self.bitmap.data();
-        let rows = out.as_chunks_mut::<4>().0.chunks_mut(width as usize);
-        for (source_y, line) in (y..).zip(rows) {
-            for (source_x, target) in (x..).zip(line) {
-                *target = if source_x < 0
-                    || source_y < 0
-                    || source_x >= canvas_width
-                    || source_y >= canvas_height
-                {
-                    [0; 4]
-                } else {
-                    image::unpremultiply(pixels[(source_y * canvas_width + source_x) as usize])
-                };
-            }
+        let pixels = out.as_chunks_mut::<4>().0;
+        pixels.fill([0; 4]);
+        for (target, source) in self.read_overlap(origin, width, pixels.len()) {
+            pixels[target] = image::unpremultiply(self.bitmap.data()[source]);
         }
         if let Some(conversion) = profile::Conversion::new(&self.profile, profile) {
             conversion.rgba(out);
         }
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn put_image_data_f32(
         &mut self,
         data: &[f32],
@@ -1726,52 +1741,28 @@ impl Context2D {
         dirty: (i64, i64, i64, i64),
     ) {
         self.flush();
-        let (dx, dy) = origin;
-        let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
-        let canvas_width = i64::from(self.width);
-        let canvas_height = i64::from(self.height);
-        let stride = i64::from(data_width);
         let conversion = profile::Conversion::new(profile, &self.profile);
-        for row in dirty_y..dirty_y + dirty_height {
-            for column in dirty_x..dirty_x + dirty_width {
-                let target_x = dx + column;
-                let target_y = dy + row;
-                if target_x < 0
-                    || target_y < 0
-                    || target_x >= canvas_width
-                    || target_y >= canvas_height
-                {
-                    continue;
-                }
-                let offset = ((row * stride + column) * 4) as usize;
-                let Some(&[red, green, blue, alpha]) = data.get(offset..offset + 4) else {
-                    continue;
-                };
-                let [red, green, blue] = conversion
-                    .as_ref()
-                    .map_or([red, green, blue], |conversion| {
-                        conversion.rgb_f32([red, green, blue])
-                    });
-                let index = (target_y * canvas_width + target_x) as usize;
-                match &mut self.float {
-                    Some(float) => {
-                        float[index] = image::premultiply_f32([red, green, blue, alpha]);
-                    }
-                    None => {
-                        self.bitmap.data_mut()[index] =
-                            image::premultiply([red, green, blue, alpha].map(color::channel));
-                    }
+        let data = data.as_chunks::<4>().0;
+        for (source, target) in overlap((self.width, self.height), origin, dirty, data_width) {
+            let Some(&[red, green, blue, alpha]) = data.get(source) else {
+                continue;
+            };
+            let [red, green, blue] = conversion
+                .as_ref()
+                .map_or([red, green, blue], |conversion| {
+                    conversion.rgb_f32([red, green, blue])
+                });
+            match &mut self.float {
+                Some(float) => float[target] = image::premultiply_f32([red, green, blue, alpha]),
+                None => {
+                    self.bitmap.data_mut()[target] =
+                        image::premultiply([red, green, blue, alpha].map(color::channel));
                 }
             }
         }
-        self.blank = false;
-        self.generation = self.generation.wrapping_add(1);
-        if self.opaque {
-            self.force_opaque();
-        }
+        self.written();
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn put_image_data(
         &mut self,
         data: &[u8],
@@ -1786,37 +1777,24 @@ impl Context2D {
             return;
         }
         self.flush();
-        let (dx, dy) = origin;
-        let (dirty_x, dirty_y, dirty_width, dirty_height) = dirty;
-        let canvas_width = i64::from(self.width);
-        let canvas_height = i64::from(self.height);
-        let stride = i64::from(data_width);
         let conversion = profile::Conversion::new(profile, &self.profile);
+        let data = data.as_chunks::<4>().0;
         let pixels = self.bitmap.data_mut();
-        for row in dirty_y..dirty_y + dirty_height {
-            for column in dirty_x..dirty_x + dirty_width {
-                let target_x = dx + column;
-                let target_y = dy + row;
-                if target_x < 0
-                    || target_y < 0
-                    || target_x >= canvas_width
-                    || target_y >= canvas_height
-                {
-                    continue;
-                }
-                let offset = ((row * stride + column) * 4) as usize;
-                let Some(&[red, green, blue, alpha]) = data.get(offset..offset + 4) else {
-                    continue;
-                };
-                let [red, green, blue] = conversion
-                    .as_ref()
-                    .map_or([red, green, blue], |conversion| {
-                        conversion.rgb([red, green, blue])
-                    });
-                pixels[(target_y * canvas_width + target_x) as usize] =
-                    image::premultiply([red, green, blue, alpha]);
-            }
+        for (source, target) in overlap((self.width, self.height), origin, dirty, data_width) {
+            let Some(&[red, green, blue, alpha]) = data.get(source) else {
+                continue;
+            };
+            let [red, green, blue] = conversion
+                .as_ref()
+                .map_or([red, green, blue], |conversion| {
+                    conversion.rgb([red, green, blue])
+                });
+            pixels[target] = image::premultiply([red, green, blue, alpha]);
         }
+        self.written();
+    }
+
+    fn written(&mut self) {
         self.blank = false;
         self.generation = self.generation.wrapping_add(1);
         if self.opaque {
