@@ -148,7 +148,6 @@ function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, s
   if (offset > nodeLength(node)) {
     throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
   }
-  state.keep = retain(node)
   if (start) {
     if (rootOfRange(state) !== rootOf(node) || comparePoints(node, offset, state.end, state.endOffset) === AFTER) {
       state.end = node
@@ -633,12 +632,14 @@ export const Range = {
   cloneRange(R: Realm, self: Platform): object {
     const state = rangeState(self)
     const clone = createRange(R, ownerDocumentOf(state.start))
-    Object.assign(rangeState(Platform.unwrap(clone)!), {
+    const cloned = rangeState(Platform.unwrap(clone)!)
+    Object.assign(cloned, {
       start: state.start,
       startOffset: state.startOffset,
       end: state.end,
       endOffset: state.endOffset,
     })
+    rangeMoved(cloned)
     return clone
   },
   detach: () => {},
