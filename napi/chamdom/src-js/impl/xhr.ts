@@ -15,7 +15,7 @@ import { baseURL, documentState } from './document.ts'
 import { contentTypeOf, decodeDataUrl, httpCookies } from './fetch.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { fire, objectOf } from './events.ts'
-import { formDataEntries } from './forms.ts'
+import { formDataEntries } from './submission.ts'
 import { queueTask } from './window.ts'
 import { MAX_REDIRECTS, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
 

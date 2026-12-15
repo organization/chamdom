@@ -193,21 +193,23 @@ import {
   activationBehavior,
   cloneControlState,
   controlAttributeChanged,
-  flushSelectedContent,
-  forgetSubmissionValues,
   formImplementations,
   hasActivationBehavior,
   isDisabledFormControl,
   legacyCanceledActivation,
   legacyPreActivation,
-  selectedContentInserted,
   radiosInserted,
   forgetPastNames,
-  selectedContentMoved,
-  selectedContentRemoved,
   setLabelClick,
   setWrapperLookup,
 } from './forms.ts'
+import {
+  flushSelectedContent,
+  selectedContentInserted,
+  selectedContentMoved,
+  selectedContentRemoved,
+} from './select.ts'
+import { forgetSubmissionValues } from './submission.ts'
 import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
 import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'

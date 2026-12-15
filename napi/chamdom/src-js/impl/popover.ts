@@ -42,19 +42,10 @@ import {
 } from './focus.ts'
 import { attrAssociatedElement, setExplicit } from './aria.ts'
 import { embeddedImplementations } from './embedded.ts'
-import {
-  checkRadio,
-  formOwner,
-  inputType,
-  implicitSubmission,
-  isDisabled,
-  isSteppable,
-  isSubmitButton,
-  nextRadio,
-  noteUserInput,
-  stepControl,
-  stepSelect,
-} from './forms.ts'
+import { checkRadio, formOwner, isDisabled, nextRadio, noteUserInput } from './forms.ts'
+import { inputType, isSteppable, stepControl } from './input-types.ts'
+import { implicitSubmission, isSubmitButton } from './submission.ts'
+import { stepSelect } from './select.ts'
 import { keyboardScroll, metrics, paddingOrigin, scrollByPage, viewportRect } from './geometry.ts'
 import { enableMutationLog } from './observers.ts'
 import { pointerSelection } from './selection.ts'
