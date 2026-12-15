@@ -483,7 +483,7 @@ export function inputValue(id: number): string {
   }
 }
 
-export function setInputValue(R: Realm, id: number, value: string, user = false): void {
+export function setInputValue(R: Realm, id: number, value: string): void {
   const type = inputType(id)
   switch (valueMode(type)) {
     case 'default':
@@ -501,7 +501,7 @@ export function setInputValue(R: Realm, id: number, value: string, user = false)
       const old = inputValue(id)
       state.value = sanitize(type, value, id)
       state.dirtyValue = true
-      state.userEdited = user
+      state.userEdited = false
       if (old !== state.value) {
         state.selectionStart = state.value.length
         state.selectionEnd = state.value.length
@@ -1593,6 +1593,9 @@ function setRangeText(
 ): void {
   const state = selectionTarget(R, id)
   const value = controlValue(id)
+  if (isHTML(id, 'textarea')) {
+    replacement = normalizeNewlines(replacement)
+  }
   let rangeStart = start ?? state.selectionStart
   let rangeEnd = end ?? state.selectionEnd
   if (start !== undefined && end !== undefined && start > end) {
@@ -2203,7 +2206,7 @@ function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
         submitter === form
           ? null
           : isHTML(submitter, 'input') && inputType(submitter) === 'image'
-            ? '0,0'
+            ? (selectedCoordinates.get(submitter) ?? [0, 0]).join(',')
             : getAttributeValue(submitter, 'value')
       closeDialog(R, dialog, result, 0)
     }
