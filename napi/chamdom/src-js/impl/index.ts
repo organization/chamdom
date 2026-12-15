@@ -147,7 +147,6 @@ import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscre
 import {
   HTMLDialogElement,
   forgetModal,
-  forgetOpenElements,
   openElementAttributeChanged,
   noteInsertedNode,
   noteRemovedNode,
@@ -157,7 +156,6 @@ import {
   forgetPopovers,
   hideRemovedPopovers,
   popoverAttributeChanged,
-  elementReferenceChanged,
   interestAttributeChanged,
   invokerActivation,
   pointerRemoved,
@@ -413,7 +411,6 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   } else if (namespace === null && localName === 'inert' && value !== null) {
     inertFixup(id)
   } else if (namespace === null) {
-    elementReferenceChanged(id, localName)
     ariaReferenceChanged(id, localName)
     if ((localName === 'interestfor' || localName === 'id') && oldValue !== value) {
       interestAttributeChanged(id, localName)
@@ -1091,7 +1088,6 @@ function releaseDocuments(documents: number[]): void {
   forgetCapabilities(released)
   forgetPickers(released)
   forgetPastNames(released)
-  forgetOpenElements(released)
   forgetFullscreen(documents)
   forgetFullscreen(released)
   forgetObservedNodes(released)

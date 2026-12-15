@@ -30,6 +30,7 @@ import {
   stampTopLayer,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
+import { onNodesFreed } from './release.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 
 interface ToggleTracker {
@@ -141,13 +142,15 @@ function queueToggle(id: number, oldState: string, newState: string, source: num
   const tracker: ToggleTracker = { oldState, cancelled: false }
   state.toggle = tracker
   const R = realmOfNode(id)
+  const target = wrap(id)!
+  const sourceObject = wrapOrNull(source)
   hooks.setTimeout(
     R,
     () => {
       if (tracker.cancelled) {
         return
       }
-      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: wrapOrNull(source) }, IFACE.ToggleEvent)
+      fire(R, target, 'toggle', { oldState, newState, source: sourceObject }, IFACE.ToggleEvent)
       if (state.toggle === tracker) {
         state.toggle = null
       }
@@ -270,7 +273,8 @@ export function closeDialog(R: Realm, id: number, result: string | null, source:
       focus(realmOfNode(element), element, {})
     }
   }
-  hooks.setTimeout(R, () => fire(R, wrap(id)!, 'close'), 0)
+  const target = wrap(id)!
+  hooks.setTimeout(R, () => fire(R, target, 'close'), 0)
 }
 
 export function requestCloseDialog(id: number, returnValue: string | null, source: number): void {
@@ -354,13 +358,14 @@ function queueDetailsToggle(id: number, oldState: string, newState: string): voi
   const tracker: ToggleTracker = { oldState, cancelled: false }
   detailsToggles.set(id, tracker)
   const R = realmOfNode(id)
+  const target = wrap(id)!
   hooks.setTimeout(
     R,
     () => {
       if (tracker.cancelled) {
         return
       }
-      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: null }, IFACE.ToggleEvent)
+      fire(R, target, 'toggle', { oldState, newState, source: null }, IFACE.ToggleEvent)
       if (detailsToggles.get(id) === tracker) {
         detailsToggles.set(id, null)
       }
@@ -438,14 +443,24 @@ export function openElementAttributeChanged(
   }
 }
 
-export function forgetOpenElements(ids: Iterable<number>): void {
-  if (dialogs.size !== 0 || detailsToggles.size !== 0) {
-    for (const id of ids) {
-      dialogs.delete(id)
-      detailsToggles.delete(id)
+onNodesFreed((ids) => {
+  if (dialogs.size === 0 && detailsToggles.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const id of freed) {
+    dialogs.delete(id)
+    detailsToggles.delete(id)
+  }
+  for (const state of dialogs.values()) {
+    if (freed.has(state.previous)) {
+      state.previous = 0
+    }
+    if (freed.has(state.requestCloseSource)) {
+      state.requestCloseSource = 0
     }
   }
-}
+})
 
 const WATCHED_MARKUP = /<(dialog|details)[\s/>]|\sautofocus/i
 
