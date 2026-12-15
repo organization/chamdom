@@ -3148,7 +3148,8 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
       return showPickerIfApplicable(id)
     }
     if (type === 'checkbox' || type === 'radio') {
-      if (connected && !unchangedRadios.delete(id)) {
+      const unchanged = unchangedRadios.delete(id)
+      if (connected && !unchanged) {
         fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
         fire(R, wrap(id)!, 'change', { bubbles: true })
       }
