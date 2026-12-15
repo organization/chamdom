@@ -333,6 +333,13 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   return window
 }
 
+function frameSandbox(element: number): string[] | undefined {
+  const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
+  const own = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
+  const inherited = documentState(ownerDocumentOf(element)).sandbox
+  return inherited === undefined ? own : (own?.filter((token) => inherited.includes(token)) ?? inherited)
+}
+
 function openWindow(
   options: WindowOptions,
   frame: Realm['frame'],
@@ -385,6 +392,9 @@ function openWindow(
     xml ? IFACE.XMLDocument : undefined,
   )
   documentState(document).browsingContext = true
+  if (frame !== undefined) {
+    documentState(document).sandbox = frameSandbox(frame.element)
+  }
   R.document = document
   const width = options.width ?? 1024
   const height = options.height ?? 768
@@ -643,10 +653,7 @@ function navigateFrame(
   const element = R.frame?.element ?? 0
   const source = element === 0 ? R.auxiliary!.creator : ownerDocumentOf(element)
   const parent = documentState(source)
-  const sandbox = element !== 0 && elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null
-  const own = sandbox === null ? undefined : asciiLowercase(sandbox).split(/[\t\n\f\r ]+/)
-  const inherited = element === 0 ? R.auxiliary!.sandbox : parent.sandbox
-  const sandboxFlags = inherited === undefined ? own : (own?.filter((token) => inherited.includes(token)) ?? inherited)
+  const sandboxFlags = element === 0 ? R.auxiliary!.sandbox : frameSandbox(element)
   const inherits = url === 'about:srcdoc' || /^about:blank(?:[?#]|$)/.test(url)
   const origin = new URL(url).origin
   const { text: html, encoding } =
