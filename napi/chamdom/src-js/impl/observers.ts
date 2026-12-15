@@ -285,13 +285,14 @@ interface ObserverState {
   callback: Function
   queue: object[]
   nodes: Set<number>
+  order: number
 }
 
 export class MutationObserverImpl extends StateImpl<ObserverState> {}
 
 const registrations = new Map<number, Registration[]>()
-const observers = new Set<MutationObserverImpl>()
 const pending = new Set<MutationObserverImpl>()
+let created = 0
 let observedTargets = 0
 let microtaskQueued = false
 
@@ -441,28 +442,36 @@ export function queueObserverMicrotask(): void {
   queueMicrotask(notifyObservers)
 }
 
+function dropRegistrations(observer: MutationObserverImpl, keep: (registered: Registration) => boolean): void {
+  const nodes = observerState(observer).nodes
+  for (const node of nodes) {
+    const list = registrations.get(node)
+    if (list === undefined) {
+      nodes.delete(node)
+      continue
+    }
+    const kept = list.filter(keep)
+    if (kept.length === 0) {
+      registrations.delete(node)
+      observedTargets--
+    } else if (kept.length !== list.length) {
+      registrations.set(node, kept)
+    }
+    if (!kept.some((registered) => registered.observer === observer)) {
+      nodes.delete(node)
+    }
+  }
+}
+
 function notifyObservers(): void {
   microtaskQueued = false
-  const notifySet = [...observers].filter((observer) => pending.has(observer))
+  const notifySet = [...pending].sort((a, b) => observerState(a).order - observerState(b).order)
   pending.clear()
   const signalSet = hooks.takeSignalSlots()
   for (const observer of notifySet) {
     const state = observerState(observer)
     const records = state.queue.splice(0)
-    for (const node of state.nodes) {
-      const list = registrations.get(node)
-      if (list !== undefined) {
-        const kept = list.filter((registered) => registered.observer !== observer || registered.source === null)
-        if (kept.length !== list.length) {
-          if (kept.length === 0) {
-            registrations.delete(node)
-            observedTargets--
-          } else {
-            registrations.set(node, kept)
-          }
-        }
-      }
-    }
+    dropRegistrations(observer, (registered) => registered.observer !== observer || registered.source === null)
     if (records.length > 0) {
       const object = proxyOf(observer)
       try {
@@ -477,15 +486,13 @@ function notifyObservers(): void {
 
 export const MutationObserver = {
   construct(R: Realm, newTarget: Function, callback: Function): object {
-    const observer = create(
+    return create(
       R,
       IFACE.MutationObserver,
       MutationObserverImpl,
-      [{ realm: R, callback, queue: [], nodes: new Set() }],
+      [{ realm: R, callback, queue: [], nodes: new Set(), order: created++ }],
       newTarget,
     )
-    observers.add(observer as MutationObserverImpl)
-    return observer
   },
   observe(R: Realm, self: Platform, target: object, init: Partial<ObserverOptions>): void {
     enableMutationLog()
@@ -540,15 +547,7 @@ export const MutationObserver = {
     }
     const existing = list.find((registered) => registered.observer === observer && registered.source === null)
     if (existing !== undefined) {
-      for (const node of state.nodes) {
-        const nodeList = registrations.get(node)
-        if (nodeList !== undefined) {
-          registrations.set(
-            node,
-            nodeList.filter((registered) => registered.source !== existing),
-          )
-        }
-      }
+      dropRegistrations(observer, (registered) => registered.source !== existing)
       existing.options = normalized
     } else {
       list.push({ observer, options: normalized, source: null })
@@ -557,21 +556,8 @@ export const MutationObserver = {
   },
   disconnect(_: Realm, self: Platform): void {
     const observer = self as MutationObserverImpl
-    const state = observerState(observer)
-    for (const node of state.nodes) {
-      const list = registrations.get(node)
-      if (list !== undefined) {
-        const kept = list.filter((registered) => registered.observer !== observer)
-        if (kept.length === 0) {
-          registrations.delete(node)
-          observedTargets--
-        } else {
-          registrations.set(node, kept)
-        }
-      }
-    }
-    state.nodes.clear()
-    state.queue.length = 0
+    dropRegistrations(observer, (registered) => registered.observer !== observer)
+    observerState(observer).queue.length = 0
   },
   takeRecords: (_: Realm, self: Platform) => observerState(self).queue.splice(0),
 }
@@ -606,8 +592,13 @@ export function forgetObservedNodes(ids: Uint32Array): void {
     return
   }
   for (const id of ids) {
-    if (registrations.delete(id)) {
+    const list = registrations.get(id)
+    if (list !== undefined) {
+      registrations.delete(id)
       observedTargets--
+      for (const registered of list) {
+        observerState(registered.observer).nodes.delete(id)
+      }
     }
   }
 }
