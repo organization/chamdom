@@ -1,4 +1,4 @@
-import { ELEMENT_NODE, binding, elementLocalName, treeVersion } from '../native.ts'
+import { ELEMENT_NODE, binding, elementLocalName, isHTMLElement, treeVersion } from '../native.ts'
 import { ownerDocumentOf } from '../wrap.ts'
 import { documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
@@ -9,6 +9,7 @@ import { contentEditable } from './html.ts'
 import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { enableMutationLog } from './observers.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import {
   flatParent as flatTreeParent,
@@ -19,7 +20,7 @@ import {
   isPopoverOpen,
   showingPopovers,
 } from './popover.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { forEachDescendant, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
@@ -42,6 +43,8 @@ const INTEREST_SOURCE = 2n ** 62n
 const INTEREST_TARGET = 2n ** 63n
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress,audio,video'
+const STATEFUL = `${SELECTOR},[contenteditable]`
+const CONTENT_STATES = new Set(['datalist', 'fieldset', 'optgroup', 'option', 'select', 'textarea'])
 
 const STATE_ATTRIBUTES = new Set([
   'checked',
@@ -76,6 +79,8 @@ const STATE_ATTRIBUTES = new Set([
 ])
 
 let stateChanges = 0
+let treeChanges = 0
+let checkingTree = false
 
 function mediaBits(id: number): bigint {
   const { paused, seeking, buffering, stalled, muted } = mediaFlags(id)
@@ -98,12 +103,48 @@ export function noteStateChange(): void {
   stateChanges++
 }
 
+function changesStates(node: number, parent: number): boolean {
+  if (
+    kindOf(node) === ELEMENT_NODE &&
+    (binding.matches(node, STATEFUL) === 1 || binding.querySelector(node, STATEFUL) > 0)
+  ) {
+    return true
+  }
+  for (const id of formAssociatedCustomElements()) {
+    if (isInclusiveAncestor(node, id)) {
+      return true
+    }
+  }
+  if (parent === 0) {
+    return false
+  }
+  for (let ancestor = parent; ancestor !== 0; ancestor = parentOf(ancestor)) {
+    if (
+      kindOf(ancestor) === ELEMENT_NODE &&
+      ((isHTMLElement(ancestor) && CONTENT_STATES.has(elementLocalName(ancestor))) ||
+        getAttributeValue(ancestor, 'contenteditable') !== null)
+    ) {
+      return true
+    }
+  }
+  return hooks.designMode(ownerDocumentOf(parent))
+}
+
+export function noteTreeChange(node: number, parent: number): void {
+  if (checkingTree && changesStates(node, parent)) {
+    treeChanges++
+    checkingTree = false
+  }
+}
+
 interface Synced {
   tree: number
+  treeChanges: number
   changes: number
   forms: number
   focus: number
   modal: number
+  target: number
   targets: Set<number>
 }
 
@@ -238,7 +279,17 @@ export function syncStates(context: number): void {
   if (current(previous)) {
     return
   }
-  syncSelectPickers(root)
+  enableMutationLog()
+  const rescan =
+    previous === undefined ||
+    previous.treeChanges !== treeChanges ||
+    previous.changes !== stateChanges ||
+    previous.forms !== formStatesVersion() ||
+    previous.focus !== focusVersion() ||
+    previous.modal !== modalVersion()
+  if (rescan) {
+    syncSelectPickers(root)
+  }
   const document = ownerDocumentOf(root)
   const designMode = hooks.designMode(document)
   const url = documentState(document).url
@@ -256,7 +307,7 @@ export function syncStates(context: number): void {
       break
     }
   }
-  const targets = stateTargets(root, designMode)
+  const targets = rescan ? stateTargets(root, designMode) : new Set<number>()
   const isEditingHost = editability()
   const active = activeElements()
   for (const id of [...focusTargets, ...chain, ...focusHosts, ...active]) {
@@ -297,9 +348,13 @@ export function syncStates(context: number): void {
   if (target !== 0) {
     targets.add(target)
   }
-  const updated = new Set(targets)
-  for (const id of previous?.targets ?? []) {
-    targets.add(id)
+  const updated = rescan ? new Set(targets) : previous.targets
+  if (rescan) {
+    for (const id of previous?.targets ?? []) {
+      targets.add(id)
+    }
+  } else if (previous.target !== 0) {
+    targets.add(previous.target)
   }
   for (const id of targets) {
     if (kindOf(id) !== ELEMENT_NODE) {
@@ -358,8 +413,11 @@ export function syncStates(context: number): void {
   if (synced.size > 1024) {
     synced.clear()
   }
+  checkingTree = true
   synced.set(root, {
     tree: treeVersion(),
+    treeChanges,
+    target,
     changes: stateChanges,
     forms: formStatesVersion(),
     focus: focusVersion(),
