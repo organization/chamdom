@@ -1,5 +1,3 @@
-import { inflateSync } from 'node:zlib'
-
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import { attributeVersion, binding, treeVersion } from '../native.ts'
@@ -181,7 +179,7 @@ function sfntOf(bytes: Uint8Array): Uint8Array | null {
     const raw = bytes.subarray(offset, offset + compressed)
     let data: Uint8Array
     try {
-      data = compressed < length ? inflateSync(raw) : raw
+      data = compressed < length ? process.getBuiltinModule('node:zlib').inflateSync(raw) : raw
     } catch {
       return null
     }

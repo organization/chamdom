@@ -1,5 +1,4 @@
 import { type BlobPart, Blob as HostBlob } from 'node:buffer'
-import { randomBytes } from 'node:crypto'
 
 import { encodingName } from '../encoding.ts'
 import { binding } from '../native.ts'
@@ -55,7 +54,8 @@ export const textPlain = (entries: Entry[], encoding: string): Uint8Array =>
 
 const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
 
-export const formBoundary = (): string => `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
+export const formBoundary = (): string =>
+  `----chamdomFormBoundary${process.getBuiltinModule('node:crypto').randomBytes(12).toString('hex')}`
 
 export function multipartBlob(entries: Entry[], encoding: string, boundary: string): HostBlob {
   const parts: BlobPart[] = []
