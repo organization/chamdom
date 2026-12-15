@@ -1,5 +1,7 @@
 import { documentState } from '../impl/document.ts'
-import { nodeId } from '../wrap.ts'
+import { clearTimers, pendingTimers, setDocumentURL } from '../impl/window.ts'
+import { EventTargetStateImpl, type WindowImpl, type WindowState } from '../objects.ts'
+import { Platform } from '../platform.ts'
 import { closeChamdomWindow, createWindow } from '../window.ts'
 
 type ChamdomWindow = Window & typeof globalThis
@@ -21,6 +23,12 @@ export interface DetachedWindowAPI {
   setURL(url: string): void
 }
 
+const settled = (state: WindowState): boolean =>
+  state.closed ||
+  (pendingTimers(state) === 0 &&
+    documentState(state.document).readyState === 'complete' &&
+    documentState(state.document).loadDelay === 0)
+
 function openWindow(options: WindowOptions): ChamdomWindow {
   const window = createWindow({
     url: options.url,
@@ -30,13 +38,26 @@ function openWindow(options: WindowOptions): ChamdomWindow {
     userAgent: options.settings?.navigator?.userAgent,
     urlOnlyNavigation: true,
   })
+  const state = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl)
   const happyDOM: DetachedWindowAPI = {
     close: async () => closeChamdomWindow(window),
-    abort: async () => {},
-    waitUntilComplete: () => new Promise((resolve) => setTimeout(resolve)),
-    setURL: (url) => {
-      documentState(nodeId(window.document)).url = new URL(url).href
+    abort: async () => {
+      state.realm.requests.abort()
+      state.realm.requests = new AbortController()
+      clearTimers(state)
     },
+    waitUntilComplete: () =>
+      new Promise((resolve) => {
+        const check = (): void => {
+          if (settled(state)) {
+            resolve()
+          } else {
+            setTimeout(check, 1)
+          }
+        }
+        setTimeout(check)
+      }),
+    setURL: (url) => setDocumentURL(state, new URL(url)),
   }
   Object.defineProperty(window, 'happyDOM', { value: happyDOM, configurable: true })
   return window

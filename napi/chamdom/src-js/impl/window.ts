@@ -3,7 +3,7 @@ import vm from 'node:vm'
 
 import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
-import { EventTargetStateImpl, StateImpl, WindowImpl, type WindowState } from '../objects.ts'
+import { EventTargetImpl, EventTargetStateImpl, StateImpl, WindowImpl, type WindowState } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { binding, isHTMLElement } from '../native.ts'
@@ -34,7 +34,9 @@ import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import { type ActiveScript, activeScript, scriptOptions } from '../modules.ts'
-import { runWindowClosed } from './release.ts'
+import { onWindowClosed, runWindowClosed } from './release.ts'
+import { percentDecode } from './fetch.ts'
+import { trustworthy } from '../redirects.ts'
 import {
   type SerializedWithTransfer,
   serializableInterfaces,
@@ -206,12 +208,22 @@ export function queueTask(R: Realm, callback: () => void, milliseconds: number):
 }
 
 export function closeWindow(state: WindowState): void {
+  if (state.closed) {
+    return
+  }
   state.closed = true
+  const children = [...state.realm.children]
+  setImmediate(() => children.forEach((child) => closeWindow(windowState(child.window!))))
   abortSmoothScrolls(state.realm)
   revokeRealmURLs(state.realm)
   closeSockets(state.realm)
   state.realm.frame?.release?.()
   state.realm.requests.abort()
+  clearTimers(state)
+  runWindowClosed(state.realm)
+}
+
+export function clearTimers(state: WindowState): void {
   const data = runtime(state)
   for (const timer of data.timers.values()) {
     if (timer.repeat) {
@@ -221,8 +233,9 @@ export function closeWindow(state: WindowState): void {
     }
   }
   data.timers.clear()
-  runWindowClosed(state.realm)
 }
+
+export const pendingTimers = (state: WindowState): number => runtime(state).timers.size
 
 const forgivingBase64Decode = (R: Realm, data: string): string => {
   let input = data.replace(/[\t\n\f\r ]+/g, '')
@@ -245,26 +258,13 @@ const ownerWindow = (self: Platform): WindowState => windowState(StateImpl.state
 
 const documentURL = (state: WindowState): URL => new URL(documentState(state.document).url)
 
-function setDocumentURL(state: WindowState, url: URL): void {
+export function setDocumentURL(state: WindowState, url: URL): void {
   documentState(state.document).url = url.href
   syncDocumentBase(state.document)
   noteStateChange()
 }
 
-export function percentDecode(value: string): string {
-  const input = Buffer.from(value)
-  const bytes: number[] = []
-  for (let index = 0; index < input.length; index++) {
-    const hex = input[index] === 0x25 ? input.subarray(index + 1, index + 3).toString() : ''
-    if (/^[\da-f]{2}$/i.test(hex)) {
-      bytes.push(Number.parseInt(hex, 16))
-      index += 2
-    } else {
-      bytes.push(input[index])
-    }
-  }
-  return Buffer.from(bytes).toString()
-}
+export const percentDecodeText = (value: string): string => new TextDecoder().decode(percentDecode(value))
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
   if (!hooks.allowedToNavigate(incumbentRealm(R), state.realm)) {
@@ -275,7 +275,7 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     return
   }
   if (url.protocol === 'javascript:') {
-    const source = percentDecode(url.href.slice('javascript:'.length))
+    const source = percentDecodeText(url.href.slice('javascript:'.length))
     queueTask(state.realm, () => runScript(state.realm, source, url.href), 0)
     return
   }
@@ -928,14 +928,17 @@ const Window = {
   get_event: (_: Realm, self: Platform) => windowState(self).currentEvent,
   get_origin: (_: Realm, self: Platform) => new URL(originOf(windowState(self).document)).origin,
   get_isSecureContext(_: Realm, self: Platform): boolean {
-    const url = documentURL(windowState(self))
+    let top = windowState(self).realm
+    while (top.frame !== undefined) {
+      top = top.frame.parent
+    }
+    const url = new URL(documentState(top.document).url)
+    const origin = URL.parse(originOf(top.document))
     return (
-      url.protocol === 'https:' ||
-      url.protocol === 'wss:' ||
-      url.hostname === 'localhost' ||
-      url.hostname === '127.0.0.1' ||
-      url.protocol === 'file:' ||
-      url.protocol === 'about:'
+      url.protocol === 'data:' ||
+      /^about:(blank|srcdoc)$/.test(url.href.replace(/[?#].*$/, '')) ||
+      trustworthy(url) ||
+      (origin !== null && trustworthy(origin))
     )
   },
   get_crossOriginIsolated: () => false,
@@ -1011,10 +1014,11 @@ const Window = {
     ])
     let lists = mediaLists.get(R)
     if (lists === undefined) {
-      lists = []
+      lists = { all: [], held: new Set() }
       mediaLists.set(R, lists)
     }
-    lists.push(list)
+    lists.all.push(new WeakRef(list))
+    lists.held.add(list)
     return list
   },
 }
@@ -1061,7 +1065,12 @@ interface MediaQueryListState {
   matches: boolean
 }
 
-const mediaLists = new WeakMap<Realm, object[]>()
+const mediaLists = new WeakMap<Realm, { all: WeakRef<object>[]; held: Set<object> }>()
+
+const listens = (target: Platform): boolean =>
+  EventTargetImpl.peekListeners(target as EventTargetImpl)
+    ?.get('change')
+    ?.some((listener) => !listener.removed) === true
 
 export function reportMediaChanges(R: Realm): void {
   const lists = mediaLists.get(R)
@@ -1070,8 +1079,16 @@ export function reportMediaChanges(R: Realm): void {
   }
   const results = new Map<string, boolean>()
   const changed: [object, MediaQueryListState][] = []
-  for (const list of lists) {
-    const state = mediaState(Platform.unwrap(list)!)
+  lists.all = lists.all.filter((ref) => ref.deref() !== undefined)
+  for (const ref of lists.all) {
+    const list = ref.deref()!
+    const target = Platform.unwrap(list)!
+    if (listens(target)) {
+      lists.held.add(list)
+    } else {
+      lists.held.delete(list)
+    }
+    const state = mediaState(target)
     let matches = results.get(state.media)
     if (matches === undefined) {
       matches = binding.matchMedia(windowState(state.window).document, state.media)
@@ -1128,6 +1145,14 @@ interface ChannelState {
 class BroadcastChannelImpl extends EventTargetStateImpl<ChannelState> {}
 
 const channels = new Set<BroadcastChannelImpl>()
+
+onWindowClosed((R) => {
+  for (const channel of channels) {
+    if (EventTargetStateImpl.state(channel).realm === R) {
+      channels.delete(channel)
+    }
+  }
+})
 
 const channelState = (self: Platform): ChannelState => EventTargetStateImpl.state(self as BroadcastChannelImpl)
 

@@ -10,10 +10,9 @@ import { binding } from '../native.ts'
 import { EventTargetStateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { BAD_PORTS, type CookieAccess } from '../redirects.ts'
+import { BAD_PORTS, storeCookies, trustworthy } from '../redirects.ts'
 import { baseURL } from './document.ts'
 import { fire } from './events.ts'
-import { httpCookies } from './fetch.ts'
 import { BlobImpl, createBlob, hostBlobOf } from './file.ts'
 import { queueTask } from './window.ts'
 
@@ -24,7 +23,6 @@ const CLOSED = 3
 
 const ABNORMAL_CLOSURE = 1006
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
-const LOOPBACK = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/
 
 export interface SocketResponse {
   status: number
@@ -32,12 +30,7 @@ export interface SocketResponse {
   socket: Socket | null
 }
 
-export type SocketOpener = (
-  url: string,
-  headers: [string, string][],
-  signal: AbortSignal,
-  cookies: CookieAccess | undefined,
-) => Promise<SocketResponse>
+export type SocketOpener = (url: string, headers: [string, string][], signal: AbortSignal) => Promise<SocketResponse>
 
 interface SocketState {
   url: string
@@ -70,17 +63,13 @@ export function closeSockets(R: Realm): void {
 const pairs = (raw: string[]): [string, string][] =>
   Array.from({ length: raw.length / 2 }, (_, index) => [raw[index * 2], raw[index * 2 + 1]])
 
-const upgrade: SocketOpener = (url, headers, signal, cookies) =>
+const upgrade: SocketOpener = (url, headers, signal) =>
   new Promise((resolve, reject) => {
-    const cookie = cookies?.get(url) ?? ''
     const request = (url.startsWith('https:') ? https : http).request(url, {
-      headers: Object.fromEntries(cookie === '' ? headers : [...headers, ['cookie', cookie]]),
+      headers: Object.fromEntries(headers),
       signal,
     })
     const respond = (response: http.IncomingMessage, socket: Socket | null): void => {
-      for (const value of response.headers['set-cookie'] ?? []) {
-        cookies?.set(url, value)
-      }
       resolve({ status: response.statusCode ?? 0, headers: pairs(response.rawHeaders), socket })
     }
     request.once('upgrade', (response, socket, head) => {
@@ -159,7 +148,7 @@ function connect(R: Realm, target: object, state: SocketState, url: URL, protoco
   const origin = documentOrigin(R.document)
   const blocked =
     (destination.port !== '' && BAD_PORTS.has(Number(destination.port))) ||
-    (origin.startsWith('https:') && url.protocol === 'ws:' && !LOOPBACK.test(url.hostname))
+    (origin.startsWith('https:') && url.protocol === 'ws:' && !trustworthy(url))
   const request = blocked ? null : binding.webSocketConnect(destination.href.replace(/^http/, 'ws'), protocols)
   if (request === null) {
     state.finish(true)
@@ -170,11 +159,15 @@ function connect(R: Realm, target: object, state: SocketState, url: URL, protoco
   if (url.username !== '' || url.password !== '') {
     headers.push(['authorization', credentials(url)])
   }
+  const cookie = R.cookies?.get(destination.href, true) ?? ''
+  if (cookie !== '') {
+    headers.push(['cookie', cookie])
+  }
   const open = R.openSocket ?? upgrade
   const { signal } = state.handshake
   const response = Promise.resolve(handshakes.get(destination.host)).then(() => {
     signal.throwIfAborted()
-    return open(destination.href, headers, signal, httpCookies(R))
+    return open(destination.href, headers, signal)
   })
   const settled = response.then(
     () => {},
@@ -188,6 +181,7 @@ function connect(R: Realm, target: object, state: SocketState, url: URL, protoco
   })
   response.then(
     ({ status, headers, socket }) => {
+      storeCookies(R.cookies, destination.href, headers)
       const protocol = state.handle === 0 ? null : binding.webSocketUpgrade(state.handle, status, headers)
       if (socket === null || protocol === null) {
         socket?.destroy()

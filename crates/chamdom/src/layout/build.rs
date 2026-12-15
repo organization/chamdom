@@ -29,7 +29,7 @@ use super::{
 };
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
-use crate::tree::{NodeId, NodeType, Tree};
+use crate::tree::{NodeId, NodeType, Store, Tree};
 
 // HACK: parley resolves nested span styles recursively and panics past u16::MAX styles, so inline
 // elements nested deeper than this keep their ancestor's text style.
@@ -741,7 +741,7 @@ impl Tree {
     ) -> (HashMap<NodeId, Arc<ComputedValues>>, Generated) {
         let mut styles = HashMap::new();
         let mut generated = HashMap::new();
-        for (node, style) in self.resolve_tree(root, Self::layout_children) {
+        for (node, style) in self.resolve_tree(root, Store::layout_children) {
             let [before, after] = self.generated_styles(node);
             let interest_button = self
                 .has_interest_button(node)

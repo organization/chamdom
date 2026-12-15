@@ -14,7 +14,7 @@ import {
   rootOf,
 } from './tree.ts'
 import { ABSOLUTE_LENGTHS, ANGLES } from './units.ts'
-import { percentDecode } from './window.ts'
+import { percentDecodeText } from './window.ts'
 
 type Affine = [number, number, number, number, number, number]
 
@@ -657,7 +657,7 @@ function referenced(id: number): number {
   if (href === null || !href.startsWith('#')) {
     return 0
   }
-  return binding.elementById(rootOf(id), percentDecode(href.slice(1)))
+  return binding.elementById(rootOf(id), percentDecodeText(href.slice(1)))
 }
 
 function strokeOutset(id: number): number {

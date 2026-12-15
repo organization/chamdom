@@ -64,13 +64,6 @@ pub struct ElementRecord {
     pub(crate) inline_style: Option<(String, Arc<Locked<PropertyDeclarationBlock>>)>,
 }
 
-// SAFETY: the back-pointer is only dereferenced through `&ElementRecord`, which borrows the
-// store it points to, so readers on any thread see a store that is alive and not being mutated.
-unsafe impl Send for ElementRecord {}
-
-// SAFETY: as above; records give out shared access only.
-unsafe impl Sync for ElementRecord {}
-
 impl ElementRecord {
     pub(crate) fn new(
         node: NodeId,
@@ -117,8 +110,9 @@ impl ElementRecord {
     }
 
     pub fn store(&self) -> &Store {
-        // SAFETY: records live inside the boxed store they point to, and `&self` borrows that
-        // store, so it is alive and not mutably borrowed for the lifetime of the result.
+        // SAFETY: the pointer is the root pointer every reference to the store derives from, so
+        // reading through it does not outlive a reborrow. Records live inside that store and
+        // `&self` borrows it shared, so it is alive and not mutably borrowed while the result is.
         unsafe { self.store.as_ref() }
     }
 

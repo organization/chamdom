@@ -692,7 +692,7 @@ impl Tree {
                 .values()
                 .any(|anchored| anchored.options > 1)
         }) {
-            self.store.data_version = self.store.data_version.wrapping_add(1);
+            self.store.bump_data_version(document);
         }
         if !self.layout_fresh(document) {
             return;
@@ -717,6 +717,6 @@ impl Tree {
         if let Some(states) = self.store.container_scroll_states.get_mut(&document) {
             states.extend(changed);
         }
-        self.store.bump_attribute_version();
+        self.store.bump_attribute_version(document);
     }
 }

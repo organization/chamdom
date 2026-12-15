@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering::Relaxed;
 
 use cssparser::ToCss as _;
 use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
@@ -43,7 +42,7 @@ use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
-use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
+use crate::tree::{DomError, NodeId, NodeType, QuirksMode, Tree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFit {
@@ -63,7 +62,7 @@ pub(crate) struct ImportRecord {
     parent: u32,
     child: u32,
     url: String,
-    rule: Option<Arc<Locked<ImportRule>>>,
+    rule: Arc<Locked<ImportRule>>,
     failed: bool,
 }
 
@@ -272,6 +271,58 @@ pub(crate) struct SheetRecord {
     pub(crate) source: String,
     pub(crate) media: Option<String>,
     pub(crate) sheet: DocumentStyleSheet,
+    wrappers: u32,
+    rules: HashMap<u32, RuleEntry>,
+    rule_ids: HashMap<usize, u32>,
+}
+
+impl SheetRecord {
+    fn new(
+        document: NodeId,
+        owner: Option<NodeId>,
+        source: String,
+        media: Option<String>,
+        sheet: DocumentStyleSheet,
+    ) -> Self {
+        Self {
+            document,
+            owner,
+            source,
+            media,
+            sheet,
+            wrappers: 0,
+            rules: HashMap::new(),
+            rule_ids: HashMap::new(),
+        }
+    }
+
+    fn rule_id(&mut self, entry: RuleEntry, next: &mut u32) -> u32 {
+        *self.rule_ids.entry(entry.key()).or_insert_with(|| {
+            *next += 1;
+            self.rules.insert(*next, entry);
+            *next
+        })
+    }
+
+    fn forget_rules(&mut self) {
+        self.rules.clear();
+        self.rule_ids.clear();
+    }
+}
+
+#[derive(Clone)]
+enum RuleEntry {
+    Rule(CssRule),
+    Keyframe(Arc<Locked<Keyframe>>),
+}
+
+impl RuleEntry {
+    fn key(&self) -> usize {
+        match self {
+            Self::Rule(rule) => rule_key(rule),
+            Self::Keyframe(keyframe) => keyframe.heap_ptr() as usize,
+        }
+    }
 }
 
 const fn quirks(mode: QuirksMode) -> SelectorQuirksMode {
@@ -361,49 +412,7 @@ fn enclosing_nesting(
     None
 }
 
-fn find_rule(
-    rules: &Locked<CssRules>,
-    guard: &SharedRwLockReadGuard,
-    key: usize,
-) -> Option<CssRule> {
-    for rule in &rules.read_with(guard).0 {
-        if rule_key(rule) == key {
-            return Some(rule.clone());
-        }
-        if let Some(children) = child_rules(rule, guard)
-            && let Some(found) = find_rule(&children, guard, key)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
 const KEYFRAME_RULE: u32 = 8;
-
-fn find_keyframe(
-    rules: &Locked<CssRules>,
-    guard: &SharedRwLockReadGuard,
-    key: usize,
-) -> Option<Arc<Locked<Keyframe>>> {
-    for rule in &rules.read_with(guard).0 {
-        if let CssRule::Keyframes(keyframes) = rule
-            && let Some(found) = keyframes
-                .read_with(guard)
-                .keyframes
-                .iter()
-                .find(|keyframe| keyframe.heap_ptr() as usize == key)
-        {
-            return Some(found.clone());
-        }
-        if let Some(children) = child_rules(rule, guard)
-            && let Some(found) = find_keyframe(&children, guard, key)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
 
 const fn mutate_error(error: &RulesMutateError) -> DomError {
     match *error {
@@ -595,42 +604,43 @@ impl Tree {
                 _ => None,
             };
             let child = child.map_or(0, |child| {
-                self.add_sheet(SheetRecord {
+                self.add_sheet(SheetRecord::new(
                     document,
-                    owner: None,
-                    source: String::new(),
-                    media: None,
-                    sheet: DocumentStyleSheet(child, None),
-                })
+                    None,
+                    String::new(),
+                    None,
+                    DocumentStyleSheet(child, None),
+                ))
             });
-            self.imports.push(ImportRecord {
-                sheet,
-                parent,
-                child,
-                url,
-                rule: Some(rule),
-                failed: false,
-            });
-            self.pending_imports
-                .push(u32::try_from(self.imports.len()).expect("fewer than 2^32 imports"));
+            self.next_import += 1;
+            self.imports.insert(
+                self.next_import,
+                ImportRecord {
+                    sheet,
+                    parent,
+                    child,
+                    url,
+                    rule,
+                    failed: false,
+                },
+            );
+            self.pending_imports.push(self.next_import);
         }
     }
 
     pub fn take_imports(&mut self, document: NodeId) -> Vec<PendingImport> {
         self.prepare_styles(document);
-        let (mine, rest): (Vec<u32>, Vec<u32>) = self.pending_imports.drain(..).partition(|&id| {
-            let record = &self.imports[id as usize - 1];
-            record.rule.is_some()
-                && self
-                    .sheets
-                    .get(record.sheet as usize - 1)
-                    .and_then(Option::as_ref)
+        let (mine, rest): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.pending_imports)
+            .into_iter()
+            .filter(|id| self.imports.contains_key(id))
+            .partition(|id| {
+                self.sheet(self.imports[id].sheet)
                     .is_some_and(|sheet| sheet.document == document)
-        });
+            });
         self.pending_imports = rest;
         mine.into_iter()
             .map(|id| {
-                let record = &self.imports[id as usize - 1];
+                let record = &self.imports[&id];
                 PendingImport {
                     id,
                     url: record.url.clone(),
@@ -642,14 +652,12 @@ impl Tree {
     }
 
     pub fn resolve_import(&mut self, id: u32, text: Option<&str>) -> Vec<String> {
-        let Some(record) = id
-            .checked_sub(1)
-            .and_then(|index| self.imports.get_mut(index as usize))
-        else {
+        let Some(record) = self.imports.get_mut(&id) else {
             return Vec::new();
         };
         record.failed = text.is_none();
-        let (Some(rule), Some(text)) = (record.rule.clone(), text) else {
+        let rule = record.rule.clone();
+        let Some(text) = text else {
             return Vec::new();
         };
         let sheet = record.sheet;
@@ -679,28 +687,32 @@ impl Tree {
         );
         let contents = parsed.contents.read_with(&lock.read()).clone();
         *target.contents.write_with(&mut lock.write()) = contents;
-        if let Some(record) = self.sheets[child_handle as usize - 1].as_mut() {
+        if let Some(record) = self.sheets.get_mut(&child_handle) {
             text.clone_into(&mut record.source);
         }
         self.register_imports(child_handle, id, collector.requests.into_inner());
-        self.touch_sheets();
+        self.touch_sheets(document);
         errors.0.into_inner()
     }
 
-    fn touch_sheets(&mut self) {
+    fn touch_sheets(&mut self, document: NodeId) {
         self.sheets_version = self.sheets_version.wrapping_add(1);
-        self.store.bump_attribute_version();
+        self.store.bump_sheets_version(document);
+        self.animations.forget_frames();
+    }
+
+    fn touch_sheet(&mut self, handle: u32) {
+        if let Some(document) = self.sheet(handle).map(|record| record.document) {
+            self.touch_sheets(document);
+        }
     }
 
     fn add_sheet(&mut self, record: SheetRecord) -> u32 {
-        let handle = if let Some(handle) = self.free_sheets.pop() {
-            self.sheets[handle as usize - 1] = Some(record);
-            handle
-        } else {
-            self.sheets.push(Some(record));
-            u32::try_from(self.sheets.len()).expect("fewer than 2^32 stylesheets")
-        };
-        self.touch_sheets();
+        let document = record.document;
+        self.next_sheet += 1;
+        let handle = self.next_sheet;
+        self.sheets.insert(handle, record);
+        self.touch_sheets(document);
         handle
     }
 
@@ -728,10 +740,8 @@ impl Tree {
     }
 
     pub(crate) fn document_base(&self, document: NodeId) -> UrlExtraData {
-        let key = [
-            self.store.header_value(Header::TreeVersion),
-            self.store.header_value(Header::AttributeVersion),
-        ];
+        let versions = self.store.versions(document);
+        let key = [versions.tree.get(), versions.attributes.get()];
         let record = self.document(document);
         if let Some((cached, base)) = &*record.base_cache.borrow()
             && *cached == key
@@ -762,10 +772,7 @@ impl Tree {
     }
 
     pub(crate) fn sheet(&self, handle: u32) -> Option<&SheetRecord> {
-        handle
-            .checked_sub(1)
-            .and_then(|index| self.sheets.get(index as usize))
-            .and_then(Option::as_ref)
+        self.sheets.get(&handle)
     }
 
     fn owners(&self, root: NodeId) -> Vec<(NodeId, String, Option<String>)> {
@@ -845,13 +852,13 @@ impl Tree {
         if self.starts_disabled(document, owner) {
             sheet.0.set_disabled(true);
         }
-        let handle = self.add_sheet(SheetRecord {
+        let handle = self.add_sheet(SheetRecord::new(
             document,
-            owner: Some(owner),
-            source: source.to_owned(),
-            media: media.map(str::to_owned),
+            Some(owner),
+            source.to_owned(),
+            media.map(str::to_owned),
             sheet,
-        });
+        ));
         self.register_imports(handle, 0, requests);
         self.owner_sheets.insert(owner, handle);
         handle
@@ -901,33 +908,38 @@ impl Tree {
         let handle =
             self.install_owner_sheet(document, element, &source, media.as_deref(), Some(&errors));
         update.errors = errors.0.into_inner();
-        update.imports = self
+        let mut imports: Vec<(&u32, &ImportRecord)> = self
             .imports
             .iter()
-            .filter(|import| import.sheet == handle && import.rule.is_some())
-            .map(|import| import.url.clone())
+            .filter(|(_, import)| import.sheet == handle)
+            .collect();
+        imports.sort_unstable_by_key(|&(id, _)| id);
+        update.imports = imports
+            .into_iter()
+            .map(|(_, import)| import.url.clone())
             .collect();
         update.source = source;
         update
     }
 
-    fn sheet_list_key(&self) -> [u32; 3] {
+    fn sheet_list_key(&self, root: NodeId) -> [u32; 3] {
+        let versions = self.store.versions(self.owner_document(root));
         [
-            self.store.header_value(Header::TreeVersion),
-            self.store.owner_version.load(Relaxed),
-            self.sheets_version,
+            versions.tree.get(),
+            versions.owners.get(),
+            versions.sheets.get(),
         ]
     }
 
     pub(crate) fn collect_sheets(&mut self, root: NodeId) -> Vec<u32> {
         if let Some((key, handles)) = self.sheet_lists.get(&root)
-            && *key == self.sheet_list_key()
+            && *key == self.sheet_list_key(root)
         {
             return handles.clone();
         }
         let handles = self.gather_sheets(root);
         self.sheet_lists
-            .insert(root, (self.sheet_list_key(), handles.clone()));
+            .insert(root, (self.sheet_list_key(root), handles.clone()));
         handles
     }
 
@@ -972,35 +984,75 @@ impl Tree {
     }
 
     pub(crate) fn detach_sheet(&mut self, handle: u32) {
-        if let Some(record) = self.sheets[handle as usize - 1].as_mut() {
+        self.touch_sheet(handle);
+        if let Some(record) = self.sheets.get_mut(&handle) {
             record.owner = None;
         }
-        self.touch_sheets();
+        self.free_unused_sheet(handle);
+    }
+
+    pub fn retain_sheet(&mut self, handle: u32) {
+        if let Some(record) = self.sheets.get_mut(&handle) {
+            record.wrappers += 1;
+        }
+    }
+
+    pub fn release_sheet(&mut self, handle: u32) {
+        if let Some(record) = self.sheets.get_mut(&handle) {
+            record.wrappers = record.wrappers.saturating_sub(1);
+            if record.wrappers == 0 {
+                record.forget_rules();
+            }
+        }
+        self.free_unused_sheet(handle);
+    }
+
+    pub fn forget_rule(&mut self, handle: u32, key: u32) {
+        if let Some(record) = self.sheets.get_mut(&handle)
+            && let Some(entry) = record.rules.remove(&key)
+        {
+            record.rule_ids.remove(&entry.key());
+        }
+    }
+
+    fn free_unused_sheet(&mut self, handle: u32) {
+        let mut unused = vec![handle];
+        while let Some(handle) = unused.pop() {
+            let Some(record) = self.sheet(handle) else {
+                continue;
+            };
+            if record.owner.is_some()
+                || record.wrappers > 0
+                || self.imports.values().any(|import| import.child == handle)
+                || self
+                    .adopted_sheets
+                    .values()
+                    .any(|handles| handles.contains(&handle))
+            {
+                continue;
+            }
+            self.sheets.remove(&handle);
+            let imports: Vec<u32> = self
+                .imports
+                .iter()
+                .filter(|(_, import)| import.sheet == handle)
+                .map(|(&id, _)| id)
+                .collect();
+            for id in imports {
+                if let Some(import) = self.imports.remove(&id) {
+                    unused.push(import.child);
+                }
+            }
+        }
     }
 
     pub(crate) fn release_sheets(&mut self, documents: &[NodeId]) {
-        for import in &mut self.imports {
-            if self
-                .sheets
-                .get(import.sheet as usize - 1)
-                .and_then(Option::as_ref)
-                .is_none_or(|sheet| documents.contains(&sheet.document))
-            {
-                import.rule = None;
-            }
-        }
-        for (index, slot) in self.sheets.iter_mut().enumerate() {
-            if slot
-                .as_ref()
-                .is_some_and(|record| documents.contains(&record.document))
-            {
-                *slot = None;
-                self.free_sheets
-                    .push(u32::try_from(index + 1).expect("fewer than 2^32 stylesheets"));
-            }
-        }
+        self.sheets
+            .retain(|_, record| !documents.contains(&record.document));
+        self.imports
+            .retain(|_, import| self.sheets.contains_key(&import.sheet));
         self.owner_sheets
-            .retain(|_, handle| self.sheets[*handle as usize - 1].is_some());
+            .retain(|_, handle| self.sheets.contains_key(handle));
         for document in documents {
             self.adopted_sheets.remove(document);
             self.preferred_sheet_sets.remove(document);
@@ -1012,6 +1064,8 @@ impl Tree {
         self.script_lines.remove(&node);
         self.image_sizes.remove(&node);
         self.is_values.remove(&node);
+        self.adopted_sheets.remove(&node);
+        self.sheet_lists.remove(&node);
         if let Some(handle) = self.owner_sheets.remove(&node) {
             self.detach_sheet(handle);
         }
@@ -1025,7 +1079,7 @@ impl Tree {
             }
             None => self.link_sources.remove(&element),
         };
-        self.touch_sheets();
+        self.touch_sheets(self.owner_document(element));
     }
 
     pub fn sheet_for_owner(&mut self, element: NodeId) -> u32 {
@@ -1056,13 +1110,7 @@ impl Tree {
             .and_then(|base| url::Url::parse(base).ok().map(UrlExtraData::from))
             .unwrap_or_else(|| self.document_base(document));
         let (sheet, _) = self.parse_sheet(document, "", media, false, None, base);
-        self.add_sheet(SheetRecord {
-            document,
-            owner: None,
-            source: String::new(),
-            media: None,
-            sheet,
-        })
+        self.add_sheet(SheetRecord::new(document, None, String::new(), None, sheet))
     }
 
     pub fn replace_sheet(&mut self, handle: u32, source: &str) -> bool {
@@ -1075,13 +1123,16 @@ impl Tree {
         let (replacement, _) = self.parse_sheet(record.document, source, None, false, None, base);
         let contents = replacement.0.contents.read_with(&lock.read()).clone();
         *target.0.contents.write_with(&mut lock.write()) = contents;
-        self.touch_sheets();
+        if let Some(record) = self.sheets.get_mut(&handle) {
+            record.forget_rules();
+        }
+        self.touch_sheet(handle);
         true
     }
 
-    pub fn set_adopted_sheets(&mut self, document: NodeId, handles: Vec<u32>) {
-        self.adopted_sheets.insert(document, handles);
-        self.touch_sheets();
+    pub fn set_adopted_sheets(&mut self, root: NodeId, handles: Vec<u32>) {
+        self.adopted_sheets.insert(root, handles);
+        self.touch_sheets(self.owner_document(root));
     }
 
     pub fn sheet_owner(&self, handle: u32) -> Option<NodeId> {
@@ -1092,7 +1143,7 @@ impl Tree {
         if let Some(record) = self.sheet(handle)
             && record.sheet.0.set_disabled(disabled)
         {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
@@ -1109,7 +1160,7 @@ impl Tree {
         record.sheet.0.media.read_with(&guard).to_css_string()
     }
 
-    pub fn set_media(&mut self, handle: u32, key: usize, text: &str) -> bool {
+    pub fn set_media(&mut self, handle: u32, key: u32, text: &str) -> bool {
         let Some(record) = self.sheet(handle) else {
             return false;
         };
@@ -1137,31 +1188,29 @@ impl Tree {
         let mut guard = self.store.style_lock.write();
         *target.write_with(&mut guard) = list;
         drop(guard);
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    fn rule_list(&self, handle: u32, parent: usize) -> Option<Arc<Locked<CssRules>>> {
+    fn rule_list(&self, handle: u32, parent: u32) -> Option<Arc<Locked<CssRules>>> {
         let record = self.sheet(handle)?;
         let guard = self.store.style_lock.read();
-        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
         if parent == 0 {
-            return Some(root);
+            return Some(record.sheet.0.contents.read_with(&guard).rules.clone());
         }
-        let rule = find_rule(&root, &guard, parent)?;
-        child_rules(&rule, &guard)
+        child_rules(&self.rule(handle, parent)?, &guard)
     }
 
-    fn nesting(&self, handle: u32, key: usize) -> Nesting {
-        let Some(record) = self.sheet(handle) else {
+    fn nesting(&self, handle: u32, key: u32) -> Nesting {
+        let (Some(record), Some(rule)) = (self.sheet(handle), self.rule(handle, key)) else {
             return Nesting::default();
         };
         let guard = self.store.style_lock.read();
         let root = record.sheet.0.contents.read_with(&guard).rules.clone();
-        enclosing_nesting(&root, &guard, key, Nesting::default()).unwrap_or_default()
+        enclosing_nesting(&root, &guard, rule_key(&rule), Nesting::default()).unwrap_or_default()
     }
 
-    fn ensure_rule_list(&self, handle: u32, parent: usize) -> Option<Arc<Locked<CssRules>>> {
+    fn ensure_rule_list(&self, handle: u32, parent: u32) -> Option<Arc<Locked<CssRules>>> {
         if let Some(rules) = self.rule_list(handle, parent) {
             return Some(rules);
         }
@@ -1174,30 +1223,40 @@ impl Tree {
         Some(rules)
     }
 
-    fn keyframe(&self, handle: u32, key: usize) -> Option<Arc<Locked<Keyframe>>> {
-        let record = self.sheet(handle)?;
-        let guard = self.store.style_lock.read();
-        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
-        find_keyframe(&root, &guard, key)
+    fn keyframe(&self, handle: u32, key: u32) -> Option<Arc<Locked<Keyframe>>> {
+        match self.sheet(handle)?.rules.get(&key)? {
+            RuleEntry::Keyframe(keyframe) => Some(keyframe.clone()),
+            RuleEntry::Rule(_) => None,
+        }
     }
 
-    fn keyframes(&self, handle: u32, key: usize) -> Option<Arc<Locked<KeyframesRule>>> {
+    fn rule_ids(&mut self, handle: u32, entries: Vec<(RuleEntry, u32)>) -> Vec<(u32, u32)> {
+        let Some(record) = self.sheets.get_mut(&handle) else {
+            return Vec::new();
+        };
+        entries
+            .into_iter()
+            .map(|(entry, kind)| (record.rule_id(entry, &mut self.next_rule), kind))
+            .collect()
+    }
+
+    fn keyframes(&self, handle: u32, key: u32) -> Option<Arc<Locked<KeyframesRule>>> {
         match self.rule(handle, key)? {
             CssRule::Keyframes(rule) => Some(rule),
             _ => None,
         }
     }
 
-    pub fn set_keyframes_name(&mut self, handle: u32, key: usize, name: &str) {
+    pub fn set_keyframes_name(&mut self, handle: u32, key: u32, name: &str) {
         let Some(rule) = self.keyframes(handle, key) else {
             return;
         };
         let lock = self.store.style_lock.clone();
         rule.write_with(&mut lock.write()).name = KeyframesName::from_ident(name);
-        self.touch_sheets();
+        self.touch_sheet(handle);
     }
 
-    pub fn append_keyframe(&mut self, handle: u32, key: usize, text: &str) {
+    pub fn append_keyframe(&mut self, handle: u32, key: u32, text: &str) {
         let (Some(record), Some(rule)) = (self.sheet(handle), self.keyframes(handle, key)) else {
             return;
         };
@@ -1209,11 +1268,11 @@ impl Tree {
         };
         if let Ok(keyframe) = parsed {
             rule.write_with(&mut lock.write()).keyframes.push(keyframe);
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
-    pub fn delete_keyframe(&mut self, handle: u32, key: usize, selector: &str) {
+    pub fn delete_keyframe(&mut self, handle: u32, key: u32, selector: &str) {
         let Some(rule) = self.keyframes(handle, key) else {
             return;
         };
@@ -1223,49 +1282,55 @@ impl Tree {
             .find_rule(&lock.read(), selector);
         if let Some(index) = index {
             rule.write_with(&mut lock.write()).keyframes.remove(index);
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
     }
 
-    pub fn find_keyframe(&self, handle: u32, key: usize, selector: &str) -> usize {
+    pub fn find_keyframe(&mut self, handle: u32, key: u32, selector: &str) -> u32 {
         let Some(rule) = self.keyframes(handle, key) else {
             return 0;
         };
-        let guard = self.store.style_lock.read();
-        let rule = rule.read_with(&guard);
-        rule.find_rule(&guard, selector)
-            .map_or(0, |index| rule.keyframes[index].heap_ptr() as usize)
+        let found = {
+            let guard = self.store.style_lock.read();
+            let rule = rule.read_with(&guard);
+            rule.find_rule(&guard, selector)
+                .map(|index| rule.keyframes[index].clone())
+        };
+        found.map_or(0, |keyframe| {
+            self.rule_ids(handle, vec![(RuleEntry::Keyframe(keyframe), KEYFRAME_RULE)])[0].0
+        })
     }
 
-    fn rule(&self, handle: u32, key: usize) -> Option<CssRule> {
-        let record = self.sheet(handle)?;
-        let guard = self.store.style_lock.read();
-        let root = record.sheet.0.contents.read_with(&guard).rules.clone();
-        find_rule(&root, &guard, key)
+    fn rule(&self, handle: u32, key: u32) -> Option<CssRule> {
+        match self.sheet(handle)?.rules.get(&key)? {
+            RuleEntry::Rule(rule) => Some(rule.clone()),
+            RuleEntry::Keyframe(_) => None,
+        }
     }
 
-    pub fn sheet_rules(&self, handle: u32, parent: usize) -> Vec<(usize, u32)> {
-        if parent != 0
+    pub fn sheet_rules(&mut self, handle: u32, parent: u32) -> Vec<(u32, u32)> {
+        let entries: Vec<(RuleEntry, u32)> = if parent != 0
             && let Some(rule) = self.keyframes(handle, parent)
         {
             let guard = self.store.style_lock.read();
-            return rule
-                .read_with(&guard)
+            rule.read_with(&guard)
                 .keyframes
                 .iter()
-                .map(|keyframe| (keyframe.heap_ptr() as usize, KEYFRAME_RULE))
-                .collect();
-        }
-        let Some(rules) = self.rule_list(handle, parent) else {
-            return Vec::new();
+                .map(|keyframe| (RuleEntry::Keyframe(keyframe.clone()), KEYFRAME_RULE))
+                .collect()
+        } else {
+            let Some(rules) = self.rule_list(handle, parent) else {
+                return Vec::new();
+            };
+            let guard = self.store.style_lock.read();
+            rules
+                .read_with(&guard)
+                .0
+                .iter()
+                .map(|rule| (RuleEntry::Rule(rule.clone()), rule.rule_type() as u32))
+                .collect()
         };
-        let guard = self.store.style_lock.read();
-        rules
-            .read_with(&guard)
-            .0
-            .iter()
-            .map(|rule| (rule_key(rule), rule.rule_type() as u32))
-            .collect()
+        self.rule_ids(handle, entries)
     }
 
     pub fn font_faces(&mut self, document: NodeId) -> Vec<(u32, String)> {
@@ -1303,7 +1368,7 @@ impl Tree {
             .collect()
     }
 
-    pub fn rule_text(&self, handle: u32, key: usize) -> String {
+    pub fn rule_text(&self, handle: u32, key: u32) -> String {
         let guard = self.store.style_lock.read();
         if let Some(rule) = self.rule(handle, key) {
             return rule.to_css_string(&guard);
@@ -1316,10 +1381,10 @@ impl Tree {
     pub fn insert_rule(
         &mut self,
         handle: u32,
-        parent: usize,
+        parent: u32,
         text: &str,
         index: usize,
-    ) -> Result<usize, DomError> {
+    ) -> Result<(), DomError> {
         let rules = self
             .ensure_rule_list(handle, parent)
             .ok_or(DomError::IndexSize)?;
@@ -1351,19 +1416,14 @@ impl Tree {
                 .map_err(|error| mutate_error(&error))?
         };
         self.register_imports(handle, 0, collector.requests.into_inner());
-        let key = rule_key(&parsed);
         let mut guard = lock.write();
         rules.write_with(&mut guard).0.insert(index, parsed);
-        self.touch_sheets();
-        Ok(key)
+        drop(guard);
+        self.touch_sheet(handle);
+        Ok(())
     }
 
-    pub fn delete_rule(
-        &mut self,
-        handle: u32,
-        parent: usize,
-        index: usize,
-    ) -> Result<(), DomError> {
+    pub fn delete_rule(&mut self, handle: u32, parent: u32, index: usize) -> Result<(), DomError> {
         let rules = self.rule_list(handle, parent).ok_or(DomError::IndexSize)?;
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
@@ -1371,11 +1431,11 @@ impl Tree {
             .write_with(&mut guard)
             .remove_rule(index)
             .map_err(|error| mutate_error(&error))?;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         Ok(())
     }
 
-    pub fn rule_selector(&self, handle: u32, key: usize) -> String {
+    pub fn rule_selector(&self, handle: u32, key: u32) -> String {
         let guard = self.store.style_lock.read();
         match self.rule(handle, key) {
             Some(CssRule::Style(rule)) => rule.read_with(&guard).selectors.to_css_string(),
@@ -1388,10 +1448,10 @@ impl Tree {
         }
     }
 
-    pub fn set_rule_selector(&mut self, handle: u32, key: usize, text: &str) -> bool {
+    pub fn set_rule_selector(&mut self, handle: u32, key: u32, text: &str) -> bool {
         let rule = match self.rule(handle, key) {
             Some(CssRule::Style(rule)) => rule,
-            Some(CssRule::Page(rule)) => return self.set_page_selector(&rule, text),
+            Some(CssRule::Page(rule)) => return self.set_page_selector(handle, &rule, text),
             Some(_) => return false,
             None => return self.set_keyframe_selector(handle, key, text),
         };
@@ -1424,11 +1484,11 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    fn set_keyframe_selector(&mut self, handle: u32, key: usize, text: &str) -> bool {
+    fn set_keyframe_selector(&mut self, handle: u32, key: u32, text: &str) -> bool {
         let Some(keyframe) = self.keyframe(handle, key) else {
             return false;
         };
@@ -1437,11 +1497,11 @@ impl Tree {
         };
         let lock = self.store.style_lock.clone();
         keyframe.write_with(&mut lock.write()).selector = selector;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    fn set_page_selector(&mut self, rule: &Arc<Locked<PageRule>>, text: &str) -> bool {
+    fn set_page_selector(&mut self, handle: u32, rule: &Arc<Locked<PageRule>>, text: &str) -> bool {
         let context = ParserContext::new(
             Origin::Author,
             &URL_DATA,
@@ -1467,14 +1527,14 @@ impl Tree {
         let lock = self.store.style_lock.clone();
         let mut guard = lock.write();
         rule.write_with(&mut guard).selectors = selectors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
     fn declaration_block(
         &self,
         handle: u32,
-        key: usize,
+        key: u32,
     ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         let guard = self.store.style_lock.read();
         match self.rule(handle, key) {
@@ -1490,7 +1550,7 @@ impl Tree {
         }
     }
 
-    pub fn rule_declarations(&self, handle: u32, key: usize) -> Option<String> {
+    pub fn rule_declarations(&self, handle: u32, key: u32) -> Option<String> {
         let block = self.declaration_block(handle, key)?;
         let guard = self.store.style_lock.read();
         let mut text = String::new();
@@ -1504,7 +1564,7 @@ impl Tree {
     fn read_rule_block<T>(
         &self,
         handle: u32,
-        key: usize,
+        key: u32,
         read: impl FnOnce(&PropertyDeclarationBlock) -> T,
     ) -> Option<T> {
         let block = self.declaration_block(handle, key)?;
@@ -1512,31 +1572,31 @@ impl Tree {
         Some(read(block.read_with(&guard)))
     }
 
-    pub fn rule_style_names(&self, handle: u32, key: usize) -> Vec<String> {
+    pub fn rule_style_names(&self, handle: u32, key: u32) -> Vec<String> {
         self.read_rule_block(handle, key, crate::cssom::block_names)
             .unwrap_or_default()
     }
 
-    pub fn rule_style_value(&self, handle: u32, key: usize, name: &str) -> String {
+    pub fn rule_style_value(&self, handle: u32, key: u32, name: &str) -> String {
         self.read_rule_block(handle, key, |block| crate::cssom::block_value(block, name))
             .unwrap_or_default()
     }
 
-    pub fn rule_style_important(&self, handle: u32, key: usize, name: &str) -> bool {
+    pub fn rule_style_important(&self, handle: u32, key: u32, name: &str) -> bool {
         self.read_rule_block(handle, key, |block| {
             crate::cssom::block_important(block, name)
         })
         .unwrap_or_default()
     }
 
-    fn counter_style_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<CounterStyleRule>>> {
+    fn counter_style_rule(&self, handle: u32, key: u32) -> Option<Arc<Locked<CounterStyleRule>>> {
         match self.rule(handle, key)? {
             CssRule::CounterStyle(rule) => Some(rule),
             _ => None,
         }
     }
 
-    pub fn counter_style_descriptor(&self, handle: u32, key: usize, name: &str) -> String {
+    pub fn counter_style_descriptor(&self, handle: u32, key: u32, name: &str) -> String {
         let Some(rule) = self.counter_style_rule(handle, key) else {
             return String::new();
         };
@@ -1558,7 +1618,7 @@ impl Tree {
     pub fn set_counter_style_descriptor(
         &mut self,
         handle: u32,
-        key: usize,
+        key: u32,
         name: &str,
         value: &str,
     ) -> bool {
@@ -1591,12 +1651,12 @@ impl Tree {
         };
         drop(guard);
         if changed {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
         changed
     }
 
-    fn font_face_rule(&self, handle: u32, key: usize) -> Option<Arc<Locked<FontFaceRule>>> {
+    fn font_face_rule(&self, handle: u32, key: u32) -> Option<Arc<Locked<FontFaceRule>>> {
         match self.rule(handle, key)? {
             CssRule::FontFace(rule) => Some(rule),
             _ => None,
@@ -1618,7 +1678,7 @@ impl Tree {
         ))
     }
 
-    pub fn font_face_text(&self, handle: u32, key: usize) -> String {
+    pub fn font_face_text(&self, handle: u32, key: u32) -> String {
         let Some(rule) = self.font_face_rule(handle, key) else {
             return String::new();
         };
@@ -1630,7 +1690,7 @@ impl Tree {
             .to_owned()
     }
 
-    pub fn font_face_names(&self, handle: u32, key: usize) -> Vec<String> {
+    pub fn font_face_names(&self, handle: u32, key: u32) -> Vec<String> {
         let Some(rule) = self.font_face_rule(handle, key) else {
             return Vec::new();
         };
@@ -1642,7 +1702,7 @@ impl Tree {
             .collect()
     }
 
-    pub fn font_face_descriptor(&self, handle: u32, key: usize, name: &str) -> String {
+    pub fn font_face_descriptor(&self, handle: u32, key: u32, name: &str) -> String {
         let (Some(rule), Some(id)) = (self.font_face_rule(handle, key), descriptor_id(name)) else {
             return String::new();
         };
@@ -1658,7 +1718,7 @@ impl Tree {
     pub fn set_font_face_descriptor(
         &mut self,
         handle: u32,
-        key: usize,
+        key: u32,
         name: &str,
         value: &str,
     ) -> bool {
@@ -1677,23 +1737,23 @@ impl Tree {
             .set(id, &context, &mut parser)
             .is_ok();
         if set {
-            self.touch_sheets();
+            self.touch_sheet(handle);
         }
         set
     }
 
-    pub fn remove_font_face_descriptor(&mut self, handle: u32, key: usize, name: &str) -> String {
+    pub fn remove_font_face_descriptor(&mut self, handle: u32, key: u32, name: &str) -> String {
         let previous = self.font_face_descriptor(handle, key, name);
         if let (Some(rule), Some(id)) = (self.font_face_rule(handle, key), descriptor_id(name)) {
             let lock = self.store.style_lock.clone();
             if rule.write_with(&mut lock.write()).descriptors.remove(id) {
-                self.touch_sheets();
+                self.touch_sheet(handle);
             }
         }
         previous
     }
 
-    pub fn set_font_face_text(&mut self, handle: u32, key: usize, text: &str) {
+    pub fn set_font_face_text(&mut self, handle: u32, key: u32, text: &str) {
         let (Some(rule), Some(context)) = (
             self.font_face_rule(handle, key),
             self.font_face_context(handle),
@@ -1705,10 +1765,10 @@ impl Tree {
             parse_font_face_block(&context, &mut parser, SourceLocation { line: 0, column: 0 });
         let lock = self.store.style_lock.clone();
         rule.write_with(&mut lock.write()).descriptors = parsed.descriptors;
-        self.touch_sheets();
+        self.touch_sheet(handle);
     }
 
-    fn declarations_rule_type(&self, handle: u32, key: usize) -> CssRuleType {
+    fn declarations_rule_type(&self, handle: u32, key: u32) -> CssRuleType {
         match self.rule(handle, key) {
             Some(CssRule::Page(_)) => CssRuleType::Page,
             Some(CssRule::PositionTry(_)) => CssRuleType::PositionTry,
@@ -1720,7 +1780,7 @@ impl Tree {
     pub fn set_rule_property(
         &mut self,
         handle: u32,
-        key: usize,
+        key: u32,
         name: &str,
         value: &str,
         important: bool,
@@ -1740,11 +1800,11 @@ impl Tree {
         };
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = updated;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    pub fn set_rule_declarations(&mut self, handle: u32, key: usize, css: &str) -> bool {
+    pub fn set_rule_declarations(&mut self, handle: u32, key: u32, css: &str) -> bool {
         let Some(record) = self.sheet(handle) else {
             return false;
         };
@@ -1757,11 +1817,11 @@ impl Tree {
         let parsed = parse_style_attribute(css, &base, None, quirks(mode), rule_type);
         let lock = self.store.style_lock.clone();
         *block.write_with(&mut lock.write()) = parsed;
-        self.touch_sheets();
+        self.touch_sheet(handle);
         true
     }
 
-    pub fn import_info(&self, handle: u32, key: usize) -> Option<ImportInfo> {
+    pub fn import_info(&self, handle: u32, key: u32) -> Option<ImportInfo> {
         let Some(CssRule::Import(rule)) = self.rule(handle, key) else {
             return None;
         };
@@ -1778,13 +1838,8 @@ impl Tree {
         };
         let (sheet, failed) = self
             .imports
-            .iter()
-            .find(|record| {
-                record
-                    .rule
-                    .as_ref()
-                    .is_some_and(|candidate| Arc::ptr_eq(candidate, &rule))
-            })
+            .values()
+            .find(|record| Arc::ptr_eq(&record.rule, &rule))
             .map_or((0, false), |record| (record.child, record.failed));
         Some(ImportInfo {
             href: specified_url(&import.url),
@@ -1799,7 +1854,7 @@ impl Tree {
         })
     }
 
-    pub fn rule_scope(&self, handle: u32, key: usize) -> Vec<Option<String>> {
+    pub fn rule_scope(&self, handle: u32, key: u32) -> Vec<Option<String>> {
         match self.rule(handle, key) {
             Some(CssRule::Scope(rule)) => vec![
                 rule.bounds
@@ -1815,7 +1870,7 @@ impl Tree {
         }
     }
 
-    pub fn rule_names(&self, handle: u32, key: usize) -> Vec<String> {
+    pub fn rule_names(&self, handle: u32, key: u32) -> Vec<String> {
         let Some(rule) = self.rule(handle, key) else {
             return Vec::new();
         };
@@ -1889,7 +1944,7 @@ impl Tree {
         }
     }
 
-    pub fn rule_condition(&self, handle: u32, key: usize) -> String {
+    pub fn rule_condition(&self, handle: u32, key: u32) -> String {
         let Some(rule) = self.rule(handle, key) else {
             return String::new();
         };
@@ -1906,7 +1961,7 @@ impl Tree {
         }
     }
 
-    pub fn rule_matches(&self, handle: u32, key: usize) -> bool {
+    pub fn rule_matches(&self, handle: u32, key: u32) -> bool {
         match self.rule(handle, key) {
             Some(CssRule::Media(rule)) => {
                 let Some(record) = self.sheet(handle) else {
@@ -1927,7 +1982,7 @@ impl Tree {
         }
     }
 
-    pub fn rule_container_conditions(&self, handle: u32, key: usize) -> Vec<String> {
+    pub fn rule_container_conditions(&self, handle: u32, key: u32) -> Vec<String> {
         let Some(CssRule::Container(rule)) = self.rule(handle, key) else {
             return Vec::new();
         };

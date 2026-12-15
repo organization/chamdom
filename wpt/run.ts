@@ -141,6 +141,7 @@ const spread = (path: string): number => {
 }
 const queue = [...tests].sort((a, b) => spread(a) - spread(b))
 const results = new Map<string, TestResult>()
+const uncaught: string[] = []
 
 const children = new Set<ChildProcess>()
 let stopServer = (): void => {}
@@ -165,7 +166,7 @@ function runBatch(paths: string[]): Promise<void> {
     })
     children.add(child)
     let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
-    child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string }) => {
+    child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string; path?: string }) => {
       if (message.uncaught === undefined) {
         clearTimeout(watchdog)
         watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
@@ -175,8 +176,11 @@ function runBatch(paths: string[]): Promise<void> {
         pending.splice(pending.indexOf(message.result.path), 1)
       } else if (message.done) {
         child.kill()
-      } else if (message.uncaught !== undefined && verbose) {
-        console.error(message.uncaught)
+      } else if (message.uncaught !== undefined) {
+        uncaught.push(`${message.path ?? '(unknown file)'}: ${message.uncaught.split('\n')[0]}`)
+        if (verbose) {
+          console.error(message.uncaught)
+        }
       }
     })
     child.on('exit', (code, signal) => {
@@ -245,6 +249,13 @@ for (const path of tests) {
 }
 
 console.log(`${passed} of ${total} subtests pass in ${tests.length} files`)
+
+if (uncaught.length > 0) {
+  console.log(`${uncaught.length} uncaught exceptions in workers:`)
+  for (const line of uncaught.slice(0, 200)) {
+    console.log(`  ${line}`)
+  }
+}
 
 if (improvements.length > 0) {
   console.log(`${improvements.length} files improved${update ? '' : '; run with --update to record them'}`)
