@@ -1128,6 +1128,10 @@ impl Tree {
         self.store.take_removed_frames()
     }
 
+    pub(crate) fn is_live_document(&self, node: NodeId) -> bool {
+        self.get(node, Field::Kind) & Flags::TYPE == NodeType::Document as u32
+    }
+
     pub fn is_template_owner(&self, document: NodeId) -> bool {
         self.document(document).template_owner == Some(document)
     }
@@ -1136,12 +1140,11 @@ impl Tree {
         let mut all: Vec<NodeId> = documents
             .iter()
             .copied()
-            .filter(|&document| {
-                self.get(document, Field::Kind) & Flags::TYPE == NodeType::Document as u32
-            })
+            .filter(|&document| self.is_live_document(document))
             .collect();
         for document in all.clone() {
             if let Some(owner) = self.document(document).template_owner
+                && self.is_live_document(owner)
                 && self.document(owner).template_source == Some(document)
                 && !all.contains(&owner)
             {
