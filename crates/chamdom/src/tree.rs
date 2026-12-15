@@ -534,6 +534,14 @@ impl Store {
     }
 
     pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        if node != of
+            && self.first_child(node).is_none()
+            && self.element(node).is_none_or(|element| {
+                element.shadow_root.is_none() && element.template_contents.is_none()
+            })
+        {
+            return false;
+        }
         let mut current = of;
         loop {
             if self.is_inclusive_ancestor(node, current) {
