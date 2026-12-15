@@ -29,11 +29,10 @@ import {
   realmOf,
   retain,
   retainDocument,
-  tie,
   wrap,
 } from '../wrap.ts'
 import { Attr, createAttr } from './attr.ts'
-import { HTMLCollection, NodeList, staticNodeList } from './collections.ts'
+import { HTMLCollection, NodeList } from './collections.ts'
 import {
   DOMImplementation,
   Document,
@@ -106,7 +105,7 @@ import {
   syncResources,
 } from '../loader.ts'
 import { modulesSupported } from '../modules.ts'
-import { firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 import { closeWindow, queueTask, windowImplementations } from './window.ts'
 import { Selection, forgetSelection, getSelection } from './selection.ts'
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
@@ -507,17 +506,6 @@ hooks.windowDocument = (target) => {
 }
 hooks.adoptRealm = (document, R) => {
   hooks.registerRealm(document, R)
-}
-hooks.nodeListOf = (R, self, key, filter) => {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const collections = (extra.collections ??= new Map())
-  let list = collections.get(key)
-  if (list === undefined) {
-    const root = NodeImpl.id(self as NodeImpl)
-    list = staticNodeListLive(R, root, filter)
-    collections.set(key, list)
-  }
-  return list
 }
 const isCookieAverse = (document: number): boolean => {
   const { browsingContext, url } = documentState(document)
@@ -944,26 +932,6 @@ for (const group of [
   for (const [name, entry] of Object.entries(group)) {
     implementations[name] = { ...implementations[name], ...entry }
   }
-}
-
-function staticNodeListLive(R: Realm, root: number, filter: (id: number) => boolean): object {
-  const list = tie(staticNodeList(R, []), root)
-  const state = StateImpl.state(
-    Platform.unwrap(list) as StateImpl<{ parent: number; ids: number[] | null; version: number }>,
-  )
-  Object.defineProperty(state, 'ids', {
-    get() {
-      const ids: number[] = []
-      forEachDescendant(root, (id) => {
-        if ((read(id, KIND) & 0xf) === 1 && filter(id)) {
-          ids.push(id)
-        }
-      })
-      return ids
-    },
-    set() {},
-  })
-  return list
 }
 
 export { namespaceOf, NS_HTML, elementLocalName }

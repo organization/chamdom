@@ -29,7 +29,7 @@ import {
   wrap,
 } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
-import { collectionIds, collectionState, createCollection } from './collections.ts'
+import { cachedList, collectionIds, collectionState, createCollection, filteredNodeList } from './collections.ts'
 import { GetElements, getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { eventImplementations } from './events.ts'
 import { hooks } from './hooks.ts'
@@ -55,6 +55,7 @@ import {
   kindOf,
   nextSiblingOf,
   treeVersion,
+  watchAttributes,
 } from './tree.ts'
 
 export interface DocumentState {
@@ -405,20 +406,22 @@ function createElementFor(R: Realm, document: number, localName: string, options
   )
 }
 
-function namedElements(R: Realm, self: Platform, key: string, filter: (id: number) => boolean): object {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const collections = (extra.collections ??= new Map())
-  let collection = collections.get(key)
-  if (collection === undefined) {
-    collection = createCollection(R, idOfSelf(self), filter, { attributeSensitive: true })
-    collections.set(key, collection)
-  }
-  return collection
+function namedElements(
+  R: Realm,
+  self: Platform,
+  key: string,
+  filter: (id: number) => boolean,
+  attributes: readonly string[] = [],
+): object {
+  return cachedList(self, key, () => createCollection(R, idOfSelf(self), filter, { attributes }))
 }
 
 const isHTML = (id: number, name: string): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === name
 
 const NAMED_ITEMS = new Set(['embed', 'form', 'iframe', 'img', 'object'])
+const NAMED_ITEM_ATTRIBUTES = ['id', 'name']
+
+watchAttributes(NAMED_ITEM_ATTRIBUTES)
 
 function namedItemNames(id: number): string[] {
   if (namespaceOf(id) !== NS_HTML) {
@@ -442,7 +445,7 @@ interface NamedItemCache {
 function supportedNames(self: Platform): string[] {
   const extra = NodeImpl.extra(self as NodeImpl)
   const tree = treeVersion()
-  const attributes = currentAttributeVersion()
+  const attributes = currentAttributeVersion(NAMED_ITEM_ATTRIBUTES)
   const cache = extra.namedItems as NamedItemCache | undefined
   if (cache !== undefined && cache.tree === tree && cache.attributes === attributes) {
     return cache.names
@@ -785,19 +788,21 @@ export const Document = {
       self,
       'links',
       (id) => (isHTML(id, 'a') || isHTML(id, 'area')) && getAttributeValue(id, 'href') !== null,
+      ['href'],
     ),
   get_forms: (R: Realm, self: Platform) => namedElements(R, self, 'forms', (id) => isHTML(id, 'form')),
   get_anchors: (R: Realm, self: Platform) =>
-    namedElements(R, self, 'anchors', (id) => isHTML(id, 'a') && getAttributeValue(id, 'name') !== null),
+    namedElements(R, self, 'anchors', (id) => isHTML(id, 'a') && getAttributeValue(id, 'name') !== null, ['name']),
   get_scripts: (R: Realm, self: Platform) => namedElements(R, self, 'scripts', (id) => isHTML(id, 'script')),
-  getElementsByName(R: Realm, self: Platform, name: string): object {
-    return hooks.nodeListOf(
-      R,
-      self,
-      `name:${name}`,
-      (id) => namespaceOf(id) === NS_HTML && getAttributeValue(id, 'name') === name,
-    )
-  },
+  getElementsByName: (R: Realm, self: Platform, name: string) =>
+    cachedList(self, `name:${name}`, () =>
+      filteredNodeList(
+        R,
+        idOfSelf(self),
+        (id) => namespaceOf(id) === NS_HTML && getAttributeValue(id, 'name') === name,
+        ['name'],
+      ),
+    ),
   get_currentScript: (_: Realm, self: Platform) => wrap(documentState(docOf(self)).currentScript),
   get_defaultView: (_: Realm, self: Platform) => hooks.defaultView(docOf(self)),
   hasFocus: (_: Realm, self: Platform) => hooks.hasFocus(docOf(self)),
@@ -831,7 +836,7 @@ export const Document = {
   supportedPropertyNames: (_: Realm, self: Platform) => supportedNames(self),
   namedGetter(R: Realm, self: Platform, name: string): object | undefined {
     const filter = (id: number): boolean => namedItemNames(id).includes(name)
-    const collection = namedElements(R, self, `named:${name}`, filter)
+    const collection = namedElements(R, self, `named:${name}`, filter, NAMED_ITEM_ATTRIBUTES)
     const ids = collectionIds(collectionState(Platform.unwrap(collection)!))
     if (ids.length === 1) {
       return (isHTML(ids[0], 'iframe') ? hooks.contentWindow(ids[0]) : null) ?? wrap(ids[0])!

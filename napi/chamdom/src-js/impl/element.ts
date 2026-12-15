@@ -16,7 +16,7 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
-import { createCollection } from './collections.ts'
+import { cachedList, createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
 import { parseMarkupFragment, setInnerMarkup } from './parsing.ts'
 import { mutations } from './mutations.ts'
@@ -158,7 +158,7 @@ const changed = (
   oldValue: string | null,
   value: string | null,
 ): void => {
-  bumpAttributeVersion()
+  bumpAttributeVersion(localName)
   if (localName === 'nonce' && namespace === null) {
     nonces.delete(id)
   }
@@ -542,32 +542,21 @@ function classNameCollection(R: Realm, root: number, classNames: string): object
       const own = splitOnWhitespace(quirks ? asciiLowercase(value) : value)
       return wanted.every((name) => own.includes(name))
     },
-    { attributeSensitive: true },
+    { attributes: ['class'] },
   )
-}
-
-const cachedCollection = (self: Platform, key: string, build: () => object): object => {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const collections = (extra.collections ??= new Map())
-  let collection = collections.get(key)
-  if (collection === undefined) {
-    collection = build()
-    collections.set(key, collection)
-  }
-  return collection
 }
 
 export const GetElements = {
   getElementsByTagName: (R: Realm, self: Platform, qualifiedName: string) =>
-    cachedCollection(self, `tag:${isXMLDocument(documentOf(idOfSelf(self)))}:${qualifiedName}`, () =>
+    cachedList(self, `tag:${isXMLDocument(documentOf(idOfSelf(self)))}:${qualifiedName}`, () =>
       tagNameCollection(R, idOfSelf(self), qualifiedName),
     ),
   getElementsByTagNameNS: (R: Realm, self: Platform, namespace: string | null, localName: string) =>
-    cachedCollection(self, `tagNS:${namespace}\0${localName}`, () =>
+    cachedList(self, `tagNS:${namespace}\0${localName}`, () =>
       tagNameNSCollection(R, idOfSelf(self), namespace, localName),
     ),
   getElementsByClassName: (R: Realm, self: Platform, classNames: string) =>
-    cachedCollection(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
+    cachedList(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
 }
 
 function fragmentContext(R: Realm, id: number): number {
