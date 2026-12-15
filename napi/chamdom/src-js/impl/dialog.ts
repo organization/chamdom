@@ -30,11 +30,11 @@ import {
   isShowing,
   queueToggleEvent,
   requestCloseWatcher,
-  stampTopLayer,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
 import { onNodesFreed } from './release.ts'
 import { forEachDescendant, kindOf, rootOf } from './tree.ts'
+import { addToTopLayer, removeFromTopLayer, topLayerOf } from './top-layer.ts'
 
 interface DialogState {
   returnValue: string
@@ -47,34 +47,21 @@ interface DialogState {
 }
 
 const dialogs = new Map<number, DialogState>()
-const modal = new Map<number, number>()
+const modal = new Set<number>()
 const openDialogs = new Map<number, number[]>()
 const pointerdownTargets = new Map<number, number>()
 const pendingInserted: number[] = []
 const pendingRemoved: number[] = []
 let modalChanges = 0
 
-const listedDialogs = (): number[] => [...modal.keys(), ...[...openDialogs.values()].flat()]
+const listedDialogs = (): number[] => [...modal, ...[...openDialogs.values()].flat()]
 
 export const isModal = (id: number): boolean => modal.has(id)
 export const modalVersion = (): number => modalChanges
 
-export function blockingDialog(document: number): number {
-  let found = 0
-  for (const [id, owner] of modal) {
-    if (owner === document) {
-      found = id
-    }
-  }
-  return found
-}
+export const blockingDialog = (document: number): number => topLayerOf(document).findLast(isModal) ?? 0
 
 export function forgetModal(documents: number[]): void {
-  for (const [id, document] of modal) {
-    if (documents.includes(document)) {
-      modal.delete(id)
-    }
-  }
   for (const document of documents) {
     openDialogs.delete(document)
     pointerdownTargets.delete(document)
@@ -114,9 +101,11 @@ function setModal(id: number, value: boolean): void {
     modalChanges++
     modal.delete(id)
     if (value) {
-      modal.set(id, ownerDocumentOf(id))
+      modal.add(id)
+      addToTopLayer(id)
+    } else {
+      removeFromTopLayer(id)
     }
-    stampTopLayer(id, value)
   }
 }
 
@@ -395,13 +384,14 @@ export function openElementAttributeChanged(
 }
 
 onNodesFreed((ids) => {
-  if (dialogs.size === 0 && detailsToggles.size === 0) {
+  if (dialogs.size === 0 && detailsToggles.size === 0 && modal.size === 0) {
     return
   }
   const freed = new Set(Array.from(ids))
   for (const id of freed) {
     dialogs.delete(id)
     detailsToggles.delete(id)
+    modal.delete(id)
   }
   for (const state of dialogs.values()) {
     if (freed.has(state.previous)) {
