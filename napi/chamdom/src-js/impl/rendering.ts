@@ -690,12 +690,43 @@ const shift = (box: Box, x: number, y: number): Box => ({
 
 const topRealm = (R: Realm): Realm => (R.frame === undefined ? R : topRealm(R.frame.parent))
 
-function containingBlockChain(target: number, root: number): number[] | null {
+interface Clip {
+  x: boolean
+  y: boolean
+  scroll: boolean
+  area: Box | null
+}
+
+interface FrameCache {
+  containers: Map<number, number>
+  clips: Map<number, Clip>
+}
+
+function containingBlockOf(id: number, cache: FrameCache): number {
+  let container = cache.containers.get(id)
+  if (container === undefined) {
+    container = binding.containingBlock(id)
+    cache.containers.set(id, container)
+  }
+  return container
+}
+
+function clipOf(container: number, cache: FrameCache): Clip {
+  let clip = cache.clips.get(container)
+  if (clip === undefined) {
+    const own = contentClip(container)
+    clip = { ...own, area: own.x || own.y ? clientEdges(container, true) : null }
+    cache.clips.set(container, clip)
+  }
+  return clip
+}
+
+function containingBlockChain(target: number, root: number, cache: FrameCache): number[] | null {
   const chain: number[] = []
   for (
-    let container = binding.containingBlock(target);
+    let container = containingBlockOf(target, cache);
     container !== root;
-    container = binding.containingBlock(container)
+    container = containingBlockOf(container, cache)
   ) {
     if (container === 0) {
       return root === 0 ? chain : null
@@ -711,16 +742,16 @@ function computeIntersection(
   box: Box,
   chain: number[],
   bounds: Box,
+  cache: FrameCache,
 ): Box | null {
   let clipped: Box | null = box
   let x = 0
   let y = 0
   for (let node = target; ;) {
     for (const container of chain) {
-      const clip = contentClip(container)
-      const area = clip.x || clip.y ? clientEdges(container, true) : null
-      if (area !== null) {
-        clipped = intersect(clipped, clip.scroll ? expand(area, state.scrollMargin) : area, clip.x, clip.y)
+      const clip = clipOf(container, cache)
+      if (clip.area !== null) {
+        clipped = intersect(clipped, clip.scroll ? expand(clip.area, state.scrollMargin) : clip.area, clip.x, clip.y)
         if (clipped === null) {
           return null
         }
@@ -757,7 +788,7 @@ function computeIntersection(
     x += origin.x
     y += origin.y
     node = frame.element
-    chain = containingBlockChain(node, 0) ?? []
+    chain = containingBlockChain(node, 0, cache) ?? []
   }
   const result = intersect(clipped, bounds)
   return result === null ? null : shift(result, -x, -y)
@@ -765,6 +796,7 @@ function computeIntersection(
 
 function updateIntersections(R: Realm, rendering: Rendering, time: number): void {
   let queued = false
+  const cache: FrameCache = { containers: new Map(), clips: new Map() }
   for (const observer of alive(rendering.intersection)) {
     const state = intersectionState(observer)
     const bounds = rootBounds(state)
@@ -773,9 +805,10 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
     const rootDocument = root === 0 ? 0 : ownerDocumentOf(root)
     for (const [target, previous] of state.targets) {
       const rendered = binding.isBeingRendered(target) && (root === 0 || ownerDocumentOf(target) === rootDocument)
-      const chain = rendered ? containingBlockChain(target, rootElement) : null
+      const chain = rendered ? containingBlockChain(target, rootElement, cache) : null
       const targetBox = chain === null || bounds === null ? null : clientEdges(target, false)
-      const intersection = targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!)
+      const intersection =
+        targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!, cache)
       let intersecting = intersection !== null
       let ratio = 0
       let index = 0
