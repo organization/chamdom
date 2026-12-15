@@ -978,6 +978,9 @@ impl Store {
         let mut nodes = Vec::new();
         let mut stack = documents.to_vec();
         while let Some(node) = stack.pop() {
+            if self.get(node, Field::Kind) & Flags::TYPE == 0 {
+                continue;
+            }
             if self.node_type(node) != NodeType::Document && owned(node) {
                 nodes.push(node);
             }
