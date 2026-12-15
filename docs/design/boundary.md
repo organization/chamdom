@@ -76,6 +76,12 @@ C loses to linkedom on single small writes and on `getAttribute`; each costs one
 - Decision: inputs shorter than 8 bytes use a scalar loop, longer inputs use memchr-n (`SIMD_MIN_LEN = 8` in `crates/chamdom/src/escape.rs`). Escaping follows the current HTML Standard: `&`, U+00A0, `<` and `>` in all modes, plus `"` in attribute mode.
 - The attribute memchr-n run at 4 bytes reported 40.76 ns in two runs with only 100 iterations; it was the first benchmark in the run and the number is a measurement artifact.
 
+## Lone surrogates
+
+- napi-rs reads every `String` argument with `napi_get_value_string_utf8`. V8 writes U+FFFD for each lone surrogate, so a DOM string that passes through Rust cannot keep one: `createTextNode('a\uD800b').data` is `a\uFFFDb`, and the same happens to attribute values and other text stored in the tree. `dom/nodes/CharacterData-surrogates.html` passes 2 of 8 subtests.
+- Keeping lone surrogates would need UTF-16 strings at the boundary (`napi_get_value_string_utf16`) and a tree that stores WTF-8 or UTF-16 text.
+- The wasm build replaces lone surrogates with U+FFFD in JS before every call so that it matches native (`docs/design/wasm.md`).
+
 ## Page memory
 
 - On native targets, V8 allocates every page. The binding's allocator (`napi/chamdom/src/pages.rs`) calls `napi_create_arraybuffer`, keeps a strong reference (`napi_create_reference`) to the buffer, and gives the tree the buffer's memory as a page. `header()` and `page(n)` return the buffer held by that reference without creating new buffers, so several JS module instances (such as Vitest re-evaluating modules per test file) get the same buffer.
