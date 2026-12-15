@@ -175,6 +175,27 @@ function $callbackInterface(value, context) {
   return value
 }
 
+function $unshared(value, context) {
+  if (H.sharedView(value)) {
+    throw new TypeError(`${context} is backed by a SharedArrayBuffer.`)
+  }
+  return value
+}
+
+function $buffer(value, name, shared, context) {
+  if (H.bufferKind(value) !== name) {
+    throw new TypeError(`${context} is not of type '${name}'.`)
+  }
+  return shared ? value : $unshared(value, context)
+}
+
+function $bigint(value, context) {
+  if (typeof value === 'number') {
+    throw new TypeError(`${context} is not a BigInt.`)
+  }
+  return BigInt(value)
+}
+
 function $iface(value, start, end, name, context) {
   if (H.target(value, start, end) === null) {
     throw new TypeError(`${context} is not of type '${name}'.`)
