@@ -46,6 +46,7 @@ import { parseFloatingPoint, parseNonNegativeInteger, reflect } from './reflect.
 import {
   bumpAttributeVersion,
   childrenOf,
+  currentAttributeVersion,
   firstChildOf,
   following,
   followingSkippingChildren,
@@ -53,6 +54,7 @@ import {
   kindOf,
   parentOf,
   rootOf,
+  treeVersion,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
 import { queueTask, sameOriginWithTop } from './window.ts'
@@ -92,8 +94,16 @@ let statesVersion = 0
 
 export const formStatesVersion = (): number => statesVersion
 
+const countWrites: ProxyHandler<ControlState> = {
+  set(target, key, value) {
+    if (!Object.is(Reflect.get(target, key), value)) {
+      statesVersion++
+    }
+    return Reflect.set(target, key, value)
+  },
+}
+
 export function controlState(id: number): ControlState {
-  statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
   let state = extra.control as ControlState | undefined
@@ -134,6 +144,7 @@ export function controlState(id: number): ControlState {
       },
     })
   }
+  state = new Proxy(state, countWrites)
   extra.control = state
   return state
 }
@@ -534,29 +545,41 @@ export function checkRadio(R: Realm, id: number): void {
   fire(R, wrap(id)!, 'change', { bubbles: true })
 }
 
+const radioGroups = { tree: -1, attributes: -1, roots: new Map<number, Map<string, number[]>>() }
+
+function radioGroupsIn(root: number): Map<string, number[]> {
+  if (radioGroups.tree !== treeVersion() || radioGroups.attributes !== currentAttributeVersion()) {
+    radioGroups.tree = treeVersion()
+    radioGroups.attributes = currentAttributeVersion()
+    radioGroups.roots.clear()
+  }
+  let groups = radioGroups.roots.get(root)
+  if (groups === undefined) {
+    groups = new Map()
+    for (let node = root; node !== 0; node = following(node, root)) {
+      const name = isHTML(node, 'input') && inputType(node) === 'radio' ? getAttributeValue(node, 'name') : null
+      if (name !== null && name !== '') {
+        const key = `${formOwner(node)} ${name}`
+        const group = groups.get(key)
+        if (group === undefined) {
+          groups.set(key, [node])
+        } else {
+          group.push(node)
+        }
+      }
+    }
+    radioGroups.roots.set(root, groups)
+  }
+  return groups
+}
+
 function radioGroup(id: number, self = false): number[] {
   const name = getAttributeValue(id, 'name')
   if (name === null || name === '') {
     return []
   }
-  const owner = formOwner(id)
-  let root = id
-  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
-    root = parent
-  }
-  const group: number[] = []
-  for (let node = root; node !== 0; node = following(node, root)) {
-    if (
-      (self || node !== id) &&
-      isHTML(node, 'input') &&
-      inputType(node) === 'radio' &&
-      getAttributeValue(node, 'name') === name &&
-      formOwner(node) === owner
-    ) {
-      group.push(node)
-    }
-  }
-  return group
+  const group = radioGroupsIn(rootOf(id)).get(`${formOwner(id)} ${name}`) ?? []
+  return self ? group : group.filter((node) => node !== id)
 }
 
 export function radiosInserted(root: number): void {
