@@ -176,7 +176,7 @@ export async function runTest(path: string): Promise<TestResult> {
       try {
         window?.close()
       } catch (error) {
-        process.send?.({ uncaught: String((error as Error)?.stack ?? error) })
+        process.send?.({ uncaught: String((error as Error)?.stack ?? error), path })
       }
     }
     let global: { timeout?: () => void } | undefined
@@ -210,8 +210,11 @@ export async function runTest(path: string): Promise<TestResult> {
   })
 }
 
+let current = ''
+
 process.on('message', async (message: { paths: string[] }) => {
   for (const path of message.paths) {
+    current = path
     let result: TestResult
     try {
       result = await runTest(path)
@@ -224,5 +227,5 @@ process.on('message', async (message: { paths: string[] }) => {
 })
 
 process.on('uncaughtException', (error) => {
-  process.send?.({ uncaught: String(error?.stack ?? error) })
+  process.send?.({ uncaught: String(error?.stack ?? error), path: current })
 })
