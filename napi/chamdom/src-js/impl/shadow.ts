@@ -469,7 +469,7 @@ export function registerParsedShadowRoots(root: number): void {
 export { findSlottables, isSlot }
 
 export function forgetShadowNodes(ids: Uint32Array): void {
-  if (shadowRoots.size === 0 && assignedNodes.size === 0) {
+  if (shadowRoots.size === 0 && assignedNodes.size === 0 && manualAssignments.size === 0) {
     return
   }
   for (const id of ids) {
@@ -480,5 +480,16 @@ export function forgetShadowNodes(ids: Uint32Array): void {
     assignedSlots.delete(id)
     assignedNodes.delete(id)
     manualAssignments.delete(id)
+  }
+  if (manualAssignments.size > 0) {
+    const freed = new Set(ids)
+    for (const [slot, nodes] of manualAssignments) {
+      if (nodes.some((node) => freed.has(node))) {
+        manualAssignments.set(
+          slot,
+          nodes.filter((node) => !freed.has(node)),
+        )
+      }
+    }
   }
 }
