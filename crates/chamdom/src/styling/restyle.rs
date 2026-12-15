@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{LocalName, Namespace, local_name, ns};
@@ -36,10 +37,18 @@ pub(crate) struct PendingRestyle {
     inserted: Vec<NodeId>,
 }
 
+const REMEMBERED_LIMIT: usize = 1 << 14;
+
+fn remember(nodes: &mut Vec<NodeId>, node: NodeId) -> bool {
+    nodes.push(node);
+    nodes.len() <= REMEMBERED_LIMIT
+}
+
 impl PendingRestyle {
     pub(super) fn arm(expected: [u32; 2], stylist: &Stylist, shadows: bool) -> Option<Box<Self>> {
-        // HACK: shadow trees and `:has()` still restyle the whole document; tracking slot
-        // assignment and relative selector anchors would remove this.
+        // HACK: shadow trees and `:has()` still restyle the whole document. Tracking slot
+        // assignment, and anchors whose `:has()` argument looks outside their own subtree and
+        // siblings, would remove this.
         if shadows
             || stylist
                 .iter_origins()
@@ -132,6 +141,19 @@ fn presentational(record: &ElementRecord) -> bool {
                     | local_name!("video")
                     | local_name!("input")
             ))
+}
+
+fn uses_attributes(store: &Store, node: NodeId) -> bool {
+    let Some(element) = ElementRef::new(store, node) else {
+        return false;
+    };
+    element.borrow_data().is_some_and(|data| {
+        data.styles
+            .primary
+            .iter()
+            .chain(data.styles.pseudos.as_array().iter().flatten())
+            .any(|style| style.attribute_references.is_some())
+    })
 }
 
 fn snapshot_attributes(record: &ElementRecord) -> Vec<(AttrIdentifier, AttrValue)> {
@@ -562,13 +584,24 @@ impl Tree {
             && *local == local_name!("class")
             && record.selector_flags.load(Relaxed) & CLASS_PREFIX_TESTED != 0;
         let mut hint = RestyleHint::empty();
-        if presentational(record) {
+        if presentational(record) || uses_attributes(&self.store, element) {
             hint |= RestyleHint::RESTYLE_SELF;
+        }
+        if self
+            .styles
+            .get(&document)
+            .is_some_and(|style| style.lazy.style_queries)
+        {
+            hint |= RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER;
         }
         if *namespace == ns!() && *local == local_name!("style") {
             hint |= RestyleHint::RESTYLE_STYLE_ATTRIBUTE;
-            if let Some(pending) = self.pending(document) {
-                pending.inline.push(element);
+            if self
+                .pending(document)
+                .is_some_and(|pending| !remember(&mut pending.inline, element))
+            {
+                self.untrack(document);
+                return None;
             }
         }
         self.take_snapshot(document, element, Some((namespace, local)));
@@ -628,8 +661,12 @@ impl Tree {
                     unsafe { element.clear_data() };
                 }
             }
-            if let Some(pending) = self.pending(document) {
-                pending.inserted.push(node);
+            if self
+                .pending(document)
+                .is_some_and(|pending| !remember(&mut pending.inserted, node))
+            {
+                self.untrack(document);
+                return;
             }
             if let Some(element) = ElementRef::new(&self.store, node) {
                 mark_ancestors_dirty(element);
@@ -741,6 +778,7 @@ impl Tree {
             pseudos,
             pending: slot,
             traversed,
+            lazy,
             ..
         } = &mut **style;
         let author = store.style_lock.read();
@@ -749,6 +787,8 @@ impl Tree {
             shared: shared_context(stylist, &author, &ua, &pending.snapshots),
             full: false,
             restyled: Mutex::default(),
+            noted: Mutex::default(),
+            style_queries: AtomicBool::new(false),
         };
         thread_state::enter(ThreadState::LAYOUT);
         invalidate_snapshots(store, &traversal.shared, &pending.snapshot_elements);
@@ -767,6 +807,7 @@ impl Tree {
         for &node in &pending.snapshot_elements {
             clear_snapshot_flags(store, node);
         }
+        lazy.style_queries |= traversal.style_queries.load(Relaxed);
         let restyled = traversal
             .restyled
             .into_inner()

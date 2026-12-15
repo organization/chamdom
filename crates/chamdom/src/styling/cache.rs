@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{local_name, ns};
@@ -56,6 +57,7 @@ pub(super) struct Lazy {
     pub(super) nodes: Vec<NodeId>,
     pub(super) stash: HashMap<NodeId, Option<ElementStyles>>,
     pub(super) undisplayed: Vec<NodeId>,
+    pub(super) style_queries: bool,
 }
 
 pub(crate) struct DocumentStyle {
@@ -144,6 +146,16 @@ pub(super) struct Restyle<'a> {
     pub(super) shared: SharedStyleContext<'a>,
     pub(super) full: bool,
     pub(super) restyled: Mutex<Vec<(NodeId, ElementStyles)>>,
+    pub(super) noted: Mutex<Vec<NodeId>>,
+    pub(super) style_queries: AtomicBool,
+}
+
+fn uses_style_queries(styles: &ElementStyles) -> bool {
+    styles.primary.as_ref().is_some_and(|style| {
+        style
+            .flags
+            .contains(ComputedValueFlags::DEPENDS_ON_CONTAINER_STYLE_QUERY)
+    })
 }
 
 impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
@@ -154,14 +166,18 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
         note_child: F,
     ) {
         if let Some(element) = node.as_element() {
-            let mut note_child = note_child;
             // SAFETY: the traversal owns this element while it processes it.
             let mut data = unsafe { element.ensure_data() };
             if self.full {
                 *data = ElementData::default();
             }
             let old = data.styles.clone();
-            let mut noted = Vec::new();
+            let mut note_child = note_child;
+            let mut noted = self
+                .noted
+                .lock()
+                .expect("the style traversal runs on one thread");
+            noted.clear();
             recalc_style_at(self, context, element, &mut data, |child: NodeRef<'a>| {
                 noted.push(child.id);
                 note_child(child);
@@ -185,6 +201,10 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
                         note_child(child);
                     }
                 }
+            }
+            drop(noted);
+            if restyled && uses_style_queries(&data.styles) {
+                self.style_queries.store(true, Relaxed);
             }
             data.clear_restyle_flags_and_damage();
             // SAFETY: as above.
@@ -424,6 +444,7 @@ fn resolve_element<'a>(
         if undisplayed {
             lazy.undisplayed.push(node);
         }
+        lazy.style_queries |= uses_style_queries(&styles);
         if lazy.active
             && let Entry::Vacant(entry) = lazy.stash.entry(node)
         {
@@ -859,6 +880,8 @@ impl Tree {
             shared: shared_context(stylist, &author, &ua, &snapshots),
             full: true,
             restyled: Mutex::default(),
+            noted: Mutex::default(),
+            style_queries: AtomicBool::new(false),
         };
         thread_state::enter(ThreadState::LAYOUT);
         if !full {
@@ -875,6 +898,7 @@ impl Tree {
                 traverse_dom(&traversal, token, None);
             }
             collect_traversed(cache, pseudos, element, animations);
+            lazy.style_queries = traversal.style_queries.load(Relaxed);
             lazy.nodes = unrefreshed(store, cache, earlier);
             *traversed = true;
             lazy.active = true;
