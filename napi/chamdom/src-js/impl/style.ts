@@ -23,6 +23,7 @@ interface StyleState {
   readonly: boolean
   text: string
   names: { source: string; list: string[] } | null
+  serialized?: { source: string; text: string }
   computed: ComputedValues | null
   context: number
   rule: { sheet: number; key: number; fontFace?: true } | null
@@ -85,6 +86,7 @@ function commit(R: Realm, state: StyleState, text: string): void {
   } else if (state.element === 0) {
     state.text = text
   } else {
+    state.serialized = { source: text, text }
     setAttributeValue(R, state.element, 'style', text)
   }
 }
@@ -162,7 +164,14 @@ export const CSSStyleDeclaration = {
     if (state.computed !== null) {
       return ''
     }
-    return state.rule !== null ? sourceOf(state) : binding.styleText(state.context, 0, sourceOf(state))
+    const source = sourceOf(state)
+    if (state.rule !== null) {
+      return source
+    }
+    if (state.serialized?.source !== source) {
+      state.serialized = { source, text: binding.styleText(state.context, 0, source) }
+    }
+    return state.serialized.text
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self)
