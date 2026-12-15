@@ -8,8 +8,7 @@ use html5ever::{local_name, ns};
 
 use super::text_style::{line_height, text_style};
 use super::{
-    DocumentLayout, LayoutBox, base_direction, border_box, content_box, padding_box, text_rect,
-    with_text,
+    DocumentLayout, LayoutBox, base_direction, border_box, padding_box, text_rect, with_text,
 };
 
 fn nearest_text_box(layout: &DocumentLayout, start: usize, x: f32, y: f32) -> Option<usize> {
@@ -236,6 +235,21 @@ fn control_text<'a>(
     }
 }
 
+fn control_index(
+    item: &LayoutBox,
+    value: &str,
+    wrap: bool,
+    scroll: [f32; 2],
+    fonts: u32,
+    x: f32,
+    y: f32,
+) -> u32 {
+    let control = control_text(item, value, wrap, scroll, fonts);
+    let [left, top, _, _] = text_rect(item, control.shift[0], control.shift[1], 0.0, 0.0);
+    let byte = index_at(&control.text, x - left, y - top);
+    u32::try_from(byte_to_utf16(value, byte)).unwrap_or(u32::MAX)
+}
+
 impl Tree {
     pub fn control_text_rects(
         &mut self,
@@ -249,11 +263,7 @@ impl Tree {
         if !self.is_connected(element) || self.document_layout(document).is_none() {
             return Vec::new();
         }
-        let scroll = self
-            .store
-            .scroll_positions
-            .get(&element)
-            .map_or([0.0, 0.0], |entry| entry.0);
+        let scroll = self.scroll_position(element);
         let Some(layout) = self.layouts.get(&document) else {
             return Vec::new();
         };
@@ -296,25 +306,28 @@ impl Tree {
         if self.document_layout(document).is_none() {
             return 0;
         }
-        let scroll = self
-            .store
-            .scroll_positions
-            .get(&element)
-            .map_or([0.0, 0.0], |entry| entry.0);
+        let scroll = self.scroll_position(element);
         let Some(layout) = self.layouts.get(&document) else {
             return 0;
         };
-        let Some(item) = layout
-            .principal
+        layout.principal.get(&element).map_or(0, |&index| {
+            control_index(
+                &layout.boxes[index],
+                value,
+                wrap,
+                scroll,
+                layout.key.font_set,
+                x,
+                y,
+            )
+        })
+    }
+
+    fn scroll_position(&self, element: NodeId) -> [f32; 2] {
+        self.store
+            .scroll_positions
             .get(&element)
-            .map(|&index| &layout.boxes[index])
-        else {
-            return 0;
-        };
-        let control = control_text(item, value, wrap, scroll, layout.key.font_set);
-        let [left, top, _, _] = text_rect(item, control.shift[0], control.shift[1], 0.0, 0.0);
-        let byte = index_at(&control.text, x - left, y - top);
-        u32::try_from(byte_to_utf16(value, byte)).unwrap_or(u32::MAX)
+            .map_or([0.0, 0.0], |entry| entry.0)
     }
 
     pub fn caret_position_from_point(
@@ -402,17 +415,16 @@ impl Tree {
                 }
             });
         let item = &layout.boxes[*layout.principal.get(&control)?];
-        let content = content_box(item);
-        let byte = with_text(layout.key.font_set, |fonts, text_layout| {
-            let mut builder =
-                text_layout.tree_builder(fonts, 1.0, true, &text_style(control.get(), &item.style));
-            builder.push_text(&value);
-            let mut text = TextLayout::new();
-            builder.build_into(&mut text);
-            text.break_all_lines(multiline.then_some(content.right - content.left));
-            index_at(&text, x - content.left, y - content.top)
-        });
-        u32::try_from(byte_to_utf16(&value, byte)).ok()
+        let scroll = self.scroll_position(control);
+        Some(control_index(
+            item,
+            &value,
+            multiline,
+            scroll,
+            layout.key.font_set,
+            x,
+            y,
+        ))
     }
 
     pub fn text_range_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<[f32; 4]> {
