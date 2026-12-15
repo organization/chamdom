@@ -30,28 +30,29 @@ const parsers: Record<string, (html: string) => unknown> = {
   jsdom: (html) => new JSDOM(html).window.document,
 }
 
-const settle = (): number => {
+const settle = async (): Promise<number> => {
   for (let i = 0; i < 4; i++) {
     globalThis.gc?.()
+    await new Promise((resolve) => setImmediate(resolve))
   }
   return process.memoryUsage().heapUsed
 }
 
 let retained: unknown = null
 
-const measure = (library: string): void => {
+const measure = async (library: string): Promise<void> => {
   const html = article(12_000_000)
   const times: number[] = []
   let heap = 0
-  settle()
+  await settle()
   const rss = process.memoryUsage().rss
   for (let run = 0; run < RUNS; run++) {
     retained = null
-    const before = settle()
+    const before = await settle()
     const start = performance.now()
     retained = parsers[library](html)
     times.push(performance.now() - start)
-    heap = settle() - before
+    heap = (await settle()) - before
   }
   const rssGrowth = process.memoryUsage().rss - rss
   console.assert(retained !== null)
@@ -77,5 +78,5 @@ if (library === undefined) {
     }
   }
 } else {
-  measure(library)
+  await measure(library)
 }
