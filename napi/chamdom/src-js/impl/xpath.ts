@@ -24,17 +24,15 @@ import { ownerDocumentOf, tie, wrap } from '../wrap.ts'
 import { attrState, attrValue } from './attr.ts'
 import { attributeList } from './element.ts'
 import { callUserObject } from './events.ts'
-import { comparePoints } from './range.ts'
 import {
   childrenOf,
-  firstChildOf,
   following,
   kindOf,
-  lastChildOf,
   nextSiblingOf,
   parentOf,
   previousSiblingOf,
   rootOf,
+  treeVersion,
 } from './tree.ts'
 
 type XAttr = { element: number; index: number; detached?: object }
@@ -407,7 +405,8 @@ interface Context {
   node: XNode
   position: number
   size: number
-  resolve: (prefix: string) => string | null
+  namespaces: Map<string, string>
+  order: Map<number, Map<number, number>>
   realm: Realm
 }
 
@@ -507,19 +506,17 @@ const toBoolean = (value: Value): boolean => {
   return value.length > 0
 }
 
-function documentOrder(a: XNode, b: XNode): number {
-  const aNode = isAttribute(a) ? a.element : a
-  const bNode = isAttribute(b) ? b.element : b
-  if (aNode === bNode) {
-    if (isAttribute(a) && isAttribute(b)) {
-      return a.index - b.index
+function positionIn(context: Context, root: number, node: number): number {
+  let order = context.order.get(root)
+  if (order === undefined) {
+    order = new Map()
+    let index = 0
+    for (let current = root; current !== 0; current = following(current, root)) {
+      order.set(current, index++)
     }
-    return isAttribute(a) ? 1 : isAttribute(b) ? -1 : 0
+    context.order.set(root, order)
   }
-  if (rootOf(aNode) !== rootOf(bNode)) {
-    return aNode - bNode
-  }
-  return comparePoints(aNode, 0, bNode, 0)
+  return order.get(node) ?? 0
 }
 
 function unique(nodes: XNode[]): XNode[] {
@@ -535,7 +532,20 @@ function unique(nodes: XNode[]): XNode[] {
   return result
 }
 
-const sortNodes = (nodes: XNode[]): XNode[] => unique(nodes).sort(documentOrder)
+function sortNodes(nodes: XNode[], context: Context): XNode[] {
+  if (nodes.length < 2) {
+    return nodes
+  }
+  return unique(nodes)
+    .map((node) => {
+      const element = isAttribute(node) ? node.element : node
+      const root = element === 0 ? 0 : rootOf(element)
+      const position = element === 0 ? 0 : positionIn(context, root, element)
+      return { node, root, position, attribute: isAttribute(node) ? node.index : -1 }
+    })
+    .sort((a, b) => a.root - b.root || a.position - b.position || a.attribute - b.attribute)
+    .map(({ node }) => node)
+}
 
 function axisNodes(axis: string, node: XNode): XNode[] {
   const element = isAttribute(node) ? node.element : node
@@ -661,6 +671,9 @@ function matchesTest(test: NodeTest, node: XNode, axis: string, context: Context
   if (kind !== principal) {
     return false
   }
+  if (test.prefix === null && test.local === '*') {
+    return true
+  }
   let namespace: string | null
   let local: string
   if (isAttribute(node)) {
@@ -672,14 +685,7 @@ function matchesTest(test: NodeTest, node: XNode, axis: string, context: Context
     local = elementLocalName(node)
   }
   if (test.prefix !== null) {
-    const expected = context.resolve(test.prefix)
-    if (expected === null) {
-      throw domException(context.realm, 'NamespaceError', `The prefix '${test.prefix}' is not bound to a namespace.`)
-    }
-    return namespace === expected && (test.local === '*' || test.local === local)
-  }
-  if (test.local === '*') {
-    return true
+    return namespace === context.namespaces.get(test.prefix) && (test.local === '*' || test.local === local)
   }
   if (principal === ELEMENT_NODE) {
     const html = !isAttribute(node) && namespaceOf(node) === NS_HTML && !isXMLDocument(ownerDocumentOf(node))
@@ -707,7 +713,7 @@ function evaluateSteps(start: XNode[], steps: Step[], context: Context): XNode[]
       }
       next.push(...candidates)
     }
-    nodes = sortNodes(next)
+    nodes = sortNodes(next, context)
   }
   return nodes
 }
@@ -821,18 +827,18 @@ function callFunction(name: string, args: Expr[], context: Context): Value {
           result.push(found)
         }
       }
-      return sortNodes(result)
+      return sortNodes(result, context)
     }
     case 'local-name': {
-      const nodes = sortNodes(contextNodeSet())
+      const nodes = sortNodes(contextNodeSet(), context)
       return nodes.length === 0 ? '' : nameOf(nodes[0], 'local')
     }
     case 'namespace-uri': {
-      const nodes = sortNodes(contextNodeSet())
+      const nodes = sortNodes(contextNodeSet(), context)
       return nodes.length === 0 ? '' : nameOf(nodes[0], 'namespace')
     }
     case 'name': {
-      const nodes = sortNodes(contextNodeSet())
+      const nodes = sortNodes(contextNodeSet(), context)
       return nodes.length === 0 ? '' : nameOf(nodes[0], 'name')
     }
     case 'string':
@@ -943,7 +949,7 @@ function evaluate(expr: Expr, context: Context): Value {
       const right = evaluate(expr.right, context)
       switch (expr.op) {
         case '|':
-          return sortNodes([...nodeSet(left, context), ...nodeSet(right, context)])
+          return sortNodes([...nodeSet(left, context), ...nodeSet(right, context)], context)
         case '+':
           return toNumber(left) + toNumber(right)
         case '-':
@@ -1003,29 +1009,68 @@ function compile(R: Realm, expression: string): Expr {
 
 interface ResultState {
   type: number
-  value: Value
+  value: object[] | string | number | boolean
   index: number
   version: number
-  realm: Realm
+}
+
+interface Compiled {
+  expr: Expr
+  namespaces: Map<string, string>
 }
 
 class XPathResultImpl extends StateImpl<ResultState> {}
-class XPathExpressionImpl extends StateImpl<{ expr: Expr; resolver: object | null }> {}
+class XPathExpressionImpl extends StateImpl<Compiled> {}
 
 const resultState = (self: Platform): ResultState => StateImpl.state(self as XPathResultImpl)
 
-function resolverFor(R: Realm, resolver: object | null, context: XNode): (prefix: string) => string | null {
-  return (prefix) => {
-    if (resolver === null) {
-      if (prefix === 'xml') {
-        return 'http://www.w3.org/XML/1998/namespace'
+const iteratorInvalid = (state: ResultState): boolean =>
+  (state.type === 4 || state.type === 5) && state.version !== treeVersion()
+
+function prefixesOf(expr: Expr, prefixes: Set<string>): Set<string> {
+  switch (expr.kind) {
+    case 'call':
+      expr.args.forEach((arg) => prefixesOf(arg, prefixes))
+      break
+    case 'binary':
+      prefixesOf(expr.left, prefixes)
+      prefixesOf(expr.right, prefixes)
+      break
+    case 'negate':
+      prefixesOf(expr.operand, prefixes)
+      break
+    case 'path':
+      if (expr.filter !== null) {
+        prefixesOf(expr.filter, prefixes)
       }
-      return null
-    }
-    const result = callUserObject(R, resolver, 'lookupNamespaceURI', undefined, [prefix])
-    void context
-    return result === null || result === undefined ? null : `${result as string}`
+      for (const step of expr.steps) {
+        if (step.test.kind === 'name' && step.test.prefix !== null) {
+          prefixes.add(step.test.prefix)
+        }
+        step.predicates.forEach((predicate) => prefixesOf(predicate, prefixes))
+      }
+      expr.filterPredicates.forEach((predicate) => prefixesOf(predicate, prefixes))
+      break
   }
+  return prefixes
+}
+
+function compileWith(R: Realm, expression: string, resolver: object | null): Compiled {
+  const expr = compile(R, expression)
+  const namespaces = new Map<string, string>()
+  for (const prefix of prefixesOf(expr, new Set())) {
+    const result =
+      resolver === null
+        ? prefix === 'xml'
+          ? 'http://www.w3.org/XML/1998/namespace'
+          : null
+        : callUserObject(R, resolver, 'lookupNamespaceURI', undefined, [prefix])
+    if (result === null || result === undefined) {
+      throw domException(R, 'NamespaceError', `The prefix '${prefix}' is not bound to a namespace.`)
+    }
+    namespaces.set(prefix, `${result as string}`)
+  }
+  return { expr, namespaces }
 }
 
 const objectOf = (node: XNode): object => {
@@ -1059,9 +1104,9 @@ function contextNodeOf(node: object): XNode {
   return { element: state.element, index }
 }
 
-function run(R: Realm, expr: Expr, resolver: object | null, contextNode: object, type: number): object {
+function run(R: Realm, { expr, namespaces }: Compiled, contextNode: object, type: number): object {
   const node = contextNodeOf(contextNode)
-  const context: Context = { node, position: 1, size: 1, resolve: resolverFor(R, resolver, node), realm: R }
+  const context: Context = { node, position: 1, size: 1, namespaces, order: new Map(), realm: R }
   let value = evaluate(expr, context)
   let resultType = type
   if (type === 0) {
@@ -1082,8 +1127,11 @@ function run(R: Realm, expr: Expr, resolver: object | null, contextNode: object,
         throw typeError(R, 'The expression does not evaluate to a node-set.')
       }
   }
+  const stored = Array.isArray(value) ? (resultType >= 8 ? value.slice(0, 1) : value).map(objectOf) : value
   return tie(
-    create(R, IFACE.XPathResult, XPathResultImpl, [{ type: resultType, value, index: 0, version: 0, realm: R }]),
+    create(R, IFACE.XPathResult, XPathResultImpl, [
+      { type: resultType, value: stored, index: 0, version: treeVersion() },
+    ]),
     contextNode,
   )
 }
@@ -1116,45 +1164,44 @@ export const XPathResult = {
     if (state.type !== 8 && state.type !== 9) {
       throw typeError(R, 'The result is not a single node.')
     }
-    const nodes = state.value as XNode[]
-    return nodes.length === 0 ? null : objectOf(nodes[0])
+    return (state.value as object[])[0] ?? null
   },
-  get_invalidIteratorState: () => false,
+  get_invalidIteratorState: (_: Realm, self: Platform) => iteratorInvalid(resultState(self)),
   get_snapshotLength(R: Realm, self: Platform): number {
     const state = resultState(self)
     if (state.type !== 6 && state.type !== 7) {
       throw typeError(R, 'The result is not a snapshot.')
     }
-    return (state.value as XNode[]).length
+    return (state.value as object[]).length
   },
   iterateNext(R: Realm, self: Platform): object | null {
     const state = resultState(self)
     if (state.type !== 4 && state.type !== 5) {
       throw typeError(R, 'The result is not an iterator.')
     }
-    const nodes = state.value as XNode[]
-    return state.index < nodes.length ? objectOf(nodes[state.index++]) : null
+    if (iteratorInvalid(state)) {
+      throw domException(R, 'InvalidStateError', 'The document has been mutated since the result was returned.')
+    }
+    return (state.value as object[])[state.index++] ?? null
   },
   snapshotItem(R: Realm, self: Platform, index: number): object | null {
     const state = resultState(self)
     if (state.type !== 6 && state.type !== 7) {
       throw typeError(R, 'The result is not a snapshot.')
     }
-    const nodes = state.value as XNode[]
-    return index < nodes.length ? objectOf(nodes[index]) : null
+    return (state.value as object[])[index] ?? null
   },
 }
 
 export const XPathExpression = {
   evaluate(R: Realm, self: Platform, contextNode: object, type: number): object {
-    const state = StateImpl.state(self as XPathExpressionImpl)
-    return run(R, state.expr, state.resolver, contextNode, type)
+    return run(R, StateImpl.state(self as XPathExpressionImpl), contextNode, type)
   },
 }
 
 export const XPathEvaluatorBase = {
   createExpression(R: Realm, _: Platform, expression: string, resolver: object | null): object {
-    return create(R, IFACE.XPathExpression, XPathExpressionImpl, [{ expr: compile(R, expression), resolver }])
+    return create(R, IFACE.XPathExpression, XPathExpressionImpl, [compileWith(R, expression, resolver)])
   },
   createNSResolver: (_: Realm, __: Platform, node: object) => node,
   evaluate(
@@ -1165,7 +1212,7 @@ export const XPathEvaluatorBase = {
     resolver: object | null,
     type: number,
   ): object {
-    return run(R, compile(R, expression), resolver, contextNode, type)
+    return run(R, compileWith(R, expression, resolver), contextNode, type)
   },
 }
 
@@ -1175,5 +1222,3 @@ export const XPathEvaluator = {
   construct: (R: Realm, newTarget: Function) => create(R, IFACE.XPathEvaluator, XPathEvaluatorImpl, [{}], newTarget),
   ...XPathEvaluatorBase,
 }
-
-export { DOCUMENT_NODE, firstChildOf, lastChildOf }

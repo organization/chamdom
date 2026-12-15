@@ -2,12 +2,10 @@ import { domException } from '../errors.ts'
 import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState, originOf, parseURL } from './document.ts'
+import { parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
 import { type Metrics, metrics } from './geometry.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
@@ -15,6 +13,8 @@ import { delayLoad, potentialCORS } from '../loader.ts'
 import { enableMutationLog } from './observers.ts'
 import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
+import { onNodesFreed } from './release.ts'
+import { loadSubresource } from './subresource.ts'
 import {
   firstElementChildOf,
   forEachDescendant,
@@ -191,6 +191,67 @@ export function svgNatural(bytes: Uint8Array): Natural | null {
   }
 }
 
+interface AvailableImage {
+  handle: number
+  width: number
+  height: number
+  natural: Natural
+  clean: boolean
+}
+
+const MAX_AVAILABLE_IMAGES = 64
+
+const availableImages = new Map<number, Map<string, AvailableImage>>()
+
+function decodeImage(bytes: Uint8Array, clean: boolean): AvailableImage | null {
+  const decoded = binding.imageDecode(bytes)
+  const svg = bytes[bytes.findIndex((byte) => byte > 0x20)] === 0x3c ? svgNatural(bytes) : null
+  const natural: Natural | null =
+    svg ??
+    (decoded.length >= 3
+      ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
+      : null)
+  if (natural === null) {
+    return null
+  }
+  return { handle: decoded[0] ?? 0, width: decoded[1] ?? 0, height: decoded[2] ?? 0, natural, clean }
+}
+
+function forgetAvailable(image: AvailableImage | undefined): void {
+  if (image !== undefined && image.handle !== 0) {
+    binding.imageRelease(image.handle)
+  }
+}
+
+function remember(document: number, key: string, image: AvailableImage): void {
+  let available = availableImages.get(document)
+  if (available === undefined) {
+    available = new Map()
+    availableImages.set(document, available)
+  }
+  forgetAvailable(available.get(key))
+  available.delete(key)
+  available.set(key, image)
+  if (available.size > MAX_AVAILABLE_IMAGES) {
+    const oldest = available.keys().next().value!
+    forgetAvailable(available.get(oldest))
+    available.delete(oldest)
+  }
+}
+
+onNodesFreed((ids) => {
+  if (availableImages.size === 0) {
+    return
+  }
+  for (let index = 0; index < ids.length; index++) {
+    const available = availableImages.get(ids[index])
+    if (available !== undefined) {
+      available.forEach(forgetAvailable)
+      availableImages.delete(ids[index])
+    }
+  }
+})
+
 function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
   const pending = state.decodes.splice(0)
   for (const decode of pending) {
@@ -200,10 +261,6 @@ function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
       decode.reject(domException(R, 'EncodingError', 'The image could not be decoded.'))
     }
   }
-}
-
-function readBytes(R: Realm, url: string): Uint8Array | null {
-  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
 }
 
 interface ImageSource {
@@ -494,7 +551,6 @@ export function updateImageData(id: number): void {
     failSoon(source)
     return
   }
-  settleDecodes(R, state, false)
   state.url = url.href
   clearImage(state)
   state.state = 'unavailable'
@@ -513,9 +569,10 @@ export function updateImageData(id: number): void {
       settleDecodes(R, state, false)
       return
     }
-    const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
+    const available = availableImages.get(ownerDocumentOf(id))?.get(key)
     if (available !== undefined) {
-      decode(available.bytes, available.clean)
+      present(available)
+      loaded()
       return
     }
     if (isLazy(id) && !nearViewport(id)) {
@@ -523,62 +580,49 @@ export function updateImageData(id: number): void {
       scheduleRendering(R)
       return
     }
-    if (R.fetchResource !== undefined && url.protocol !== 'data:') {
-      const release = delayLoad(ownerDocumentOf(id))
-      const signal = R.requests.signal
-      void R.fetchResource(url.href, wrap(id), signal, { headers: {}, ...potentialCORS(cors) })
-        .then(
-          (result) =>
-            signal.aborted ||
-            decode(resourceBody(result), result instanceof Uint8Array || result?.tainting !== 'opaque'),
-          () => signal.aborted || decode(null, false),
-        )
-        .finally(release)
-      return
-    }
-    decode(readBytes(R, url.href), originClean(id, [url.href]))
+    const release = delayLoad(ownerDocumentOf(id))
+    const signal = R.requests.signal
+    void loadSubresource(R, url.href, id, { headers: {}, ...potentialCORS(cors) })
+      .then((loaded) => signal.aborted || decode(loaded?.body ?? null, loaded?.clean ?? false))
+      .finally(release)
   }
-  const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
-    const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-    const svg = bytes !== null && bytes[bytes.findIndex((byte) => byte > 0x20)] === 0x3c ? svgNatural(bytes) : null
-    const natural: Natural | null =
-      svg ??
-      (decoded.length >= 3
-        ? { width: decoded[1], height: decoded[2], ratio: decoded[2] > 0 ? decoded[1] / decoded[2] : null }
-        : null)
-    if (natural === null) {
-      fail()
-      return false
-    }
-    state.handle = decoded[0] ?? 0
-    state.width = decoded[1] ?? 0
-    state.height = decoded[2] ?? 0
+  const present = (image: AvailableImage): void => {
+    const { natural, clean } = image
+    state.handle = image.handle === 0 ? 0 : binding.imageClone(image.handle)
+    state.width = image.width
+    state.height = image.height
     state.natural = natural
     state.density = selected!.density
     state.state = 'available'
     state.clean = clean
     binding.drawableSetImage(id, state.handle, clean)
-    ;(documentState(ownerDocumentOf(id)).availableImages ??= new Map()).set(key, { bytes: bytes!, clean })
     const density = state.density
     binding.setImageSize(id, [
       (natural.width ?? Number.NaN) / density,
       (natural.height ?? Number.NaN) / density,
       natural.ratio ?? Number.NaN,
     ])
-    return true
   }
   const loaded = (): void => {
     settleDecodes(R, state, true)
     fire(R, wrap(id)!, 'load')
   }
   const decode = (bytes: Uint8Array | null, clean: boolean): void => {
-    if (state.generation === generation && present(bytes, clean)) {
-      loaded()
+    if (state.generation !== generation) {
+      return
     }
+    const image = bytes === null ? null : decodeImage(bytes, clean)
+    if (image === null) {
+      fail()
+      return
+    }
+    remember(ownerDocumentOf(id), key, image)
+    present(image)
+    loaded()
   }
-  const available = documentState(ownerDocumentOf(id)).availableImages?.get(key)
+  const available = availableImages.get(ownerDocumentOf(id))?.get(key)
   if (available !== undefined && R.loadSubresources && !usesSourceSet(id)) {
-    present(available.bytes, available.clean)
+    present(available)
     queueTask(R, loaded, 0)
     return
   }
@@ -589,36 +633,11 @@ export function updateImageData(id: number): void {
 const usesSourceSet = (id: number): boolean =>
   getAttributeValue(id, 'srcset') !== null || isHTML(parentOf(id), 'picture')
 
-function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
-  if (getAttributeValue(id, 'crossorigin') !== null) {
-    return true
-  }
-  const origin = new URL(originOf(ownerDocumentOf(id))).origin
-  return urls.every((url) => /^(?:data|blob):/i.test(url) || new URL(url).origin === origin)
-}
-
 const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.document === ownerDocumentOf(id)
 
 const deferred = new Map<number, () => void>()
 
-export function scriptingEnabled(id: number): boolean {
-  const R = realmOfNode(id)
-  if (!R.runScripts) {
-    return false
-  }
-  if (R.frame === undefined) {
-    return true
-  }
-  const sandbox = getAttributeValue(R.frame.element, 'sandbox')
-  return (
-    (sandbox === null ||
-      sandbox
-        .toLowerCase()
-        .split(/[\t\n\f\r ]+/)
-        .includes('allow-scripts')) &&
-    scriptingEnabled(R.frame.element)
-  )
-}
+export const scriptingEnabled = (id: number): boolean => binding.documentScripting(ownerDocumentOf(id))
 
 export const lazyAttribute = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'
 
@@ -678,7 +697,7 @@ export function hasDeferredImages(R: Realm): boolean {
 }
 
 export function loadVisibleImages(R: Realm): void {
-  for (const [id, load] of [...deferred]) {
+  for (const [id, load] of Array.from(deferred)) {
     if (ownerDocumentOf(id) === R.document && (!isLazy(id) || nearViewport(id))) {
       deferred.delete(id)
       load()
@@ -888,11 +907,12 @@ export function imageInserted(id: number): void {
   }
 }
 
-export function forgetImages(ids: Uint32Array): void {
+onNodesFreed((ids) => {
   if (images.size === 0 && deferred.size === 0) {
     return
   }
-  for (const id of ids) {
+  for (let index = 0; index < ids.length; index++) {
+    const id = ids[index]
     deferred.delete(id)
     const state = images.get(id)
     if (state !== undefined) {
@@ -902,9 +922,9 @@ export function forgetImages(ids: Uint32Array): void {
       images.delete(id)
     }
   }
-}
+})
 
-const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
+export const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
   name === 'width'
     ? box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3]
     : box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2]

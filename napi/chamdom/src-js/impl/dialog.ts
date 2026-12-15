@@ -21,21 +21,20 @@ import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import {
   type CloseWatcher,
+  type ToggleTracker,
   destroyCloseWatcher,
   establishCloseWatcher,
   flatParent,
   hidePopoversForTopLayer,
+  isShadowIncludingInclusiveAncestor,
   isShowing,
+  queueToggleEvent,
   requestCloseWatcher,
-  stampTopLayer,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
-
-interface ToggleTracker {
-  oldState: string
-  cancelled: boolean
-}
+import { onNodesFreed } from './release.ts'
+import { forEachDescendant, kindOf, rootOf } from './tree.ts'
+import { addToTopLayer, removeFromTopLayer, topLayerOf } from './top-layer.ts'
 
 interface DialogState {
   returnValue: string
@@ -48,34 +47,21 @@ interface DialogState {
 }
 
 const dialogs = new Map<number, DialogState>()
-const modal = new Map<number, number>()
+const modal = new Set<number>()
 const openDialogs = new Map<number, number[]>()
 const pointerdownTargets = new Map<number, number>()
 const pendingInserted: number[] = []
 const pendingRemoved: number[] = []
 let modalChanges = 0
 
-const listedDialogs = (): number[] => [...modal.keys(), ...[...openDialogs.values()].flat()]
+const listedDialogs = (): number[] => [...modal, ...[...openDialogs.values()].flat()]
 
 export const isModal = (id: number): boolean => modal.has(id)
 export const modalVersion = (): number => modalChanges
 
-export function blockingDialog(document: number): number {
-  let found = 0
-  for (const [id, owner] of modal) {
-    if (owner === document) {
-      found = id
-    }
-  }
-  return found
-}
+export const blockingDialog = (document: number): number => topLayerOf(document).findLast(isModal) ?? 0
 
 export function forgetModal(documents: number[]): void {
-  for (const [id, document] of modal) {
-    if (documents.includes(document)) {
-      modal.delete(id)
-    }
-  }
   for (const document of documents) {
     openDialogs.delete(document)
     pointerdownTargets.delete(document)
@@ -115,9 +101,11 @@ function setModal(id: number, value: boolean): void {
     modalChanges++
     modal.delete(id)
     if (value) {
-      modal.set(id, ownerDocumentOf(id))
+      modal.add(id)
+      addToTopLayer(id)
+    } else {
+      removeFromTopLayer(id)
     }
-    stampTopLayer(id, value)
   }
 }
 
@@ -133,27 +121,9 @@ function closedBy(id: number): string {
 
 function queueToggle(id: number, oldState: string, newState: string, source: number): void {
   const state = dialogState(id)
-  if (state.toggle !== null) {
-    oldState = state.toggle.oldState
-    state.toggle.cancelled = true
+  state.toggle = queueToggleEvent(id, state.toggle, oldState, newState, source, () => {
     state.toggle = null
-  }
-  const tracker: ToggleTracker = { oldState, cancelled: false }
-  state.toggle = tracker
-  const R = realmOfNode(id)
-  hooks.setTimeout(
-    R,
-    () => {
-      if (tracker.cancelled) {
-        return
-      }
-      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: wrapOrNull(source) }, IFACE.ToggleEvent)
-      if (state.toggle === tracker) {
-        state.toggle = null
-      }
-    },
-    0,
-  )
+  })
 }
 
 function beforeOpen(R: Realm, id: number, source: number): boolean {
@@ -220,15 +190,6 @@ export function dialogFocusingSteps(R: Realm, id: number): void {
   autofocusDone(ownerDocumentOf(control))
 }
 
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
-    if (id === ancestor) {
-      return true
-    }
-  }
-  return false
-}
-
 function containsFocus(dialog: number, focused: number): boolean {
   for (let node = focused; node !== 0; node = flatParent(node)) {
     if (node === dialog) {
@@ -270,7 +231,8 @@ export function closeDialog(R: Realm, id: number, result: string | null, source:
       focus(realmOfNode(element), element, {})
     }
   }
-  hooks.setTimeout(R, () => fire(R, wrap(id)!, 'close'), 0)
+  const target = wrap(id)!
+  hooks.setTimeout(R, () => fire(R, target, 'close'), 0)
 }
 
 export function requestCloseDialog(id: number, returnValue: string | null, source: number): void {
@@ -346,26 +308,9 @@ const isDetails = (id: number): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details'
 
 function queueDetailsToggle(id: number, oldState: string, newState: string): void {
-  const previous = detailsToggles.get(id)
-  if (previous) {
-    oldState = previous.oldState
-    previous.cancelled = true
-  }
-  const tracker: ToggleTracker = { oldState, cancelled: false }
-  detailsToggles.set(id, tracker)
-  const R = realmOfNode(id)
-  hooks.setTimeout(
-    R,
-    () => {
-      if (tracker.cancelled) {
-        return
-      }
-      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: null }, IFACE.ToggleEvent)
-      if (detailsToggles.get(id) === tracker) {
-        detailsToggles.set(id, null)
-      }
-    },
-    0,
+  detailsToggles.set(
+    id,
+    queueToggleEvent(id, detailsToggles.get(id), oldState, newState, 0, () => detailsToggles.set(id, null)),
   )
 }
 
@@ -438,14 +383,25 @@ export function openElementAttributeChanged(
   }
 }
 
-export function forgetOpenElements(ids: Iterable<number>): void {
-  if (dialogs.size !== 0 || detailsToggles.size !== 0) {
-    for (const id of ids) {
-      dialogs.delete(id)
-      detailsToggles.delete(id)
+onNodesFreed((ids) => {
+  if (dialogs.size === 0 && detailsToggles.size === 0 && modal.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const id of freed) {
+    dialogs.delete(id)
+    detailsToggles.delete(id)
+    modal.delete(id)
+  }
+  for (const state of dialogs.values()) {
+    if (freed.has(state.previous)) {
+      state.previous = 0
+    }
+    if (freed.has(state.requestCloseSource)) {
+      state.requestCloseSource = 0
     }
   }
-}
+})
 
 const WATCHED_MARKUP = /<(dialog|details)[\s/>]|\sautofocus/i
 

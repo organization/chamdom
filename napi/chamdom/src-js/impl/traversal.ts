@@ -3,7 +3,7 @@ import { domException } from '../errors.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, tie, wrap } from '../wrap.ts'
+import { nodeId, retain, tie, wrap } from '../wrap.ts'
 import { callUserObject } from './events.ts'
 import { enableMutationLog, registerIterator } from './observers.ts'
 import {
@@ -29,6 +29,7 @@ interface TraversalState {
   current: number
   pointerBeforeReference: boolean
   candidate?: NodePointer | null
+  keep?: object
 }
 
 interface NodePointer {
@@ -40,6 +41,12 @@ class TreeWalkerImpl extends StateImpl<TraversalState> {}
 export class NodeIteratorImpl extends StateImpl<TraversalState> {}
 
 const traversalState = (self: Platform): TraversalState => StateImpl.state(self as TreeWalkerImpl)
+
+function moveTo(state: TraversalState, node: number): object {
+  state.current = node
+  state.keep = retain(node)
+  return wrap(node)!
+}
 
 function filterNode(state: TraversalState, node: number): number {
   if (state.active) {
@@ -221,8 +228,7 @@ function traverseChildren(self: Platform, first: boolean): object | null {
   while (node !== 0) {
     const result = filterNode(state, node)
     if (result === FILTER_ACCEPT) {
-      state.current = node
-      return wrap(node)
+      return moveTo(state, node)
     }
     if (result === FILTER_SKIP) {
       const child = first ? firstChildOf(node) : lastChildOf(node)
@@ -259,8 +265,7 @@ function traverseSiblings(self: Platform, next: boolean): object | null {
       node = sibling
       const result = filterNode(state, node)
       if (result === FILTER_ACCEPT) {
-        state.current = node
-        return wrap(node)
+        return moveTo(state, node)
       }
       sibling = next ? firstChildOf(node) : lastChildOf(node)
       if (result === FILTER_REJECT || sibling === 0) {
@@ -283,7 +288,7 @@ export const TreeWalker = {
   get_filter: (_: Realm, self: Platform) => traversalState(self).filter,
   get_currentNode: (_: Realm, self: Platform) => wrap(traversalState(self).current),
   set_currentNode(_: Realm, self: Platform, node: object): void {
-    traversalState(self).current = nodeId(node)
+    moveTo(traversalState(self), nodeId(node))
   },
   parentNode(_: Realm, self: Platform): object | null {
     const state = traversalState(self)
@@ -291,8 +296,7 @@ export const TreeWalker = {
     while (node !== 0 && node !== state.root) {
       node = parentOf(node)
       if (node !== 0 && filterNode(state, node) === FILTER_ACCEPT) {
-        state.current = node
-        return wrap(node)
+        return moveTo(state, node)
       }
     }
     return null
@@ -314,8 +318,7 @@ export const TreeWalker = {
           result = filterNode(state, node)
         }
         if (result === FILTER_ACCEPT) {
-          state.current = node
-          return wrap(node)
+          return moveTo(state, node)
         }
         sibling = previousSiblingOf(node)
       }
@@ -324,8 +327,7 @@ export const TreeWalker = {
       }
       node = parentOf(node)
       if (filterNode(state, node) === FILTER_ACCEPT) {
-        state.current = node
-        return wrap(node)
+        return moveTo(state, node)
       }
     }
     return null
@@ -339,8 +341,7 @@ export const TreeWalker = {
         node = firstChildOf(node)
         result = filterNode(state, node)
         if (result === FILTER_ACCEPT) {
-          state.current = node
-          return wrap(node)
+          return moveTo(state, node)
         }
       }
       let sibling = 0
@@ -361,8 +362,7 @@ export const TreeWalker = {
       }
       result = filterNode(state, node)
       if (result === FILTER_ACCEPT) {
-        state.current = node
-        return wrap(node)
+        return moveTo(state, node)
       }
     }
   },

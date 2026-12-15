@@ -1,7 +1,6 @@
 import { IFACE } from '../generated/ids.ts'
 import { check, domException } from '../errors.ts'
 import {
-  ATTRIBUTE_NODE,
   CDATA_SECTION_NODE,
   COMMENT_NODE,
   DOCUMENT_FRAGMENT_NODE,
@@ -13,14 +12,14 @@ import {
   elementLocalName,
   isXMLDocument,
 } from '../native.ts'
-import { NodeImpl, StateImpl } from '../objects.ts'
+import { StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
 import { parseMarkupFragment, stripDocumentElements } from './parsing.ts'
 import { scriptingEnabled } from './image.ts'
 import { mutations } from './mutations.ts'
-import { nodeDocument } from './node.ts'
+import { isCharacterData, nodeDocument } from './node.ts'
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
 import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
 import {
@@ -42,9 +41,6 @@ const isText = (id: number): boolean => {
   const kind = kindOf(id)
   return kind === TEXT_NODE || kind === CDATA_SECTION_NODE
 }
-
-const isCharacterData = (kind: number): boolean =>
-  kind === TEXT_NODE || kind === CDATA_SECTION_NODE || kind === COMMENT_NODE || kind === PROCESSING_INSTRUCTION_NODE
 
 export function nodeLength(id: number): number {
   const kind = kindOf(id)
@@ -148,7 +144,6 @@ function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, s
   if (offset > nodeLength(node)) {
     throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
   }
-  state.keep = retain(node)
   if (start) {
     if (rootOfRange(state) !== rootOf(node) || comparePoints(node, offset, state.end, state.endOffset) === AFTER) {
       state.end = node
@@ -633,12 +628,14 @@ export const Range = {
   cloneRange(R: Realm, self: Platform): object {
     const state = rangeState(self)
     const clone = createRange(R, ownerDocumentOf(state.start))
-    Object.assign(rangeState(Platform.unwrap(clone)!), {
+    const cloned = rangeState(Platform.unwrap(clone)!)
+    Object.assign(cloned, {
       start: state.start,
       startOffset: state.startOffset,
       end: state.end,
       endOffset: state.endOffset,
     })
+    rangeMoved(cloned)
     return clone
   },
   detach: () => {},
@@ -716,5 +713,3 @@ export const Range = {
     return wrap(fragment)!
   },
 }
-
-export { ATTRIBUTE_NODE, NodeImpl }

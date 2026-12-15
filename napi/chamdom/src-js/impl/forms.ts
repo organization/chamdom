@@ -1,67 +1,115 @@
 import { IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
 import {
+  binding,
   CONNECTED,
   DOCUMENT_NODE,
   ELEMENT_NODE,
-  KIND,
-  NS_HTML,
-  TEXT_NODE,
-  binding,
   elementLocalName,
+  KIND,
   namespaceOf,
+  NS_HTML,
   read,
+  TEXT_NODE,
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
+import { create, Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
 import {
-  HTMLCollection,
-  HTMLCollectionImpl,
   collectionIds,
   collectionState,
   createCollection,
+  HTMLCollection,
+  HTMLCollectionImpl,
   liveNodeList,
   namedMatch,
   nodeListIds,
 } from './collections.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { createEvent, dispatch, eventState, fire } from './events.ts'
-import { documentState, originOf, parseURL } from './document.ts'
-import { fetchFollowingRedirects } from '../redirects.ts'
-import { File as HostFile } from 'node:buffer'
-
-import { createBlob, createFileList, hostBlobOf } from './file.ts'
+import { eventState, fire } from './events.ts'
+import { documentState, parseURL } from './document.ts'
+import { createFileList } from './file.ts'
 import { enqueueFormReset, isCustomFormAssociated, isFormAssociatedCustomElement } from './custom-elements.ts'
-import { closeDialog } from './dialog.ts'
-import { firstSummary } from './html.ts'
+import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { opaqueRangeReplacement } from './opaque-range.ts'
-import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
-import { type FormRequest, hooks } from './hooks.ts'
+import { hooks } from './hooks.ts'
 import { mutations } from './mutations.ts'
 import { enableMutationLog } from './observers.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
-import { parseFloatingPoint, parseNonNegativeInteger, reflect } from './reflect.ts'
+import { parseFloatingPoint, reflect } from './reflect.ts'
 import {
-  bumpAttributeVersion,
   childrenOf,
-  firstChildOf,
+  currentAttributeVersion,
   following,
-  followingSkippingChildren,
   isInclusiveAncestor,
   kindOf,
   parentOf,
   rootOf,
+  treeVersion,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
-import { queueTask, sameOriginWithTop } from './window.ts'
-import { consumeUserActivation, hasTransientActivation } from './popover.ts'
+import { consumeUserActivation, hasTransientActivation, sameOriginWithTop } from './window.ts'
 import { showSelectPicker } from './picker.ts'
-import { isBeingRendered, isEditingHost } from './html.ts'
 import { imageDimension } from './image.ts'
+import {
+  checkValidity,
+  isCandidateForValidation,
+  isMutable,
+  isValid,
+  TEXT_ENTRY,
+  validationMessage,
+  type Validity,
+  validityOf,
+} from './validation.ts'
+import {
+  DATE_INPUTS,
+  inputType,
+  NUMERIC_INPUTS,
+  sanitize,
+  SELECTION_TYPES,
+  stepBy,
+  utcDate,
+  valueMode,
+} from './input-types.ts'
+import {
+  addOption,
+  isMultiple,
+  isOptionSelected,
+  optionsCollection,
+  optionSelected,
+  optionsOf,
+  optionText,
+  optionValue,
+  resetSelectedness,
+  runSelectedness,
+  selectedIndex,
+  selectedOptionsCollection,
+  selectOf,
+  selectOption,
+  selectValue,
+  setLength,
+  setOptionAt,
+  setSelected,
+  settleSelectedness,
+  updateSelectedContents,
+} from './select.ts'
+import {
+  constructEntryList,
+  entriesOf,
+  type Entry,
+  entryValue,
+  FormDataImpl,
+  formEnctype,
+  formMethod,
+  isSubmitButton,
+  selectedCoordinates,
+  submitForm,
+  submittableElements,
+} from './submission.ts'
+import { followHyperlink } from './links.ts'
 
-const isHTML = (id: number, ...names: string[]): boolean =>
+export const isHTML = (id: number, ...names: string[]): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
 
 interface ControlState {
@@ -92,8 +140,16 @@ let statesVersion = 0
 
 export const formStatesVersion = (): number => statesVersion
 
+const countWrites: ProxyHandler<ControlState> = {
+  set(target, key, value) {
+    if (!Object.is(Reflect.get(target, key), value)) {
+      statesVersion++
+    }
+    return Reflect.set(target, key, value)
+  },
+}
+
 export function controlState(id: number): ControlState {
-  statesVersion++
   const element = Platform.unwrap(wrap(id)!) as NodeImpl
   const extra = NodeImpl.extra(element)
   let state = extra.control as ControlState | undefined
@@ -134,11 +190,12 @@ export function controlState(id: number): ControlState {
       },
     })
   }
+  state = new Proxy(state, countWrites)
   extra.control = state
   return state
 }
 
-const peekState = (id: number): ControlState | undefined => {
+export const peekState = (id: number): ControlState | undefined => {
   const object = wrapIfExists(id)
   return object === undefined
     ? undefined
@@ -149,307 +206,6 @@ let wrapIfExists: (id: number) => object | undefined = () => undefined
 
 export const setWrapperLookup = (lookup: (id: number) => object | undefined): void => {
   wrapIfExists = lookup
-}
-
-const INPUT_TYPES = new Set([
-  'hidden',
-  'text',
-  'search',
-  'tel',
-  'url',
-  'email',
-  'password',
-  'date',
-  'month',
-  'week',
-  'time',
-  'datetime-local',
-  'number',
-  'range',
-  'color',
-  'checkbox',
-  'radio',
-  'file',
-  'submit',
-  'image',
-  'reset',
-  'button',
-])
-
-const typeState = (value: string | null): string => {
-  const lowered = asciiLowercase(value ?? '')
-  return INPUT_TYPES.has(lowered) ? lowered : 'text'
-}
-
-export const inputType = (id: number): string => typeState(getAttributeValue(id, 'type'))
-
-type ValueMode = 'value' | 'default' | 'default/on' | 'filename'
-
-const valueMode = (type: string): ValueMode => {
-  switch (type) {
-    case 'hidden':
-    case 'submit':
-    case 'image':
-    case 'reset':
-    case 'button':
-      return 'default'
-    case 'checkbox':
-    case 'radio':
-      return 'default/on'
-    case 'file':
-      return 'filename'
-    default:
-      return 'value'
-  }
-}
-
-const SELECTION_TYPES = new Set(['text', 'search', 'url', 'tel', 'password'])
-
-const stripNewlines = (value: string): string => value.replace(/[\r\n]/g, '')
-const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
-
-const DAY = 86400000
-const WEEK = 7 * DAY
-
-function utcDate(year: number, month: number, day: number): number {
-  const date = new Date(0)
-  date.setUTCFullYear(year, month, day)
-  return date.getTime()
-}
-
-const daysInMonth = (year: number, month: number): number =>
-  month === 2
-    ? year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-      ? 29
-      : 28
-    : [4, 6, 9, 11].includes(month)
-      ? 30
-      : 31
-
-function firstWeek(year: number): number {
-  const january4 = utcDate(year, 0, 4)
-  return january4 - ((new Date(january4).getUTCDay() + 6) % 7) * DAY
-}
-
-const finite = (value: number): number | null => (Number.isFinite(value) ? value : null)
-
-function parseDate(value: string): number | null {
-  const match = /^(\d{4,})-(\d\d)-(\d\d)$/.exec(value)
-  const [year, month, day] = match === null ? [0, 0, 0] : [Number(match[1]), Number(match[2]), Number(match[3])]
-  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)
-    ? finite(utcDate(year, month - 1, day))
-    : null
-}
-
-function parseMonth(value: string): number | null {
-  const match = /^(\d{4,})-(\d\d)$/.exec(value)
-  const [year, month] = match === null ? [0, 0] : [Number(match[1]), Number(match[2])]
-  return year > 0 && month >= 1 && month <= 12 ? (year - 1970) * 12 + month - 1 : null
-}
-
-function parseWeek(value: string): number | null {
-  const match = /^(\d{4,})-W(\d\d)$/.exec(value)
-  const [year, week] = match === null ? [0, 0] : [Number(match[1]), Number(match[2])]
-  return year > 0 && week >= 1 && week <= (firstWeek(year + 1) - firstWeek(year)) / WEEK
-    ? finite(firstWeek(year) + (week - 1) * WEEK)
-    : null
-}
-
-function parseTime(value: string): number | null {
-  const match = /^(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(value)
-  if (match === null) {
-    return null
-  }
-  const [hours, minutes, seconds] = [Number(match[1]), Number(match[2]), Number(match[3] ?? '0')]
-  return hours < 24 && minutes < 60 && seconds < 60
-    ? ((hours * 60 + minutes) * 60 + seconds) * 1000 + Number((match[4] ?? '').padEnd(3, '0'))
-    : null
-}
-
-function parseDateTime(value: string): number | null {
-  const match = /^(\d{4,}-\d\d-\d\d)[T ](.*)$/.exec(value)
-  const date = match === null ? null : parseDate(match[1])
-  const time = match === null ? null : parseTime(match[2])
-  return date === null || time === null ? null : date + time
-}
-
-const pad = (value: number, length = 2): string => `${value}`.padStart(length, '0')
-
-function formatDate(value: number): string {
-  const date = new Date(Math.floor(value))
-  const year = date.getUTCFullYear()
-  return year > 0 ? `${pad(year, 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}` : ''
-}
-
-function formatMonth(value: number): string {
-  const months = Math.floor(value)
-  const year = Math.floor(months / 12) + 1970
-  return year > 0 ? `${pad(year, 4)}-${pad(months - (year - 1970) * 12 + 1)}` : ''
-}
-
-function formatWeek(value: number): string {
-  const day = Math.floor(value / DAY) * DAY
-  const monday = day - ((new Date(day).getUTCDay() + 6) % 7) * DAY
-  const year = new Date(monday + 3 * DAY).getUTCFullYear()
-  return year > 0 ? `${pad(year, 4)}-W${pad((monday - firstWeek(year)) / WEEK + 1)}` : ''
-}
-
-function formatTime(value: number): string {
-  const time = ((Math.floor(value) % DAY) + DAY) % DAY
-  const clock = `${pad(Math.floor(time / 3600000))}:${pad(Math.floor(time / 60000) % 60)}`
-  const seconds = Math.floor(time / 1000) % 60
-  const millis = time % 1000
-  if (seconds === 0 && millis === 0) {
-    return clock
-  }
-  return `${clock}:${pad(seconds)}${millis === 0 ? '' : `.${pad(millis, 3).replace(/0+$/, '')}`}`
-}
-
-function formatDateTime(value: number): string {
-  const date = formatDate(value)
-  return date === '' ? '' : `${date}T${formatTime(value)}`
-}
-
-const formatNumber = (value: number): string => `${value}`
-
-interface NumericInput {
-  parse: (value: string) => number | null
-  format: (value: number) => string
-  step: number
-  scale: number
-  base: number
-}
-
-const NUMERIC_INPUTS: Record<string, NumericInput | undefined> = {
-  date: { parse: parseDate, format: formatDate, step: 1, scale: DAY, base: 0 },
-  month: { parse: parseMonth, format: formatMonth, step: 1, scale: 1, base: 0 },
-  week: { parse: parseWeek, format: formatWeek, step: 1, scale: WEEK, base: -259200000 },
-  time: { parse: parseTime, format: formatTime, step: 60, scale: 1000, base: 0 },
-  'datetime-local': { parse: parseDateTime, format: formatDateTime, step: 60, scale: 1000, base: 0 },
-  number: { parse: parseFloatingPoint, format: formatNumber, step: 1, scale: 1, base: 0 },
-  range: { parse: parseFloatingPoint, format: formatNumber, step: 1, scale: 1, base: 0 },
-}
-
-const DATE_INPUTS = new Set(['date', 'month', 'week', 'time'])
-
-function decimals(...values: number[]): [bigint[], number] {
-  const parts = values.map((value) => {
-    const [mantissa, exponent = '0'] = `${value}`.split('e')
-    const [whole, fraction = ''] = mantissa.split('.')
-    return [BigInt(whole + fraction), Number(exponent) - fraction.length] as const
-  })
-  const scale = Math.min(...parts.map(([, exponent]) => exponent))
-  return [parts.map(([digits, exponent]) => digits * 10n ** BigInt(exponent - scale)), scale]
-}
-
-const fromDecimal = (digits: bigint, scale: number): number => Number(`${digits}e${scale}`)
-
-function isStepAligned(value: number, base: number, step: number): boolean {
-  const [[digits, baseDigits, stepDigits]] = decimals(value, base, step)
-  return (digits - baseDigits) % stepDigits === 0n
-}
-
-function alignToStep(value: number, base: number, step: number, up: boolean): number {
-  const [[digits, baseDigits, stepDigits], scale] = decimals(value, base, step)
-  const offset = digits - baseDigits
-  let steps = offset / stepDigits
-  if (steps * stepDigits !== offset && offset > 0n === up) {
-    steps += up ? 1n : -1n
-  }
-  return fromDecimal(steps * stepDigits + baseDigits, scale)
-}
-
-function addSteps(value: number, step: number, count: number): number {
-  const [[digits, stepDigits], scale] = decimals(value, step)
-  return fromDecimal(digits + stepDigits * BigInt(count), scale)
-}
-
-function numberAttributeOf(id: number, input: NumericInput, name: string): number | null {
-  const value = getAttributeValue(id, name)
-  return value === null ? null : input.parse(value)
-}
-
-function inputLimits(id: number, type: string, input: NumericInput): [number | null, number | null] {
-  const min = numberAttributeOf(id, input, 'min')
-  const max = numberAttributeOf(id, input, 'max')
-  if (type === 'range') {
-    return [min ?? 0, Math.max(max ?? 100, min ?? 0)]
-  }
-  return [min, max]
-}
-
-function allowedStep(id: number, input: NumericInput): number | null {
-  const step = getAttributeValue(id, 'step')
-  if (step !== null && asciiLowercase(step) === 'any') {
-    return null
-  }
-  const parsed = step === null ? null : parseFloatingPoint(step)
-  const [[digits], scale] = decimals(parsed !== null && parsed > 0 ? parsed : input.step)
-  return fromDecimal(digits * BigInt(input.scale), scale)
-}
-
-const stepBase = (id: number, input: NumericInput): number =>
-  numberAttributeOf(id, input, 'min') ?? numberAttributeOf(id, input, 'value') ?? input.base
-
-const VALID_FLOAT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/
-
-function rangeValue(id: number, value: string): string {
-  const input = NUMERIC_INPUTS.range!
-  const [min, max] = inputLimits(id, 'range', input) as [number, number]
-  const parsed = VALID_FLOAT.test(value) ? parseFloatingPoint(value) : null
-  let number = Math.min(Math.max(parsed ?? min + (max - min) / 2, min), max)
-  const step = allowedStep(id, input)
-  const base = stepBase(id, input)
-  if (step !== null && !isStepAligned(number, base, step)) {
-    const target = number
-    const candidates = [alignToStep(target, base, step, true), alignToStep(target, base, step, false)].filter(
-      (candidate) => candidate >= min && candidate <= max,
-    )
-    candidates.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))
-    number = candidates[0] ?? number
-  }
-  return formatNumber(number)
-}
-
-function sanitize(type: string, value: string, id: number): string {
-  switch (type) {
-    case 'text':
-    case 'search':
-    case 'tel':
-    case 'password':
-      return stripNewlines(value)
-    case 'url':
-      return stripWhitespace(stripNewlines(value))
-    case 'email':
-      if (getAttributeValue(id, 'multiple') !== null) {
-        return value
-          .split(',')
-          .map((part) => stripWhitespace(part))
-          .join(',')
-      }
-      return stripWhitespace(stripNewlines(value))
-    case 'number':
-      return VALID_FLOAT.test(value) && Number.isFinite(Number(value)) ? value : ''
-    case 'range':
-      return rangeValue(id, value)
-    case 'color':
-      return binding.colorWellValue(
-        value,
-        getAttributeValue(id, 'alpha') !== null,
-        asciiLowercase(getAttributeValue(id, 'colorspace') ?? '') === 'display-p3',
-      )
-    case 'date':
-    case 'month':
-    case 'week':
-    case 'time':
-      return NUMERIC_INPUTS[type]!.parse(value) === null ? '' : value
-    case 'datetime-local': {
-      const parsed = parseDateTime(value)
-      return parsed === null ? '' : formatDateTime(parsed)
-    }
-    default:
-      return value
-  }
 }
 
 export function inputValue(id: number): string {
@@ -473,7 +229,7 @@ export function inputValue(id: number): string {
   }
 }
 
-export function setInputValue(R: Realm, id: number, value: string, user = false): void {
+export function setInputValue(R: Realm, id: number, value: string): void {
   const type = inputType(id)
   switch (valueMode(type)) {
     case 'default':
@@ -491,8 +247,9 @@ export function setInputValue(R: Realm, id: number, value: string, user = false)
       const old = inputValue(id)
       state.value = sanitize(type, value, id)
       state.dirtyValue = true
-      state.userEdited = user
+      state.userEdited = false
       if (old !== state.value) {
+        opaqueRangeReplacement(id, old, 0, old.length, state.value.length)
         state.selectionStart = state.value.length
         state.selectionEnd = state.value.length
         state.selectionDirection = 'none'
@@ -534,29 +291,41 @@ export function checkRadio(R: Realm, id: number): void {
   fire(R, wrap(id)!, 'change', { bubbles: true })
 }
 
-function radioGroup(id: number, self = false): number[] {
+const radioGroups = { tree: -1, attributes: -1, roots: new Map<number, Map<string, number[]>>() }
+
+function radioGroupsIn(root: number): Map<string, number[]> {
+  if (radioGroups.tree !== treeVersion() || radioGroups.attributes !== currentAttributeVersion()) {
+    radioGroups.tree = treeVersion()
+    radioGroups.attributes = currentAttributeVersion()
+    radioGroups.roots.clear()
+  }
+  let groups = radioGroups.roots.get(root)
+  if (groups === undefined) {
+    groups = new Map()
+    for (let node = root; node !== 0; node = following(node, root)) {
+      const name = isHTML(node, 'input') && inputType(node) === 'radio' ? getAttributeValue(node, 'name') : null
+      if (name !== null && name !== '') {
+        const key = `${formOwner(node)} ${name}`
+        const group = groups.get(key)
+        if (group === undefined) {
+          groups.set(key, [node])
+        } else {
+          group.push(node)
+        }
+      }
+    }
+    radioGroups.roots.set(root, groups)
+  }
+  return groups
+}
+
+export function radioGroup(id: number, self = false): number[] {
   const name = getAttributeValue(id, 'name')
   if (name === null || name === '') {
     return []
   }
-  const owner = formOwner(id)
-  let root = id
-  for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
-    root = parent
-  }
-  const group: number[] = []
-  for (let node = root; node !== 0; node = following(node, root)) {
-    if (
-      (self || node !== id) &&
-      isHTML(node, 'input') &&
-      inputType(node) === 'radio' &&
-      getAttributeValue(node, 'name') === name &&
-      formOwner(node) === owner
-    ) {
-      group.push(node)
-    }
-  }
-  return group
+  const group = radioGroupsIn(rootOf(id)).get(`${formOwner(id)} ${name}`) ?? []
+  return self ? group : group.filter((node) => node !== id)
 }
 
 export function radiosInserted(root: number): void {
@@ -598,10 +367,12 @@ function initializeChecked(id: number): void {
 }
 
 const LISTED = ['button', 'fieldset', 'input', 'object', 'output', 'select', 'textarea']
+
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea']
+
 const RESETTABLE = ['input', 'output', 'select', 'textarea']
 
-const isListed = (id: number): boolean => isHTML(id, ...LISTED) || isCustomFormAssociated(id)
+export const isListed = (id: number): boolean => isHTML(id, ...LISTED) || isCustomFormAssociated(id)
 
 export function formOwner(id: number): number {
   const formId = getAttributeValue(id, 'form')
@@ -689,7 +460,7 @@ export function labelsOf(id: number): number[] {
   return [...referenceScope(id)].filter((node) => isHTML(node, 'label') && labeledControl(node) === id)
 }
 
-function* referenceScope(id: number): Generator<number> {
+export function* referenceScope(id: number): Generator<number> {
   const scopes = new Set<number>()
   let root = rootOf(id)
   for (let host = shadowHost(root); host !== 0; host = shadowHost(root)) {
@@ -725,7 +496,7 @@ function textareaDefault(id: number): string {
   return text
 }
 
-const normalizeNewlines = (value: string): string => value.replace(/\r\n?/g, '\n')
+export const normalizeNewlines = (value: string): string => value.replace(/\r\n?/g, '\n')
 
 export function textareaValue(id: number): string {
   const state = peekState(id)
@@ -733,215 +504,6 @@ export function textareaValue(id: number): string {
     return state.value
   }
   return normalizeNewlines(textareaDefault(id))
-}
-
-function optionsOf(select: number): number[] {
-  const options: number[] = []
-  let node = following(select, select)
-  while (node !== 0) {
-    if (isHTML(node, 'option')) {
-      options.push(node)
-    }
-    const skip =
-      isHTML(node, 'select', 'hr', 'option', 'datalist', 'selectedcontent') ||
-      (isHTML(node, 'optgroup') && optgroupBetween(node, select))
-    node = skip ? followingSkippingChildren(node, select) : following(node, select)
-  }
-  return options
-}
-
-function optgroupBetween(node: number, select: number): boolean {
-  for (let ancestor = parentOf(node); ancestor !== select && ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (isHTML(ancestor, 'optgroup')) {
-      return true
-    }
-  }
-  return false
-}
-
-function selectOf(option: number, optgroups = 0): number {
-  for (let ancestor = parentOf(option); ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (isHTML(ancestor, 'select')) {
-      return ancestor
-    }
-    if (isHTML(ancestor, 'hr', 'option', 'datalist') || (isHTML(ancestor, 'optgroup') && ++optgroups > 1)) {
-      return 0
-    }
-  }
-  return 0
-}
-
-export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
-
-export const displaySize = (select: number): number => {
-  const size = getAttributeValue(select, 'size')
-  const parsed = size === null ? Number.NaN : Number.parseInt(size, 10)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
-}
-
-export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1
-
-function setSelected(option: number, selected: boolean): void {
-  if (selected) {
-    enableMutationLog()
-  }
-  const state = controlState(option)
-  if (state.selected !== selected || !state.selectedSet) {
-    bumpAttributeVersion()
-  }
-  state.selected = selected
-  state.selectedSet = true
-}
-
-const optionSelected = (option: number): boolean => {
-  const state = peekState(option)
-  return state !== undefined && state.selectedSet ? state.selected : getAttributeValue(option, 'selected') !== null
-}
-
-const selectednessKey = (select: number, options: number[]): string =>
-  `${isMultiple(select)} ${displaySize(select)} ${options.map((option) => (isDisabled(option) ? -option : option))}`
-
-export function runSelectedness(select: number): void {
-  const options = optionsOf(select)
-  controlState(select).settled = selectednessKey(select, options)
-  if (isMultiple(select)) {
-    return
-  }
-  const selected = options.filter(optionSelected)
-  if (selected.length === 0 && displaySize(select) === 1) {
-    const first = options.find((option) => !isDisabled(option))
-    if (first !== undefined) {
-      for (const option of options) {
-        setSelected(option, option === first)
-      }
-    }
-  } else if (selected.length > 1) {
-    const last = selected[selected.length - 1]
-    for (const option of options) {
-      setSelected(option, option === last)
-    }
-  }
-}
-
-function settleSelectedness(select: number): void {
-  if (peekState(select)?.settled !== selectednessKey(select, optionsOf(select))) {
-    runSelectedness(select)
-  }
-}
-
-export const isOptionSelected = (option: number): boolean => {
-  const select = selectOf(option)
-  if (select !== 0) {
-    settleSelectedness(select)
-  }
-  return optionSelected(option)
-}
-
-export function selectOption(select: number, target: number): void {
-  settleSelectedness(select)
-  for (const option of optionsOf(select)) {
-    if (option === target) {
-      setSelected(option, true)
-      controlState(option).dirtySelected = true
-    } else if (!isMultiple(select)) {
-      setSelected(option, false)
-    }
-  }
-}
-
-export function optionText(id: number): string {
-  let text = ''
-  for (let node = following(id, id); node !== 0; node = following(node, id)) {
-    if (kindOf(node) === TEXT_NODE) {
-      let ancestor = parentOf(node)
-      let skip = false
-      while (ancestor !== id && ancestor !== 0) {
-        if (isHTML(ancestor, 'script') || (namespaceOf(ancestor) === 2 && elementLocalName(ancestor) === 'script')) {
-          skip = true
-          break
-        }
-        ancestor = parentOf(ancestor)
-      }
-      if (!skip) {
-        text += binding.data(node)
-      }
-    }
-  }
-  return text.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '')
-}
-
-const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? optionText(id)
-
-function selectValue(select: number): string {
-  const option = optionsOf(select).find(isOptionSelected)
-  return option === undefined ? '' : optionValue(option)
-}
-
-export function selectedOptionOf(select: number): number {
-  return optionsOf(select).find(isOptionSelected) ?? 0
-}
-
-function selectedIndex(select: number): number {
-  return optionsOf(select).findIndex(isOptionSelected)
-}
-
-function selectedContentSelect(id: number): number {
-  let select = 0
-  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (isHTML(ancestor, 'option', 'selectedcontent') || (select !== 0 && isHTML(ancestor, 'select'))) {
-      return 0
-    }
-    if (isHTML(ancestor, 'select')) {
-      select = ancestor
-    }
-  }
-  return select
-}
-
-function updateSelectedContent(R: Realm, select: number, selectedContent: number): void {
-  pendingSelectedContents.delete(selectedContent)
-  const option = optionsOf(select).find(isOptionSelected)
-  if (option === undefined) {
-    mutations.replaceAll(R, 0, selectedContent)
-    return
-  }
-  const fragment = binding.createDocumentFragment(ownerDocumentOf(option))
-  for (const child of childrenOf(option)) {
-    mutations.append(R, mutations.clone(R, child, true), fragment)
-  }
-  mutations.replaceAll(R, fragment, selectedContent)
-}
-
-const selectedContentsOf = (select: number): number[] =>
-  Array.from(binding.querySelectorAll(select, 'selectedcontent') ?? []).filter(
-    (id) => isHTML(id, 'selectedcontent') && selectedContentSelect(id) === select,
-  )
-
-export function updateSelectedContents(R: Realm, select: number): void {
-  pendingSelects.delete(select)
-  if (isMultiple(select)) {
-    return
-  }
-  for (const selectedContent of selectedContentsOf(select)) {
-    updateSelectedContent(R, select, selectedContent)
-  }
-}
-
-const selectedOptions = (select: number): string => optionsOf(select).filter(optionSelected).join()
-
-function selectionChanged(select: number): boolean {
-  const before = selectedOptions(select)
-  runSelectedness(select)
-  return selectedOptions(select) !== before
-}
-
-function resetSelectedness(R: Realm, select: number, changed: boolean, mutate: () => void): void {
-  const before = selectedOptions(select)
-  mutate()
-  runSelectedness(select)
-  if (changed || selectedOptions(select) !== before) {
-    updateSelectedContents(R, select)
-  }
 }
 
 const pendingChanges = new Set<number>()
@@ -977,153 +539,6 @@ export function commitUserInput(R: Realm, id: number): void {
   }
 }
 
-export function stepSelect(R: Realm, select: number, forward: boolean): void {
-  if (!isHTML(select, 'select') || isMultiple(select) || isDisabled(select)) {
-    return
-  }
-  const options = optionsOf(select).filter((option) => !isDisabled(option))
-  const index = options.findIndex(isOptionSelected)
-  const next = index === -1 ? options[forward ? 0 : options.length - 1] : options[index + (forward ? 1 : -1)]
-  if (next === undefined) {
-    return
-  }
-  selectOption(select, next)
-  updateSelectedContents(R, select)
-  fire(R, wrap(select)!, 'input', { bubbles: true, composed: true })
-  fire(R, wrap(select)!, 'change', { bubbles: true })
-}
-
-const pendingSelects = new Set<number>()
-const pendingSelectedContents = new Set<number>()
-const insertedRoots: number[] = []
-
-function queueSelectUpdate(select: number): void {
-  if (pendingSelects.has(select)) {
-    return
-  }
-  pendingSelects.add(select)
-  queueMicrotask(() => {
-    if (pendingSelects.has(select)) {
-      updateSelectedContents(realmOfNode(select), select)
-    }
-  })
-}
-
-export function selectedContentInserted(node: number): void {
-  if (kindOf(node) === ELEMENT_NODE) {
-    insertedRoots.push(node)
-  }
-}
-
-export function selectedContentConnected(id: number): void {
-  enableMutationLog()
-  insertedRoots.push(id)
-}
-
-const optionsAndSelectedContents = (root: number): number[] => [
-  ...(isHTML(root, 'option', 'selectedcontent') ? [root] : []),
-  ...(firstChildOf(root) === 0 ? [] : (binding.querySelectorAll(root, 'option, selectedcontent') ?? [])),
-]
-
-export function selectedContentRemoved(node: number, parent: number): void {
-  if (kindOf(node) !== ELEMENT_NODE) {
-    return
-  }
-  const select = isHTML(parent, 'select') ? parent : selectOf(parent)
-  if (select === 0) {
-    return
-  }
-  const removed = optionsAndSelectedContents(node).filter((id) => isHTML(id, 'option'))
-  if (removed.length > 0 && (removed.some(optionSelected) || selectionChanged(select))) {
-    queueSelectUpdate(select)
-  }
-}
-
-export function selectedContentMoved(node: number): void {
-  if (kindOf(node) !== ELEMENT_NODE) {
-    return
-  }
-  for (const id of optionsAndSelectedContents(node)) {
-    if (isHTML(id, 'option')) {
-      const select = selectOf(id)
-      if (select !== 0 && !isInclusiveAncestor(node, select) && (optionSelected(id) || selectionChanged(select))) {
-        queueSelectUpdate(select)
-      }
-      continue
-    }
-    const select = selectedContentSelect(id)
-    if (select === 0 || isMultiple(select) || isInclusiveAncestor(node, select) || pendingSelectedContents.has(id)) {
-      continue
-    }
-    pendingSelectedContents.add(id)
-    queueMicrotask(() => {
-      const current = selectedContentSelect(id)
-      if (pendingSelectedContents.delete(id) && current !== 0 && !isMultiple(current)) {
-        updateSelectedContent(realmOfNode(id), current, id)
-      }
-    })
-  }
-}
-
-export function flushSelectedContent(R: Realm): void {
-  if (insertedRoots.length === 0) {
-    return
-  }
-  const roots = insertedRoots.splice(0)
-  const seen = new Set<number>()
-  const batches = roots.map((root) =>
-    optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
-  )
-  const changed = new Map<number, boolean>()
-  const winners = new Map<number, number>()
-  for (const option of batches.flat()) {
-    const select = isHTML(option, 'option') ? selectOf(option) : 0
-    if (select !== 0 && !isMultiple(select) && optionSelected(option)) {
-      winners.set(select, option)
-    }
-  }
-  for (const [select, winner] of winners) {
-    for (const other of optionsOf(select)) {
-      if (other !== winner && optionSelected(other)) {
-        setSelected(other, false)
-        changed.set(select, true)
-      }
-    }
-  }
-  roots.forEach((root, index) => {
-    const later = roots.slice(index + 1)
-    for (const option of batches[index]) {
-      const select = isHTML(option, 'option') ? selectOf(option) : 0
-      if (select === 0 || isInclusiveAncestor(root, select)) {
-        continue
-      }
-      if (!changed.has(select)) {
-        changed.set(select, selectionChanged(select))
-      }
-      const present = selectedContentsOf(select).some((id) => !later.some((other) => isInclusiveAncestor(other, id)))
-      if (present && (changed.get(select) || isOptionSelected(option))) {
-        queueSelectUpdate(select)
-      }
-    }
-  })
-  for (const id of batches.flat()) {
-    if ((read(id, KIND) & CONNECTED) === 0) {
-      continue
-    }
-    if (isHTML(id, 'option')) {
-      const select = selectOf(id)
-      if (select !== 0 && pendingSelects.has(select)) {
-        updateSelectedContents(R, select)
-      }
-      continue
-    }
-    const select = selectedContentSelect(id)
-    if (select !== 0 && !isMultiple(select) && !pendingSelects.has(select)) {
-      updateSelectedContent(R, select, id)
-    }
-  }
-}
-
 export function resetControl(R: Realm, id: number): void {
   setUserValidity(id, false)
   if (isHTML(id, 'input')) {
@@ -1153,247 +568,6 @@ export function resetControl(R: Realm, id: number): void {
   }
 }
 
-const submittableElements = (form: number): number[] =>
-  [...referenceScope(form)].filter((node) => isListed(node) && formOwner(node) === form)
-
-export function isCandidateForValidation(id: number): boolean {
-  if (isDisabled(id)) {
-    return false
-  }
-  if (isFormAssociatedCustomElement(id)) {
-    if (getAttributeValue(id, 'readonly') !== null) {
-      return false
-    }
-  } else if (!isHTML(id, 'input', 'select', 'textarea', 'button')) {
-    return false
-  }
-  if (isHTML(id, 'input')) {
-    const type = inputType(id)
-    if (type === 'hidden' || type === 'reset' || type === 'button') {
-      return false
-    }
-    if (getAttributeValue(id, 'readonly') !== null) {
-      return false
-    }
-  }
-  if (isHTML(id, 'button')) {
-    const type = asciiLowercase(getAttributeValue(id, 'type') ?? 'submit')
-    if (type === 'reset' || type === 'button') {
-      return false
-    }
-  }
-  if (isHTML(id, 'textarea') && getAttributeValue(id, 'readonly') !== null) {
-    return false
-  }
-  for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
-    if (isHTML(ancestor, 'datalist')) {
-      return false
-    }
-  }
-  return true
-}
-
-interface Validity {
-  valueMissing: boolean
-  typeMismatch: boolean
-  patternMismatch: boolean
-  tooLong: boolean
-  tooShort: boolean
-  rangeUnderflow: boolean
-  rangeOverflow: boolean
-  stepMismatch: boolean
-  badInput: boolean
-  customError: boolean
-}
-
-const NO_ERRORS: Validity = {
-  valueMissing: false,
-  typeMismatch: false,
-  patternMismatch: false,
-  tooLong: false,
-  tooShort: false,
-  rangeUnderflow: false,
-  rangeOverflow: false,
-  stepMismatch: false,
-  badInput: false,
-  customError: false,
-}
-
-export function setElementValidity(R: Realm, id: number, flags: Validity, message = ''): void {
-  const invalid = Object.values(flags).some(Boolean)
-  if (invalid && message === '') {
-    throw typeError(R, 'A message is required when a validity flag is set.')
-  }
-  const state = controlState(id)
-  state.validityFlags = { ...flags }
-  state.customValidity = invalid ? normalizeNewlines(message) : ''
-}
-
-export const elementValidationMessage = (id: number): string => peekState(id)?.customValidity ?? ''
-
-const EMAIL =
-  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
-
-const isRequired = (id: number): boolean => getAttributeValue(id, 'required') !== null
-
-const isMutable = (id: number): boolean =>
-  !isDisabled(id) &&
-  (getAttributeValue(id, 'readonly') === null ||
-    isHTML(id, 'select') ||
-    (isHTML(id, 'input') && !TEXT_ENTRY.has(inputType(id))))
-
-function patternRegExp(id: number): RegExp | null {
-  const pattern = getAttributeValue(id, 'pattern')
-  if (pattern === null) {
-    return null
-  }
-  try {
-    new RegExp(pattern, 'v')
-    return new RegExp(`^(?:${pattern})$`, 'v')
-  } catch {
-    return null
-  }
-}
-
-function validityOf(id: number): Validity {
-  if (isFormAssociatedCustomElement(id)) {
-    return { ...NO_ERRORS, ...peekState(id)?.validityFlags }
-  }
-  const result: Validity = {
-    valueMissing: false,
-    typeMismatch: false,
-    patternMismatch: false,
-    tooLong: false,
-    tooShort: false,
-    rangeUnderflow: false,
-    rangeOverflow: false,
-    stepMismatch: false,
-    badInput: false,
-    customError: (peekState(id)?.customValidity ?? '') !== '',
-  }
-  const required = getAttributeValue(id, 'required') !== null
-  if (isHTML(id, 'input')) {
-    const type = inputType(id)
-    const value = inputValue(id)
-    if (type === 'radio') {
-      const group = [id, ...radioGroup(id)]
-      result.valueMissing = group.some(isRequired) && !group.some(isChecked)
-    } else if (required) {
-      if (type === 'checkbox') {
-        result.valueMissing = !isChecked(id)
-      } else if (type === 'file') {
-        const files = peekState(id)?.files as { length: number } | null | undefined
-        result.valueMissing = files === null || files === undefined || files.length === 0
-      } else if (valueMode(type) === 'value') {
-        result.valueMissing = isMutable(id) && value === ''
-      }
-    }
-    if (value !== '') {
-      if (type === 'email') {
-        const addresses = getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
-        result.typeMismatch = addresses.some((address) => !EMAIL.test(address))
-      } else if (type === 'url') {
-        try {
-          new URL(value)
-        } catch {
-          result.typeMismatch = true
-        }
-      }
-      const regex = patternRegExp(id)
-      if (regex !== null && ['text', 'search', 'url', 'tel', 'email', 'password'].includes(type)) {
-        const values = type === 'email' && getAttributeValue(id, 'multiple') !== null ? value.split(',') : [value]
-        result.patternMismatch = values.some((item) => !regex.test(item))
-      }
-      const state = peekState(id)
-      if (state !== undefined && state.dirtyValue && state.userEdited) {
-        const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
-        const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
-        result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
-        result.tooShort = Number.isFinite(minLength) && value.length < minLength
-      }
-      const input = NUMERIC_INPUTS[type]
-      const number = input?.parse(value) ?? null
-      if (input !== undefined && number !== null) {
-        const [min, max] = inputLimits(id, type, input)
-        if (type === 'time' && min !== null && max !== null && min > max) {
-          result.rangeUnderflow = result.rangeOverflow = number > max && number < min
-        } else {
-          result.rangeUnderflow = min !== null && number < min
-          result.rangeOverflow = max !== null && number > max
-        }
-        const step = allowedStep(id, input)
-        result.stepMismatch = step !== null && !isStepAligned(number, stepBase(id, input), step)
-      }
-    }
-  } else if (isHTML(id, 'textarea')) {
-    const value = textareaValue(id)
-    result.valueMissing = required && isMutable(id) && value === ''
-    const state = peekState(id)
-    if (state !== undefined && state.dirtyValue && state.userEdited) {
-      const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
-      const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
-      result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
-      result.tooShort = value !== '' && Number.isFinite(minLength) && value.length < minLength
-    }
-  } else if (isHTML(id, 'select')) {
-    if (required && !isMultiple(id) && displaySize(id) === 1) {
-      const options = optionsOf(id)
-      const index = selectedIndex(id)
-      const placeholder =
-        options[0] !== undefined && optionValue(options[0]) === '' && !optgroupBetween(options[0], id) ? options[0] : 0
-      result.valueMissing = index === -1 || (placeholder !== 0 && options[index] === placeholder)
-    } else if (required) {
-      result.valueMissing = selectedIndex(id) === -1
-    }
-  }
-  return result
-}
-
-const isValid = (validity: Validity): boolean => !Object.values(validity).some(Boolean)
-
-function validationMessage(id: number): string {
-  if (!isCandidateForValidation(id)) {
-    return ''
-  }
-  const validity = validityOf(id)
-  if (validity.customError) {
-    return peekState(id)!.customValidity
-  }
-  if (validity.valueMissing) {
-    return 'Please fill out this field.'
-  }
-  if (validity.typeMismatch) {
-    return inputType(id) === 'email' ? 'Please enter an email address.' : 'Please enter a URL.'
-  }
-  if (validity.patternMismatch) {
-    return 'Please match the requested format.'
-  }
-  if (validity.tooLong) {
-    return 'Please shorten this text.'
-  }
-  if (validity.tooShort) {
-    return 'Please lengthen this text.'
-  }
-  if (validity.rangeUnderflow) {
-    return `Value must be greater than or equal to ${getAttributeValue(id, 'min')}.`
-  }
-  if (validity.rangeOverflow) {
-    return `Value must be less than or equal to ${getAttributeValue(id, 'max')}.`
-  }
-  if (validity.stepMismatch) {
-    return 'Please enter a valid value.'
-  }
-  return ''
-}
-
-export function checkValidity(R: Realm, id: number): boolean {
-  if (!isCandidateForValidation(id) || isValid(validityOf(id))) {
-    return true
-  }
-  fire(R, wrap(id)!, 'invalid', { cancelable: true })
-  return false
-}
-
 class ValidityStateImpl extends StateImpl<{ element: number }> {}
 
 const validityElement = (self: Platform): number => StateImpl.state(self as ValidityStateImpl).element
@@ -1419,11 +593,13 @@ const AUTOFILL_FIELDS = new Set(
     ' ',
   ),
 )
+
 const CONTACT_FIELDS = new Set(
   'tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp'.split(
     ' ',
   ),
 )
+
 const CONTACT_HINTS = new Set(['home', 'work', 'mobile', 'fax', 'pager'])
 
 function autofillValue(id: number): string {
@@ -1571,6 +747,9 @@ function setRangeText(
 ): void {
   const state = selectionTarget(R, id)
   const value = controlValue(id)
+  if (isHTML(id, 'textarea')) {
+    replacement = normalizeNewlines(replacement)
+  }
   let rangeStart = start ?? state.selectionStart
   let rangeEnd = end ?? state.selectionEnd
   if (start !== undefined && end !== undefined && start > end) {
@@ -1775,52 +954,6 @@ const HTMLInputElement = {
   ...submitterAttributes,
 }
 
-export const isSteppable = (id: number): boolean => isHTML(id, 'input') && NUMERIC_INPUTS[inputType(id)] !== undefined
-
-export function stepControl(R: Realm, id: number, up: boolean): void {
-  const before = inputValue(id)
-  try {
-    stepBy(R, id, 1, up)
-  } catch {
-    return
-  }
-  if (inputValue(id) !== before) {
-    fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
-    fire(R, wrap(id)!, 'change', { bubbles: true })
-  }
-}
-
-function stepBy(R: Realm, id: number, n: number, up: boolean): void {
-  const type = inputType(id)
-  const input = NUMERIC_INPUTS[type]
-  if (input === undefined) {
-    throw domException(R, 'InvalidStateError', 'This input element does not support stepping.')
-  }
-  const step = allowedStep(id, input)
-  if (step === null) {
-    throw domException(R, 'InvalidStateError', 'The step attribute is "any".')
-  }
-  const base = stepBase(id, input)
-  const [min, max] = inputLimits(id, type, input)
-  if (min !== null && max !== null && alignToStep(min, base, step, true) > max) {
-    return
-  }
-  const before = input.parse(inputValue(id)) ?? 0
-  let value = isStepAligned(before, base, step)
-    ? addSteps(before, step, up ? n : -n)
-    : alignToStep(before, base, step, up)
-  if (min !== null && value < min) {
-    value = alignToStep(min, base, step, true)
-  }
-  if (max !== null && value > max) {
-    value = alignToStep(max, base, step, false)
-  }
-  if (up ? value < before : value > before) {
-    return
-  }
-  setInputValue(R, id, input.format(value))
-}
-
 const HTMLTextAreaElement = {
   ...validation,
   ...selectionMembers,
@@ -1837,6 +970,7 @@ const HTMLTextAreaElement = {
     state.dirtyValue = true
     state.userEdited = false
     if (old !== state.value) {
+      opaqueRangeReplacement(id, old, 0, old.length, state.value.length)
       state.selectionStart = state.value.length
       state.selectionEnd = state.value.length
       state.selectionDirection = 'none'
@@ -1847,88 +981,6 @@ const HTMLTextAreaElement = {
 }
 
 class OptionsCollectionImpl extends HTMLCollectionImpl {}
-
-function isListedOption(id: number, select: number): boolean {
-  if (!isHTML(id, 'option') || selectOf(id) !== select) {
-    return false
-  }
-  for (let ancestor = parentOf(id); ancestor !== select; ancestor = parentOf(ancestor)) {
-    if (isHTML(ancestor, 'selectedcontent')) {
-      return false
-    }
-  }
-  return true
-}
-
-function optionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isListedOption(id, select), {
-    iface: IFACE.HTMLOptionsCollection,
-  })
-}
-
-function selectedOptionsCollection(R: Realm, select: number): object {
-  return createCollection(R, select, (id) => isListedOption(id, select) && isOptionSelected(id), {
-    attributeSensitive: true,
-  })
-}
-
-function addOption(R: Realm, select: number, element: object, before: object | number | null): void {
-  const id = nodeId(element)
-  if (isInclusiveAncestor(id, select)) {
-    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the select element.')
-  }
-  let reference = 0
-  if (typeof before === 'number') {
-    reference = optionsOf(select)[before] ?? 0
-  } else if (before !== null) {
-    reference = nodeId(before)
-  }
-  if (reference !== 0 && !isInclusiveAncestor(select, reference)) {
-    throw domException(R, 'NotFoundError', 'The reference element is not a descendant of the select element.')
-  }
-  if (reference === id) {
-    return
-  }
-  const parent = reference === 0 ? select : parentOf(reference)
-  mutations.preInsert(R, id, parent, reference)
-  runSelectedness(select)
-}
-
-function setLength(R: Realm, select: number, length: number): void {
-  const options = optionsOf(select)
-  if (length > 100000) {
-    return
-  }
-  if (length > options.length) {
-    const document = ownerDocumentOf(select)
-    for (let i = options.length; i < length; i++) {
-      mutations.append(R, binding.createElement(document, 'option'), select)
-    }
-  } else {
-    for (const option of options.slice(length)) {
-      mutations.remove(R, option)
-    }
-  }
-  runSelectedness(select)
-}
-
-function setOptionAt(R: Realm, select: number, index: number, option: object | null): void {
-  const options = optionsOf(select)
-  if (option === null) {
-    if (options[index] !== undefined) {
-      mutations.remove(R, options[index])
-    }
-    return
-  }
-  const id = nodeId(option)
-  if (index >= options.length) {
-    setLength(R, select, index)
-    mutations.append(R, id, select)
-  } else {
-    mutations.replace(R, options[index], id, parentOf(options[index]))
-  }
-  runSelectedness(select)
-}
 
 const HTMLSelectElement = {
   ...validation,
@@ -2084,7 +1136,7 @@ const HTMLOptionElement = {
   },
 }
 
-const buttonType = (id: number): string => {
+export const buttonType = (id: number): string => {
   const value = asciiLowercase(getAttributeValue(id, 'type') ?? '')
   if (value === 'reset' || value === 'button' || value === 'submit') {
     return value
@@ -2103,16 +1155,6 @@ const HTMLButtonElement = {
   get_type: (_: Realm, self: Platform) => buttonType(idOfSelf(self)),
 }
 
-const formMethod = (value: string | null): string => {
-  const lowered = asciiLowercase(value ?? '')
-  return lowered === 'post' || lowered === 'dialog' ? lowered : 'get'
-}
-
-const formEnctype = (value: string | null): string => {
-  const lowered = asciiLowercase(value ?? '')
-  return lowered === 'multipart/form-data' || lowered === 'text/plain' ? lowered : 'application/x-www-form-urlencoded'
-}
-
 function formElements(R: Realm, form: number): object {
   const filter = (id: number): boolean =>
     isListed(id) && !(isHTML(id, 'input') && inputType(id) === 'image') && formOwner(id) === form
@@ -2121,159 +1163,6 @@ function formElements(R: Realm, form: number): object {
     attributeSensitive: true,
     source: () => [...referenceScope(form)].filter(filter),
   })
-}
-
-export function submitForm(R: Realm, form: number, submitter: number, fromMethod: boolean): void {
-  if ((read(form, KIND) & CONNECTED) === 0) {
-    return
-  }
-  if (!fromMethod) {
-    if (firingSubmissionEvents.has(form)) {
-      return
-    }
-    firingSubmissionEvents.add(form)
-    try {
-      if (!fireSubmissionEvents(R, form, submitter)) {
-        return
-      }
-    } finally {
-      firingSubmissionEvents.delete(form)
-    }
-  }
-  submitWithoutEvents(R, form, submitter)
-}
-
-const firingSubmissionEvents = new Set<number>()
-
-function fireSubmissionEvents(R: Realm, form: number, submitter: number): boolean {
-  for (const id of submittableElements(form)) {
-    setUserValidity(id, true)
-  }
-  const novalidate =
-    getAttributeValue(form, 'novalidate') !== null ||
-    (submitter !== form && getAttributeValue(submitter, 'formnovalidate') !== null)
-  if (!novalidate) {
-    const invalid = submittableElements(form).filter((id) => !checkValidity(R, id))
-    if (invalid.length > 0) {
-      return false
-    }
-  }
-  const event = createEvent(
-    R,
-    IFACE.SubmitEvent,
-    'submit',
-    { bubbles: true, cancelable: true, composed: false, submitter: submitter === form ? null : wrap(submitter) },
-    undefined,
-    true,
-  )
-  return dispatch(R, Platform.unwrap(event)!, wrap(form)!)
-}
-
-function submitWithoutEvents(R: Realm, form: number, submitter: number): void {
-  const override = submitter !== form ? getAttributeValue(submitter, 'formmethod') : null
-  if (formMethod(override ?? getAttributeValue(form, 'method')) === 'dialog') {
-    let dialog = parentOf(form)
-    while (dialog !== 0 && !isHTML(dialog, 'dialog')) {
-      dialog = parentOf(dialog)
-    }
-    if (dialog !== 0) {
-      const result =
-        submitter === form
-          ? null
-          : isHTML(submitter, 'input') && inputType(submitter) === 'image'
-            ? '0,0'
-            : getAttributeValue(submitter, 'value')
-      closeDialog(R, dialog, result, 0)
-    }
-    return
-  }
-  const document = ownerDocumentOf(form)
-  const encoding = formEncoding(form, document)
-  const entries = constructEntryList(R, form, submitter, encoding)
-  if (entries === null || (read(form, KIND) & CONNECTED) === 0) {
-    return
-  }
-  const attribute = (name: string): string | null =>
-    (submitter !== form ? getAttributeValue(submitter, `form${name}`) : null) ?? getAttributeValue(form, name)
-  const action = attribute('action') ?? ''
-  const url = action === '' ? new URL(documentState(document).url) : parseURL(document, action)
-  if (url === null) {
-    return
-  }
-  const target = attribute('target') ?? baseTarget(document)
-  const post = formMethod(attribute('method')) === 'post'
-  if (url.protocol === 'javascript:') {
-    planNavigation(R, form, target, url.href, undefined)
-    return
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'data:') {
-    R.notImplemented?.(`HTMLFormElement form submission to ${url.protocol} URLs`)
-    return
-  }
-  if (!post || url.protocol === 'data:') {
-    if (!post) {
-      const fragment = url.hash
-      url.hash = ''
-      url.href = `${url.href.replace(/\?.*$/, '')}?${urlencoded(entries, encoding)}${fragment}`
-    }
-    planNavigation(R, form, target, url.href, undefined)
-    return
-  }
-  const enctype = formEnctype(attribute('enctype'))
-  if (enctype === 'multipart/form-data') {
-    const token = {}
-    plannedNavigations.set(form, token)
-    void multipart(entries, encoding).then(({ body, boundary }) => {
-      if (plannedNavigations.get(form) === token) {
-        planNavigation(R, form, target, url.href, { body, contentType: `multipart/form-data; boundary=${boundary}` })
-      }
-    })
-    return
-  }
-  const body =
-    enctype === 'text/plain' ? textPlain(entries, encoding) : new TextEncoder().encode(urlencoded(entries, encoding))
-  planNavigation(R, form, target, url.href, { body, contentType: enctype })
-}
-
-const plannedNavigations = new Map<number, object>()
-
-function planNavigation(R: Realm, form: number, target: string, url: string, request: FormRequest | undefined): void {
-  const token = {}
-  plannedNavigations.set(form, token)
-  hooks.planFormNavigation(ownerDocumentOf(form), target)
-  queueTask(
-    R,
-    () => {
-      if (plannedNavigations.get(form) !== token) {
-        return
-      }
-      plannedNavigations.delete(form)
-      hooks.navigateForm(ownerDocumentOf(form), target, url, request, elementNoopener(form, target))
-    },
-    0,
-  )
-}
-
-function formEncoding(form: number, document: number): string {
-  for (const label of (getAttributeValue(form, 'accept-charset') ?? '').split(/[\t\n\f\r ]+/)) {
-    const encoding = label === '' ? '' : outputEncoding(label)
-    if (encoding !== '') {
-      return encoding
-    }
-  }
-  return outputEncoding(documentState(document).encoding) || 'UTF-8'
-}
-
-function baseTarget(document: number): string {
-  for (let id = document; id !== 0; id = following(id, document)) {
-    if (isHTML(id, 'base')) {
-      const target = getAttributeValue(id, 'target')
-      if (target !== null) {
-        return target
-      }
-    }
-  }
-  return ''
 }
 
 export function resetForm(R: Realm, form: number): void {
@@ -2545,219 +1434,6 @@ const RadioNodeList = {
   },
 }
 
-const BLOCKS_IMPLICIT_SUBMISSION = new Set([
-  'text',
-  'search',
-  'tel',
-  'url',
-  'email',
-  'password',
-  'date',
-  'month',
-  'week',
-  'time',
-  'datetime-local',
-  'number',
-])
-
-export function implicitSubmission(R: Realm, id: number): boolean {
-  const form = isHTML(id, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(id)) ? formOwner(id) : 0
-  if (form === 0) {
-    return false
-  }
-  const button = submittableElements(form).find(isSubmitButton)
-  if (button !== undefined) {
-    if (!isDisabled(button)) {
-      hooks.click(R, button)
-    }
-    return true
-  }
-  const blocking = submittableElements(form).filter(
-    (field) => isHTML(field, 'input') && BLOCKS_IMPLICIT_SUBMISSION.has(inputType(field)),
-  )
-  if (blocking.length <= 1) {
-    submitForm(R, form, form, false)
-  }
-  return true
-}
-
-export const isSubmitButton = (id: number): boolean =>
-  (isHTML(id, 'button') && buttonType(id) === 'submit') ||
-  (isHTML(id, 'input') && ['submit', 'image'].includes(inputType(id)))
-
-type Entry = [string, string | object]
-
-class FormDataImpl extends StateImpl<{ entries: Entry[] }> {
-  #formData = true
-
-  static [Symbol.hasInstance](value: unknown): boolean {
-    return typeof value === 'object' && value !== null && #formData in value && value.#formData
-  }
-}
-
-const submissionValues = new Map<number, Entry[] | string | object | null>()
-
-export function setSubmissionValue(id: number, value: string | object | null): void {
-  const target = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
-  submissionValues.set(
-    id,
-    target instanceof FormDataImpl
-      ? StateImpl.state(target).entries.map((entry): Entry => [entry[0], entry[1]])
-      : value,
-  )
-}
-
-export function forgetSubmissionValues(ids: Uint32Array): void {
-  if (submissionValues.size !== 0) {
-    for (const id of ids) {
-      submissionValues.delete(id)
-    }
-  }
-}
-
-const entriesOf = (self: Platform): Entry[] => StateImpl.state(self as FormDataImpl).entries
-
-export const formDataEntries = (value: Platform): Entry[] | null =>
-  Platform.iface(value) === IFACE.FormData ? entriesOf(value) : null
-
-const constructing = new Set<number>()
-
-function entryValue(R: Realm, value: string | object, filename: string | undefined): string | object {
-  if (typeof value === 'string') {
-    return value
-  }
-  const iface = Platform.iface(Platform.unwrap(value)!)
-  if (iface === IFACE.File && filename === undefined) {
-    return value
-  }
-  const blob = hostBlobOf(value)
-  const name = filename ?? (iface === IFACE.File ? (blob as HostFile).name : 'blob')
-  return createBlob(R, new HostFile([blob], name, { type: blob.type }), name)
-}
-
-function wrappedTextareaValue(id: number): string {
-  const value = textareaValue(id)
-  if (asciiLowercase(getAttributeValue(id, 'wrap') ?? '') !== 'hard') {
-    return value
-  }
-  const width = parseNonNegativeInteger(getAttributeValue(id, 'cols') ?? '') || 20
-  return value
-    .split('\n')
-    .map((line) => {
-      const wrapped: string[] = []
-      while (line.length > width) {
-        const space = line.lastIndexOf(' ', width)
-        wrapped.push(line.slice(0, space > 0 ? space : width))
-        line = line.slice(space > 0 ? space + 1 : width)
-      }
-      return [...wrapped, line].join('\n')
-    })
-    .join('\n')
-}
-
-const DIRNAME_TYPES = new Set([
-  'hidden',
-  'text',
-  'search',
-  'tel',
-  'url',
-  'email',
-  'password',
-  'submit',
-  'reset',
-  'button',
-])
-
-function constructEntryList(R: Realm, form: number, submitter: number, encoding = 'UTF-8'): Entry[] | null {
-  if (constructing.has(form)) {
-    return null
-  }
-  constructing.add(form)
-  const entries: Entry[] = []
-  for (const field of submittableElements(form)) {
-    if (isFormAssociatedCustomElement(field)) {
-      const value = submissionValues.get(field)
-      const name = getAttributeValue(field, 'name') ?? ''
-      if (isDisabled(field) || value === undefined || value === null) {
-        continue
-      }
-      if (Array.isArray(value)) {
-        entries.push(...value.map((entry): Entry => [entry[0], entry[1]]))
-      } else if (name !== '') {
-        entries.push([name, value])
-      }
-      continue
-    }
-    if (!isHTML(field, 'button', 'input', 'select', 'textarea') || isDisabled(field)) {
-      continue
-    }
-    let inDatalist = false
-    for (let ancestor = parentOf(field); ancestor !== 0; ancestor = parentOf(ancestor)) {
-      inDatalist ||= isHTML(ancestor, 'datalist')
-    }
-    const type = isHTML(field, 'input') ? inputType(field) : ''
-    const isButton = isHTML(field, 'button') || ['submit', 'reset', 'button', 'image'].includes(type)
-    if (
-      inDatalist ||
-      (isButton && field !== submitter) ||
-      ((type === 'checkbox' || type === 'radio') && !isChecked(field))
-    ) {
-      continue
-    }
-    const name = getAttributeValue(field, 'name') ?? ''
-    if (type === 'image') {
-      const prefix = name === '' ? '' : `${name}.`
-      const [x, y] = selectedCoordinates.get(field) ?? [0, 0]
-      entries.push([`${prefix}x`, String(x)], [`${prefix}y`, String(y)])
-      continue
-    }
-    if (name === '') {
-      continue
-    }
-    if (isHTML(field, 'select')) {
-      for (const option of optionsOf(field)) {
-        if (isOptionSelected(option) && !isDisabled(option)) {
-          entries.push([name, optionValue(option)])
-        }
-      }
-    } else if (type === 'checkbox' || type === 'radio') {
-      entries.push([name, getAttributeValue(field, 'value') ?? 'on'])
-    } else if (type === 'file') {
-      const files = peekState(field)?.files as { length: number; [index: number]: object } | null | undefined
-      if (files === null || files === undefined || files.length === 0) {
-        entries.push([name, createBlob(R, new HostFile([], '', { type: 'application/octet-stream' }), '')])
-      } else {
-        for (let index = 0; index < files.length; index++) {
-          entries.push([name, files[index]])
-        }
-      }
-    } else if (type === 'hidden' && asciiLowercase(name) === '_charset_') {
-      entries.push([name, encoding])
-    } else if (isHTML(field, 'textarea')) {
-      entries.push([name, wrappedTextareaValue(field)])
-    } else if (isHTML(field, 'button')) {
-      entries.push([name, getAttributeValue(field, 'value') ?? ''])
-    } else {
-      entries.push([name, inputValue(field)])
-    }
-    const dirname = getAttributeValue(field, 'dirname')
-    if (dirname !== null && dirname !== '' && (isHTML(field, 'textarea') || DIRNAME_TYPES.has(type))) {
-      entries.push([dirname, binding.matches(field, ':dir(rtl)') === 1 ? 'rtl' : 'ltr'])
-    }
-  }
-  for (const entry of entries) {
-    entry[0] = entry[0].toWellFormed()
-    if (typeof entry[1] === 'string') {
-      entry[1] = entry[1].toWellFormed()
-    }
-  }
-  const formData = create(R, IFACE.FormData, FormDataImpl, [{ entries }])
-  const event = createEvent(R, IFACE.FormDataEvent, 'formdata', { bubbles: true, formData }, undefined, true)
-  dispatch(R, Platform.unwrap(event)!, wrap(form)!)
-  constructing.delete(form)
-  return entries
-}
-
 const FormData = {
   construct(R: Realm, newTarget: Function, form: object | undefined, submitter: object | null): object {
     let entries: Entry[] = []
@@ -2813,146 +1489,6 @@ const FormData = {
     }
   },
   pairs: (_: Realm, self: Platform) => entriesOf(self),
-}
-
-const STATE = {
-  enabled: 8,
-  disabled: 16,
-  checked: 32,
-  indeterminate: 64,
-  placeholderShown: 128,
-  valid: 1024,
-  invalid: 2048,
-  userValid: 4096,
-  userInvalid: 8192,
-  required: 32768,
-  optional: 65536,
-  inRange: 2097152,
-  outOfRange: 4194304,
-  readOnly: 8388608,
-  readWrite: 16777216,
-  default: 33554432,
-}
-
-const TEXT_ENTRY = new Set([
-  'text',
-  'search',
-  'url',
-  'tel',
-  'email',
-  'password',
-  'number',
-  'date',
-  'month',
-  'week',
-  'time',
-  'datetime-local',
-])
-const REQUIRABLE = new Set([...TEXT_ENTRY, 'checkbox', 'radio', 'file'])
-
-function candidatesValidity(id: number, scope: (candidate: number) => boolean): number {
-  for (const candidate of descendantsOf(id)) {
-    if (scope(candidate) && isCandidateForValidation(candidate) && !isValid(validityOf(candidate))) {
-      return STATE.invalid
-    }
-  }
-  return STATE.valid
-}
-
-function descendantsOf(root: number): number[] {
-  const result: number[] = []
-  for (let node = following(root, root); node !== 0; node = following(node, root)) {
-    result.push(node)
-  }
-  return result
-}
-
-export function stateBits(id: number): number {
-  let bits = 0
-  if (
-    isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
-    isFormAssociatedCustomElement(id)
-  ) {
-    const select = isHTML(id, 'option') ? selectOf(id) : isHTML(id, 'optgroup') ? selectOf(id, 1) : 0
-    bits += isDisabled(id) || (select !== 0 && isDisabled(select)) ? STATE.disabled : STATE.enabled
-  }
-  let mutable = false
-  if (isHTML(id, 'input')) {
-    const type = inputType(id)
-    if ((type === 'checkbox' || type === 'radio') && isChecked(id)) {
-      bits += STATE.checked
-    }
-    if (type === 'checkbox' && peekState(id)?.indeterminate === true && getAttributeValue(id, 'switch') === null) {
-      bits += STATE.indeterminate
-    }
-    if (type === 'radio' && !isChecked(id) && !radioGroup(id).some(isChecked)) {
-      bits += STATE.indeterminate
-    }
-    if ((type === 'checkbox' || type === 'radio') && getAttributeValue(id, 'checked') !== null) {
-      bits += STATE.default
-    }
-    if (REQUIRABLE.has(type)) {
-      bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
-    }
-    if (TEXT_ENTRY.has(type) || type === 'textarea') {
-      mutable = getAttributeValue(id, 'readonly') === null && !isDisabled(id)
-      if (getAttributeValue(id, 'placeholder') !== null && inputValue(id) === '') {
-        bits += STATE.placeholderShown
-      }
-    }
-    const input = NUMERIC_INPUTS[type]
-    if (
-      input !== undefined &&
-      isCandidateForValidation(id) &&
-      inputLimits(id, type, input).some((limit) => limit !== null)
-    ) {
-      const validity = validityOf(id)
-      bits += validity.rangeUnderflow || validity.rangeOverflow ? STATE.outOfRange : STATE.inRange
-    }
-    if (type === 'submit' || type === 'image') {
-      const form = formOwner(id)
-      if (form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
-        bits += STATE.default
-      }
-    }
-  } else if (isHTML(id, 'textarea')) {
-    bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
-    mutable = getAttributeValue(id, 'readonly') === null && !isDisabled(id)
-    if (getAttributeValue(id, 'placeholder') !== null && textareaValue(id) === '') {
-      bits += STATE.placeholderShown
-    }
-  } else if (isHTML(id, 'select')) {
-    bits += getAttributeValue(id, 'required') !== null ? STATE.required : STATE.optional
-  } else if (isHTML(id, 'progress')) {
-    if (getAttributeValue(id, 'value') === null) {
-      bits += STATE.indeterminate
-    }
-  } else if (isHTML(id, 'option')) {
-    if (isOptionSelected(id)) {
-      bits += STATE.checked
-    }
-    if (getAttributeValue(id, 'selected') !== null) {
-      bits += STATE.default
-    }
-  } else if (isHTML(id, 'button')) {
-    const form = formOwner(id)
-    if (buttonType(id) === 'submit' && form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
-      bits += STATE.default
-    }
-  }
-  bits += mutable ? STATE.readWrite : STATE.readOnly
-  if (isCandidateForValidation(id)) {
-    const valid = isValid(validityOf(id))
-    bits += valid ? STATE.valid : STATE.invalid
-    if (peekState(id)?.userValidity === true) {
-      bits += valid ? STATE.userValid : STATE.userInvalid
-    }
-  } else if (isHTML(id, 'form')) {
-    bits += candidatesValidity(id, (candidate) => formOwner(candidate) === id)
-  } else if (isHTML(id, 'fieldset')) {
-    bits += candidatesValidity(id, () => true)
-  }
-  return bits
 }
 
 export const formImplementations = {
@@ -3111,8 +1647,6 @@ function showPicker(R: Realm, id: number): void {
   }
 }
 
-const selectedCoordinates = new Map<number, [number, number]>()
-
 export function activationBehavior(R: Realm, id: number, event: Platform): boolean {
   const connected = (read(id, KIND) & CONNECTED) !== 0
   if (isHTML(id, 'input')) {
@@ -3124,7 +1658,8 @@ export function activationBehavior(R: Realm, id: number, event: Platform): boole
       return showPickerIfApplicable(id)
     }
     if (type === 'checkbox' || type === 'radio') {
-      if (connected && !unchangedRadios.delete(id)) {
+      const unchanged = unchangedRadios.delete(id)
+      if (connected && !unchanged) {
         fire(R, wrap(id)!, 'input', { bubbles: true, composed: true })
         fire(R, wrap(id)!, 'change', { bubbles: true })
       }
@@ -3197,100 +1732,6 @@ let clickControl: (R: Realm, control: number, event: Platform) => boolean = () =
 
 export const setLabelClick = (handler: (R: Realm, control: number, event: Platform) => boolean): void => {
   clickControl = handler
-}
-
-function elementNoopener(id: number, target: string): boolean {
-  const rel = asciiLowercase(getAttributeValue(id, 'rel') ?? '').split(/[\t\n\f\r ]+/)
-  return (
-    rel.includes('noopener') ||
-    rel.includes('noreferrer') ||
-    (!rel.includes('opener') && asciiLowercase(target) === '_blank')
-  )
-}
-
-function followHyperlink(R: Realm, id: number): void {
-  const href = getAttributeValue(id, 'href')
-  const document = ownerDocumentOf(id)
-  if (href === null || R.window === undefined || (isHTML(id, 'area') && (read(id, KIND) & CONNECTED) === 0)) {
-    return
-  }
-  const url = parseURL(document, href)
-  if (url !== null && getAttributeValue(id, 'download') !== null) {
-    hooks.downloadHyperlink(document, url.href)
-  } else if (url !== null) {
-    const target = getAttributeValue(id, 'target') ?? baseTarget(document)
-    hooks.followHyperlink(document, target, url.href, elementNoopener(id, target))
-    sendPings(R, id, document, url.href)
-  }
-}
-
-const REFERRER_POLICIES = new Set([
-  'no-referrer',
-  'no-referrer-when-downgrade',
-  'same-origin',
-  'origin',
-  'strict-origin',
-  'origin-when-cross-origin',
-  'strict-origin-when-cross-origin',
-  'unsafe-url',
-])
-
-const LEGACY_REFERRER_POLICIES: Record<string, string> = {
-  never: 'no-referrer',
-  default: 'strict-origin-when-cross-origin',
-  always: 'unsafe-url',
-  'origin-when-crossorigin': 'origin-when-cross-origin',
-}
-
-function documentReferrerPolicy(document: number): string {
-  let policy = ''
-  for (const meta of Array.from(binding.querySelectorAll(document, 'meta[name][content]') ?? [])) {
-    const content = asciiLowercase(getAttributeValue(meta, 'content')!)
-    const value = LEGACY_REFERRER_POLICIES[content] ?? content
-    if (asciiLowercase(getAttributeValue(meta, 'name')!) === 'referrer' && REFERRER_POLICIES.has(value)) {
-      policy = value
-    }
-  }
-  return policy
-}
-
-function sendPings(R: Realm, id: number, document: number, target: string): void {
-  const ping = getAttributeValue(id, 'ping')
-  if (ping === null) {
-    return
-  }
-  const from = new URL(documentState(document).url)
-  const origin = new URL(originOf(document)).origin
-  const policy = documentReferrerPolicy(document)
-  for (const token of ping.split(/[\t\n\f\r ]+/)) {
-    const url = token === '' ? null : parseURL(document, token)
-    if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-      continue
-    }
-    const headers: Record<string, string> = { 'content-type': 'text/ping', 'ping-to': target }
-    if (url.origin === from.origin) {
-      headers['ping-from'] = from.href
-    } else if (from.protocol !== 'https:') {
-      headers.referer = from.href
-      headers['ping-from'] = from.href
-    }
-    const downgrade = origin.startsWith('https:') && url.protocol !== 'https:'
-    headers.origin =
-      policy === 'no-referrer' ||
-      (downgrade &&
-        ['no-referrer-when-downgrade', 'strict-origin', 'strict-origin-when-cross-origin'].includes(policy)) ||
-      (policy === 'same-origin' && url.origin !== origin)
-        ? 'null'
-        : origin
-    void (R.fetchNetwork ?? fetchFollowingRedirects)(
-      url.href,
-      { method: 'POST', headers, body: 'PING' },
-      R.cookies,
-    ).then(
-      (response) => response.body?.cancel(),
-      () => {},
-    )
-  }
 }
 
 export function cloneControlState(source: number, copy: number): void {
@@ -3394,5 +1835,3 @@ export function controlAttributeChanged(R: Realm, id: number, localName: string,
     }
   }
 }
-
-export { selectOf, optionsOf, isHTML, setSelected }

@@ -1,11 +1,11 @@
 import {
   CHILD_VERSION,
   DOCUMENT_FRAGMENT_NODE,
-  DOCUMENT_NODE,
   ELEMENT_NODE,
   FIRST_CHILD,
   KIND,
   LAST_CHILD,
+  NAME,
   NEXT_SIBLING,
   PARENT,
   PREVIOUS_SIBLING,
@@ -34,6 +34,36 @@ export function rootOf(id: number): number {
   return current
 }
 
+export const shadowHost = (root: number): number => (isShadowRootId(root) ? read(root, NAME) : 0)
+
+export function shadowIncludingRoot(id: number): number {
+  let root = rootOf(id)
+  for (let host = shadowHost(root); host !== 0; host = shadowHost(root)) {
+    root = rootOf(host)
+  }
+  return root
+}
+
+export function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+  for (let current = node; current !== 0; current = read(current, PARENT) || shadowHost(current)) {
+    if (current === ancestor) {
+      return true
+    }
+  }
+  return false
+}
+
+export function retarget(target: number, against: number): number {
+  for (let current = target; current !== 0;) {
+    const root = rootOf(current)
+    if (!isShadowRootId(root) || isShadowIncludingInclusiveAncestor(root, against)) {
+      return current
+    }
+    current = shadowHost(root)
+  }
+  return 0
+}
+
 export function* childrenOf(id: number): Generator<number> {
   for (let child = read(id, FIRST_CHILD); child !== 0; child = read(child, NEXT_SIBLING)) {
     yield child
@@ -58,20 +88,6 @@ export function followingSkippingChildren(id: number, root: number): number {
   return 0
 }
 
-export function preceding(id: number, root: number): number {
-  if (id === root) {
-    return 0
-  }
-  let previous = read(id, PREVIOUS_SIBLING)
-  if (previous === 0) {
-    return read(id, PARENT)
-  }
-  for (let last = read(previous, LAST_CHILD); last !== 0; last = read(previous, LAST_CHILD)) {
-    previous = last
-  }
-  return previous
-}
-
 export function forEachDescendant(root: number, visit: (id: number) => boolean | void): void {
   for (let node = following(root, root); node !== 0; node = following(node, root)) {
     if (visit(node) === true) {
@@ -91,8 +107,6 @@ export function isInclusiveAncestor(ancestor: number, node: number): boolean {
 
 export const isElementId = (id: number): boolean => (read(id, KIND) & TYPE_MASK) === ELEMENT_NODE
 
-export const isDocumentId = (id: number): boolean => (read(id, KIND) & TYPE_MASK) === DOCUMENT_NODE
-
 export function indexOf(id: number): number {
   let index = 0
   for (let previous = read(id, PREVIOUS_SIBLING); previous !== 0; previous = read(previous, PREVIOUS_SIBLING)) {
@@ -101,28 +115,34 @@ export function indexOf(id: number): number {
   return index
 }
 
-export function lengthOf(id: number, dataLength: (id: number) => number): number {
-  const kind = read(id, KIND) & TYPE_MASK
-  if (kind === 10) {
-    return 0
-  }
-  if (kind === 3 || kind === 4 || kind === 7 || kind === 8) {
-    return dataLength(id)
-  }
-  let count = 0
-  for (let child = read(id, FIRST_CHILD); child !== 0; child = read(child, NEXT_SIBLING)) {
-    count++
-  }
-  return count
-}
-
 let attributeVersion = 0
+const watchedVersions = new Map<string, number>()
 
-export const bumpAttributeVersion = (): void => {
+export const bumpAttributeVersion = (localName?: string): void => {
   attributeVersion++
+  if (localName !== undefined && watchedVersions.has(localName)) {
+    watchedVersions.set(localName, attributeVersion)
+  }
 }
 
-export const currentAttributeVersion = (): number => attributeVersion
+export function watchAttributes(names: readonly string[]): void {
+  for (const name of names) {
+    if (!watchedVersions.has(name)) {
+      watchedVersions.set(name, attributeVersion)
+    }
+  }
+}
+
+export function currentAttributeVersion(names?: readonly string[]): number {
+  if (names === undefined) {
+    return attributeVersion
+  }
+  let version = 0
+  for (const name of names) {
+    version = Math.max(version, watchedVersions.get(name)!)
+  }
+  return version
+}
 
 export { treeVersion }
 
