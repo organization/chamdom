@@ -1,6 +1,7 @@
 mod cache;
 mod computed;
 mod element;
+mod restyle;
 mod setup;
 
 pub(crate) use cache::{DocumentStyle, ShadowStyle};

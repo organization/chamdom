@@ -311,7 +311,20 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
 pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
 
 impl Tree {
-    pub(super) fn page_color_schemes(&self, document: NodeId) -> u8 {
+    pub(super) fn refresh_color_schemes(&mut self, document: NodeId, tree: u32) {
+        let key = [tree, self.store.versions(document).meta.get()];
+        if self.document(document).schemes_key == Some(key) {
+            return;
+        }
+        self.store.document_mut(document).schemes_key = Some(key);
+        let schemes = self.page_color_schemes(document);
+        if self.document(document).page_color_schemes != schemes {
+            self.store.document_mut(document).page_color_schemes = schemes;
+            self.update_device(document);
+        }
+    }
+
+    fn page_color_schemes(&self, document: NodeId) -> u8 {
         self.descendants(document)
             .filter_map(|node| self.element(node))
             .filter(|element| {
