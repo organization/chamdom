@@ -231,8 +231,21 @@ function $array(value) {
   return $isArray(value) && $getPrototypeOf(value) === $ArrayPrototype ? value : Array.from(value)
 }
 
+const $frozenCopies = new WeakMap()
+
 function $frozen(value) {
-  return Object.isFrozen(value) && $getPrototypeOf(value) === $ArrayPrototype ? value : $freeze(Array.from(value))
+  if (!Object.isFrozen(value)) {
+    return $freeze(Array.from(value))
+  }
+  if ($getPrototypeOf(value) === $ArrayPrototype) {
+    return value
+  }
+  let copy = $frozenCopies.get(value)
+  if (copy === undefined) {
+    copy = $freeze(Array.from(value))
+    $frozenCopies.set(value, copy)
+  }
+  return copy
 }
 
 function $dictionaryBase(value, context) {
