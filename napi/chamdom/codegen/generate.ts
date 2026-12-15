@@ -761,6 +761,22 @@ function legacyHandler(iface: Interface): string {
   if (extAttr(iface, 'LegacyUnenumerableNamedProperties') !== undefined) {
     entries.push('unenumerableNamed: true')
   }
+  const unforgeable: string[] = []
+  for (let current: Interface | undefined = iface; current !== undefined;) {
+    for (const member of current.members) {
+      if (
+        (member.type === 'attribute' || member.type === 'operation') &&
+        member.name &&
+        extAttr(member, 'LegacyUnforgeable') !== undefined
+      ) {
+        unforgeable.push(member.name)
+      }
+    }
+    current = current.inheritance === null ? undefined : model.interfaces.get(current.inheritance)
+  }
+  if (named !== undefined && unforgeable.length > 0) {
+    entries.push(`unforgeable: ${json(unforgeable)}`)
+  }
   const conditions = [
     ...(indexed === undefined ? [] : [`typeof ${implName(indexed, 'indexedGetter')} === 'function'`]),
     ...(named === undefined ? [] : [`typeof ${implName(named, 'namedGetter')} === 'function'`]),
