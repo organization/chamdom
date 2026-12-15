@@ -215,6 +215,7 @@ import { nodeId as nodeIdOf } from '../wrap.ts'
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
 import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range.ts'
 import { NodeIterator, TreeWalker } from './traversal.ts'
+import { runDocumentsReleased, runNodesFreed, runRealmReleased } from './release.ts'
 import {
   Element as ShadowElement,
   Text as ShadowText,
@@ -1058,6 +1059,7 @@ export function releaseRealm(R: Realm): void {
   }
   R.children = []
   hooks.forgetFrames(R)
+  runRealmReleased(R)
   const documents: number[] = []
   documentRealms.forEach((realm, id) => {
     if (realm === R) {
@@ -1099,6 +1101,8 @@ function releaseDocuments(documents: number[]): void {
   forgetImages(released)
   forgetResources(released)
   forgetCreatedState(released)
+  runDocumentsReleased(documents)
+  runNodesFreed(released)
 }
 
 onNodesReleased((ids) => {
@@ -1117,6 +1121,7 @@ onNodesReleased((ids) => {
   forgetImages(ids)
   forgetResources(ids)
   forgetCreatedState(ids)
+  runNodesFreed(ids)
 }, hasShadowRoots)
 
 function forgetCreatedState(ids: Uint32Array): void {
