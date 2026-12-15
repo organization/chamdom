@@ -15,12 +15,12 @@ import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
 import {
   flatParent,
-  handleInterestChange,
   inTopLayer,
   isShadowIncludingInclusiveAncestor,
   popoverTrigger,
   showingPopovers,
 } from './popover.ts'
+import { handleInterestChange } from './interest.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'

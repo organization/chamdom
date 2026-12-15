@@ -152,15 +152,10 @@ import {
   noteRemovedNode,
   runInsertionSteps,
 } from './dialog.ts'
-import {
-  forgetPopovers,
-  hideRemovedPopovers,
-  popoverAttributeChanged,
-  interestAttributeChanged,
-  invokerActivation,
-  pointerRemoved,
-  popoverImplementations,
-} from './popover.ts'
+import { forgetPopovers, hideRemovedPopovers, popoverAttributeChanged, popoverImplementations } from './popover.ts'
+import { interestAttributeChanged, interestImplementations } from './interest.ts'
+import { invokerActivation, invokerImplementations } from './invokers.ts'
+import { inputImplementations, pointerRemoved } from './trusted-input.ts'
 import { forgetPickers } from './picker.ts'
 import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
 import { animationImplementations, noteStyleAttribute } from './animations.ts'
@@ -929,6 +924,9 @@ for (const group of [
   { HTMLImageElement, SVGImageElement: { decode: HTMLImageElement.decode }, Window: { createImageBitmap } },
   tableImplementations,
   popoverImplementations,
+  invokerImplementations,
+  interestImplementations,
+  inputImplementations,
   capabilityImplementations,
   fullscreenImplementations,
   elementInternalsImplementations,

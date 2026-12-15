@@ -11,15 +11,8 @@ import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
-import {
-  flatParent as flatTreeParent,
-  inTopLayer,
-  interestParticipants,
-  isInterestSource,
-  isInterestTarget,
-  isPopoverOpen,
-  showingPopovers,
-} from './popover.ts'
+import { flatParent as flatTreeParent, inTopLayer, isPopoverOpen, showingPopovers } from './popover.ts'
+import { interestParticipants, isInterestSource, isInterestTarget } from './interest.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
