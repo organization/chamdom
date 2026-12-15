@@ -446,6 +446,11 @@ function openWindow(
     openElementsParsed(document, html)
   }
   installNamedProperties(R)
+  // HACK: switches the global to dictionary properties before it gets a thousand members, as the generated
+  // interfaces do for prototypes; V8 would otherwise copy its property table for each one.
+  const dictionaryKey = Symbol('dictionary')
+  global[dictionaryKey] = 0
+  delete global[dictionaryKey]
   for (const [name, value] of Object.entries(R.exposed)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true })
   }
