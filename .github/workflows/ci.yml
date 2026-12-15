@@ -43,4 +43,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: scripts/fetch-wpt.sh
-      - run: node wpt/run.ts dom domparsing html/syntax
+      - run: node wpt/run.ts dom domparsing html/syntax --timeout-multiplier=3

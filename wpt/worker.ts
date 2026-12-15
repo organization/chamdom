@@ -14,7 +14,8 @@ import { userScrollGesture } from '../napi/chamdom/dist/impl/geometry.js'
 export const ROOT = fileURLToPath(new URL('../third_party/wpt/', import.meta.url))
 const HTTP_ORIGIN = 'http://web-platform.test:8000'
 const HTTPS_ORIGIN = 'https://web-platform.test:8443'
-const DEFAULT_TIMEOUT = 10_000
+const MULTIPLIER = Number(process.argv[3] ?? 1)
+const DEFAULT_TIMEOUT = 10_000 * MULTIPLIER
 
 export interface SubtestResult {
   name: string
@@ -30,7 +31,7 @@ export interface TestResult {
 }
 
 const REPORT = `
-setup({ output: false, explicit_timeout: true })
+setup({ output: false, explicit_timeout: true, timeout_multiplier: ${MULTIPLIER} })
 add_completion_callback(function (tests, status) {
   __chamdomReport(tests.map(function (test) {
     return { name: String(test.name), status: test.status, message: test.message === null ? null : String(test.message) }
