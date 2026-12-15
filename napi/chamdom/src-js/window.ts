@@ -408,6 +408,7 @@ function openWindow(
   R.onCSSError = options.onCSSError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
   R.frame = frame
+  realmOptions.set(R, options)
   frame?.parent.children.push(R)
   const state: WindowState = {
     realm: R,
@@ -511,6 +512,34 @@ const frames = new Map<number, Realm>()
 let seenFrames = -1
 
 const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!)
+
+const realmOptions = new WeakMap<Realm, WindowOptions>()
+
+const INHERITED = [
+  'loadResource',
+  'loadBinary',
+  'fetchResource',
+  'fetchNetwork',
+  'openSocket',
+  'loadSubresources',
+  'storageQuota',
+  'onError',
+  'onCSSError',
+  'onNotImplemented',
+  'visual',
+  'fonts',
+] as const
+
+function childOptions(R: Realm, options: WindowOptions): WindowOptions {
+  const parent = realmOptions.get(R)!
+  return {
+    ...(Object.fromEntries(INHERITED.map((key) => [key, parent[key]])) as WindowOptions),
+    cookies: R.cookies,
+    userAgent: (windowOf(R).runtime as { userAgent: string }).userAgent,
+    console: Reflect.get(R.global, 'console') as Console,
+    ...options,
+  }
+}
 
 function referrerFor(source: number, target: string): string {
   const referrer = new URL(documentState(source).url)
@@ -1032,26 +1061,12 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
   const runtime = windowOf(top).runtime as { innerWidth: number; innerHeight: number; userAgent: string }
   const runScripts = top.auxiliary?.runScripts ?? top.runScripts
   const window = openWindow(
-    {
+    childOptions(R, {
       width: runtime.innerWidth,
       height: runtime.innerHeight,
       isolated: true,
-      loadResource: R.loadResource,
-      loadBinary: R.loadBinary,
-      fetchResource: R.fetcher,
-      fetchNetwork: R.fetchNetwork,
-      openSocket: R.openSocket,
-      loadSubresources: R.loadSubresources,
-      storageQuota: R.storageQuota,
-      cookies: R.cookies,
-      onError: R.onError,
-      onCSSError: R.onCSSError,
-      visual: R.visual,
       userAgent: runtime.userAgent,
-      onNotImplemented: R.notImplemented,
-      console: Reflect.get(R.global, 'console') as Console,
-      fonts: R.fonts,
-    },
+    }),
     undefined,
     false,
   )
@@ -1305,25 +1320,11 @@ const frameSize = (element: number, name: string, fallback: number): number => {
 
 function openFrame(parent: Realm, element: number): Realm {
   const window = openWindow(
-    {
+    childOptions(parent, {
       width: frameSize(element, 'width', 300),
       height: frameSize(element, 'height', 150),
       runScripts: parent.runScripts,
-      loadResource: parent.loadResource,
-      loadBinary: parent.loadBinary,
-      fetchResource: parent.fetcher,
-      fetchNetwork: parent.fetchNetwork,
-      openSocket: parent.openSocket,
-      loadSubresources: parent.loadSubresources,
-      storageQuota: parent.storageQuota,
-      cookies: parent.cookies,
-      onError: parent.onError,
-      onCSSError: parent.onCSSError,
-      visual: parent.visual,
-      userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
-      onNotImplemented: parent.notImplemented,
-      console: Reflect.get(parent.global, 'console') as Console,
-    },
+    }),
     { element, parent },
   )
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
