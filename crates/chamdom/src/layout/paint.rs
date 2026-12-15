@@ -11,7 +11,7 @@ use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
 use style::values::computed::{BorderStyle, Image as StyloImage};
-use taffy::{CoreStyle, Overflow};
+use taffy::CoreStyle;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{
     self, Affine, BezPath, PathEl, Point, Rect, RoundedRect, RoundedRectRadii, Shape,
@@ -23,13 +23,14 @@ use vello_cpu::{
 };
 
 use super::{
-    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box,
-    creates_stacking_context, padding_box, paint_children, text_rect, z_index,
+    DocumentLayout, Kind, LayoutBox, border_box, box_transform, caret, content_box, overflow_clips,
+    padding_box, paint_children, stacking_order, text_rect,
 };
 use crate::canvas::Bitmap;
 use crate::tree::{NodeId, NodeType, Tree};
 
 const MAX_RASTER_SIDE: f64 = 8192.0;
+const UNCLIPPED: f64 = 1e7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Drawable {
@@ -537,20 +538,6 @@ fn fill_rule(svg: &style::properties::style_structs::InheritedSVG) -> Fill {
     }
 }
 
-fn has_mask(style: &ComputedValues) -> bool {
-    style
-        .get_svg()
-        .mask_image
-        .0
-        .iter()
-        .any(|image| !matches!(image, StyloImage::None))
-}
-
-fn clips_overflow(item: &LayoutBox) -> bool {
-    let overflow = stylo_taffy::TaffyStyloStyle::new(&*item.style, item.flags).overflow();
-    overflow.x != Overflow::Visible || overflow.y != Overflow::Visible
-}
-
 struct Painter<'a> {
     tree: &'a Tree,
     layout: &'a DocumentLayout,
@@ -619,12 +606,20 @@ impl<'a> Painter<'a> {
             }
             current = boxes[ancestor].parent;
         }
+        let document = self.tree.owner_document(boxes[index].element);
         let mut clip: Option<Rect> = None;
         let (mut x, mut y) = (0.0, 0.0);
         for &ancestor in chain.iter().rev() {
             let item = &boxes[ancestor];
-            if clips_overflow(item) {
-                let area = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+            let clips = overflow_clips(self.tree, self.layout, document, ancestor);
+            if clips.x || clips.y {
+                let port = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+                let area = Rect::new(
+                    if clips.x { port.x0 } else { -UNCLIPPED },
+                    if clips.y { port.y0 } else { -UNCLIPPED },
+                    if clips.x { port.x1 } else { UNCLIPPED },
+                    if clips.y { port.y1 } else { UNCLIPPED },
+                );
                 clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
             }
             let (left, top) = self.scroll_offset(ancestor);
@@ -676,68 +671,36 @@ impl<'a> Painter<'a> {
             });
         }
         let masked = self.push_mask(index, transform);
-        let mut negative = Vec::new();
-        let mut flow = Vec::new();
-        let mut positioned = Vec::new();
-        let mut positive = Vec::new();
-        let mut stack: Vec<(usize, Affine)> = self.children(index, transform);
-        stack.reverse();
-        while let Some((child, moved)) = stack.pop() {
+        let order = stacking_order(layout, self.children(index, transform), |child, &moved| {
+            self.children(child, moved)
+        });
+        for &(child, moved) in &order.nested {
             let child_box = &layout.boxes[child];
-            if child_box.drawable.is_root() {
-                self.items.push(Item::Nested {
-                    transform: moved,
-                    origin: Point::new(
-                        f64::from(child_box.origin.x),
-                        f64::from(child_box.origin.y),
-                    ),
-                    element: child_box.element.get(),
-                });
-                continue;
-            }
-            let style = &child_box.style;
-            if creates_stacking_context(style)
-                || box_transform(child_box).is_some()
-                || has_mask(style)
-            {
-                let z = z_index(style).unwrap_or(0);
-                match z.cmp(&0) {
-                    std::cmp::Ordering::Less => negative.push((z, (child, moved))),
-                    std::cmp::Ordering::Equal => positioned.push((child, moved)),
-                    std::cmp::Ordering::Greater => positive.push((z, (child, moved))),
-                }
-                continue;
-            }
-            if style.get_box().position != style::computed_values::position::T::Static {
-                positioned.push((child, moved));
-                continue;
-            }
-            flow.push((child, moved));
-            let mut nested = self.children(child, moved);
-            nested.reverse();
-            stack.extend(nested);
+            self.items.push(Item::Nested {
+                transform: moved,
+                origin: Point::new(f64::from(child_box.origin.x), f64::from(child_box.origin.y)),
+                element: child_box.element.get(),
+            });
         }
-        negative.sort_by_key(|&(z, _)| z);
-        positive.sort_by_key(|&(z, _)| z);
         self.decorations(index, transform);
-        for &(_, (child, moved)) in &negative {
+        for &(child, moved) in &order.negative {
             self.clipped(child, index, transform, |painter| {
                 painter.context(child, moved);
             });
         }
         self.content(index, transform);
-        for &(child, moved) in &flow {
+        for &(child, moved) in &order.flow {
             self.clipped(child, index, transform, |painter| {
                 painter.decorations(child, moved);
                 painter.content(child, moved);
             });
         }
-        for &(child, moved) in &positioned {
+        for &(child, moved) in &order.positioned {
             self.clipped(child, index, transform, |painter| {
                 painter.context(child, moved);
             });
         }
-        for &(_, (child, moved)) in &positive {
+        for &(child, moved) in &order.positive {
             self.clipped(child, index, transform, |painter| {
                 painter.context(child, moved);
             });
