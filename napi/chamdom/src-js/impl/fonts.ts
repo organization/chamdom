@@ -6,11 +6,12 @@ import { attributeVersion, binding, treeVersion } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { documentRealms } from '../wrap.ts'
-import { documentState } from './document.ts'
-import { decodeDataUrl } from './fetch.ts'
+import { delayLoad } from '../loader.ts'
+import { documentState, fontSet } from './document.ts'
 import { idOfSelf } from './node.ts'
+import { onNodesFreed } from './release.ts'
+import { loadSubresource } from './subresource.ts'
 import { queueTask } from './window.ts'
 
 const DESCRIPTORS = [
@@ -40,7 +41,8 @@ interface FaceState {
   resolve: (face: object) => void
   reject: (error: unknown) => void
   sets: Set<SetState>
-  font: Uint8Array | null
+  handle: number | null
+  release: (() => void) | null
 }
 
 interface SetState {
@@ -55,6 +57,7 @@ interface SetState {
   resolveReady: ((value: object) => void) | null
   self: Platform | null
   stamp: string
+  fonts: number
 }
 
 class FontFaceImpl extends StateImpl<FaceState> {}
@@ -88,15 +91,19 @@ const STRETCH: Record<string, number> = {
   'ultra-expanded': 200,
 }
 
-function numericDescriptors(descriptors: Record<Descriptor, string>): [number, number, number] {
-  const weightText = descriptors.weight.trim().split(/\s+/)[0]
-  const weight = weightText === 'bold' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
-  const styleText = descriptors.style.trim()
-  const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
-  const stretchText = descriptors.stretch.trim().split(/\s+/)[0]
-  const stretch = STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100)
-  return [weight, style, stretch]
+export function fontAttributes(weight: string, style: string, stretch: string): [number, number, number] {
+  const weightText = weight.trim().split(/\s+/)[0]
+  const styleText = style.trim()
+  const stretchText = stretch.trim().split(/\s+/)[0]
+  return [
+    weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'lighter' ? 100 : Number(weightText) || 400,
+    styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0,
+    STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100),
+  ]
 }
+
+const numericDescriptors = ({ weight, style, stretch }: Record<Descriptor, string>): [number, number, number] =>
+  fontAttributes(weight, style, stretch)
 
 const unquote = (value: string): string => {
   const trimmed = value.trim()
@@ -111,34 +118,47 @@ function sourceUrls(source: string): string[] {
   return urls
 }
 
-function readBytes(R: Realm, url: string): Uint8Array | null {
-  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
-}
-
-async function fetchFont(R: Realm, url: string): Promise<Uint8Array | null> {
-  const bytes = readBytes(R, url)
-  if (bytes !== null || url.startsWith('data:') || R.fetchResource === undefined) {
-    return bytes
+function finishLoading(set: SetState): void {
+  set.pending--
+  if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
+    const resolveReady = set.resolveReady
+    set.resolveReady = null
+    resolveReady(proxyOf(set.self))
   }
-  return R.fetchResource(url, null, R.requests.signal).then(resourceBody, () => null)
 }
 
 function settle(state: FaceState, face: object, ok: boolean): void {
   state.status = ok ? 'loaded' : 'error'
+  state.release?.()
+  state.release = null
   if (ok) {
     state.resolve(face)
   } else {
     state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`))
   }
   for (const set of state.sets) {
-    restoreWinners(set)
-    set.pending--
-    if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
-      const resolveReady = set.resolveReady
-      set.resolveReady = null
-      resolveReady(proxyOf(set.self))
-    }
+    applyFaces(set)
+    finishLoading(set)
   }
+}
+
+function detach(set: SetState, face: object): void {
+  const state = faceState(face as Platform)
+  if (state.sets.delete(set) && state.status === 'loading') {
+    finishLoading(set)
+  }
+}
+
+function applyFaces(set: SetState): void {
+  const handles = [...set.order, ...set.added].flatMap((face) => faceState(face as Platform).handle ?? [])
+  if (set.fonts === 0) {
+    if (handles.length === 0) {
+      return
+    }
+    set.fonts = binding.deriveFontSet(fontSet(documentRealms[set.document]?.fonts))
+    binding.setDocumentFonts(set.document, set.fonts)
+  }
+  binding.setFontFaces(set.fonts, handles)
 }
 
 const WOFF = 0x774f4646
@@ -191,41 +211,42 @@ function sfntOf(bytes: Uint8Array): Uint8Array | null {
   return sfnt
 }
 
-const registered = new Map<string, object>()
-
 const faceKey = (state: FaceState): string => JSON.stringify([state.family, ...numericDescriptors(state.descriptors)])
 
-function registerFace(face: object, font: Uint8Array): boolean {
-  const state = faceState(face as Platform)
-  const [weight, style, stretch] = numericDescriptors(state.descriptors)
-  if (!binding.registerFont(state.family, font, weight, style, stretch)) {
-    return false
-  }
-  state.font = font
-  registered.set(faceKey(state), face)
-  return true
-}
+const releasedFaces = new FinalizationRegistry<number>((handle) => binding.releaseFont(handle))
 
 function register(face: object, bytes: Uint8Array | null): boolean {
   const font = bytes === null ? null : sfntOf(bytes)
-  return font !== null && registerFace(face, font)
+  if (font === null) {
+    return false
+  }
+  const state = faceState(face as Platform)
+  const handle = binding.registerFont(state.family, font, ...numericDescriptors(state.descriptors))
+  if (handle === null) {
+    return false
+  }
+  state.handle = handle
+  releasedFaces.register(face, handle, state)
+  return true
 }
 
-function restoreWinners(set: SetState): void {
-  for (const [key, face] of set.winners) {
-    const font = faceState(face as Platform).font
-    if (font !== null && registered.get(key) !== face) {
-      registerFace(face, font)
-    }
+function freeFace(state: FaceState): void {
+  if (state.handle !== null) {
+    releasedFaces.unregister(state)
+    binding.releaseFont(state.handle)
+    state.handle = null
   }
 }
 
-function startLoad(face: object): void {
+function startLoad(face: object, document = 0): void {
   const state = faceState(face as Platform)
   if (state.status !== 'unloaded') {
     return
   }
   state.status = 'loading'
+  if (document !== 0) {
+    state.release = delayLoad(document)
+  }
   for (const set of state.sets) {
     beginLoading(set)
   }
@@ -238,7 +259,7 @@ function startLoad(face: object): void {
       } catch {
         continue
       }
-      if (register(face, await fetchFont(R, url))) {
+      if (register(face, (await loadSubresource(R, url, 0))?.body ?? null)) {
         return true
       }
     }
@@ -251,7 +272,10 @@ function startLoad(face: object): void {
         settle(state, face, register(face, state.source))
         return
       }
-      void load(state.source).then((ok) => settle(state, face, ok))
+      void load(state.source).then(
+        (ok) => settle(state, face, ok),
+        () => settle(state, face, false),
+      )
     },
     0,
   )
@@ -294,7 +318,8 @@ function createFace(
     resolve,
     reject,
     sets: new Set(),
-    font: null,
+    handle: null,
+    release: null,
   }
   return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget)
 }
@@ -341,9 +366,10 @@ export function syncFontFaces(document: number): void {
   state.stamp = stamp
   state.order = []
   state.winners = new Map()
+  const css = new Map<string, object>()
   for (const rule of binding.fontFaces(document)) {
     const key = `${rule.sheet}\u0000${rule.text}`
-    let face = state.css.get(key)
+    let face = css.get(key) ?? state.css.get(key)
     if (face === undefined) {
       const parsed = parseRule(rule.text)
       if (parsed === null) {
@@ -351,16 +377,54 @@ export function syncFontFaces(document: number): void {
       }
       face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
       faceState(face as Platform).sets.add(state)
-      state.css.set(key, face)
     }
+    css.set(key, face)
     state.order.push(face)
     state.winners.delete(faceKey(faceState(face as Platform)))
     state.winners.set(faceKey(faceState(face as Platform)), face)
   }
-  for (const face of state.winners.values()) {
-    startLoad(face)
+  for (const [key, face] of state.css) {
+    if (!css.has(key)) {
+      detach(state, face)
+    }
   }
-  restoreWinners(state)
+  state.css = css
+  for (const face of state.winners.values()) {
+    startLoad(face, document)
+  }
+  applyFaces(state)
+}
+
+const syncing = new Set<number>()
+
+export function scheduleFontSync(document: number): void {
+  const R = documentRealms[document]
+  if (R === undefined || R.document !== document || syncing.has(document)) {
+    return
+  }
+  syncing.add(document)
+  const release = delayLoad(document)
+  queueTask(
+    R,
+    () => {
+      syncing.delete(document)
+      try {
+        syncFontFaces(document)
+      } finally {
+        release()
+      }
+    },
+    0,
+  )
+}
+
+export function fontSetOf(R: Realm, document: number): number {
+  if (document !== 0) {
+    syncFontFaces(document)
+  }
+  const set = sets.get(document)
+  const fonts = set === undefined ? 0 : setState(set as Platform).fonts
+  return fonts === 0 ? fontSet(R.fonts) : fonts
 }
 
 export function fontsOf(R: Realm, document: number): object {
@@ -378,20 +442,40 @@ export function fontsOf(R: Realm, document: number): object {
       resolveReady: null,
       self: null,
       stamp: '',
+      fonts: 0,
     }
     set = create(R, IFACE.FontFaceSet, FontFaceSetImpl, [state])
     state.self = set as Platform
     sets.set(document, set)
-    syncFontFaces(document)
   }
   return set
 }
 
-export function forgetFonts(documents: Iterable<number>): void {
-  for (const document of documents) {
-    sets.delete(document)
+onNodesFreed((ids) => {
+  if (sets.size === 0 && syncing.size === 0) {
+    return
   }
-}
+  for (let index = 0; index < ids.length; index++) {
+    syncing.delete(ids[index])
+    const set = sets.get(ids[index])
+    if (set === undefined) {
+      continue
+    }
+    sets.delete(ids[index])
+    const state = setState(set as Platform)
+    if (state.fonts !== 0) {
+      binding.releaseFontSet(state.fonts)
+      state.fonts = 0
+    }
+    for (const face of state.added) {
+      detach(state, face)
+    }
+    for (const face of state.css.values()) {
+      detach(state, face)
+      freeFace(faceState(face as Platform))
+    }
+  }
+})
 
 const descriptorAccessors = Object.fromEntries(
   DESCRIPTORS.flatMap((name) => [
@@ -486,6 +570,7 @@ const FontFaceSet = {
       if (added.status === 'loading') {
         beginLoading(state)
       }
+      applyFaces(state)
     }
     return proxyOf(self)
   },
@@ -496,15 +581,16 @@ const FontFaceSet = {
       return false
     }
     state.added.splice(index, 1)
-    faceState(face as Platform).sets.delete(state)
+    detach(state, face)
+    applyFaces(state)
     return true
   },
   clear(_: Realm, self: Platform): void {
     const state = setState(self)
-    for (const face of state.added) {
-      faceState(face as Platform).sets.delete(state)
+    for (const face of state.added.splice(0)) {
+      detach(state, face)
     }
-    state.added = []
+    applyFaces(state)
   },
   get_ready(R: Realm, self: Platform): Promise<object> {
     const state = setState(self)

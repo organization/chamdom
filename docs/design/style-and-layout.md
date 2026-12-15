@@ -114,7 +114,7 @@ The `fonts` window option accepts `{ system?, faces?, generic? }`:
 
 When system fonts are off, a generic family without an explicit mapping falls through to `sans-serif`, and a `sans-serif` family without a matching font falls back to Ahem. This fallback also applies under WASI and on Linux systems without fontconfig, which is loaded with `dlopen`.
 
-Each distinct `fonts` value gets its own font collection per JavaScript thread, built on first text use when font files are read into memory. Frames and opened windows inherit their parent's collection, and collections are not freed. Fonts declared via `@font-face` and `FontFace` are shared across all collections in the thread. Scanning system fonts runs once per process and takes about 70 to 130 ms on the first window on macOS.
+Each distinct `fonts` value gets its own font collection per JavaScript thread, built on first text use when font files are read into memory. Frames and opened windows inherit their parent's collection, and collections are not freed. A document with loaded faces in `document.fonts` (from `@font-face` rules or `add()`) gets its own collection with those faces added, freed when the document is released. Scanning system fonts runs once per process and takes about 70 to 130 ms on the first window on macOS.
 
 `ex`, `ch`, `cap`, `ic`, `lh` and their root variants come from the first available font through skrifa. `line-height: normal` resolves to the font's ascent, descent and line gap, using `normal_line_height` in the Stylo fork's `FontMetricsProvider`. Loading a web font restyles the document. The tops and bottoms of text rectangles are rounded as Parley rounds line metrics.
 

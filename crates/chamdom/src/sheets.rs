@@ -1283,17 +1283,21 @@ impl Tree {
                 }
             }
         }
-        let effective = self.author_font_faces(document);
         let handles = self.collect_sheets(document);
-        let guard = self.store.style_lock.read();
         let mut faces = HashMap::new();
-        for handle in handles {
-            if let Some(record) = self.sheet(handle) {
-                let contents = record.sheet.0.contents.read_with(&guard);
-                visit(&contents.rules, &guard, handle, &mut faces);
+        {
+            let guard = self.store.style_lock.read();
+            for handle in handles {
+                if let Some(record) = self.sheet(handle) {
+                    let contents = record.sheet.0.contents.read_with(&guard);
+                    visit(&contents.rules, &guard, handle, &mut faces);
+                }
             }
         }
-        effective
+        if faces.is_empty() {
+            return Vec::new();
+        }
+        self.author_font_faces(document)
             .iter()
             .filter_map(|rule| faces.remove(rule))
             .collect()
