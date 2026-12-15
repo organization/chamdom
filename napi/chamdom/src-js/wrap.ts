@@ -478,18 +478,28 @@ export function forgetReleased(ids: Uint32Array): void {
   for (const id of ids) {
     if (wrappers[id] !== undefined) {
       strongLive--
+      wrappers[id] = undefined
     }
-    wrappers[id] = undefined
-    elementInterfaces[id] = undefined
-    leave(id)
+    if (elementInterfaces[id] !== undefined) {
+      elementInterfaces[id] = undefined
+    }
+    if (memberOf[id] !== undefined) {
+      leave(id)
+    }
     if (tokens[id] !== undefined) {
       registry.unregister(tokens[id])
       tokens[id] = undefined
       groups[id] = undefined
     }
-    pinned[id] = false
-    documentRealms[id] = undefined
-    documentInterfaces[id] = undefined
+    if (pinned[id] === true) {
+      pinned[id] = false
+    }
+    if (documentRealms[id] !== undefined) {
+      documentRealms[id] = undefined
+    }
+    if (documentInterfaces[id] !== undefined) {
+      documentInterfaces[id] = undefined
+    }
   }
 }
 

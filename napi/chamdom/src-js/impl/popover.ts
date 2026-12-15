@@ -115,6 +115,9 @@ function documentPopovers(document: number): DocumentPopovers {
 }
 
 export function forgetPopovers(ids: Iterable<number>): void {
+  if (popovers.size === 0 && documents.size === 0) {
+    return
+  }
   for (const id of ids) {
     popovers.delete(id)
     documents.delete(id)

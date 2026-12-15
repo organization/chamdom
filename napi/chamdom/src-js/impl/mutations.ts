@@ -25,6 +25,9 @@ const after = (R: Realm, target = 0): void => {
 export const instructionAttributes = new Map<number, Map<string, string>>()
 
 export function forgetInstructionAttributes(ids: Iterable<number>): void {
+  if (instructionAttributes.size === 0) {
+    return
+  }
   for (const id of ids) {
     instructionAttributes.delete(id)
   }

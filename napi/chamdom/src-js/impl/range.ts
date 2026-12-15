@@ -430,6 +430,9 @@ function boundaryId(node: object): number {
 const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id)
 
 export function forgetAttrBoundaries(ids: Iterable<number>): void {
+  if (boundaryAttrs.size === 0) {
+    return
+  }
   for (const id of ids) {
     const attr = boundaryAttrs.get(id)
     if (attr !== undefined) {
