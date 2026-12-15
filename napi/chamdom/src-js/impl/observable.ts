@@ -7,9 +7,11 @@ import type { Realm } from '../realm.ts'
 import {
   type AbortSignalImpl,
   abortState,
+  addAbortAlgorithm,
   addEventListener,
   createAbortSignal,
   createDependentAbortSignal,
+  removeAbortAlgorithm,
   reportException,
   signalAbort,
 } from './events.ts'
@@ -141,7 +143,7 @@ function subscriberComplete(subscriber: SubscriberImpl): void {
 
 function observeSignal(subscriber: SubscriberImpl, observer: InternalObserver, signal: AbortSignalImpl): void {
   const state = subscriberState(subscriber)
-  abortState(signal).algorithms.push(() => {
+  addAbortAlgorithm(signal, () => {
     if (!state.active) {
       return
     }
@@ -399,7 +401,7 @@ function fromIterable(R: Realm, value: object, kind: 'sync' | 'async'): Observab
     if (aborted(signal)) {
       return
     }
-    abortState(signal).algorithms.push(() => {
+    addAbortAlgorithm(signal, () => {
       if (record.done) {
         return
       }
@@ -542,7 +544,7 @@ function consume(
     capability.reject(abortState(signal).reason)
     return capability.promise
   }
-  abortState(signal).algorithms.push(() => capability.reject(abortState(signal).reason))
+  addAbortAlgorithm(signal, () => capability.reject(abortState(signal).reason))
   subscribeTo(self as ObservableImpl, observer(capability, controller), signal)
   return capability.promise
 }
@@ -560,7 +562,7 @@ function consumeWithoutController(
       capability.reject(abortState(signal).reason)
       return capability.promise
     }
-    abortState(signal).algorithms.push(() => capability.reject(abortState(signal).reason))
+    addAbortAlgorithm(signal, () => capability.reject(abortState(signal).reason))
   }
   subscribeTo(self as ObservableImpl, observer(capability), signal)
   return capability.promise
@@ -760,11 +762,11 @@ const Observable = {
       const abort = callbacks.abort
       const onAbort = abort === undefined ? null : (): void => invokeReporting(R, abort, [abortState(signal).reason])
       if (onAbort !== null) {
-        abortState(signal).algorithms.push(onAbort)
+        addAbortAlgorithm(signal, onAbort)
       }
       const removeAbort = (): void => {
         if (onAbort !== null) {
-          removeFrom(abortState(signal).algorithms, onAbort)
+          removeAbortAlgorithm(signal, onAbort)
         }
       }
       const run = (callback: Function | undefined, args: unknown[]): boolean => {

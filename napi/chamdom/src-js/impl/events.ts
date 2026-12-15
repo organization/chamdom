@@ -162,18 +162,37 @@ export function addEventListener(
   }
   list.push(listener)
   if (signal !== null) {
-    abortState(signal).algorithms.push(() => removeListener(target, listener))
+    const algorithm = (): void => removeListener(target, listener)
+    listenerAborts.set(listener, [signal, algorithm])
+    addAbortAlgorithm(signal, algorithm)
+  }
+  if (type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
+    holdDependent(target as AbortSignalImpl)
+  }
+}
+
+const listenerAborts = new WeakMap<Listener, [AbortSignalImpl, () => void]>()
+
+function forgetListener(listener: Listener): void {
+  listener.removed = true
+  const abort = listenerAborts.get(listener)
+  if (abort !== undefined) {
+    listenerAborts.delete(listener)
+    removeAbortAlgorithm(abort[0], abort[1])
   }
 }
 
 export function removeListener(target: EventTargetImpl, listener: Listener): void {
-  listener.removed = true
+  forgetListener(listener)
   const list = EventTargetImpl.peekListeners(target)?.get(listener.type)
   if (list !== undefined) {
     const index = list.indexOf(listener)
     if (index !== -1) {
       list.splice(index, 1)
     }
+  }
+  if (listener.type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
+    holdDependent(target as AbortSignalImpl)
   }
 }
 
@@ -857,7 +876,7 @@ export function eraseEventListeners(target: EventTargetImpl): void {
   const listeners = EventTargetImpl.peekListeners(target)
   for (const list of listeners?.values() ?? []) {
     for (const listener of list) {
-      listener.removed = true
+      forgetListener(listener)
     }
   }
   listeners?.clear()
@@ -1300,7 +1319,9 @@ export interface AbortState {
   algorithms: (() => void)[]
   dependent: boolean
   sourceSignals: AbortSignalImpl[]
-  dependentSignals: AbortSignalImpl[]
+  dependentSignals: Set<WeakRef<AbortSignalImpl>>
+  held: Set<AbortSignalImpl>
+  self?: WeakRef<AbortSignalImpl>
   realm: Realm
 }
 
@@ -1316,12 +1337,64 @@ export function createAbortSignal(R: Realm): AbortSignalImpl {
       algorithms: [],
       dependent: false,
       sourceSignals: [],
-      dependentSignals: [],
+      dependentSignals: new Set(),
+      held: new Set(),
       realm: R,
     },
   ])
   return Platform.unwrap(signal) as AbortSignalImpl
 }
+
+export function addAbortAlgorithm(signal: AbortSignalImpl, algorithm: () => void): void {
+  abortState(signal).algorithms.push(algorithm)
+  holdDependent(signal)
+}
+
+export function removeAbortAlgorithm(signal: AbortSignalImpl, algorithm: () => void): void {
+  const algorithms = abortState(signal).algorithms
+  const index = algorithms.indexOf(algorithm)
+  if (index !== -1) {
+    algorithms.splice(index, 1)
+    holdDependent(signal)
+  }
+}
+
+function holdDependent(signal: AbortSignalImpl): void {
+  const state = abortState(signal)
+  if (!state.dependent) {
+    return
+  }
+  const active =
+    !state.aborted &&
+    (state.algorithms.length > 0 || (EventTargetImpl.peekListeners(signal)?.get('abort')?.length ?? 0) > 0)
+  for (const source of state.sourceSignals) {
+    if (active) {
+      abortState(source).held.add(signal)
+    } else {
+      abortState(source).held.delete(signal)
+    }
+  }
+}
+
+function forgetDependent(signal: AbortSignalImpl): void {
+  const state = abortState(signal)
+  for (const source of state.sourceSignals) {
+    const sourceState = abortState(source)
+    sourceState.held.delete(signal)
+    sourceState.dependentSignals.delete(state.self!)
+  }
+}
+
+const dependents = new FinalizationRegistry<{ ref: WeakRef<AbortSignalImpl>; sources: WeakRef<AbortSignalImpl>[] }>(
+  ({ ref, sources }) => {
+    for (const source of sources) {
+      const signal = source.deref()
+      if (signal !== undefined) {
+        abortState(signal).dependentSignals.delete(ref)
+      }
+    }
+  },
+)
 
 export function signalAbort(R: Realm, signal: AbortSignalImpl, reason: unknown): void {
   const state = abortState(signal)
@@ -1331,13 +1404,19 @@ export function signalAbort(R: Realm, signal: AbortSignalImpl, reason: unknown):
   state.aborted = true
   state.reason = reason === undefined ? domException(R, 'AbortError', 'signal is aborted without reason') : reason
   const dependentsToAbort: AbortSignalImpl[] = []
-  for (const dependent of state.dependentSignals) {
-    const dependentState = abortState(dependent)
-    if (!dependentState.aborted) {
+  for (const ref of state.dependentSignals) {
+    const dependent = ref.deref()
+    const dependentState = dependent === undefined ? undefined : abortState(dependent)
+    if (dependentState !== undefined && !dependentState.aborted) {
       dependentState.aborted = true
       dependentState.reason = state.reason
-      dependentsToAbort.push(dependent)
+      dependentsToAbort.push(dependent!)
     }
+  }
+  state.dependentSignals.clear()
+  state.held.clear()
+  for (const dependent of dependentsToAbort) {
+    forgetDependent(dependent)
   }
   runAbortSteps(R, signal)
   for (const dependent of dependentsToAbort) {
@@ -1355,16 +1434,18 @@ export function createDependentAbortSignal(R: Realm, sources: AbortSignalImpl[])
     return result
   }
   state.dependent = true
+  state.self = new WeakRef(result)
   for (const signal of sources) {
     const signalState = abortState(signal)
     const roots = signalState.dependent ? signalState.sourceSignals : [signal]
     for (const root of roots) {
       if (!state.sourceSignals.includes(root)) {
         state.sourceSignals.push(root)
-        abortState(root).dependentSignals.push(result)
+        abortState(root).dependentSignals.add(state.self)
       }
     }
   }
+  dependents.register(result, { ref: state.self, sources: state.sourceSignals.map((source) => new WeakRef(source)) })
   return result
 }
 
