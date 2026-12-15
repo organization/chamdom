@@ -1190,7 +1190,7 @@ const textAccessors = Object.fromEntries(
 )
 
 function filterLength(token: string): number | null {
-  return /^[+-]?0+(\.0*)?$/.test(token) ? 0 : resolveSize(token, 10)
+  return /^[+-]?0+(\.0*)?$/.test(token) ? 0 : resolveSize(token, () => 10)
 }
 
 function splitTopLevel(value: string): string[] {
@@ -1613,16 +1613,16 @@ function baseLineHeight(element: number, size: number): number {
   return Number.isFinite(parsed) ? parsed : size * 1.2
 }
 
-function resolveSize(value: string, base: number, lineHeight = base * 1.2): number | null {
+function resolveSize(value: string, base: () => number, lineHeight = (): number => base() * 1.2): number | null {
   const keyword = SIZE_KEYWORDS[value]
   if (keyword !== undefined) {
     return keyword
   }
   if (value === 'smaller') {
-    return base / 1.2
+    return base() / 1.2
   }
   if (value === 'larger') {
-    return base * 1.2
+    return base() * 1.2
   }
   const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(value)
   if (match === null) {
@@ -1631,19 +1631,19 @@ function resolveSize(value: string, base: number, lineHeight = base * 1.2): numb
   const number = Number(match[1])
   const unit = match[2].toLowerCase()
   if (unit === '%') {
-    return (number / 100) * base
+    return (number / 100) * base()
   }
   if (unit === 'em') {
-    return number * base
+    return number * base()
   }
   if (unit === 'ex' || unit === 'ch') {
-    return number * base * 0.5
+    return number * base() * 0.5
   }
   if (unit === 'rem') {
     return number * 16
   }
   if (unit === 'lh') {
-    return number * lineHeight
+    return number * lineHeight()
   }
   if (unit === 'rlh') {
     return number * 16 * 1.2
@@ -1652,22 +1652,49 @@ function resolveSize(value: string, base: number, lineHeight = base * 1.2): numb
   return factor === undefined ? null : number * factor
 }
 
+type FontLonghands = Record<'family' | 'size' | 'weight' | 'style' | 'stretch' | 'caps', string>
+
+const parsedFonts = new Map<string, FontLonghands | null>()
+
+function parseFont(context: number, value: string): FontLonghands | null {
+  const key = `${context}\u0000${value}`
+  let parsed = parsedFonts.get(key)
+  if (parsed === undefined) {
+    const block = /^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)
+      ? null
+      : binding.styleSet(context, 0, '', 'font', value, false)
+    const longhand = (name: string): string => binding.styleValue(context, block!, name)
+    parsed =
+      block === null
+        ? null
+        : {
+            family: longhand('font-family'),
+            size: longhand('font-size'),
+            weight: longhand('font-weight'),
+            style: longhand('font-style'),
+            stretch: longhand('font-stretch'),
+            caps: longhand('font-variant-caps'),
+          }
+    if (parsedFonts.size > 256) {
+      parsedFonts.clear()
+    }
+    parsedFonts.set(key, parsed)
+  }
+  return parsed
+}
+
 function resolveFont(context: number, element: number, value: string): ResolvedFont | null {
-  if (/^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i.test(value)) {
+  const parsed = parseFont(context, value)
+  if (parsed === null) {
     return null
   }
-  const block = binding.styleSet(context, 0, '', 'font', value, false)
-  if (block === null) {
-    return null
-  }
-  const longhand = (name: string): string => binding.styleValue(context, block, name)
-  const base = baseFontSize(element)
-  const size = resolveSize(longhand('font-size'), base, baseLineHeight(element, base))
+  const base = (): number => baseFontSize(element)
+  const size = resolveSize(parsed.size, base, () => baseLineHeight(element, base()))
   if (size === null || !Number.isFinite(size)) {
     return null
   }
-  const family = longhand('font-family')
-  const weightText = longhand('font-weight')
+  const family = parsed.family
+  const weightText = parsed.weight
   const weight =
     weightText === 'bold' || weightText === 'bolder'
       ? 700
@@ -1676,11 +1703,11 @@ function resolveFont(context: number, element: number, value: string): ResolvedF
         : weightText === 'normal' || weightText === ''
           ? 400
           : Number(weightText)
-  const styleText = longhand('font-style')
+  const styleText = parsed.style
   const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
-  const stretchText = longhand('font-stretch')
+  const stretchText = parsed.stretch
   const stretch = STRETCH_KEYWORDS[stretchText] ?? (Number.parseFloat(stretchText) || 100)
-  const caps = longhand('font-variant-caps')
+  const caps = parsed.caps
   const parts = [
     style === 0 ? '' : styleText,
     caps === 'normal' || caps === '' ? '' : caps,
@@ -1711,7 +1738,7 @@ const ALIGN = ['start', 'end', 'left', 'right', 'center']
 const BASELINE = ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom']
 
 function spacing(value: string, size: number): number {
-  const parsed = resolveSize(value, size)
+  const parsed = resolveSize(value, () => size)
   return parsed ?? 0
 }
 
