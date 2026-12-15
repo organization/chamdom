@@ -1107,10 +1107,15 @@ impl Tree {
     }
 
     pub fn set_data(&mut self, node: NodeId, value: &str) {
+        let emptiness_changed = self.data(node).is_empty() != value.is_empty()
+            && matches!(
+                self.node_type(node),
+                NodeType::Text | NodeType::CDataSection
+            );
         value.clone_into(self.store.data_mut(node));
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
-            if self.may_affect_auto_direction(parent) {
+            if emptiness_changed || self.may_affect_auto_direction(parent) {
                 self.store.bump_attribute_version();
             }
         }
