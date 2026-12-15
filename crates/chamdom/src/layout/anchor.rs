@@ -310,18 +310,7 @@ impl Context {
             position += 1;
             stack.extend(layout.boxes[index].children.iter().rev().copied());
         }
-        let mut containers = vec![None; count];
-        for (container, item) in layout.boxes.iter().enumerate() {
-            for &child in &item.hoisted {
-                let claims = TaffyStyloStyle::new(&*item.style, item.flags).is_containing_block();
-                let claimed = if layout.boxes[child].style.get_box().position == Position::Fixed {
-                    claims.fixed
-                } else {
-                    claims.absolute
-                };
-                containers[child] = (item.parent.is_some() || claimed).then_some(container);
-            }
-        }
+        let mut containers = layout.containers.clone();
         for (container, item) in containers.iter_mut().zip(&layout.boxes) {
             if !item.out_of_flow {
                 *container = item.parent;

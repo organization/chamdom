@@ -180,6 +180,7 @@ pub(crate) struct DocumentLayout {
     text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
     generated_text: HashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
     generated: HashMap<(NodeId, usize), usize>,
+    containers: Vec<Option<usize>>,
     key: LayoutKey,
     extent: Size<f32>,
     sticky: bool,
@@ -725,6 +726,7 @@ impl Tree {
             text_offsets: builder.text_offsets,
             generated_text: builder.generated_text,
             generated: builder.generated_boxes,
+            containers: Vec::new(),
             key,
             extent: Size::ZERO,
             sticky: false,
@@ -754,6 +756,7 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
+            layout.containers = out_of_flow_containers(&layout.boxes);
             layout.styles = std::mem::take(&mut styles);
             let memory = std::mem::take(&mut self.anchor_memory);
             self.anchor_memory = self.position_anchored(&mut layout, document, root_box, memory);
@@ -797,6 +800,7 @@ impl Tree {
             .collect();
         layout.styles = styles;
         layout.generated_styles = generated;
+        layout.containers = out_of_flow_containers(&layout.boxes);
         (layout, sizes, scroll_states)
     }
 
@@ -1471,8 +1475,7 @@ impl Tree {
             .find(|node| layout.principal.contains_key(node));
         };
         if layout.boxes[index].out_of_flow {
-            return out_of_flow_container(layout, index)
-                .map(|container| layout.boxes[container].element);
+            return layout.containers[index].map(|container| layout.boxes[container].element);
         }
         std::iter::successors(layout.boxes[index].parent, |&parent| {
             layout.boxes[parent].parent
@@ -1998,19 +2001,20 @@ fn content_box(item: &LayoutBox) -> Rect<f32> {
     }
 }
 
-fn out_of_flow_container(layout: &DocumentLayout, index: usize) -> Option<usize> {
-    let container = layout
-        .boxes
-        .iter()
-        .position(|container| container.hoisted.contains(&index))?;
-    let item = &layout.boxes[container];
-    let claims = TaffyStyloStyle::new(&*item.style, item.flags).is_containing_block();
-    let claimed = if layout.boxes[index].style.get_box().position == Position::Fixed {
-        claims.fixed
-    } else {
-        claims.absolute
-    };
-    (item.parent.is_some() || claimed).then_some(container)
+fn out_of_flow_containers(boxes: &[LayoutBox]) -> Vec<Option<usize>> {
+    let mut containers = vec![None; boxes.len()];
+    for (container, item) in boxes.iter().enumerate().rev() {
+        let claims = TaffyStyloStyle::new(&*item.style, item.flags).is_containing_block();
+        for &child in &item.hoisted {
+            let claimed = if boxes[child].style.get_box().position == Position::Fixed {
+                claims.fixed
+            } else {
+                claims.absolute
+            };
+            containers[child] = (item.parent.is_some() || claimed).then_some(container);
+        }
+    }
+    containers
 }
 
 fn grid_area(container: &LayoutBox, item: &LayoutBox, area: Rect<f32>) -> Option<Rect<f32>> {
@@ -2088,7 +2092,7 @@ fn containing_area(layout: &DocumentLayout, index: usize) -> Rect<f32> {
     .map(|parent| &layout.boxes[parent]);
     match layout.boxes[index].style.get_box().position {
         Position::Absolute | Position::Fixed => {
-            let Some(container) = out_of_flow_container(layout, index) else {
+            let Some(container) = layout.containers[index] else {
                 return initial;
             };
             let container = &layout.boxes[container];
