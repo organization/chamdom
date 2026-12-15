@@ -60,7 +60,7 @@ use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
 use crate::styling::{DEFAULT_VIEWPORT, parse_pseudo};
-use crate::tree::{Header, NaturalSize, NodeId, NodeType, Tree};
+use crate::tree::{Header, NaturalSize, NodeId, NodeType, Store, Tree};
 
 pub fn register_font(family: &str, data: Vec<u8>, descriptors: [f32; 3]) -> bool {
     FONT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -529,7 +529,7 @@ fn capability_label(record: &ElementRecord) -> Option<&'static str> {
     })
 }
 
-impl Tree {
+impl Store {
     pub(crate) fn layout_children(&self, node: NodeId) -> Vec<NodeId> {
         if let Some(element) = self.element(node) {
             if let Some(root) = element.shadow_root {
@@ -540,7 +540,7 @@ impl Tree {
                     return Vec::new();
                 }
                 if element.name.local == local_name!("slot") {
-                    let assigned = self.store.assigned_nodes(node);
+                    let assigned = self.assigned_nodes(node);
                     if !assigned.is_empty() {
                         return assigned;
                     }
@@ -549,7 +549,9 @@ impl Tree {
         }
         self.children(node).collect()
     }
+}
 
+impl Tree {
     pub fn in_flat_tree(&self, node: NodeId) -> bool {
         let mut current = node;
         while let Some(parent) = self.layout_parent(current) {
@@ -578,7 +580,7 @@ impl Tree {
     ) -> (HashMap<NodeId, Arc<ComputedValues>>, Generated) {
         let mut styles = HashMap::new();
         let mut generated = HashMap::new();
-        for (node, style) in self.resolve_tree(root, Self::layout_children) {
+        for (node, style) in self.resolve_tree(root, Store::layout_children) {
             let [before, after] = self.generated_styles(node);
             let interest_button = self
                 .has_interest_button(node)
