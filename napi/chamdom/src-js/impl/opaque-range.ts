@@ -98,6 +98,9 @@ function sync(state: OpaqueRangeState, value = state.element === 0 ? '' : contro
 }
 
 export function forgetOpaqueRanges(ids: Iterable<number>): void {
+  if (associated.size === 0) {
+    return
+  }
   for (const id of ids) {
     for (const state of rangesOf(id)) {
       disconnect(state)

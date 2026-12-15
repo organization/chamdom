@@ -264,7 +264,7 @@ function queueSelectUpdate(select: number): void {
 }
 
 export function selectedContentInserted(node: number): void {
-  if (kindOf(node) === ELEMENT_NODE) {
+  if (kindOf(node) === ELEMENT_NODE && (firstChildOf(node) !== 0 || isHTML(node, 'option', 'selectedcontent'))) {
     insertedRoots.push(node)
   }
 }

@@ -75,7 +75,7 @@ export const hooks = {
   click: (_R: Realm, _id: number, _source?: Record<string, unknown>): void => {},
   adoptRealm: (_document: number, _R: Realm): void => {},
   removedFromLog: (_node: number, _parent: number, _previous: number, _next: number): void => {},
-  afterMutation: (_R: Realm): void => {},
+  afterMutation: (_R: Realm, _connected = true): void => {},
   childrenChanged: (_R: Realm, _parent: number): void => {},
   insertedFromLog: (_node: number): void => {},
   adoptedFromLog: (_node: number, _oldDocument: number): void => {},

@@ -731,21 +731,29 @@ export function setScriptAsync(script: number): void {
 }
 
 export function forgetResources(ids: Iterable<number>): void {
+  const tables = [
+    prepared,
+    implicitlyBlocking,
+    inOrderScripts,
+    blockingSheets,
+    loadingSheets,
+    sheetWaiters,
+    renderBlocking,
+    expectLinks,
+    asyncCleared,
+    linkURLs,
+    dirtyLinks,
+    enabledLinks,
+    requestedLinks,
+    preloadedLinks,
+  ].filter((table) => table.size !== 0)
+  if (tables.length === 0) {
+    return
+  }
   for (const id of ids) {
-    prepared.delete(id)
-    implicitlyBlocking.delete(id)
-    inOrderScripts.delete(id)
-    blockingSheets.delete(id)
-    loadingSheets.delete(id)
-    sheetWaiters.delete(id)
-    renderBlocking.delete(id)
-    expectLinks.delete(id)
-    asyncCleared.delete(id)
-    linkURLs.delete(id)
-    dirtyLinks.delete(id)
-    enabledLinks.delete(id)
-    requestedLinks.delete(id)
-    preloadedLinks.delete(id)
+    for (const table of tables) {
+      table.delete(id)
+    }
   }
 }
 

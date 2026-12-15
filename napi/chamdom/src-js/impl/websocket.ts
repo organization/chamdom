@@ -1,6 +1,5 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer'
-import http from 'node:http'
-import https from 'node:https'
+import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 
 import { domException } from '../errors.ts'
@@ -65,11 +64,11 @@ const pairs = (raw: string[]): [string, string][] =>
 
 const upgrade: SocketOpener = (url, headers, signal) =>
   new Promise((resolve, reject) => {
-    const request = (url.startsWith('https:') ? https : http).request(url, {
+    const request = process.getBuiltinModule(url.startsWith('https:') ? 'node:https' : 'node:http').request(url, {
       headers: Object.fromEntries(headers),
       signal,
     })
-    const respond = (response: http.IncomingMessage, socket: Socket | null): void => {
+    const respond = (response: IncomingMessage, socket: Socket | null): void => {
       resolve({ status: response.statusCode ?? 0, headers: pairs(response.rawHeaders), socket })
     }
     request.once('upgrade', (response, socket, head) => {

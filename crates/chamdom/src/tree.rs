@@ -168,10 +168,11 @@ pub enum Header {
     AdoptedCount,
     AttributeVersion,
     ResourceCount,
+    BaseVersion,
 }
 
 impl Header {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +211,7 @@ pub struct DocumentRecord {
     pub fonts: u32,
     pub fallback_base: Option<UrlExtraData>,
     pub base_override: Option<UrlExtraData>,
-    pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
+    pub(crate) base_cache: RefCell<Option<(u32, UrlExtraData)>>,
     pub template_source: Option<NodeId>,
     pub(crate) nodes: usize,
     pub(crate) versions: Versions,
@@ -533,6 +534,14 @@ impl Store {
     }
 
     pub fn is_host_including_inclusive_ancestor(&self, node: NodeId, of: NodeId) -> bool {
+        if node != of
+            && self.first_child(node).is_none()
+            && self.element(node).is_none_or(|element| {
+                element.shadow_root.is_none() && element.template_contents.is_none()
+            })
+        {
+            return false;
+        }
         let mut current = of;
         loop {
             if self.is_inclusive_ancestor(node, current) {
@@ -832,8 +841,16 @@ impl Store {
         self.stamp(node, |versions| &versions.attributes);
     }
 
+    pub(crate) fn bump_base_version(&self) {
+        let version = &self.header[Header::BaseVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
     pub(crate) fn attribute_changed(&mut self, element: NodeId) {
         self.bump_attribute_version(element);
+        if self.is_html_element(element, &local_name!("base")) {
+            self.bump_base_version();
+        }
         if self.is_connected(element) {
             self.index_named(element, true);
         }
@@ -1016,19 +1033,23 @@ impl Store {
         {
             self.document_mut(owner).nodes -= 1;
         }
-        self.assign_slot(node, Vec::new());
-        if let Some(slot) = self.assigned_slots.remove(&node)
+        if !self.assigned_nodes.is_empty() {
+            self.assign_slot(node, Vec::new());
+        }
+        if let Some(slot) = forget(&mut self.assigned_slots, node)
             && let Some(nodes) = self.assigned_nodes.get_mut(&slot)
         {
             nodes.retain(|&other| other != node);
         }
         match kind {
             NodeType::Element => {
-                self.index_named(node, false);
+                if !self.named_keys.is_empty() {
+                    self.index_named(node, false);
+                }
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
-                self.control_values.remove(&node);
-                self.scroll_positions.remove(&node);
+                forget(&mut self.control_values, node);
+                forget(&mut self.scroll_positions, node);
             }
             NodeType::Document => {
                 self.documents[data as usize] = DocumentRecord::default();
@@ -1168,9 +1189,9 @@ impl Tree {
     pub(crate) fn forget_nodes(&mut self, nodes: &[NodeId]) {
         for &node in nodes {
             self.forget_owner(node);
-            self.locations.remove(&node);
-            self.implicit_anchors.remove(&node);
-            self.store.shadow_styles.remove(&node);
+            forget(&mut self.locations, node);
+            forget(&mut self.implicit_anchors, node);
+            forget(&mut self.store.shadow_styles, node);
         }
         let (documents, others): (Vec<NodeId>, Vec<NodeId>) = nodes
             .iter()
@@ -1225,6 +1246,14 @@ impl std::ops::Deref for Tree {
 fn locate(slot: usize) -> (usize, usize) {
     let page = (slot / Store::FIRST_PAGE_SLOTS + 1).ilog2() as usize;
     (page, slot - ((1 << page) - 1) * Store::FIRST_PAGE_SLOTS)
+}
+
+pub(crate) fn forget<V>(map: &mut HashMap<NodeId, V>, node: NodeId) -> Option<V> {
+    if map.is_empty() {
+        None
+    } else {
+        map.remove(&node)
+    }
 }
 
 fn recycle<T>(items: &mut Vec<T>, free: &mut Vec<u32>, item: T) -> u32 {

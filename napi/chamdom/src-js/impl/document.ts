@@ -8,7 +8,7 @@ import {
   DOCUMENT_TYPE_NODE,
   ELEMENT_NODE,
   NS_HTML,
-  attributeVersion,
+  baseVersion,
   binding,
   elementLocalName,
   isXMLDocument,
@@ -88,8 +88,7 @@ export interface DocumentState {
 }
 
 interface BaseCache {
-  tree: number
-  attributes: number
+  version: number
   url: string
   aboutBaseURL?: string
   baseURLOverride?: string
@@ -196,12 +195,10 @@ export function fallbackBaseURL(document: number): string {
 export function baseURL(document: number): string {
   const state = documentState(document)
   const cache = state.base
-  const tree = treeVersion()
-  const attributes = attributeVersion()
+  const version = baseVersion()
   if (
     cache !== undefined &&
-    cache.tree === tree &&
-    cache.attributes === attributes &&
+    cache.version === version &&
     cache.url === state.url &&
     cache.aboutBaseURL === state.aboutBaseURL &&
     cache.baseURLOverride === state.baseURLOverride
@@ -210,7 +207,7 @@ export function baseURL(document: number): string {
   }
   const { url, aboutBaseURL, baseURLOverride } = state
   const value = findBaseURL(document)
-  state.base = { tree, attributes, url, aboutBaseURL, baseURLOverride, value }
+  state.base = { version, url, aboutBaseURL, baseURLOverride, value }
   return value
 }
 

@@ -75,6 +75,7 @@ const FRAMES_VERSION = 2
 const ADOPTED_COUNT = 3
 const ATTRIBUTE_VERSION = 4
 const RESOURCE_COUNT = 5
+const BASE_VERSION = 6
 
 const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
   buffer instanceof Uint32Array ? buffer : new Uint32Array(buffer)
@@ -112,6 +113,8 @@ export const touchAttributes = (): void => {
 }
 
 export const resourceCount = (): number => header[RESOURCE_COUNT]
+
+export const baseVersion = (): number => header[BASE_VERSION]
 
 export const nodeType = (id: number): number => read(id, KIND) & TYPE_MASK
 

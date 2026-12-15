@@ -25,6 +25,15 @@ const $accessor = (target, name, holder) => {
 const $constant = (target, name, value) =>
   $defineProperty(target, name, { value, writable: false, enumerable: true, configurable: false })
 
+const $dictionaryKey = Symbol('dictionary')
+// HACK: V8 copies an object's property table for every property added while the object has fast properties, so
+// installing hundreds of members is quadratic. Deleting a property switches the object to dictionary properties, and
+// V8 turns a prototype back into fast properties when code first uses it.
+const $dictionaryMode = (target) => {
+  target[$dictionaryKey] = 0
+  delete target[$dictionaryKey]
+}
+
 function $eventHandler(target, name, start, end) {
   if (I.EventTarget === undefined || I.EventTarget.getEventHandler === undefined) {
     return

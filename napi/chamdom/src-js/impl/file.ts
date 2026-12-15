@@ -1,6 +1,5 @@
 import { types } from 'node:util'
 import { Blob as HostBlob, File as HostFile } from 'node:buffer'
-import { randomUUID } from 'node:crypto'
 import { TextDecoderStream } from 'node:stream/web'
 
 import { IFACE } from '../generated/ids.ts'
@@ -63,7 +62,7 @@ export function createObjectURL(R: Realm, origin: string, object: object): strin
   if (!(Platform.unwrap(object) instanceof BlobImpl)) {
     throw new R.intrinsics.TypeError('The object is not a Blob.')
   }
-  const url = `blob:${origin}/${randomUUID()}`
+  const url = `blob:${origin}/${process.getBuiltinModule('node:crypto').randomUUID()}`
   blobURLStore.set(url, hostBlobOf(object))
   const urls = realmURLs.get(R) ?? []
   urls.push(url)
