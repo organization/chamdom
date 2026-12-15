@@ -18,6 +18,7 @@ import { flatParent } from './popover.ts'
 import { enumeratedAttribute } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { hooks } from './hooks.ts'
+import { onRealmReleased, onWindowClosed } from './release.ts'
 import { forEachDescendant, indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface Snapshot {
@@ -50,6 +51,9 @@ const drawableCanvases = new Map<Realm, Set<number>>()
 const transforms = new Map<number, MatrixState>()
 const released = new FinalizationRegistry<number>((handle) => binding.snapshotRelease(handle))
 const loadingImages = new Set<string>()
+
+onWindowClosed((R) => drawableCanvases.delete(R))
+onRealmReleased((R) => drawableCanvases.delete(R))
 
 const isCanvas = (id: number): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'canvas'
