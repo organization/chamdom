@@ -34,7 +34,6 @@
       "types": "./dist/compat/linkedom.d.ts",
       "default": "./dist/compat/linkedom.js"
     },
-    "./binding.js": "./binding.js",
     "./package.json": "./package.json"
   },
   "scripts": {
