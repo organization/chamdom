@@ -254,19 +254,21 @@ function $isArrayIndex(key) {
 }
 
 function $legacyHandler(spec) {
-  const visible = (target, key) => {
-    if (typeof key !== 'string' || spec.names === undefined || $hasOwn(target, key)) {
-      return false
+  const shadowed = (target, key) => {
+    if ($hasOwn(target, key)) {
+      return true
     }
     if (!spec.overrideBuiltins) {
       for (let proto = $getPrototypeOf(target); proto !== null; proto = $getPrototypeOf(proto)) {
         if ($hasOwn(proto, key)) {
-          return false
+          return true
         }
       }
     }
-    return spec.names(target).includes(key)
+    return false
   }
+  const visible = (target, key) =>
+    typeof key === 'string' && spec.names !== undefined && !shadowed(target, key) && spec.names(target).includes(key)
   const own = (target, key, ignoreNamed) => {
     if (spec.length !== undefined && $isArrayIndex(key)) {
       const index = Number(key)
@@ -402,26 +404,24 @@ function $legacyHandler(spec) {
       return Reflect.deleteProperty(target, key)
     },
     ownKeys(target) {
-      const keys = []
+      const keys = new Set()
       if (spec.length !== undefined) {
         const length = spec.length(target)
         for (let i = 0; i < length; i++) {
-          keys.push(`${i}`)
+          keys.add(`${i}`)
         }
       }
       if (spec.names !== undefined) {
         for (const name of spec.names(target)) {
-          if (visible(target, name) && !keys.includes(name)) {
-            keys.push(name)
+          if (!shadowed(target, name)) {
+            keys.add(name)
           }
         }
       }
       for (const key of $ownKeys(target)) {
-        if (!keys.includes(key)) {
-          keys.push(key)
-        }
+        keys.add(key)
       }
-      return keys
+      return Array.from(keys)
     },
     preventExtensions() {
       return false
