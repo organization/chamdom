@@ -19,6 +19,7 @@ import { idOfSelf } from './node.ts'
 import { parseNonNegativeInteger } from './reflect.ts'
 import { documentState } from './document.ts'
 import { parentOf } from './tree.ts'
+import { onNodesFreed } from './release.ts'
 import { queueTask } from './window.ts'
 import { type Serialized, serializableInterfaces } from '../structured-clone.ts'
 
@@ -225,19 +226,19 @@ function assertNoLayers(R: Realm, handle: number | undefined): void {
   }
 }
 
-export function forgetCanvases(ids: Uint32Array): void {
-  forgetPlaceholders(ids)
-  if (contextHandles.size === 0) {
+onNodesFreed((ids) => {
+  if (contextHandles.size === 0 && placeholders.size === 0) {
     return
   }
-  for (const id of ids) {
-    const handle = contextHandles.get(id)
+  for (let index = 0; index < ids.length; index++) {
+    placeholders.delete(ids[index])
+    const handle = contextHandles.get(ids[index])
     if (handle !== undefined) {
-      contextHandles.delete(id)
+      contextHandles.delete(ids[index])
       releaseCanvas(handle)
     }
   }
-}
+})
 
 function createContext(
   R: Realm,
@@ -337,15 +338,6 @@ export function commitPlaceholders(R: Realm): void {
     } else {
       untaint(target)
     }
-  }
-}
-
-export function forgetPlaceholders(ids: Uint32Array): void {
-  if (placeholders.size === 0) {
-    return
-  }
-  for (const id of ids) {
-    placeholders.delete(id)
   }
 }
 

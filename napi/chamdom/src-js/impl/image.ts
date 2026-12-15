@@ -910,11 +910,12 @@ export function imageInserted(id: number): void {
   }
 }
 
-export function forgetImages(ids: Uint32Array): void {
+onNodesFreed((ids) => {
   if (images.size === 0 && deferred.size === 0) {
     return
   }
-  for (const id of ids) {
+  for (let index = 0; index < ids.length; index++) {
+    const id = ids[index]
     deferred.delete(id)
     const state = images.get(id)
     if (state !== undefined) {
@@ -924,7 +925,7 @@ export function forgetImages(ids: Uint32Array): void {
       images.delete(id)
     }
   }
-}
+})
 
 export const contentSize = (box: Metrics, name: 'width' | 'height'): number =>
   name === 'width'
