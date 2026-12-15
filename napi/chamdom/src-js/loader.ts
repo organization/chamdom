@@ -391,6 +391,25 @@ interface ParserSession {
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
 
+interface ParserInput {
+  version: number
+  speculated: number
+  tail: string
+  shadowRoots: boolean
+}
+
+const inputs = new WeakMap<DocumentState, ParserInput>()
+
+function noteInput(document: number, text: string): void {
+  noteMarkup(text)
+  const state = documentState(document)
+  const input = inputs.get(state) ?? { version: 0, speculated: -1, tail: '', shadowRoots: false }
+  input.version++
+  input.shadowRoots ||= /shadowrootmode/i.test(input.tail + text)
+  input.tail = text.slice(-13)
+  inputs.set(state, input)
+}
+
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
 const XLINK = 'http://www.w3.org/1999/xlink'
@@ -832,14 +851,18 @@ function speculativeSource(document: number, id: number): string | null {
 }
 
 function speculate(R: Realm, document: number, script: number): void {
+  const state = documentState(document)
+  const input = inputs.get(state)
+  if (input === undefined || input.speculated === input.version) {
+    return
+  }
+  input.speculated = input.version
   const parent = parentOf(script)
   const context = isElementId(parent) ? parent : documentElementOf(document)
-  // ponytail: reparses all remaining input at every blocking script, O(input × scripts); keep one speculative parser running if that gets slow
   const scratch = context === 0 || R.fetchResource === undefined ? 0 : binding.speculativeParse(document, context)
   if (scratch === 0) {
     return
   }
-  const state = documentState(document)
   const urls = speculativeURLs.get(state) ?? new Set<string>()
   speculativeURLs.set(state, urls)
   const entries = preloadsOf(R)
@@ -893,7 +916,7 @@ function speculate(R: Realm, document: number, script: number): void {
 
 function flushWrites(document: number, session: ParserSession): void {
   if (session.writes !== '') {
-    noteMarkup(session.writes)
+    noteInput(document, session.writes)
     binding.parserWrite(document, session.writes)
     session.writes = ''
   }
@@ -941,8 +964,10 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
     processMutationLog()
     hooks.afterMutation(R)
     mediaParserProgress(document, step)
-    // ponytail: rescans the document for declarative shadow roots after every script, O(nodes × scripts)
-    hooks.registerParsedShadowRoots(document)
+    if (inputs.get(documentState(document))?.shadowRoots === true) {
+      // HACK: documents whose markup has declarative shadow roots are rescanned after every script; a list of the roots the parser attached would remove the walk
+      hooks.registerParsedShadowRoots(document)
+    }
     cePop(document)
     if (step <= 0) {
       return step
@@ -1030,7 +1055,7 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
 }
 
 export function startParser(document: number, html: string, scripting: boolean, locations = false, close = true): void {
-  noteMarkup(html)
+  noteInput(document, html)
   binding.openParser(document, scripting, locations)
   binding.parserAppend(document, html)
   if (close) {
@@ -1043,7 +1068,7 @@ export function feedParser(R: Realm, document: number, text: string, done: boole
   if (session === undefined || session.scriptCreated || !binding.hasParser(document)) {
     return false
   }
-  noteMarkup(text)
+  noteInput(document, text)
   binding.parserAppend(document, text)
   if (done) {
     binding.closeParser(document)
