@@ -76,7 +76,7 @@ import { isSelectPicker, optionAccessKey, selectDefaultAction, selectPickerHidde
 type PopoverType = 'auto' | 'hint' | 'manual'
 type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
 
-interface Toggle {
+export interface ToggleTracker {
   oldState: string
   cancelled: boolean
 }
@@ -104,7 +104,7 @@ interface PopoverState {
   type: PopoverType | null
   trigger: number
   previous: number
-  toggle: Toggle | null
+  toggle: ToggleTracker | null
   watcher: CloseWatcher | null
   shownViaInterest: boolean
 }
@@ -256,7 +256,7 @@ function isFlatDescendant(node: number, ancestor: number): boolean {
   return false
 }
 
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
+export function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
   for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
     if (id === ancestor) {
       return true
@@ -299,25 +299,40 @@ function topmostAutoOrHint(document: number): number {
   return autos.length > 0 ? autos[autos.length - 1] : 0
 }
 
-function queueToggle(R: Realm, id: number, oldState: string, newState: string, source: number): void {
-  const state = popoverState(id)
-  if (state.toggle !== null) {
-    oldState = state.toggle.oldState
-    state.toggle.cancelled = true
+export function queueToggleEvent(
+  id: number,
+  pending: ToggleTracker | null | undefined,
+  oldState: string,
+  newState: string,
+  source: number,
+  settle: () => void,
+): ToggleTracker {
+  if (pending) {
+    oldState = pending.oldState
+    pending.cancelled = true
   }
-  const toggle: Toggle = { oldState, cancelled: false }
-  state.toggle = toggle
+  const tracker: ToggleTracker = { oldState, cancelled: false }
+  const R = realmOfNode(id)
+  const target = wrap(id)!
+  const sourceObject = wrapOrNull(source)
   hooks.setTimeout(
     R,
     () => {
-      if (toggle.cancelled) {
-        return
+      if (!tracker.cancelled) {
+        settle()
+        fire(R, target, 'toggle', { oldState, newState, source: sourceObject }, IFACE.ToggleEvent)
       }
-      state.toggle = null
-      fire(R, wrap(id)!, 'toggle', { oldState, newState, source: wrapOrNull(source) }, IFACE.ToggleEvent)
     },
     0,
   )
+  return tracker
+}
+
+function queueToggle(id: number, oldState: string, newState: string, source: number): void {
+  const state = popoverState(id)
+  state.toggle = queueToggleEvent(id, state.toggle, oldState, newState, source, () => {
+    state.toggle = null
+  })
 }
 
 const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
@@ -595,7 +610,7 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
   } finally {
     shared.showing = false
   }
-  queueToggle(R, id, 'closed', 'open', source)
+  queueToggle(id, 'closed', 'open', source)
 }
 
 export function hidePopover(
@@ -672,7 +687,7 @@ export function hidePopover(
       shared.hintParent = 0
     }
     if (fireEvents) {
-      queueToggle(R, id, 'open', 'closed', source)
+      queueToggle(id, 'open', 'closed', source)
     }
     if (isSelectPicker(id)) {
       selectPickerHidden(R, id, focusPreviousElement)

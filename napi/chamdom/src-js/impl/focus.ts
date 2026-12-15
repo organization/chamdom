@@ -19,7 +19,14 @@ import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
-import { flatParent, handleInterestChange, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
+import {
+  flatParent,
+  handleInterestChange,
+  inTopLayer,
+  isShadowIncludingInclusiveAncestor,
+  popoverTrigger,
+  showingPopovers,
+} from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
@@ -27,6 +34,7 @@ import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
 import { isUserScrollable, scrollIntoView } from './geometry.ts'
 import { hasTransientActivation } from './window.ts'
+import { topLevelDocument } from './fullscreen.ts'
 
 const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
 
@@ -136,7 +144,7 @@ function contentDocument(element: number): number {
 }
 
 export function topLevelFocusedElement(document: number): number {
-  let focused = focusedElement(topDocument(document))
+  let focused = focusedElement(topLevelDocument(document))
   for (let inner = focused === 0 ? 0 : contentDocument(focused); inner !== 0;) {
     const nested = focusedElement(inner)
     if (nested === 0) {
@@ -223,14 +231,14 @@ export function activeElements(): Set<number> {
   if (keyboardActivated) {
     return active.add(activated)
   }
-  for (let node = activated; node !== 0; node = flatParentOf(node)) {
+  for (let node = activated; node !== 0; node = flatParent(node)) {
     if (kindOf(node) !== ELEMENT_NODE || (read(node, KIND) & CONNECTED) === 0) {
       continue
     }
     active.add(node)
     if (namespaceOf(node) === NS_HTML && elementLocalName(node) === 'label') {
       const control = labeledControl(node)
-      for (let ancestor = control; ancestor !== 0; ancestor = flatParentOf(ancestor)) {
+      for (let ancestor = control; ancestor !== 0; ancestor = flatParent(ancestor)) {
         if (kindOf(ancestor) === ELEMENT_NODE) {
           active.add(ancestor)
         }
@@ -244,15 +252,6 @@ export function activeElements(): Set<number> {
     }
   }
   return active
-}
-
-function flatParentOf(id: number): number {
-  const slot = hooks.assignedSlot(id)
-  if (slot !== 0) {
-    return slot
-  }
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
 }
 
 function setFocus(R: Realm, document: number, target: number): void {
@@ -431,15 +430,6 @@ export function containsFocus(id: number): boolean {
   return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)
 }
 
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
-    if (id === ancestor) {
-      return true
-    }
-  }
-  return false
-}
-
 export function activeElement(root: number): object | null {
   const document = ownerDocumentOf(root)
   const focused = focusedElement(document)
@@ -470,20 +460,12 @@ export function activeElement(root: number): object | null {
 const autofocusCandidates = new Map<number, number[]>()
 const autofocusProcessed = new Set<number>()
 
-function topDocument(document: number): number {
-  let top = document
-  for (let frame = frameOf(top); frame !== undefined; frame = frameOf(top)) {
-    top = ownerDocumentOf(frame.element)
-  }
-  return top
-}
-
 export function autofocusInserted(id: number): void {
   const document = ownerDocumentOf(id)
   if (!documentState(document).browsingContext) {
     return
   }
-  const top = topDocument(document)
+  const top = topLevelDocument(document)
   if (autofocusProcessed.has(top)) {
     return
   }
@@ -494,7 +476,7 @@ export function autofocusInserted(id: number): void {
 }
 
 export function autofocusDone(document: number): void {
-  const top = topDocument(document)
+  const top = topLevelDocument(document)
   autofocusCandidates.delete(top)
   autofocusProcessed.add(top)
 }
@@ -515,7 +497,7 @@ export function flushAutofocusCandidates(top: number): void {
   while (candidates.length > 0) {
     const element = candidates.shift()!
     const document = ownerDocumentOf(element)
-    if (!documentState(document).browsingContext || topDocument(document) !== top) {
+    if (!documentState(document).browsingContext || topLevelDocument(document) !== top) {
       continue
     }
     let blocked = false
@@ -617,14 +599,6 @@ function readingFlowScopes(positions: Map<number, number>) {
   const modes = new Map<number, string>()
   const containers = new Map<number, number>()
   const value = (id: number, property: string): string => binding.computedValue(id, property) ?? ''
-  const flowParent = (id: number): number => {
-    const slot = hooks.assignedSlot(id)
-    if (slot !== 0) {
-      return slot
-    }
-    const parent = parentOf(id)
-    return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-  }
   const modeOf = (id: number): string => {
     let mode = modes.get(id)
     if (mode === undefined) {
@@ -638,7 +612,7 @@ function readingFlowScopes(positions: Map<number, number>) {
   const containerOf = (id: number): number => {
     let container = containers.get(id)
     if (container === undefined) {
-      const parent = flowParent(id)
+      const parent = flatParent(id)
       container =
         parent === 0 || kindOf(parent) !== ELEMENT_NODE
           ? 0
@@ -654,9 +628,9 @@ function readingFlowScopes(positions: Map<number, number>) {
   const isFlowOwner = (id: number): boolean => modeOf(id) !== '' || containerOf(id) !== 0
   const transparent = (id: number): boolean => isSlot(id) && isContents(id) && containerOf(id) !== 0
   const ownerParent = (id: number): number => {
-    let parent = flowParent(id)
+    let parent = flatParent(id)
     while (parent !== 0 && kindOf(parent) === ELEMENT_NODE && transparent(parent)) {
-      parent = flowParent(parent)
+      parent = flatParent(parent)
     }
     return parent
   }
