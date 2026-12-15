@@ -14,15 +14,16 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
-import { createCollection } from './collections.ts'
+import { cachedList, createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
 import { parseMarkupFragment, setInnerMarkup } from './parsing.ts'
 import { mutations } from './mutations.ts'
 import { hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
 import { attributeChanged, isCustom, registryAttributeRoots } from './custom-elements.ts'
+import { slotAttributeChanged } from './shadow.ts'
 import {
   ChildNode,
   ParentNode,
@@ -158,12 +159,15 @@ const changed = (
   oldValue: string | null,
   value: string | null,
 ): void => {
-  bumpAttributeVersion()
+  bumpAttributeVersion(localName)
   if (localName === 'nonce' && namespace === null) {
     nonces.delete(id)
   }
   queueAttributeRecord(id, localName, namespace, oldValue)
   attributeChanged(id, localName, namespace, oldValue, value)
+  if (namespace === null && (localName === 'slot' || localName === 'name')) {
+    slotAttributeChanged(id, localName)
+  }
   hooks.attributeChanged(R, id, localName, namespace, oldValue, value)
 }
 
@@ -201,10 +205,13 @@ function replaceAttribute(
 }
 
 export function removeAttributeValue(R: Realm, id: number, localName: string, namespace: string | null = null): void {
-  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
-  if (binding.removeAttributeNs(id, namespace, localName)) {
-    changed(R, id, localName, namespace, oldValue, null)
+  const value = binding.getAttributeNs(id, namespace, localName)
+  if (value === null) {
+    return
   }
+  detachAttr(id, namespace, localName, value)
+  binding.removeAttributeNs(id, namespace, localName)
+  changed(R, id, localName, namespace, value, null)
 }
 
 const hasHTMLNames = (id: number): boolean => namespaceOf(id) === NS_HTML && !isXMLDocument(ownerDocumentOf(id))
@@ -350,7 +357,6 @@ function attrNodes(self: Platform): Map<string, object> {
 }
 
 function attrNodeFor(
-  R: Realm,
   element: Platform,
   namespace: string | null,
   prefix: string | null,
@@ -365,7 +371,6 @@ function attrNodeFor(
     attr = createAttr(realmOfNode(id), ownerDocumentOf(id), namespace, prefix, localName, value, id)
     nodes.set(key, attr)
   }
-  void R
   return attr
 }
 
@@ -393,16 +398,20 @@ const findByQualifiedName = (id: number, qualifiedName: string) => {
   )
 }
 
-function detachAttr(element: Platform, namespace: string | null, localName: string, value: string): void {
-  const nodes = attrNodes(element)
+function detachAttr(id: number, namespace: string | null, localName: string, value: string): void {
+  const wrapper = peekWrapper(id)
+  const nodes =
+    wrapper === undefined
+      ? undefined
+      : (NodeImpl.extra(Platform.unwrap(wrapper) as NodeImpl).attrNodes as Map<string, object> | undefined)
   const key = attrKey(namespace, localName)
-  const attr = nodes.get(key)
+  const attr = nodes?.get(key)
   if (attr !== undefined) {
     const state = attrState(Platform.unwrap(attr)!)
-    state.document = ownerDocumentOf(state.element)
+    state.document = ownerDocumentOf(id)
     state.element = 0
     state.value = value
-    nodes.delete(key)
+    nodes!.delete(key)
   }
 }
 
@@ -422,8 +431,8 @@ function setAttributeNode(R: Realm, self: Platform, attr: object): object | null
   const value = state.value
   let old: object | null = null
   if (existing !== undefined) {
-    old = attrNodeFor(R, self, existing.namespace, existing.prefix, existing.localName, existing.value)
-    detachAttr(self, existing.namespace, existing.localName, existing.value)
+    old = attrNodeFor(self, existing.namespace, existing.prefix, existing.localName, existing.value)
+    detachAttr(id, existing.namespace, existing.localName, existing.value)
   }
   if (state.document !== ownerDocumentOf(id)) {
     state.document = ownerDocumentOf(id)
@@ -449,7 +458,7 @@ export const NamedNodeMap = {
     const attribute = attributeList(idOfSelf(element))[index]
     return attribute === undefined
       ? null
-      : attrNodeFor(R, element, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(element, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   getNamedItem(R: Realm, self: Platform, qualifiedName: string): object | null {
     return Element.getAttributeNode(R, mapElement(self), qualifiedName)
@@ -535,37 +544,21 @@ function classNameCollection(R: Realm, root: number, classNames: string): object
       const own = splitOnWhitespace(quirks ? asciiLowercase(value) : value)
       return wanted.every((name) => own.includes(name))
     },
-    { attributeSensitive: true },
+    { attributes: ['class'] },
   )
-}
-
-const cachedCollection = (self: Platform, key: string, build: () => object): object => {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const collections = (extra.collections ??= new Map())
-  let collection = collections.get(key)
-  if (collection === undefined) {
-    collection = build()
-    collections.set(key, collection)
-  }
-  return collection
 }
 
 export const GetElements = {
   getElementsByTagName: (R: Realm, self: Platform, qualifiedName: string) =>
-    cachedCollection(self, `tag:${isXMLDocument(documentOf(idOfSelf(self)))}:${qualifiedName}`, () =>
+    cachedList(self, `tag:${isXMLDocument(documentOf(idOfSelf(self)))}:${qualifiedName}`, () =>
       tagNameCollection(R, idOfSelf(self), qualifiedName),
     ),
   getElementsByTagNameNS: (R: Realm, self: Platform, namespace: string | null, localName: string) =>
-    cachedCollection(self, `tagNS:${namespace}\0${localName}`, () =>
+    cachedList(self, `tagNS:${namespace}\0${localName}`, () =>
       tagNameNSCollection(R, idOfSelf(self), namespace, localName),
     ),
   getElementsByClassName: (R: Realm, self: Platform, classNames: string) =>
-    cachedCollection(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
-}
-
-function fragmentContext(R: Realm, id: number): number {
-  void R
-  return id
+    cachedList(self, `class:${classNames}`, () => classNameCollection(R, idOfSelf(self), classNames)),
 }
 
 export function insertAdjacent(R: Realm, id: number, where: string, node: number): number | null {
@@ -655,7 +648,7 @@ export const Element = {
     if (existing === undefined) {
       return
     }
-    detachAttr(self, existing.namespace, existing.localName, existing.value)
+    detachAttr(id, existing.namespace, existing.localName, existing.value)
     binding.removeAttributeNs(id, existing.namespace, existing.localName)
     changed(R, id, existing.localName, existing.namespace, existing.value, null)
   },
@@ -666,7 +659,7 @@ export const Element = {
     if (value === null) {
       return
     }
-    detachAttr(self, ns, localName, value)
+    detachAttr(id, ns, localName, value)
     binding.removeAttributeNs(id, ns, localName)
     changed(R, id, localName, ns, value, null)
   },
@@ -678,7 +671,7 @@ export const Element = {
     if (existing === undefined && present) {
       changed(R, id, hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName, null, null, '')
     } else if (existing !== undefined && !present) {
-      detachAttr(self, existing.namespace, existing.localName, existing.value)
+      detachAttr(id, existing.namespace, existing.localName, existing.value)
       changed(R, id, existing.localName, existing.namespace, existing.value, null)
     }
     return present
@@ -690,7 +683,7 @@ export const Element = {
     const attribute = findByQualifiedName(idOfSelf(self), qualifiedName)
     return attribute === undefined
       ? null
-      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   getAttributeNodeNS(R: Realm, self: Platform, namespace: string | null, localName: string): object | null {
     const ns = namespace === '' ? null : namespace
@@ -699,7 +692,7 @@ export const Element = {
     )
     return attribute === undefined
       ? null
-      : attrNodeFor(R, self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
+      : attrNodeFor(self, attribute.namespace, attribute.prefix, attribute.localName, attribute.value)
   },
   setAttributeNode: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
   setAttributeNodeNS: (R: Realm, self: Platform, attr: object) => setAttributeNode(R, self, attr),
@@ -718,7 +711,9 @@ export const Element = {
     return attr
   },
   closest(R: Realm, self: Platform, selectors: string): object | null {
-    syncStates(idOfSelf(self))
+    if (selectors.includes(':')) {
+      syncStates(idOfSelf(self))
+    }
     const result = binding.closest(idOfSelf(self), selectors)
     if (result < 0) {
       throw selectorError(R, selectors)
@@ -727,7 +722,9 @@ export const Element = {
   },
   matches(R: Realm, self: Platform, selectors: string): boolean {
     const id = idOfSelf(self)
-    syncStates(id)
+    if (selectors.includes(':')) {
+      syncStates(id)
+    }
     const cache = selectors.includes('empty') ? undefined : matchesFor(selectors)
     const known = cache?.get(id)
     if (known !== undefined) {
@@ -752,8 +749,7 @@ export const Element = {
   },
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
-    const id = idOfSelf(self)
-    setInnerMarkup(R, fragmentContext(R, id), html)
+    setInnerMarkup(R, idOfSelf(self), html)
   },
   get_outerHTML: (_: Realm, self: Platform) => binding.outerHtml(idOfSelf(self)),
   set_outerHTML(R: Realm, self: Platform, html: string): void {
@@ -803,5 +799,3 @@ export const Element = {
   ...ParentNode,
   ...ChildNode,
 }
-
-export { hasHTMLNames, DOMTokenListImpl }

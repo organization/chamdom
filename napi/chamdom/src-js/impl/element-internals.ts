@@ -13,7 +13,7 @@ import { setSubmissionValue } from './submission.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
 import { shadowHost, shadowInfo } from './shadow.ts'
-import { parentOf, rootOf } from './tree.ts'
+import { isShadowIncludingInclusiveAncestor, shadowIncludingRoot } from './tree.ts'
 
 interface InternalsState {
   element: object
@@ -57,14 +57,6 @@ function formAssociatedTarget(R: Realm, self: Platform): number {
     throw domException(R, 'NotSupportedError', 'The target element is not a form-associated custom element.')
   }
   return id
-}
-
-function shadowIncludingRoot(id: number): number {
-  let root = rootOf(id)
-  for (let host = shadowHost(root); host !== 0; host = shadowHost(root)) {
-    root = rootOf(host)
-  }
-  return root
 }
 
 function associatedElements(self: Platform, name: string): object[] | null {
@@ -174,15 +166,6 @@ const ElementInternals = {
   get_validationMessage: (R: Realm, self: Platform) => elementValidationMessage(formAssociatedTarget(R, self)),
   checkValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
   reportValidity: (R: Realm, self: Platform) => checkValidity(R, formAssociatedTarget(R, self)),
-}
-
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let current = node; current !== 0; current = parentOf(current) || shadowHost(current)) {
-    if (current === ancestor) {
-      return true
-    }
-  }
-  return false
 }
 
 const HTMLElement = {

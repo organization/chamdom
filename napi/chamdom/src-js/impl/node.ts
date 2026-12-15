@@ -27,13 +27,12 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, registerWrapper, wrap } from '../wrap.ts'
 import { syncStates } from './states.ts'
-import { attrState, attrValue, isAttr } from './attr.ts'
+import { attrState, attrValue } from './attr.ts'
 import { childNodesList, createCollection, staticNodeList } from './collections.ts'
 import { instructionAttributes, mutations } from './mutations.ts'
 import { liveRanges } from './observers.ts'
 import {
   firstChildOf,
-  following,
   forEachDescendant,
   indexOf,
   isElementId,
@@ -398,7 +397,6 @@ function compareDocumentPosition(self: Platform, other: Platform): number {
   if ((attr2 === null && isInclusiveAncestor(id2, id1)) || (attr1 !== null && id1 === id2)) {
     return CONTAINED_BY | FOLLOWING
   }
-  void node2
   return precedes(id1, id2) ? PRECEDING : FOLLOWING
 }
 
@@ -580,7 +578,9 @@ export const ParentNode = {
   },
   querySelector(R: Realm, self: Platform, selectors: string): object | null {
     const root = idOfSelf(self)
-    syncStates(root)
+    if (selectors.includes(':')) {
+      syncStates(root)
+    }
     const entry = cachedQuery(root, selectors)
     if (entry?.first !== undefined) {
       return wrap(entry.first)
@@ -596,7 +596,9 @@ export const ParentNode = {
   },
   querySelectorAll(R: Realm, self: Platform, selectors: string): object {
     const root = idOfSelf(self)
-    syncStates(root)
+    if (selectors.includes(':')) {
+      syncStates(root)
+    }
     const entry = cachedQuery(root, selectors)
     if (entry?.all !== undefined) {
       return staticNodeList(R, entry.all.slice())
@@ -1072,11 +1074,3 @@ export const DocumentFragment = {
   },
   ...ParentNode,
 }
-
-export { following, indexOf, isAttr, check }
-
-export const childIndex = indexOf
-export const XML_DOCUMENT_CHECK = isXMLDocument
-export const DOCUMENT_FRAGMENT = DOCUMENT_FRAGMENT_NODE
-export const nodeIdOf = nodeId
-export const isHTMLNamespace = (id: number): boolean => namespaceOf(id) === NS_HTML

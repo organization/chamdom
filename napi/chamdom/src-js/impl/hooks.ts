@@ -44,7 +44,6 @@ export const hooks = {
   documentLocation: (_document: number): unknown => null,
   getCookie: (_document: number): string => '',
   setCookie: (_document: number, _value: string): void => {},
-  nodeListOf: unset('nodeListOf') as (R: Realm, self: Platform, key: string, filter: (id: number) => boolean) => object,
   defaultView: (_document: number): object | null => null,
   hasFocus: (_document: number): boolean => true,
   designMode: (_document: number): boolean => false,
