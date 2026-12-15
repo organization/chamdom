@@ -60,7 +60,7 @@ impl Store {
         };
         let host = self.parent(node)?;
         let root = self.element(host)?.shadow_root?;
-        let record = self.shadow_roots[self.get(root, Field::Data) as usize];
+        let record = self.shadow_record(root);
         if record.init.slot_assignment == SlotAssignment::Manual {
             return self.assigned_nodes.iter().find_map(|(&slot, nodes)| {
                 (self.root(slot) == root && nodes.contains(&node)).then_some(slot)
