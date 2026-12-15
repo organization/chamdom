@@ -233,6 +233,7 @@ pub struct Doctype {
 }
 
 pub struct Store {
+    root: NonNull<Store>,
     header: Page,
     pages: Vec<Page>,
     allocate: fn(usize) -> Page,
@@ -270,8 +271,41 @@ pub struct Store {
     named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
 }
 
+pub(crate) struct StoreBox(NonNull<Store>);
+
+impl StoreBox {
+    fn new(store: Store) -> Self {
+        Self(NonNull::new(Box::into_raw(Box::new(store))).expect("a box is never null"))
+    }
+}
+
+impl std::ops::Deref for StoreBox {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        // SAFETY: the pointer came from `Box::into_raw` and is freed only on drop, and `&self`
+        // rules out a `&mut Store` from `deref_mut` for as long as the result lives.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl std::ops::DerefMut for StoreBox {
+    fn deref_mut(&mut self) -> &mut Store {
+        // SAFETY: as for `deref`, and `&mut self` makes this the only reference to the store.
+        unsafe { self.0.as_mut() }
+    }
+}
+
+impl Drop for StoreBox {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `Box::into_raw`, and the records that copied it are
+        // dropped with the store.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+    }
+}
+
 pub struct Tree {
-    pub(crate) store: Box<Store>,
+    pub(crate) store: StoreBox,
     pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
     pub(crate) safe_sanitizer: Option<Rc<Sanitizer>>,
     pub(crate) styles: HashMap<NodeId, Box<DocumentStyle>>,
@@ -314,7 +348,8 @@ impl Default for Tree {
 impl Tree {
     pub fn with_pages(allocate: fn(usize) -> Page) -> Self {
         crate::styling::enable_preferences();
-        let store = Box::new(Store {
+        let mut store = StoreBox::new(Store {
+            root: NonNull::dangling(),
             header: allocate(Header::COUNT),
             pages: Vec::new(),
             allocate,
@@ -350,6 +385,7 @@ impl Tree {
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
+        store.root = store.0;
         Self {
             store,
             parsers: HashMap::new(),
@@ -720,7 +756,7 @@ impl Store {
         name: QualName,
         attributes: Vec<Attribute>,
     ) -> u32 {
-        let record = ElementRecord::new(node, NonNull::from(&*self), name, attributes);
+        let record = ElementRecord::new(node, self.root, name, attributes);
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
 
