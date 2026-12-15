@@ -273,8 +273,10 @@ function parentOf(target: object, event: EventState): object | null {
   return wrap(read(id, PARENT))
 }
 
-export const retarget = (a: object | null, b: object | null): object | null =>
-  a === null || !isNodeObject(a) ? a : wrap(retargetNode(nodeId(a), b === null ? 0 : nodeId(b)))
+export function retarget(a: object | null, b: object | null): object | null {
+  const id = a === null ? 0 : nodeId(a)
+  return id === 0 ? a : wrap(retargetNode(id, b === null ? 0 : nodeId(b)))
+}
 
 const inShadowTree = (value: object): boolean =>
   isNodeObject(value) && hooks.anyShadowRoots() && isShadowRootId(rootOf(nodeId(value)))
