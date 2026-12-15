@@ -61,7 +61,7 @@ import { pointerSelection } from './selection.ts'
 import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { resolveReferenceTarget } from './shadow.ts'
-import { consumeUserActivation as consumeFormsActivation, notifyActivation } from './window.ts'
+import { activationTimestamp, hasTransientActivation, notifyActivation } from './window.ts'
 import { noteStateChange, setPointedElement, syncStates } from './states.ts'
 import {
   fullscreenElementOf,
@@ -93,7 +93,6 @@ interface Manager {
   groups: CloseWatcher[][]
   allowed: number
   nextAllowsGroup: boolean
-  activation: number
   historyActivation: number
 }
 
@@ -326,7 +325,7 @@ const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
 function closeWatcherManager(R: Realm): Manager {
   let manager = managers.get(R)
   if (manager === undefined) {
-    manager = { groups: [], allowed: 1, nextAllowsGroup: true, activation: Infinity, historyActivation: Infinity }
+    manager = { groups: [], allowed: 1, nextAllowsGroup: true, historyActivation: Infinity }
     managers.set(R, manager)
   }
   return manager
@@ -342,28 +341,8 @@ function inclusiveDescendantWindows(R: Realm, windows: Realm[] = []): Realm[] {
   return windows
 }
 
-function hasHistoryActionActivation(R: Realm): boolean {
-  const manager = closeWatcherManager(R)
-  return manager.historyActivation !== manager.activation
-}
-
-const TRANSIENT_ACTIVATION_DURATION = 5000
-
-export function hasTransientActivation(R: Realm): boolean {
-  const activation = closeWatcherManager(R).activation
-  const now = performance.now()
-  return now >= activation && now < activation + TRANSIENT_ACTIVATION_DURATION
-}
-
-export function consumeUserActivation(R: Realm): void {
-  consumeFormsActivation(R)
-  for (const window of inclusiveDescendantWindows(topWindow(R))) {
-    const manager = closeWatcherManager(window)
-    if (manager.activation !== Infinity) {
-      manager.activation = -Infinity
-    }
-  }
-}
+const hasHistoryActionActivation = (R: Realm): boolean =>
+  closeWatcherManager(R).historyActivation !== activationTimestamp(R)
 
 class UserActivationImpl extends StateImpl<{ window: Realm }> {}
 
@@ -381,15 +360,14 @@ export function userActivationOf(R: Realm): object {
 const activationWindow = (self: Platform): Realm => StateImpl.state(self as UserActivationImpl).window
 
 const USER_ACTIVATION = {
-  get_hasBeenActive: (_: Realm, self: Platform) =>
-    closeWatcherManager(activationWindow(self)).activation <= performance.now(),
+  get_hasBeenActive: (_: Realm, self: Platform) => activationTimestamp(activationWindow(self)) <= performance.now(),
   get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationWindow(self)),
 }
 
 function consumeHistoryActionActivation(R: Realm): void {
   for (const window of inclusiveDescendantWindows(topWindow(R))) {
     const manager = closeWatcherManager(window)
-    manager.historyActivation = manager.activation
+    manager.historyActivation = activationTimestamp(window)
   }
 }
 
@@ -480,10 +458,9 @@ function notifyUserActivation(R: Realm): void {
     windows.push(window)
   }
   windows.push(...inclusiveDescendantWindows(R).slice(1))
-  const now = performance.now()
-  for (const window of windows) {
+  const now = activationTimestamp(R)
+  for (const window of windows.filter((candidate) => activationTimestamp(candidate) === now)) {
     const manager = closeWatcherManager(window)
-    manager.activation = now
     if (manager.nextAllowsGroup) {
       manager.allowed++
     }

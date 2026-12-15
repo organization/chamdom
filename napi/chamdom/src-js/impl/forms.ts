@@ -57,8 +57,7 @@ import {
   treeVersion,
 } from './tree.ts'
 import { resolveReferenceTarget, retarget, shadowHost } from './shadow.ts'
-import { queueTask, sameOriginWithTop } from './window.ts'
-import { consumeUserActivation, hasTransientActivation } from './popover.ts'
+import { consumeUserActivation, hasTransientActivation, queueTask, sameOriginWithTop } from './window.ts'
 import { showSelectPicker } from './picker.ts'
 import { isBeingRendered, isEditingHost } from './html.ts'
 import { imageDimension } from './image.ts'

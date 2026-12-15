@@ -7,17 +7,12 @@ import { documentState } from './document.ts'
 import { fire } from './events.ts'
 import { hooks } from './hooks.ts'
 import { idOfSelf } from './node.ts'
-import {
-  consumeUserActivation,
-  hasTransientActivation,
-  hidePopoversForTopLayer,
-  isShowing,
-  stampTopLayer,
-} from './popover.ts'
+import { hidePopoversForTopLayer, isShowing, stampTopLayer } from './popover.ts'
 import { scheduleRendering } from './rendering.ts'
 import { retarget } from './shadow.ts'
 import { noteStateChange } from './states.ts'
 import { isShadowRootId, rootOf } from './tree.ts'
+import { consumeUserActivation, hasTransientActivation } from './window.ts'
 
 const fullscreenLists = new Map<number, number[]>()
 const iframeFullscreen = new Set<number>()
