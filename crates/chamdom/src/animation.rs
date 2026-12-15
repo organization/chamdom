@@ -1582,57 +1582,20 @@ impl Animations {
                 },
             ],
             Keyframes::Css(name) => {
-                let Some(keyframes) = cx.stylist.lookup_keyframes(name, element) else {
+                let Some(KeyframeGroups { groups, ranged, .. }) =
+                    explicit_keyframe_groups(cx, element, effect, name, base, parents, named, true)
+                else {
                     return Vec::new();
                 };
-                let guard = &cx.guards.author;
-                let mut groups: Vec<(f64, TimingFunction, Composite, PropertyDeclarationBlock)> =
-                    Vec::new();
-                for step in keyframes
-                    .steps
-                    .iter()
-                    .chain(&keyframes.steps_with_range_name)
-                {
-                    let KeyframesStepValue::Declarations { block } = &step.value else {
-                        continue;
-                    };
-                    let percentage = f64::from(step.start_offset.percentage.0);
-                    let offset = match range_index(step.start_offset.range_name) {
-                        Some(index) => match timeline_offset(named, index, percentage) {
-                            Some(offset) => offset,
-                            None => continue,
-                        },
-                        None => percentage,
-                    };
-                    let easing = step.get_animation_timing_function(guard).map_or_else(
-                        || effect.css_easing.clone(),
-                        |easing| easing.to_computed_value_without_context(),
-                    );
-                    let composite = step
-                        .get_animation_composition(guard)
-                        .map_or(effect.css_composite, composition);
-                    let declarations = block.read_with(guard);
-                    let added = animatable_block(declarations.normal_declaration_iter());
-                    match groups.last_mut() {
-                        Some((last, last_easing, last_composite, existing))
-                            if *last == offset
-                                && *last_easing == easing
-                                && *last_composite == composite =>
-                        {
-                            for declaration in added.declarations() {
-                                existing.push(declaration.clone(), Importance::Normal);
-                            }
-                        }
-                        _ => groups.push((offset, easing, composite, added)),
-                    }
-                }
                 groups
                     .into_iter()
-                    .map(|(offset, easing, composite, block)| Frame {
-                        offset,
-                        easing,
-                        composite,
-                        values: block_values(cx, element, pseudo, base, parents, block),
+                    .chain(ranged)
+                    .filter(|group| !group.offset.is_nan())
+                    .map(|group| Frame {
+                        offset: group.offset,
+                        easing: group.easing,
+                        composite: group.composite.unwrap_or(effect.css_composite),
+                        values: group.values,
                     })
                     .collect()
             }
@@ -2115,7 +2078,11 @@ impl Animations {
             }
             Keyframes::Css(name) => {
                 if let Some(keyframes) = cx.stylist.lookup_keyframes(name, element) {
-                    for step in &keyframes.steps {
+                    for step in keyframes
+                        .steps
+                        .iter()
+                        .chain(&keyframes.steps_with_range_name)
+                    {
                         if let KeyframesStepValue::Declarations { block } = &step.value {
                             block
                                 .read_with(cx.guards.author)
@@ -2164,8 +2131,14 @@ struct KeyframeGroup {
     values: Vec<(OwnedPropertyDeclarationId, AnimationValue)>,
 }
 
-#[allow(clippy::float_cmp, clippy::too_many_lines)]
-fn css_keyframe_groups(
+struct KeyframeGroups {
+    groups: Vec<KeyframeGroup>,
+    ranged: Vec<KeyframeGroup>,
+    animated: Vec<OwnedPropertyDeclarationId>,
+}
+
+#[allow(clippy::float_cmp, clippy::too_many_arguments)]
+fn explicit_keyframe_groups(
     cx: &Cx<'_>,
     element: ElementRef<'_>,
     effect: &Effect,
@@ -2173,10 +2146,9 @@ fn css_keyframe_groups(
     base: &ComputedValues,
     parents: Parents<'_>,
     named: Option<&[f64; 14]>,
-) -> Vec<KeyframeGroup> {
-    let Some(keyframes) = cx.stylist.lookup_keyframes(name, element) else {
-        return Vec::new();
-    };
+    custom: bool,
+) -> Option<KeyframeGroups> {
+    let keyframes = cx.stylist.lookup_keyframes(name, element)?;
     let pseudo = effect.target.and_then(|(_, pseudo)| pseudo);
     let guard = &cx.guards.author;
     let mut groups: Vec<KeyframeGroup> = Vec::new();
@@ -2208,7 +2180,7 @@ fn css_keyframe_groups(
                 declarations
                     .normal_declaration_iter()
                     .filter(|declaration| {
-                        !matches!(declaration.id(), PropertyDeclarationId::Custom(_))
+                        custom || !matches!(declaration.id(), PropertyDeclarationId::Custom(_))
                     }),
             ),
         );
@@ -2261,6 +2233,31 @@ fn css_keyframe_groups(
             groups[index].values.push((property, value));
         }
     }
+    Some(KeyframeGroups {
+        groups,
+        ranged,
+        animated,
+    })
+}
+
+#[allow(clippy::float_cmp)]
+fn css_keyframe_groups(
+    cx: &Cx<'_>,
+    element: ElementRef<'_>,
+    effect: &Effect,
+    name: &Atom,
+    base: &ComputedValues,
+    parents: Parents<'_>,
+    named: Option<&[f64; 14]>,
+) -> Vec<KeyframeGroup> {
+    let Some(KeyframeGroups {
+        mut groups,
+        mut ranged,
+        animated,
+    }) = explicit_keyframe_groups(cx, element, effect, name, base, parents, named, false)
+    else {
+        return Vec::new();
+    };
     if animated.is_empty() && ranged.iter().all(|group| group.values.is_empty()) {
         return Vec::new();
     }
