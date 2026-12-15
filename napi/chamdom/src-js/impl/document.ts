@@ -8,6 +8,7 @@ import {
   DOCUMENT_TYPE_NODE,
   ELEMENT_NODE,
   NS_HTML,
+  attributeVersion,
   binding,
   elementLocalName,
   isXMLDocument,
@@ -84,6 +85,16 @@ export interface DocumentState {
   domain?: string
   ignoreDestructiveWrites: number
   firstPaint?: number
+  base?: BaseCache
+}
+
+interface BaseCache {
+  tree: number
+  attributes: number
+  url: string
+  aboutBaseURL?: string
+  baseURLOverride?: string
+  value: string
 }
 
 export const documentStates: (DocumentState | undefined)[] = []
@@ -184,6 +195,27 @@ export function fallbackBaseURL(document: number): string {
 }
 
 export function baseURL(document: number): string {
+  const state = documentState(document)
+  const cache = state.base
+  const tree = treeVersion()
+  const attributes = attributeVersion()
+  if (
+    cache !== undefined &&
+    cache.tree === tree &&
+    cache.attributes === attributes &&
+    cache.url === state.url &&
+    cache.aboutBaseURL === state.aboutBaseURL &&
+    cache.baseURLOverride === state.baseURLOverride
+  ) {
+    return cache.value
+  }
+  const { url, aboutBaseURL, baseURLOverride } = state
+  const value = findBaseURL(document)
+  state.base = { tree, attributes, url, aboutBaseURL, baseURLOverride, value }
+  return value
+}
+
+function findBaseURL(document: number): string {
   let base: string | null = null
   forEachDescendant(document, (id) => {
     if (kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'base') {
