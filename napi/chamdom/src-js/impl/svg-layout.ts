@@ -2,7 +2,16 @@ import { ELEMENT_NODE, NS_SVG, TEXT_NODE, binding, elementLocalName, namespaceOf
 import { getAttributeValue } from './element.ts'
 import { hooks } from './hooks.ts'
 import { from2D } from './matrix.ts'
-import { firstChildOf, kindOf, lastChildOf, nextSiblingOf, parentOf, previousSiblingOf, rootOf } from './tree.ts'
+import {
+  firstChildOf,
+  isInclusiveAncestor,
+  kindOf,
+  lastChildOf,
+  nextSiblingOf,
+  parentOf,
+  previousSiblingOf,
+  rootOf,
+} from './tree.ts'
 
 type Affine = [number, number, number, number, number, number]
 
@@ -696,12 +705,18 @@ function strokeOutset(id: number): number {
   return Math.max(0, Number.parseFloat(style(id, 'stroke-width')) || 0) / 2
 }
 
-function childBox(child: number, stroke: boolean, depth: number): SvgBox | null {
-  const box = bbox(child, stroke, depth + 1)
+function childBox(child: number, stroke: boolean, depth: number, uses: number[], cyclic: Set<number>): SvgBox | null {
+  const box = bbox(child, stroke, depth + 1, uses, cyclic)
   return box === null ? null : bounds(ownTransform(child), box)
 }
 
-export function bbox(id: number, stroke: boolean, depth = 0): SvgBox | null {
+export function bbox(
+  id: number,
+  stroke: boolean,
+  depth = 0,
+  uses: number[] = [],
+  cyclic = new Set<number>(),
+): SvgBox | null {
   if (!isSvg(id) || depth > 64 || style(id, 'display') === 'none') {
     return null
   }
@@ -769,15 +784,26 @@ export function bbox(id: number, stroke: boolean, depth = 0): SvgBox | null {
     }
     case 'use': {
       const target = referenced(id)
-      const inner = target === 0 ? null : childBox(target, stroke, depth)
-      return inner === null ? null : bounds(contentTransform(id), inner)
+      if (target === 0 || cyclic.has(id)) {
+        return null
+      }
+      const path = [...uses, id]
+      const loop = path.findIndex((use) => isInclusiveAncestor(target, use))
+      if (loop !== -1) {
+        for (const use of path.slice(loop)) {
+          cyclic.add(use)
+        }
+        return null
+      }
+      const inner = childBox(target, stroke, depth, path, cyclic)
+      return inner === null || cyclic.has(id) ? null : bounds(contentTransform(id), inner)
     }
     default:
       if (CONTAINERS.has(name)) {
         const content = contentTransform(id)
         for (let child = firstChildOf(id); child !== 0; child = nextSiblingOf(child)) {
           if (isSvg(child) && !NOT_RENDERED.has(elementLocalName(child))) {
-            const inner = childBox(child, stroke, depth)
+            const inner = childBox(child, stroke, depth, uses, cyclic)
             box = unite(box, inner === null ? null : bounds(content, inner))
           }
         }
