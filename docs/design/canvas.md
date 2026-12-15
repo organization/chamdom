@@ -63,7 +63,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Images and bitmaps
 
-- `img` elements load through the window's `loadBinary` option in a queued task (`data:` URLs always work), fire `load` or `error`, and pass their natural size to layout. Images created by the parser start loading when they are connected.
+- `img` elements load in a queued task through the window's `fetchResource` option, or `loadBinary` when it is not set (`data:` and `blob:` URLs always work), fire `load` or `error`, and pass their natural size to layout. Images created by the parser start loading when they are connected.
 - `drawImage` and `createPattern` accept `img`, `canvas`, `OffscreenCanvas` and `ImageBitmap`. A broken image throws `InvalidStateError`, and an image that has not loaded draws nothing.
 - `createImageBitmap` also accepts `ImageData` and `Blob`, and crops, resizes and flips through a temporary context.
 - `OffscreenCanvas` uses the same context code with the `OffscreenCanvasRenderingContext2D` interface. `transferToImageBitmap` takes a snapshot of the bitmap and clears it without resetting the context state.

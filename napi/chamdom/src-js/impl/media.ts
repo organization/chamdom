@@ -7,19 +7,19 @@ import { NS_HTML, binding, elementLocalName, isConnected, namespaceOf } from '..
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create, proxyOf } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { cancelBody, resourceBody, resourceHeader } from '../redirects.ts'
+import { cancelBody, resourceHeader } from '../redirects.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { originOf, parseURL } from './document.ts'
 import { getAttributeValue, removeAttributeValue, setAttributeValue, tokenList } from './element.ts'
 import { fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
-import { BlobImpl, hostBlobOf, resolveObjectURL } from './file.ts'
+import { BlobImpl, hostBlobOf } from './file.ts'
 import { metrics } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
 import { noteStateChange } from './states.ts'
+import { loadSubresource } from './subresource.ts'
 import {
   addResourceTextTracks,
   deactivateCues,
@@ -596,21 +596,7 @@ async function fetchBytes(R: Realm, id: number, source: URL | object): Promise<U
   if (!(source instanceof URL)) {
     return new Uint8Array(await hostBlobOf(source).arrayBuffer())
   }
-  if (source.protocol === 'data:') {
-    return decodeDataUrl(source.href)?.bytes ?? null
-  }
-  if (source.protocol === 'blob:') {
-    const blob = resolveObjectURL(source.href)
-    return blob === undefined ? null : new Uint8Array(await blob.arrayBuffer())
-  }
-  const local = R.loadBinary?.(source.href)
-  if (local !== undefined && local !== null) {
-    return local
-  }
-  if (R.fetchResource === undefined || !R.loadSubresources || !/^https?:$/.test(source.protocol)) {
-    return null
-  }
-  return R.fetchResource(source.href, wrap(id), R.requests.signal).then(resourceBody, () => null)
+  return (await loadSubresource(R, source.href, id))?.body ?? null
 }
 
 function sourceFailure(R: Realm, state: MediaState): void {
@@ -687,10 +673,9 @@ function loadResource(R: Realm, state: MediaState, source: URL | object, failed:
   const start = (): void => {
     if (
       source instanceof URL &&
-      /^https?:$/.test(source.protocol) &&
+      !/^(?:data|blob):$/.test(source.protocol) &&
       R.fetchStream !== undefined &&
-      R.loadSubresources &&
-      R.loadBinary === undefined
+      R.loadSubresources
     ) {
       streamResource(R, state, source, failed)
       return

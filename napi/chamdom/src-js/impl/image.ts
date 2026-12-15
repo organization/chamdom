@@ -2,12 +2,10 @@ import { domException } from '../errors.ts'
 import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement, namespaceOf } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { resourceBody } from '../redirects.ts'
 import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState, originOf, parseURL } from './document.ts'
+import { documentState, parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
 import { type Metrics, metrics } from './geometry.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { hooks } from './hooks.ts'
@@ -15,6 +13,7 @@ import { delayLoad, potentialCORS } from '../loader.ts'
 import { enableMutationLog } from './observers.ts'
 import { parseFloatingPoint, parseNonNegativeInteger } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
+import { loadSubresource } from './subresource.ts'
 import {
   firstElementChildOf,
   forEachDescendant,
@@ -200,10 +199,6 @@ function settleDecodes(R: Realm, state: ImageState, ok: boolean): void {
       decode.reject(domException(R, 'EncodingError', 'The image could not be decoded.'))
     }
   }
-}
-
-function readBytes(R: Realm, url: string): Uint8Array | null {
-  return url.startsWith('data:') ? (decodeDataUrl(url)?.bytes ?? null) : (R.loadBinary?.(url) ?? null)
 }
 
 interface ImageSource {
@@ -523,20 +518,11 @@ export function updateImageData(id: number): void {
       scheduleRendering(R)
       return
     }
-    if (R.fetchResource !== undefined && url.protocol !== 'data:') {
-      const release = delayLoad(ownerDocumentOf(id))
-      const signal = R.requests.signal
-      void R.fetchResource(url.href, wrap(id), signal, { headers: {}, ...potentialCORS(cors) })
-        .then(
-          (result) =>
-            signal.aborted ||
-            decode(resourceBody(result), result instanceof Uint8Array || result?.tainting !== 'opaque'),
-          () => signal.aborted || decode(null, false),
-        )
-        .finally(release)
-      return
-    }
-    decode(readBytes(R, url.href), originClean(id, [url.href]))
+    const release = delayLoad(ownerDocumentOf(id))
+    const signal = R.requests.signal
+    void loadSubresource(R, url.href, id, { headers: {}, ...potentialCORS(cors) })
+      .then((loaded) => signal.aborted || decode(loaded?.body ?? null, loaded?.clean ?? false))
+      .finally(release)
   }
   const present = (bytes: Uint8Array | null, clean: boolean): boolean => {
     const decoded = bytes === null ? [] : binding.imageDecode(bytes)
@@ -588,14 +574,6 @@ export function updateImageData(id: number): void {
 
 const usesSourceSet = (id: number): boolean =>
   getAttributeValue(id, 'srcset') !== null || isHTML(parentOf(id), 'picture')
-
-function originClean(id: number, urls: string[] = [images.get(id)!.url]): boolean {
-  if (getAttributeValue(id, 'crossorigin') !== null) {
-    return true
-  }
-  const origin = new URL(originOf(ownerDocumentOf(id))).origin
-  return urls.every((url) => /^(?:data|blob):/i.test(url) || new URL(url).origin === origin)
-}
 
 const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.document === ownerDocumentOf(id)
 
