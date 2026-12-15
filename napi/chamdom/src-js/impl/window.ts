@@ -235,6 +235,8 @@ export function clearTimers(state: WindowState): void {
   data.timers.clear()
 }
 
+export const pendingTimers = (state: WindowState): number => runtime(state).timers.size
+
 const forgivingBase64Decode = (R: Realm, data: string): string => {
   let input = data.replace(/[\t\n\f\r ]+/g, '')
   if (input.length % 4 === 0) {
@@ -256,7 +258,7 @@ const ownerWindow = (self: Platform): WindowState => windowState(StateImpl.state
 
 const documentURL = (state: WindowState): URL => new URL(documentState(state.document).url)
 
-function setDocumentURL(state: WindowState, url: URL): void {
+export function setDocumentURL(state: WindowState, url: URL): void {
   documentState(state.document).url = url.href
   syncDocumentBase(state.document)
   noteStateChange()
