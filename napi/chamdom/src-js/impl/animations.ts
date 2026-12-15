@@ -16,7 +16,6 @@ import {
   type RangeSpec,
   cssTimeline,
   isProgressTimeline,
-  parseNumber,
   parseRange,
   progressTime,
   rangeFrom,
@@ -26,6 +25,7 @@ import {
   updateProgressTimelines,
 } from './scroll-timelines.ts'
 import { numericParts, unitValue } from './typed-om.ts'
+import { parseNumber } from './units.ts'
 
 const SCRIPT = 0
 const CSS_ANIMATION = 1

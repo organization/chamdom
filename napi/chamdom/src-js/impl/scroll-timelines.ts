@@ -5,18 +5,13 @@ import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
-import { isScrollContainer, metrics, scrollPort, scrollingElementOf } from './geometry.ts'
-import { hooks } from './hooks.ts'
+import { isScrollContainer, metrics, parentOrHost, scrollPort, scrollingElementOf } from './geometry.ts'
 import { onRealmReleased } from './release.ts'
 import { documentElementOf } from './node.ts'
 import { TimelineImpl, type TimelineState, timelineState } from './rendering.ts'
-import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { firstChildOf, kindOf, nextSiblingOf } from './tree.ts'
 import { numericParts, unitValue } from './typed-om.ts'
-
-export interface Length {
-  pct: number
-  px: number
-}
+import { ABSOLUTE_LENGTHS, type Length, parseLength } from './units.ts'
 
 export type Inset = Length | 'auto'
 
@@ -48,142 +43,12 @@ export interface ProgressState {
 
 const RANGE_NAMES = new Set(['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll'])
 const AXES = new Set(['block', 'inline', 'x', 'y'])
-const ABSOLUTE: Record<string, number> = {
-  px: 1,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  q: 96 / 101.6,
-  in: 96,
-  pt: 96 / 72,
-  pc: 16,
-}
 
 const timelines = new Map<Realm, Set<WeakRef<object>>>()
 const cssTimelines = new WeakMap<object, Map<string, object>>()
 let nextKey = 0x80000000
 
 onRealmReleased((R) => timelines.delete(R))
-
-const flatParent = (id: number): number => {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
-
-interface Token {
-  kind: string
-  value: number
-  unit: string
-}
-
-function tokenize(text: string): Token[] | null {
-  const tokens: Token[] = []
-  const pattern = /\s*(?:(calc\()|([()*/+-])|([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|[a-z]+)?)/giy
-  let index = 0
-  while (index < text.length) {
-    pattern.lastIndex = index
-    const match = pattern.exec(text)
-    if (match === null || match[0].length === 0) {
-      return text.slice(index).trim() === '' ? tokens : null
-    }
-    index = pattern.lastIndex
-    if (match[1] !== undefined) {
-      tokens.push({ kind: '(', value: 0, unit: '' })
-    } else if (match[2] !== undefined) {
-      tokens.push({ kind: match[2], value: 0, unit: '' })
-    } else {
-      tokens.push({ kind: 'n', value: Number(match[3]), unit: (match[4] ?? '').toLowerCase() })
-    }
-  }
-  return tokens
-}
-
-interface Linear {
-  pct: number
-  px: number
-  scalar: boolean
-}
-
-function evaluate(tokens: Token[]): Linear | null {
-  let position = 0
-  const factor = (): Linear | null => {
-    const token = tokens[position++]
-    if (token === undefined) {
-      return null
-    }
-    if (token.kind === '(') {
-      const value = expression()
-      return tokens[position++]?.kind === ')' ? value : null
-    }
-    if (token.kind === '-') {
-      const value = factor()
-      return value === null ? null : { pct: -value.pct, px: -value.px, scalar: value.scalar }
-    }
-    if (token.kind !== 'n') {
-      return null
-    }
-    if (token.unit === '') {
-      return { pct: 0, px: token.value, scalar: true }
-    }
-    if (token.unit === '%') {
-      return { pct: token.value, px: 0, scalar: false }
-    }
-    const scale = ABSOLUTE[token.unit]
-    return scale === undefined ? null : { pct: 0, px: token.value * scale, scalar: false }
-  }
-  const term = (): Linear | null => {
-    let left = factor()
-    while (left !== null && (tokens[position]?.kind === '*' || tokens[position]?.kind === '/')) {
-      const operator = tokens[position++].kind
-      const right = factor()
-      if (right === null || (operator === '/' && !right.scalar) || (!left.scalar && !right.scalar)) {
-        return null
-      }
-      if (operator === '/') {
-        left = { pct: left.pct / right.px, px: left.px / right.px, scalar: left.scalar }
-      } else if (right.scalar) {
-        left = { pct: left.pct * right.px, px: left.px * right.px, scalar: left.scalar }
-      } else {
-        left = { pct: right.pct * left.px, px: right.px * left.px, scalar: false }
-      }
-    }
-    return left
-  }
-  const expression = (): Linear | null => {
-    let left = term()
-    while (left !== null && (tokens[position]?.kind === '+' || tokens[position]?.kind === '-')) {
-      const sign = tokens[position++].kind === '+' ? 1 : -1
-      const right = term()
-      if (right === null || right.scalar !== left.scalar) {
-        return null
-      }
-      left = { pct: left.pct + sign * right.pct, px: left.px + sign * right.px, scalar: left.scalar }
-    }
-    return left
-  }
-  const value = expression()
-  return value !== null && position === tokens.length ? value : null
-}
-
-export function parseNumber(text: string): number | null {
-  const tokens = tokenize(text.trim())
-  const value = tokens === null || tokens.length === 0 ? null : evaluate(tokens)
-  return value !== null && value.scalar ? value.px : null
-}
-
-export function parseLength(text: string): Length | null {
-  const tokens = tokenize(text.trim())
-  if (tokens === null || tokens.length === 0) {
-    return null
-  }
-  const value = evaluate(tokens)
-  if (value === null) {
-    return null
-  }
-  if (value.scalar) {
-    return value.px === 0 ? { pct: 0, px: 0 } : null
-  }
-  return { pct: value.pct, px: value.px }
-}
 
 export function parseRange(text: string, end: boolean): RangeSpec | null {
   const trimmed = text.trim()
@@ -207,7 +72,7 @@ function lengthOf(value: unknown): Length | null {
   if (parts.unit === 'percent') {
     return { pct: parts.value, px: 0 }
   }
-  const scale = ABSOLUTE[parts.unit]
+  const scale = ABSOLUTE_LENGTHS[parts.unit]
   return scale === undefined ? null : { pct: 0, px: parts.value * scale }
 }
 
@@ -567,7 +432,7 @@ export function unresolvedTimeline(R: Realm): object {
 function namedTimeline(R: Realm, owner: number, name: string): object {
   let scope = 0
   let found: [number, 'scroll' | 'view'] | null = null
-  for (let node = owner; node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+  for (let node = owner; node !== 0 && kindOf(node) === ELEMENT_NODE; node = parentOrHost(node)) {
     const own = declares(node, name)
     if (own !== null) {
       found = [node, own]

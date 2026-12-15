@@ -8,7 +8,16 @@ import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.t
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import { clampScrollers, metrics, rect, svgRect, viewportRect } from './geometry.ts'
+import {
+  boxOverflow,
+  clampScrollers,
+  clientBox,
+  metrics,
+  parentOrHost,
+  rect,
+  viewOf,
+  viewportRect,
+} from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -16,7 +25,7 @@ import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, kindOf, parentOf } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { animationsWanted, dispatchAnimationEvents, updateAnimations } from './animations.ts'
@@ -25,6 +34,7 @@ import { hasDrawableCanvases, paintCanvases } from './drawable.ts'
 import { commitPlaceholders } from './canvas.ts'
 import { type ProgressState, progressTime } from './scroll-timelines.ts'
 import { unitValue } from './typed-om.ts'
+import { ABSOLUTE_LENGTHS } from './units.ts'
 
 interface ResizeObservation {
   target: number
@@ -279,7 +289,7 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   if (closed(R)) {
     return
   }
-  for (const id of [...rendering.frames.keys()]) {
+  for (const id of Array.from(rendering.frames.keys())) {
     const callback = rendering.frames.get(id)
     if (callback === undefined) {
       continue
@@ -394,14 +404,9 @@ function resnapViewport(document: number): void {
   }
 }
 
-const flatParent = (id: number): number => {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
-
 function depth(id: number): number {
   let result = 0
-  for (let node = flatParent(id); node !== 0; node = flatParent(node)) {
+  for (let node = parentOrHost(id); node !== 0; node = parentOrHost(node)) {
     result++
   }
   return result
@@ -585,16 +590,6 @@ const ResizeObserverSize = {
 
 const intersectionState = (self: Platform): IntersectionState => StateImpl.state(self as IntersectionObserverImpl)
 
-const PIXELS_PER_UNIT: Record<string, number> = {
-  px: 1,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  q: 96 / 101.6,
-  in: 96,
-  pt: 96 / 72,
-  pc: 16,
-}
-
 function parseMargin(R: Realm, value: string): string[] {
   const parts = value.trim() === '' ? ['0px'] : value.trim().split(/\s+/)
   const normalized = parts.map((part) => {
@@ -606,7 +601,7 @@ function parseMargin(R: Realm, value: string): string[] {
     if (unit === '%') {
       return part
     }
-    const scale = PIXELS_PER_UNIT[unit ?? 'px']
+    const scale = ABSOLUTE_LENGTHS[unit ?? 'px']
     return scale === undefined ? null : `${Math.trunc(Number(match[1]) * scale)}px`
   })
   if (parts.length > 4 || normalized.some((part) => part === null)) {
@@ -638,26 +633,13 @@ const EMPTY: Box = { left: 0, top: 0, right: 0, bottom: 0 }
 const domRect = (R: Realm, box: Box): object =>
   rect(R, box.left, box.top, box.right - box.left, box.bottom - box.top, IFACE.DOMRectReadOnly)
 
-function clientBox(id: number, padding: boolean): Box | null {
-  const found = metrics(id)
-  if (found === null) {
-    const svg = svgRect(id)
-    return svg === null ? null : { left: svg.x, top: svg.y, right: svg.x + svg.width, bottom: svg.y + svg.height }
-  }
-  const [top, right, bottom, left] = padding ? found.border : [0, 0, 0, 0]
-  const box = viewportRect(id, found.x + left, found.y + top, found.width - left - right, found.height - top - bottom)
-  return { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height }
+function clientEdges(id: number, padding: boolean): Box | null {
+  const box = clientBox(id, padding)
+  return box === null ? null : { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height }
 }
 
-const overflow = (id: number, axis: string): string => binding.computedValue(id, `overflow-${axis}`) ?? 'visible'
-
 function contentClip(id: number): { x: boolean; y: boolean; scroll: boolean } {
-  const document = ownerDocumentOf(id)
-  const root = documentElementOf(document)
-  const propagated =
-    id === root || (id === bodyOf(document) && overflow(root, 'x') === 'visible' && overflow(root, 'y') === 'visible')
-  const x = propagated ? 'visible' : overflow(id, 'x')
-  const y = propagated ? 'visible' : overflow(id, 'y')
+  const [x, y] = boxOverflow(id)
   return {
     x: x !== 'visible',
     y: y !== 'visible',
@@ -675,16 +657,13 @@ function expand(box: Box, margin: string[]): Box {
 function rootBounds(state: IntersectionState): Box | null {
   const root = state.root === null ? null : nodeId(state.root)
   if (root === null || kindOf(root) !== ELEMENT_NODE) {
-    const view = hooks.defaultView(root ?? topRealm(state.realm).document) as {
-      innerWidth: number
-      innerHeight: number
-    } | null
+    const view = viewOf(root ?? topRealm(state.realm).document)
     return view === null
       ? null
       : expand({ left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }, state.margin)
   }
   const clip = contentClip(root)
-  const bounds = clientBox(root, clip.x || clip.y)
+  const bounds = clientEdges(root, clip.x || clip.y)
   return bounds === null ? null : expand(bounds, state.margin)
 }
 
@@ -739,7 +718,7 @@ function computeIntersection(
   for (let node = target; ;) {
     for (const container of chain) {
       const clip = contentClip(container)
-      const area = clip.x || clip.y ? clientBox(container, true) : null
+      const area = clip.x || clip.y ? clientEdges(container, true) : null
       if (area !== null) {
         clipped = intersect(clipped, clip.scroll ? expand(area, state.scrollMargin) : area, clip.x, clip.y)
         if (clipped === null) {
@@ -749,7 +728,7 @@ function computeIntersection(
     }
     const document = ownerDocumentOf(node)
     const frame = state.root === null ? documentRealms[document]?.frame : undefined
-    const view = hooks.defaultView(document) as { innerWidth: number; innerHeight: number } | null
+    const view = viewOf(document)
     const found = frame === undefined ? null : metrics(frame.element)
     if (frame === undefined || view === null || found === null) {
       break
@@ -795,7 +774,7 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
     for (const [target, previous] of state.targets) {
       const rendered = binding.isBeingRendered(target) && (root === 0 || ownerDocumentOf(target) === rootDocument)
       const chain = rendered ? containingBlockChain(target, rootElement) : null
-      const targetBox = chain === null || bounds === null ? null : clientBox(target, false)
+      const targetBox = chain === null || bounds === null ? null : clientEdges(target, false)
       const intersection = targetBox === null ? null : computeIntersection(state, target, targetBox, chain!, bounds!)
       let intersecting = intersection !== null
       let ratio = 0

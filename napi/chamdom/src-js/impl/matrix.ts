@@ -4,6 +4,7 @@ import { StateImpl } from '../objects.ts'
 import { type Platform, create, proxyOf } from '../platform.ts'
 import { serializableInterfaces } from '../structured-clone.ts'
 import type { Realm } from '../realm.ts'
+import { ANGLES } from './units.ts'
 
 export interface MatrixState {
   m: number[]
@@ -232,6 +233,21 @@ export const translation = (x: number, y: number, z: number): number[] => {
   return m
 }
 
+export const rectCorners = (x: number, y: number, width: number, height: number): [number, number][] => [
+  [x, y],
+  [x + width, y],
+  [x + width, y + height],
+  [x, y + height],
+]
+
+export function pointBounds(points: [number, number][]): { x: number; y: number; width: number; height: number } {
+  const xs = points.map(([x]) => x)
+  const ys = points.map(([, y]) => y)
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+  return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
 const scaling = (x: number, y: number, z: number): number[] => {
   const m = identity()
   m[0] = x
@@ -330,8 +346,6 @@ export function initValues(init: MatrixInit): MatrixState {
   }
 }
 
-const UNITS: Record<string, number> = { deg: 1, rad: 180 / Math.PI, grad: 0.9, turn: 360 }
-
 function parseTransformList(R: Realm, text: string): MatrixState {
   const source = text.trim()
   if (source === '' || source.toLowerCase() === 'none') {
@@ -369,7 +383,7 @@ function parseTransformList(R: Realm, text: string): MatrixState {
       if (found === null || (found[2] === undefined && Number(found[1]) !== 0)) {
         throw fail()
       }
-      return Number(found[1]) * (found[2] === undefined ? 1 : UNITS[found[2].toLowerCase()])
+      return Number(found[1]) * (found[2] === undefined ? 1 : ANGLES[found[2].toLowerCase()])
     }
     const count = (min: number, max = min): void => {
       if (parts.length < min || parts.length > max) {

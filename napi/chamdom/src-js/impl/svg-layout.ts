@@ -1,7 +1,8 @@
 import { ELEMENT_NODE, NS_SVG, TEXT_NODE, binding, elementLocalName, namespaceOf } from '../native.ts'
 import { getAttributeValue } from './element.ts'
+import { metrics } from './geometry.ts'
 import { hooks } from './hooks.ts'
-import { from2D } from './matrix.ts'
+import { from2D, pointBounds, rectCorners } from './matrix.ts'
 import {
   firstChildOf,
   isInclusiveAncestor,
@@ -12,6 +13,7 @@ import {
   previousSiblingOf,
   rootOf,
 } from './tree.ts'
+import { ABSOLUTE_LENGTHS, ANGLES } from './units.ts'
 import { percentDecode } from './window.ts'
 
 type Affine = [number, number, number, number, number, number]
@@ -57,19 +59,8 @@ function inverse(m: Affine): Affine | null {
 
 const translate = (x: number, y: number): Affine => [1, 0, 0, 1, x, y]
 
-function bounds(m: Affine, box: SvgBox): SvgBox {
-  const corners = [
-    point(m, box.x, box.y),
-    point(m, box.x + box.width, box.y),
-    point(m, box.x + box.width, box.y + box.height),
-    point(m, box.x, box.y + box.height),
-  ]
-  const xs = corners.map(([x]) => x)
-  const ys = corners.map(([, y]) => y)
-  const left = Math.min(...xs)
-  const top = Math.min(...ys)
-  return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
-}
+const bounds = (m: Affine, box: SvgBox): SvgBox =>
+  pointBounds(rectCorners(box.x, box.y, box.width, box.height).map(([x, y]) => point(m, x, y)))
 
 function unite(a: SvgBox | null, b: SvgBox | null): SvgBox | null {
   if (a === null || b === null) {
@@ -123,16 +114,6 @@ export function outerSvg(id: number): number {
   return node !== id && elementLocalName(node) === 'svg' && style(node, 'display') !== 'none' ? node : 0
 }
 
-const UNITS: Record<string, number> = {
-  px: 1,
-  in: 96,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  q: 96 / 101.6,
-  pt: 96 / 72,
-  pc: 16,
-}
-
 interface Viewport {
   width: number
   height: number
@@ -156,7 +137,7 @@ function resolveLength(id: number, value: string, basis: number): number {
     const view = hooks.defaultView(rootOf(id)) as { innerWidth: number; innerHeight: number } | null
     return view === null ? 0 : (number * (unit === 'vw' ? view.innerWidth : view.innerHeight)) / 100
   }
-  return number * (UNITS[unit === '' ? 'px' : unit] ?? 1)
+  return number * (ABSOLUTE_LENGTHS[unit === '' ? 'px' : unit] ?? 1)
 }
 
 function viewportOf(id: number): Viewport {
@@ -199,12 +180,9 @@ function viewBox(id: number): [number, number, number, number] | null {
 }
 
 function svgSize(id: number): Viewport {
-  if (outerSvg(id) === 0) {
-    const found = metricsOf(id)
-    if (found !== null) {
-      const [top, right, bottom, left] = found.edges
-      return { width: found.width - left - right, height: found.height - top - bottom }
-    }
+  const box = outerSvg(id) === 0 ? contentBox(id) : null
+  if (box !== null) {
+    return { width: box.width, height: box.height }
   }
   const width = style(id, 'width')
   const height = style(id, 'height')
@@ -241,31 +219,19 @@ function viewBoxTransform(id: number, size: Viewport): Affine {
   return [sx, 0, 0, sy, tx - x * sx, ty - y * sy]
 }
 
-interface OuterMetrics {
-  x: number
-  y: number
-  width: number
-  height: number
-  edges: [number, number, number, number]
-}
-
-const outerMetrics = new Float64Array(21)
-
-function metricsOf(id: number): OuterMetrics | null {
-  if (!binding.layoutMetrics(id, outerMetrics, undefined)) {
+function contentBox(id: number): SvgBox | null {
+  const found = metrics(id)
+  if (found === null) {
     return null
   }
-  const v = outerMetrics
+  const [top, right, bottom, left] = found.border.map((value, side) => value + found.padding[side])
   return {
-    x: v[0],
-    y: v[1],
-    width: v[2],
-    height: v[3],
-    edges: [v[4] + v[8], v[5] + v[9], v[6] + v[10], v[7] + v[11]],
+    x: found.x + left,
+    y: found.y + top,
+    width: found.width - left - right,
+    height: found.height - top - bottom,
   }
 }
-
-const ANGLES: Record<string, number> = { deg: 1, rad: 180 / Math.PI, grad: 0.9, turn: 360, '': 1 }
 
 function parseTransform(text: string, reference: SvgBox): Affine {
   let matrix = IDENTITY
@@ -403,8 +369,8 @@ function userToPage(id: number): Affine | null {
   if (outer === 0) {
     return null
   }
-  const found = metricsOf(outer)
-  if (found === null) {
+  const box = contentBox(outer)
+  if (box === null) {
     return null
   }
   const transform = binding.layoutTransform(outer)
@@ -412,12 +378,8 @@ function userToPage(id: number): Affine | null {
     transform.length === 0
       ? IDENTITY
       : [transform[0], transform[1], transform[4], transform[5], transform[12], transform[13]]
-  matrix = compose(matrix, translate(found.x + found.edges[3], found.y + found.edges[0]))
-  const size = {
-    width: found.width - found.edges[1] - found.edges[3],
-    height: found.height - found.edges[0] - found.edges[2],
-  }
-  matrix = compose(matrix, viewBoxTransform(outer, size))
+  matrix = compose(matrix, translate(box.x, box.y))
+  matrix = compose(matrix, viewBoxTransform(outer, box))
   const chain: number[] = []
   for (let node = id; node !== outer; node = parentOf(node)) {
     chain.unshift(node)
