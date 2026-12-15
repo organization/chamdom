@@ -20,7 +20,7 @@ import { resolveReferenceTarget } from './shadow.ts'
 import { activationTimestamp, hasTransientActivation, notifyActivation } from './window.ts'
 import { noteStateChange } from './states.ts'
 import { isFullscreen } from './fullscreen.ts'
-import { isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { isShadowIncludingInclusiveAncestor, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { isSelectPicker, selectPickerHidden, selectPickerOf } from './picker.ts'
 import {
   interestOf,
@@ -204,15 +204,6 @@ export function flatParent(id: number): number {
 function isFlatDescendant(node: number, ancestor: number): boolean {
   for (let current = flatParent(node); current !== 0; current = flatParent(current)) {
     if (current === ancestor) {
-      return true
-    }
-  }
-  return false
-}
-
-export function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
-    if (id === ancestor) {
       return true
     }
   }

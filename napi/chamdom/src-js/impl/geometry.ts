@@ -1,4 +1,4 @@
-import { END, IFACE } from '../generated/ids.ts'
+import { IFACE } from '../generated/ids.ts'
 import { domException } from '../errors.ts'
 import {
   DOCUMENT_NODE,
@@ -41,6 +41,7 @@ import {
   kindOf,
   nextSiblingOf,
   parentOf,
+  parentOrHost,
   rootOf,
 } from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
@@ -190,11 +191,6 @@ const isViewportElement = (id: number): boolean => id === scrollingElement(owner
 function clientRects(id: number): number[] {
   syncStates(id)
   return binding.layoutClientRects(id)
-}
-
-export const parentOrHost = (id: number): number => {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
 }
 
 const storedScroll = (id: number): { top: number; left: number } | undefined => {
@@ -1617,10 +1613,6 @@ class HighlightRegistryImpl extends StateImpl<{ map: Map<string, object>; realm:
 
 const highlightState = (self: Platform) => StateImpl.state(self as HighlightImpl)
 const registryState = (self: Platform) => StateImpl.state(self as HighlightRegistryImpl)
-const isAbstractRange = (value: unknown): boolean => {
-  const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
-  return impl !== null && Platform.iface(impl) >= IFACE.AbstractRange && Platform.iface(impl) < END[IFACE.AbstractRange]
-}
 
 const Highlight = {
   construct(R: Realm, newTarget: Function, ...ranges: object[]): object {
@@ -1634,13 +1626,8 @@ const Highlight = {
   },
   backingSet: (_: Realm, self: Platform) => highlightState(self).ranges,
   values: (_: Realm, self: Platform) => [...highlightState(self).ranges],
-  add(R: Realm, self: Platform, value: unknown): Platform {
-    if (!isAbstractRange(value)) {
-      throw new R.intrinsics.TypeError(
-        "Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.",
-      )
-    }
-    highlightState(self).ranges.add(value as object)
+  add(_: Realm, self: Platform, value: object): Platform {
+    highlightState(self).ranges.add(value)
     return self
   },
   delete: (_: Realm, self: Platform, value: object) => highlightState(self).ranges.delete(value),
@@ -1670,16 +1657,10 @@ function pointInRange(range: object, x: number, y: number): boolean {
 
 const HighlightRegistry = {
   pairs: (_: Realm, self: Platform) => [...registryState(self).map],
-  set(R: Realm, self: Platform, key: string, value: unknown): Platform {
-    const impl = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null
-    if (impl === null || Platform.iface(impl) !== IFACE.Highlight) {
-      throw new R.intrinsics.TypeError(
-        "Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.",
-      )
-    }
+  set(_: Realm, self: Platform, key: string, value: object): Platform {
     const map = registryState(self).map
     map.delete(key)
-    map.set(key, value as object)
+    map.set(key, value)
     return self
   },
   delete: (_: Realm, self: Platform, key: string) => registryState(self).map.delete(key),

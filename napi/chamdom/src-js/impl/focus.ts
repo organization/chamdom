@@ -13,11 +13,20 @@ import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
-import { flatParent, isShadowIncludingInclusiveAncestor, popoverTrigger, showingPopovers } from './popover.ts'
+import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
 import { handleInterestChange } from './interest.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
-import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import {
+  childrenOf,
+  following,
+  isInclusiveAncestor,
+  isShadowIncludingInclusiveAncestor,
+  isShadowRootId,
+  kindOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
 import { isUserScrollable, scrollIntoView } from './geometry.ts'
