@@ -4,27 +4,29 @@ import { ELEMENT_NODE, NS_HTML, NS_MATHML, NS_SVG, binding, namespaceOf } from '
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
 import { fire } from './events.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { onRealmReleased } from './release.ts'
 import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { afterMicrotasks, documentTimeline, renderingTime, scheduleRendering, timelineState } from './rendering.ts'
 import {
   type RangeSpec,
   cssTimeline,
   isProgressTimeline,
-  parseNumber,
   parseRange,
   progressTime,
   rangeFrom,
   rangeValue,
   resolveRange,
+  sharingTimelineLookups,
   unresolvedTimeline,
   updateProgressTimelines,
 } from './scroll-timelines.ts'
 import { numericParts, unitValue } from './typed-om.ts'
+import { parseNumber } from './units.ts'
 
 const SCRIPT = 0
 const CSS_ANIMATION = 1
@@ -64,6 +66,7 @@ interface EffectState {
   realm: Realm
   rust: number
   target: number
+  keep: object | undefined
   pseudo: string | null
   composite: string
   iterationComposite: string
@@ -93,6 +96,7 @@ interface AnimationState {
   id: string
   name: string
   owner: number
+  ownerKeep: object | undefined
   lastOwner: number
   pseudo: string
   styleOverride: boolean
@@ -145,6 +149,11 @@ const dropped = new FinalizationRegistry<{ animation: number; effect: number }>(
 })
 
 const effectDropped = new FinalizationRegistry<number>((effect) => binding.effectDrop(effect))
+
+onRealmReleased((R) => {
+  live.delete(R)
+  pendingEvents.delete(R)
+})
 
 const liveOf = (R: Realm): Set<AnimationState> => {
   let set = live.get(R)
@@ -816,6 +825,7 @@ function newAnimation(R: Realm, rust: number, kind: number, newTarget?: Function
     id: '',
     name: '',
     owner: 0,
+    ownerKeep: undefined,
     lastOwner: 0,
     pseudo: '',
     styleOverride: false,
@@ -850,6 +860,7 @@ function newEffect(R: Realm, rust: number, target: number, pseudo: string | null
         realm: R,
         rust,
         target,
+        keep: target === 0 ? undefined : retain(target),
         pseudo,
         composite: 'replace',
         iterationComposite: 'replace',
@@ -884,6 +895,7 @@ function sync(): void {
       const state = newAnimation(R, change.id, kind)
       state.name = change.name
       state.owner = change.element
+      state.ownerKeep = retain(change.element)
       state.pseudo = change.pseudo ?? ''
       const effect = newEffect(R, change.effect, change.element, change.pseudo ?? null)
       const effectData = effectOf(Platform.unwrap(effect)!)
@@ -951,10 +963,6 @@ function applyCssTimeline(state: AnimationState): void {
     setTimeline(state, found === undefined ? documentTimeline(state.realm, ownerDocumentOf(state.owner)) : found)
   }
   updateRange(state)
-}
-
-export function syncAnimations(): void {
-  sync()
 }
 
 const fill = (value: string): string => (value === 'auto' ? 'none' : value)
@@ -1110,10 +1118,6 @@ function computeOffsets(keyframes: Keyframe[]): void {
   }
 }
 
-function iterate(R: Realm, value: object): unknown[] {
-  return Array.from(value as Iterable<unknown>, (item) => item)
-}
-
 function processKeyframes(R: Realm, input: object | null): Keyframe[] {
   if (input === null) {
     return []
@@ -1124,7 +1128,7 @@ function processKeyframes(R: Realm, input: object | null): Keyframe[] {
     if (typeof method !== 'function') {
       throw new R.intrinsics.TypeError('The keyframes iterator must be callable.')
     }
-    keyframes = iterate(R, input).map((item) => {
+    keyframes = Array.from(input as Iterable<unknown>).map((item) => {
       if (item !== null && item !== undefined && typeof item !== 'object' && typeof item !== 'function') {
         throw new R.intrinsics.TypeError('Each keyframe must be an object.')
       }
@@ -1493,12 +1497,10 @@ function flushed(state: AnimationState): AnimationState {
   return state
 }
 
-function animationsIn(R: Realm, include: (target: number, pseudo: string | null) => boolean): object[] {
+function animationsIn(include: (target: number, pseudo: string | null) => boolean): object[] {
   const result: AnimationState[] = []
   for (const [realm, states] of live) {
     if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
-      live.delete(realm)
-      pendingEvents.delete(realm)
       continue
     }
     for (const state of states) {
@@ -1511,7 +1513,6 @@ function animationsIn(R: Realm, include: (target: number, pseudo: string | null)
       }
     }
   }
-  void R
   return result.sort(compareComposite).map((state) => state.self)
 }
 
@@ -1837,6 +1838,7 @@ const KeyframeEffect = {
   set_target(_: Realm, self: Platform, target: object | null): void {
     const effect = effectOf(self)
     effect.target = target === null ? 0 : nodeId(target)
+    effect.keep = effect.target === 0 ? undefined : retain(effect.target)
     pushTarget(effect)
   },
   get_pseudoElement: (_: Realm, self: Platform) => effectOf(self).pseudo,
@@ -1935,7 +1937,7 @@ const Animatable = {
         throw domException(R, 'SyntaxError', `'${options.pseudoElement}' is not a valid pseudo-element selector.`)
       }
     }
-    return animationsIn(R, (target, effectPseudo) => {
+    return animationsIn((target, effectPseudo) => {
       if (subtree) {
         return isDescendantOf(target, id) && (pseudo === null || effectPseudo === pseudo)
       }
@@ -1948,7 +1950,7 @@ const DocumentOrShadowRoot = {
   getAnimations(R: Realm, self: Platform): object[] {
     const id = NodeImpl.id(self as NodeImpl)
     flush(ownerDocumentOf(id))
-    return animationsIn(R, (target) => target !== id && isDescendantOf(target, id))
+    return animationsIn((target) => target !== id && isDescendantOf(target, id))
   },
 }
 
@@ -2111,12 +2113,14 @@ export function updateAnimations(R: Realm): boolean {
   if (binding.mayAnimate(document)) {
     flush(document)
   }
-  const states = [...liveOf(R)]
-  for (const state of states) {
-    if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
-      applyCssTimeline(state)
+  const states = [...(live.get(R) ?? [])]
+  sharingTimelineLookups(() => {
+    for (const state of states) {
+      if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
+        applyCssTimeline(state)
+      }
     }
-  }
+  })
   updateProgressTimelines(R)
   for (const state of states) {
     if (isProgress(state)) {
@@ -2136,7 +2140,7 @@ export function updateAnimations(R: Realm): boolean {
     cssEvents(state)
   }
   removeReplaced(states)
-  const set = liveOf(R)
+  const set = live.get(R) ?? new Set()
   for (const state of states) {
     const finishedTransition = state.kind === CSS_TRANSITION && state.phase === AFTER && playState(state) === 'finished'
     if (
@@ -2149,6 +2153,9 @@ export function updateAnimations(R: Realm): boolean {
     } else if (state.owner === 0 && playState(state) === 'idle' && state.phase === IDLE) {
       set.delete(state)
     }
+  }
+  if (set.size === 0) {
+    live.delete(R)
   }
   if ([...set].some(needsFrames) || (pendingEvents.get(R)?.length ?? 0) > 0) {
     scheduleRendering(R)
@@ -2164,7 +2171,7 @@ const compareEvents = (a: QueuedEvent, b: QueuedEvent): number =>
 
 export function dispatchAnimationEvents(R: Realm, done: () => void): void {
   const queue = pendingEvents.get(R) ?? []
-  pendingEvents.set(R, [])
+  pendingEvents.delete(R)
   queue.sort(compareEvents)
   let index = 0
   const next = (): void => {
