@@ -34,6 +34,7 @@ import { noteStateChange } from './states.ts'
 import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import { type ActiveScript, activeScript, scriptOptions } from '../modules.ts'
+import { runWindowClosed } from './release.ts'
 import {
   type SerializedWithTransfer,
   serializableInterfaces,
@@ -220,6 +221,7 @@ export function closeWindow(state: WindowState): void {
     }
   }
   data.timers.clear()
+  runWindowClosed(state.realm)
 }
 
 const forgivingBase64Decode = (R: Realm, data: string): string => {
