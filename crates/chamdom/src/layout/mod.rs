@@ -173,6 +173,7 @@ pub(crate) struct DocumentLayout {
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
+    text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
     generated: HashMap<(NodeId, usize), usize>,
     key: LayoutKey,
     extent: Size<f32>,
@@ -693,6 +694,7 @@ impl Tree {
             boxes: Vec::new(),
             principal: HashMap::new(),
             inline_roots: HashMap::new(),
+            text_offsets: HashMap::new(),
             generated_boxes: HashMap::new(),
             blocks: HashMap::new(),
             queue: Vec::new(),
@@ -714,6 +716,7 @@ impl Tree {
             boxes: builder.boxes,
             principal: builder.principal,
             inline_roots: builder.inline_roots,
+            text_offsets: builder.text_offsets,
             generated: builder.generated_boxes,
             key,
             extent: Size::ZERO,
@@ -1879,6 +1882,24 @@ impl Tree {
 }
 
 impl DocumentLayout {
+    fn layout_offset(&self, node: NodeId, offset: usize) -> Option<usize> {
+        let offsets = self.text_offsets.get(&node)?;
+        let index = offsets
+            .partition_point(|&[start, ..]| start <= offset)
+            .checked_sub(1)?;
+        let [start, layout, kept] = offsets[index];
+        Some(layout + (offset - start).min(kept))
+    }
+
+    fn dom_offset(&self, node: NodeId, offset: usize) -> Option<usize> {
+        let offsets = self.text_offsets.get(&node)?;
+        let index = offsets
+            .partition_point(|&[_, layout, _]| layout <= offset)
+            .checked_sub(1)?;
+        let [start, layout, kept] = offsets[index];
+        Some(start + (offset - layout).min(kept))
+    }
+
     fn box_of(&self, element: NodeId, pseudo: Option<&str>) -> Option<usize> {
         let which = match pseudo.map(parse_pseudo) {
             None => return self.principal.get(&element).copied(),
@@ -2610,6 +2631,7 @@ struct Builder<'a> {
     boxes: Vec<LayoutBox>,
     principal: HashMap<NodeId, usize>,
     inline_roots: HashMap<NodeId, usize>,
+    text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
     generated_boxes: HashMap<(NodeId, usize), usize>,
     blocks: HashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
@@ -3113,7 +3135,7 @@ impl Builder<'_> {
                     self.after_space = data.ends_with(is_white_space);
                 }
                 builder.push_style_modification_span(&[StyleProperty::Brush(text.get())]);
-                builder.push_text(data);
+                self.text_offsets.insert(text, push_mapped(builder, data));
                 builder.pop_style_span();
             }
             Item::Generated(element, which) => {
@@ -3197,6 +3219,28 @@ impl Builder<'_> {
             }
         }
     }
+}
+
+fn push_mapped(builder: &mut parley::TreeBuilder<'_, u32>, text: &str) -> Vec<[usize; 3]> {
+    let mut offsets = Vec::new();
+    let mut start = 0;
+    while let Some(first) = text[start..].chars().next() {
+        let white = is_white_space(first);
+        let end = text[start..]
+            .find(|character| is_white_space(character) != white)
+            .map_or(text.len(), |length| start + length);
+        let before = builder.text().len();
+        builder.push_text(&text[start..end]);
+        let after = builder.text().len();
+        let kept = if after - before >= end - start {
+            end - start
+        } else {
+            0
+        };
+        offsets.push([start, after - kept, kept]);
+        start = end;
+    }
+    offsets
 }
 
 struct Pass<'a> {

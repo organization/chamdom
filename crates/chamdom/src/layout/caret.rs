@@ -165,13 +165,6 @@ fn clusters(layout: &TextLayout<u32>) -> impl Iterator<Item = Cluster<'_, u32>> 
         .flat_map(|run| run.clusters().collect::<Vec<_>>())
 }
 
-fn node_start(layout: &TextLayout<u32>, brush: u32) -> Option<usize> {
-    clusters(layout)
-        .filter(|cluster| cluster.style().brush == brush)
-        .map(|cluster| cluster.text_range().start)
-        .min()
-}
-
 fn brush_at(layout: &TextLayout<u32>, index: usize) -> Option<u32> {
     clusters(layout)
         .find(|cluster| cluster.text_range().contains(&index))
@@ -370,8 +363,7 @@ impl Tree {
         if self.node_type(node) != NodeType::Text {
             return None;
         }
-        let start = node_start(text, node.get())?;
-        let offset = byte_to_utf16(self.data(node), byte.saturating_sub(start));
+        let offset = byte_to_utf16(self.data(node), layout.dom_offset(node, byte)?);
         Some((node, u32::try_from(offset).unwrap_or(u32::MAX)))
     }
 
@@ -443,13 +435,12 @@ impl Tree {
         let Some(text) = item.text.as_deref() else {
             return Vec::new();
         };
-        let Some(base) = node_start(text, node.get()) else {
+        let data = self.data(node);
+        let offset = |utf16: u32| layout.layout_offset(node, utf16_to_byte(data, utf16 as usize));
+        let (Some(start), Some(end)) = (offset(start), offset(end)) else {
             return Vec::new();
         };
-        let data = self.data(node);
-        let range =
-            base + utf16_to_byte(data, start as usize)..base + utf16_to_byte(data, end as usize);
-        range_rects(text, range, Some(node.get()), true)
+        range_rects(text, start..end, Some(node.get()), true)
             .into_iter()
             .map(|[x, y, width, height]| {
                 let [x, y, width, height] = text_rect(item, x, y, width, height);
