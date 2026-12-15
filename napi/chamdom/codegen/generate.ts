@@ -673,7 +673,7 @@ function operationBody(
     lines.push('}')
   }
   lines.push(`throw new TypeError(${json(`No overload of ${iface.name}.${name} matches the arguments.`)})`)
-  return { params: '', body: lines.join('\n    ') }
+  return { params: Array.from({ length: minimum }, (_, index) => `_${index}`).join(', '), body: lines.join('\n    ') }
 }
 
 const isLegacyPlatformObject = (iface: Interface): boolean => {
