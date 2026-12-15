@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{local_name, ns};
 use parley::{InlineBox, InlineBoxKind, Layout as TextLayout, StyleProperty, WhiteSpaceCollapse};
@@ -9,22 +12,24 @@ use style::dom::TElement;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use style::servo::restyle_damage::ServoRestyleDamage;
 use style::servo_arc::Arc;
 use style::stylesheets::container_rule::ContainerScrollState;
 use style::values::computed::ContainerType;
 use style::values::generics::counters::{Content, ContentItem};
-use style::values::specified::box_::DisplayInside;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_dom::ElementState;
 use stylo_taffy::{StyleFlags, TaffyStyloStyle, WritingModeExt};
 use taffy::{AvailableSpace, Cache, CoreStyle, Layout, Point, Size, compute_root_layout};
 
+use super::anchor::uses_anchors;
 use super::paint::Drawable;
 use super::pass::{Pass, place, taffy_id, to_physical};
 use super::replaced::{fills_width, keeps_ratio, replaced_size};
 use super::table::TableWrapper;
 use super::text_style::{text_style, transform_text, vertical_align, white_space_collapse};
 use super::{
-    DocumentLayout, Kind, Layer, LayoutBox, base_direction, content_size, inline_flow,
+    DocumentLayout, Kind, Layer, LayoutBox, LayoutKey, base_direction, content_size, inline_flow,
     inline_outside, is_floating, is_out_of_flow, is_white_space, with_text,
 };
 use crate::ensure_sufficient_stack;
@@ -68,6 +73,8 @@ enum Item {
 
 pub(super) type Generated = HashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 3]>;
 
+type Styles = HashMap<NodeId, Arc<ComputedValues>>;
+
 fn generated_text(style: &ComputedValues) -> Option<String> {
     if style.get_box().display.is_none() {
         return None;
@@ -91,7 +98,7 @@ fn generated_text(style: &ComputedValues) -> Option<String> {
 struct Builder<'a> {
     tree: &'a Tree,
     document: NodeId,
-    styles: &'a HashMap<NodeId, Arc<ComputedValues>>,
+    styles: &'a Styles,
     wrappers: &'a HashMap<NodeId, TableWrapper>,
     generated: &'a Generated,
     boxes: Vec<LayoutBox>,
@@ -105,6 +112,96 @@ struct Builder<'a> {
     texts: Vec<(usize, String)>,
     glyphs: usize,
     after_space: bool,
+    slot: Option<usize>,
+    free: Vec<usize>,
+    fresh: Vec<usize>,
+    reusable: HashMap<NodeId, usize>,
+}
+
+fn blank(element: NodeId, style: Arc<ComputedValues>) -> LayoutBox {
+    LayoutBox {
+        element,
+        style,
+        flags: StyleFlags::empty(),
+        kind: Kind::Flow,
+        children: Vec::new(),
+        hoisted: Vec::new(),
+        out_of_flow: false,
+        text: None,
+        intrinsic: Size::ZERO,
+        fills_width: false,
+        keeps_ratio: false,
+        cache: Cache::new(),
+        layout: Layout::default(),
+        logical: Layout::default(),
+        origin: Point::ZERO,
+        parent: None,
+        context: WritingMode::empty(),
+        grid: None,
+        drawable: Drawable::None,
+        candidate: None,
+        anchor_center: Point { x: None, y: None },
+        overflow_limit: None,
+        layer: Layer::Document,
+        scrollable_overflow: OnceCell::new(),
+    }
+}
+
+impl<'a> Builder<'a> {
+    fn new(
+        tree: &'a Tree,
+        document: NodeId,
+        styles: &'a Styles,
+        wrappers: &'a HashMap<NodeId, TableWrapper>,
+        generated: &'a Generated,
+        layout: &mut DocumentLayout,
+    ) -> Self {
+        Builder {
+            tree,
+            document,
+            styles,
+            wrappers,
+            generated,
+            boxes: std::mem::take(&mut layout.boxes),
+            principal: std::mem::take(&mut layout.principal),
+            inline_roots: std::mem::take(&mut layout.inline_roots),
+            text_offsets: std::mem::take(&mut layout.text_offsets),
+            generated_text: std::mem::take(&mut layout.generated_text),
+            generated_boxes: std::mem::take(&mut layout.generated),
+            blocks: HashMap::new(),
+            queue: Vec::new(),
+            texts: Vec::new(),
+            glyphs: 0,
+            after_space: false,
+            slot: None,
+            free: std::mem::take(&mut layout.free),
+            fresh: Vec::new(),
+            reusable: HashMap::new(),
+        }
+    }
+
+    fn finish(mut self, layout: &mut DocumentLayout) -> Vec<usize> {
+        for &parent in &self.fresh {
+            let mode = self.boxes[parent].style.writing_mode;
+            for position in 0..self.boxes[parent].children.len() {
+                let child = self.boxes[parent].children[position];
+                let child = &mut self.boxes[child];
+                if child.context != mode {
+                    child.cache.clear();
+                }
+                child.parent = Some(parent);
+                child.context = mode;
+            }
+        }
+        layout.boxes = self.boxes;
+        layout.principal = self.principal;
+        layout.inline_roots = self.inline_roots;
+        layout.text_offsets = self.text_offsets;
+        layout.generated_text = self.generated_text;
+        layout.generated = self.generated_boxes;
+        layout.free = self.free;
+        self.fresh
+    }
 }
 
 impl Builder<'_> {
@@ -139,45 +236,42 @@ impl Builder<'_> {
         } else {
             Size::ZERO
         };
-        let flags = if kind == Kind::Replaced {
-            StyleFlags::IS_REPLACED
-        } else {
-            StyleFlags::empty()
-        };
-        self.boxes.push(LayoutBox {
-            element,
-            style,
-            flags,
+        let replaced = kind == Kind::Replaced;
+        let item = LayoutBox {
+            flags: if replaced {
+                StyleFlags::IS_REPLACED
+            } else {
+                StyleFlags::empty()
+            },
             kind,
-            children: Vec::new(),
-            hoisted: Vec::new(),
             out_of_flow,
-            text: None,
             intrinsic,
-            fills_width: kind == Kind::Replaced && fills_width(self.tree, element),
-            keeps_ratio: kind == Kind::Replaced && keeps_ratio(self.tree, element, intrinsic),
-            cache: Cache::new(),
-            layout: Layout::default(),
-            origin: Point::ZERO,
-            parent: None,
-            context: WritingMode::empty(),
-            grid: None,
-            drawable: if kind == Kind::Replaced && self.tree.is_drawable_canvas(element) {
+            fills_width: replaced && fills_width(self.tree, element),
+            keeps_ratio: replaced && keeps_ratio(self.tree, element, intrinsic),
+            drawable: if replaced && self.tree.is_drawable_canvas(element) {
                 Drawable::Canvas
             } else {
                 Drawable::None
             },
-            candidate: None,
-            anchor_center: Point { x: None, y: None },
-            overflow_limit: None,
             layer,
-            scrollable_overflow: OnceCell::new(),
-        });
-        self.boxes.len() - 1
+            ..blank(element, style)
+        };
+        let index = if let Some(index) = self.slot.take().or_else(|| self.free.pop()) {
+            self.boxes[index] = item;
+            index
+        } else {
+            self.boxes.push(item);
+            self.boxes.len() - 1
+        };
+        self.fresh.push(index);
+        index
     }
 
     fn element_box(&mut self, element: NodeId) -> Option<usize> {
-        let mut style = self.styles.get(&element)?.clone();
+        if let Some(index) = self.reusable.remove(&element) {
+            return Some(index);
+        }
+        let style = self.styles.get(&element)?.clone();
         let display = style.get_box().display;
         if display.is_none() || display.is_contents() {
             return None;
@@ -201,13 +295,7 @@ impl Builder<'_> {
             return Some(index);
         }
         let replaced = replaced_size(self.tree, element, &style).is_some();
-        if !replaced && inline_flow(display) && !is_out_of_flow(&style) {
-            style = self.tree.derived_style(self.document, &style, |builder| {
-                builder.reset_margin_struct();
-                builder.reset_padding_struct();
-                builder.reset_border_struct();
-            });
-        }
+        let style = self.tree.principal_style(self.document, style, replaced);
         let kind = if replaced {
             Kind::Replaced
         } else {
@@ -763,62 +851,45 @@ impl Tree {
         &mut self,
         document: NodeId,
         root: NodeId,
+        previous: Option<Box<DocumentLayout>>,
     ) -> (
         DocumentLayout,
         HashMap<NodeId, [f32; 2]>,
         HashMap<NodeId, ContainerScrollState>,
     ) {
-        let (mut styles, generated) = self.collect_styles(root);
+        let (mut styles, mut generated) = self.collect_styles(root);
         let wrappers = self.emulate_tables(document, &mut styles);
         let key = self.layout_key(document);
-        let mut builder = Builder {
-            tree: self,
-            document,
-            styles: &styles,
-            wrappers: &wrappers,
-            generated: &generated,
-            boxes: Vec::new(),
-            principal: HashMap::new(),
-            inline_roots: HashMap::new(),
-            text_offsets: HashMap::new(),
-            generated_text: HashMap::new(),
-            generated_boxes: HashMap::new(),
-            blocks: HashMap::new(),
-            queue: Vec::new(),
-            texts: Vec::new(),
-            glyphs: 0,
-            after_space: false,
-        };
-        let root_box = builder.element_box(root);
-        builder.drain();
-        for parent in 0..builder.boxes.len() {
-            let mode = builder.boxes[parent].style.writing_mode;
-            for position in 0..builder.boxes[parent].children.len() {
-                let child = builder.boxes[parent].children[position];
-                builder.boxes[child].parent = Some(parent);
-                builder.boxes[child].context = mode;
-            }
-        }
-        let mut layout = DocumentLayout {
-            boxes: builder.boxes,
-            principal: builder.principal,
-            inline_roots: builder.inline_roots,
-            text_offsets: builder.text_offsets,
-            generated_text: builder.generated_text,
-            generated: builder.generated_boxes,
-            containers: Vec::new(),
-            key,
-            extent: Size::ZERO,
-            sticky: false,
-            styles: HashMap::new(),
-            generated_styles: HashMap::new(),
-            anchored: HashMap::new(),
-        };
+        let signatures = self.signatures(&styles, previous.as_deref(), key);
+        let reused = previous.and_then(|previous| {
+            let mut sources = Sources {
+                styles: &mut styles,
+                generated: &mut generated,
+                wrappers: &wrappers,
+                signatures: &signatures,
+            };
+            self.rebuild_changed(*previous, document, root, key, &mut sources)
+        });
+        let mut layout = reused.unwrap_or_else(|| {
+            let mut layout = DocumentLayout::new(key);
+            let mut builder =
+                Builder::new(self, document, &styles, &wrappers, &generated, &mut layout);
+            builder.element_box(root);
+            builder.drain();
+            builder.finish(&mut layout);
+            layout
+        });
+        layout.key = key;
+        layout.signatures = signatures;
+        let root_box = layout.principal.get(&root).copied();
         layout.sticky = layout
             .boxes
             .iter()
             .any(|item| item.style.get_box().position == Position::Sticky);
         self.mark_paint_roots(&mut layout);
+        for item in &mut layout.boxes {
+            item.scrollable_overflow = OnceCell::new();
+        }
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
             let mode = layout.boxes[root_box].style.writing_mode;
@@ -841,6 +912,7 @@ impl Tree {
             let memory = std::mem::take(&mut self.anchor_memory);
             self.anchor_memory = self.position_anchored(&mut layout, document, root_box, memory);
             styles = std::mem::take(&mut layout.styles);
+            layout.extent = Size::ZERO;
             for item in &layout.boxes {
                 layout.extent.width = layout
                     .extent
@@ -882,5 +954,467 @@ impl Tree {
         layout.generated_styles = generated;
         layout.containers = out_of_flow_containers(&layout.boxes);
         (layout, sizes, scroll_states)
+    }
+
+    fn principal_style(
+        &self,
+        document: NodeId,
+        style: Arc<ComputedValues>,
+        replaced: bool,
+    ) -> Arc<ComputedValues> {
+        if replaced || !inline_flow(style.get_box().display) || is_out_of_flow(&style) {
+            return style;
+        }
+        self.derived_style(document, &style, |builder| {
+            builder.reset_margin_struct();
+            builder.reset_padding_struct();
+            builder.reset_border_struct();
+        })
+    }
+
+    fn signatures(
+        &self,
+        styles: &Styles,
+        previous: Option<&DocumentLayout>,
+        key: LayoutKey,
+    ) -> HashMap<NodeId, [u64; 2]> {
+        let layer =
+            (ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN).bits();
+        let moved = previous
+            .is_none_or(|previous| (previous.key.tree, previous.key.data) != (key.tree, key.data));
+        styles
+            .iter()
+            .map(|(&node, style)| {
+                let record = self.element(node);
+                let flat = record.is_none_or(|record| {
+                    record.shadow_root.is_some()
+                        || matches!(
+                            record.name.local,
+                            local_name!("slot") | local_name!("template")
+                        )
+                });
+                let old = previous.and_then(|previous| previous.signatures.get(&node));
+                let content = match old {
+                    Some(old) if !moved && !flat => old[0],
+                    _ => {
+                        let mut hasher = DefaultHasher::new();
+                        let mut add = |child: NodeId| match self.node_type(child) {
+                            NodeType::Text => (child, self.data(child)).hash(&mut hasher),
+                            NodeType::Element => child.hash(&mut hasher),
+                            _ => {}
+                        };
+                        if flat {
+                            self.layout_children(node).into_iter().for_each(&mut add);
+                        } else {
+                            self.children(node).for_each(&mut add);
+                        }
+                        hasher.finish()
+                    }
+                };
+                let mut hasher = DefaultHasher::new();
+                let intrinsic = replaced_size(self, node, style);
+                (
+                    intrinsic.map(|size| (size.width.to_bits(), size.height.to_bits())),
+                    fills_width(self, node),
+                    intrinsic.is_some_and(|size| keeps_ratio(self, node, size)),
+                    self.is_drawable_canvas(node),
+                    record.map(|record| record.state.load(Relaxed) & layer),
+                )
+                    .hash(&mut hasher);
+                (node, [content, hasher.finish()])
+            })
+            .collect()
+    }
+
+    fn changed_elements(
+        &self,
+        layout: &DocumentLayout,
+        sources: &mut Sources<'_>,
+    ) -> Option<(Vec<NodeId>, Restyled)> {
+        let mut dirty = Vec::new();
+        let mut restyled = HashSet::new();
+        for (&node, style) in sources.styles.iter_mut() {
+            let Some(old) = layout.styles.get(&node) else {
+                dirty.push(node);
+                continue;
+            };
+            let mut change = style_change(old, style);
+            if let Some(wrapper) = sources.wrappers.get(&node) {
+                let wrapped = layout
+                    .principal
+                    .get(&node)
+                    .map_or(Change::Layout, |&index| {
+                        style_change(&layout.boxes[index].style, &wrapper.style)
+                    });
+                if change.max(wrapped) != Change::Same {
+                    change = Change::Layout;
+                }
+            }
+            match change {
+                Change::Same => *style = old.clone(),
+                Change::Paint => {
+                    restyled.insert((node, None));
+                }
+                Change::Layout => dirty.push(node),
+            }
+            if layout.signatures.get(&node) != sources.signatures.get(&node) {
+                dirty.push(node);
+            }
+        }
+        for &node in layout.styles.keys() {
+            if !sources.styles.contains_key(&node) && self.in_flat_tree(node) {
+                dirty.push(node);
+            }
+        }
+        let nodes: HashSet<NodeId> = sources
+            .generated
+            .keys()
+            .chain(layout.generated_styles.keys())
+            .copied()
+            .filter(|node| sources.styles.contains_key(node))
+            .collect();
+        for node in nodes {
+            let old = layout.generated_styles.get(&node);
+            let mut new = sources.generated.get_mut(&node);
+            for which in 0..3 {
+                let before = old.and_then(|old| old[which].as_ref());
+                let after = new.as_mut().and_then(|new| new[which].as_mut());
+                let change = match (before, after) {
+                    (None, None) => Change::Same,
+                    (Some((old_style, old_text)), Some((style, text))) if old_text == text => {
+                        let change = style_change(old_style, style);
+                        if change == Change::Same {
+                            *style = old_style.clone();
+                        }
+                        change
+                    }
+                    _ => Change::Layout,
+                };
+                match change {
+                    Change::Same => {}
+                    Change::Paint => {
+                        restyled.insert((node, Some(which)));
+                    }
+                    Change::Layout if which < 2 => dirty.push(node),
+                    Change::Layout => dirty.push(self.layout_parent(node)?),
+                }
+            }
+        }
+        Some((dirty, restyled))
+    }
+
+    fn self_contained(
+        &self,
+        layout: &DocumentLayout,
+        element: NodeId,
+        sources: &Sources<'_>,
+    ) -> Option<usize> {
+        let &index = layout.principal.get(&element)?;
+        let old = layout.styles.get(&element)?;
+        let new = sources.styles.get(&element)?;
+        let item = &layout.boxes[index];
+        (item.parent.is_some()
+            && Arc::ptr_eq(&item.style, old)
+            && !sources.wrappers.contains_key(&element)
+            && new.get_box().display.outside() != DisplayOutside::TableCaption
+            && outer_equal(old, new)
+            && (item.kind == Kind::Replaced) == replaced_size(self, element, new).is_some())
+        .then_some(index)
+    }
+
+    fn rebuild_root(
+        &self,
+        layout: &DocumentLayout,
+        mut element: NodeId,
+        sources: &Sources<'_>,
+    ) -> Option<(NodeId, usize)> {
+        loop {
+            if let Some(index) = self.self_contained(layout, element, sources) {
+                return Some((element, index));
+            }
+            element = self.layout_parent(element)?;
+            if self.node_type(element) != NodeType::Element {
+                return None;
+            }
+        }
+    }
+
+    fn plan(
+        &self,
+        layout: &DocumentLayout,
+        dirty: Vec<NodeId>,
+        sources: &Sources<'_>,
+    ) -> Option<Plan> {
+        let mut roots = Vec::new();
+        for element in dirty {
+            roots.push(self.rebuild_root(layout, element, sources)?);
+        }
+        roots.sort_unstable_by_key(|&(_, index)| index);
+        roots.dedup();
+        let marked: HashSet<NodeId> = roots.iter().map(|&(element, _)| element).collect();
+        let reusable = |element: NodeId| {
+            !marked.contains(&element) && self.self_contained(layout, element, sources).is_some()
+        };
+        let principal_of = |index: usize| {
+            let element = layout.boxes[index].element;
+            (layout.principal.get(&element) == Some(&index)).then_some(element)
+        };
+        roots.retain(|&(_, index)| {
+            let mut current = layout.boxes[index].parent;
+            while let Some(ancestor) = current {
+                if let Some(element) = principal_of(ancestor) {
+                    if marked.contains(&element) {
+                        return false;
+                    }
+                    if reusable(element) {
+                        return true;
+                    }
+                }
+                current = layout.boxes[ancestor].parent;
+            }
+            true
+        });
+        let mut dead = vec![false; layout.boxes.len()];
+        let mut detached = HashMap::new();
+        for &(_, index) in &roots {
+            let mut stack = vec![index];
+            while let Some(current) = stack.pop() {
+                dead[current] = true;
+                for &child in &layout.boxes[current].children {
+                    match principal_of(child) {
+                        Some(element) if reusable(element) => {
+                            detached.insert(element, child);
+                        }
+                        _ => stack.push(child),
+                    }
+                }
+            }
+        }
+        Some(Plan {
+            roots,
+            detached,
+            dead,
+        })
+    }
+
+    fn rebuild_changed(
+        &self,
+        mut layout: DocumentLayout,
+        document: NodeId,
+        root: NodeId,
+        key: LayoutKey,
+        sources: &mut Sources<'_>,
+    ) -> Option<DocumentLayout> {
+        let old = layout.key;
+        if (old.fonts, old.font_set, old.viewport) != (key.fonts, key.font_set, key.viewport)
+            || !layout.anchored.is_empty()
+            || layout.boxes.iter().any(|item| {
+                item.drawable.is_canvas()
+                    || item.drawable.is_root()
+                    || (item.out_of_flow && uses_anchors(&item.style))
+            })
+        {
+            return None;
+        }
+        let root_box = *layout.principal.get(&root)?;
+        let (dirty, restyled) = self.changed_elements(&layout, sources)?;
+        let Plan {
+            roots,
+            detached,
+            dead,
+        } = self.plan(&layout, dirty, sources)?;
+        let parents: Vec<Option<usize>> = roots
+            .iter()
+            .map(|&(_, index)| layout.boxes[index].parent)
+            .collect();
+        let slots: HashSet<usize> = roots.iter().map(|&(_, index)| index).collect();
+        let inert = self.anonymous_style(document, &layout.boxes[root_box].style);
+        release(&mut layout, &dead, &slots, &inert);
+        let (fresh, unused) = {
+            let mut builder = Builder::new(
+                self,
+                document,
+                sources.styles,
+                sources.wrappers,
+                sources.generated,
+                &mut layout,
+            );
+            builder.reusable = detached;
+            for &(element, index) in &roots {
+                builder.slot = Some(index);
+                builder.element_box(element);
+                builder.drain();
+                if builder.slot.is_some() {
+                    return None;
+                }
+            }
+            let unused = std::mem::take(&mut builder.reusable);
+            (builder.finish(&mut layout), unused)
+        };
+        for (&(_, index), &parent) in roots.iter().zip(&parents) {
+            layout.boxes[index].parent = parent;
+            if let Some(parent) = parent {
+                layout.boxes[index].context = layout.boxes[parent].style.writing_mode;
+            }
+            let mut current = parent;
+            while let Some(ancestor) = current {
+                layout.boxes[ancestor].cache.clear();
+                current = layout.boxes[ancestor].parent;
+            }
+        }
+        if !unused.is_empty() {
+            let mut dead = vec![false; layout.boxes.len()];
+            let mut stack: Vec<usize> = unused.into_values().collect();
+            while let Some(current) = stack.pop() {
+                dead[current] = true;
+                stack.extend(layout.boxes[current].children.iter().copied());
+            }
+            release(&mut layout, &dead, &HashSet::new(), &inert);
+        }
+        if fresh.iter().any(|&index| {
+            let item = &layout.boxes[index];
+            item.out_of_flow && uses_anchors(&item.style)
+        }) {
+            return None;
+        }
+        self.restyle_boxes(&mut layout, document, &fresh, &restyled, sources);
+        if !roots.is_empty() && layout.boxes.iter().any(|item| is_floating(&item.style)) {
+            for item in &mut layout.boxes {
+                item.cache.clear();
+            }
+        }
+        Some(layout)
+    }
+
+    fn restyle_boxes(
+        &self,
+        layout: &mut DocumentLayout,
+        document: NodeId,
+        fresh: &[usize],
+        restyled: &Restyled,
+        sources: &Sources<'_>,
+    ) {
+        if restyled.is_empty() {
+            return;
+        }
+        let mut built = vec![false; layout.boxes.len()];
+        for &index in fresh {
+            built[index] = true;
+        }
+        let mut swapped = vec![false; layout.boxes.len()];
+        for &(element, which) in restyled {
+            let index = match which {
+                None => layout.principal.get(&element),
+                Some(which) => layout.generated.get(&(element, which)),
+            };
+            let Some(&index) = index.filter(|&&index| !built[index]) else {
+                continue;
+            };
+            let style = match which {
+                None => self.principal_style(
+                    document,
+                    sources.styles[&element].clone(),
+                    layout.boxes[index].kind == Kind::Replaced,
+                ),
+                Some(which) => match &sources.generated[&element][which] {
+                    Some((style, _)) => style.clone(),
+                    None => continue,
+                },
+            };
+            layout.boxes[index].style = style;
+            swapped[index] = true;
+        }
+        for index in 0..layout.boxes.len() {
+            let item = &layout.boxes[index];
+            let element = item.element;
+            let Some(parent) = item.parent.filter(|&parent| swapped[parent]) else {
+                continue;
+            };
+            if built[index]
+                || swapped[index]
+                || layout.boxes[parent].element != element
+                || layout.principal.get(&element) == Some(&index)
+                || (0..3).any(|which| layout.generated.get(&(element, which)) == Some(&index))
+            {
+                continue;
+            }
+            layout.boxes[index].style = self.anonymous_style(document, &layout.boxes[parent].style);
+        }
+    }
+}
+
+type Restyled = HashSet<(NodeId, Option<usize>)>;
+
+struct Plan {
+    roots: Vec<(NodeId, usize)>,
+    detached: HashMap<NodeId, usize>,
+    dead: Vec<bool>,
+}
+
+struct Sources<'a> {
+    styles: &'a mut Styles,
+    generated: &'a mut Generated,
+    wrappers: &'a HashMap<NodeId, TableWrapper>,
+    signatures: &'a HashMap<NodeId, [u64; 2]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    Same,
+    Paint,
+    Layout,
+}
+
+fn style_change(old: &Arc<ComputedValues>, new: &Arc<ComputedValues>) -> Change {
+    if Arc::ptr_eq(old, new) {
+        return Change::Same;
+    }
+    let damage = ServoRestyleDamage::compute_style_difference::<ElementRef<'_>>(old, new).damage;
+    if damage.contains(ServoRestyleDamage::RELAYOUT)
+        || old.writing_mode != new.writing_mode
+        || old.effective_zoom != new.effective_zoom
+    {
+        Change::Layout
+    } else if damage.is_empty() {
+        Change::Same
+    } else {
+        Change::Paint
+    }
+}
+
+fn outer_equal(old: &ComputedValues, new: &ComputedValues) -> bool {
+    let (before, after) = (old.get_box(), new.get_box());
+    before.display == after.display
+        && before.position == after.position
+        && before.float == after.float
+        && vertical_align(old) == vertical_align(new)
+}
+
+fn release(
+    layout: &mut DocumentLayout,
+    dead: &[bool],
+    slots: &HashSet<usize>,
+    inert: &Arc<ComputedValues>,
+) {
+    let gone = |index: usize| dead.get(index).copied().unwrap_or(false);
+    layout.principal.retain(|_, index| !gone(*index));
+    layout.generated.retain(|_, index| !gone(*index));
+    layout.generated_text.retain(|index, _| !gone(*index));
+    let DocumentLayout {
+        inline_roots,
+        text_offsets,
+        ..
+    } = layout;
+    inline_roots.retain(|node, index| {
+        if gone(*index) {
+            text_offsets.remove(node);
+        }
+        !gone(*index)
+    });
+    for (index, _) in dead.iter().enumerate().filter(|&(_, &gone)| gone) {
+        if !slots.contains(&index) {
+            layout.boxes[index] = blank(layout.boxes[index].element, inert.clone());
+            layout.free.push(index);
+        }
     }
 }

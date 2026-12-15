@@ -57,6 +57,7 @@ fn size_containment(style: &ComputedValues) -> Size<bool> {
 }
 
 pub(super) fn to_physical(item: &mut LayoutBox, container_width: f32) {
+    item.layout = item.logical;
     let mode = item.context;
     if !mode.is_vertical() {
         return;
@@ -567,7 +568,9 @@ impl LayoutPartialTree for Pass<'_> {
     }
 
     fn set_unrounded_layout(&mut self, node: taffy::NodeId, layout: &Layout) {
-        self.boxes[box_index(node)].layout = *layout;
+        let item = &mut self.boxes[box_index(node)];
+        item.layout = *layout;
+        item.logical = *layout;
     }
 
     fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
