@@ -406,21 +406,23 @@ const HTMLCanvasElement = {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
     assertNoLayers(R, contextHandles.get(id))
-    if (canvasWidth(id) === 0 || canvasHeight(id) === 0) {
-      return 'data:,'
-    }
-    return `data:image/png;base64,${Buffer.from(pngBytes(id)).toString('base64')}`
+    const bytes = canvasWidth(id) === 0 || canvasHeight(id) === 0 ? null : pngBytes(id)
+    return bytes === null || bytes.length === 0
+      ? 'data:,'
+      : `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`
   },
   toBlob(R: Realm, self: Platform, callback: Function): void {
     const id = idOfSelf(self)
     assertOriginClean(R, contextHandles.get(id))
     assertNoLayers(R, contextHandles.get(id))
-    const empty = canvasWidth(id) === 0 || canvasHeight(id) === 0
-    const bytes = empty ? null : pngBytes(id)
+    const bytes = canvasWidth(id) === 0 || canvasHeight(id) === 0 ? null : pngBytes(id)
     queueTask(
       R,
       () => {
-        const blob = bytes === null ? null : createBlob(R, new HostBlob([Buffer.from(bytes)], { type: 'image/png' }))
+        const blob =
+          bytes === null || bytes.length === 0
+            ? null
+            : createBlob(R, new HostBlob([Buffer.from(bytes)], { type: 'image/png' }))
         try {
           callUserObject(R, callback, 'handleEvent', undefined, [blob])
         } catch (error) {
@@ -813,6 +815,10 @@ const OffscreenCanvas = {
       const bytes = binding.canvasPng(handle)
       if (state.handle === 0) {
         binding.canvasRelease(handle)
+      }
+      if (bytes.length === 0) {
+        reject(domException(R, 'IndexSizeError', 'The canvas has no pixels.'))
+        return
       }
       queueTask(R, () => resolve(createBlob(R, new HostBlob([Buffer.from(bytes)], { type: 'image/png' }))), 0)
     })

@@ -427,21 +427,24 @@ fn release<T>(items: &mut [Option<T>], handle: u32) {
     }
 }
 
-fn clamp_size(value: u32) -> u16 {
+const MAX_AREA: u64 = 1 << 28;
+
+fn clamp_size(width: u32, height: u32) -> (u16, u16) {
+    if u64::from(width) * u64::from(height) > MAX_AREA {
+        return (0, 0);
+    }
     // HACK: vello_cpu rounds drawn areas out to 256-pixel wide tiles and panics when that passes u16::MAX.
-    u16::try_from(value)
-        .unwrap_or(u16::MAX)
-        .min(u16::MAX - u16::MAX % 256)
+    let side = |value: u32| {
+        u16::try_from(value)
+            .unwrap_or(u16::MAX)
+            .min(u16::MAX - u16::MAX % 256)
+    };
+    (side(width), side(height))
 }
 
 impl Canvases {
     pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>, float: bool) -> u32 {
-        let context = Box::new(Context2D::new(
-            clamp_size(width),
-            clamp_size(height),
-            profile,
-            float,
-        ));
+        let context = Box::new(Context2D::new(width, height, profile, float));
         if let Some(index) = self.free_contexts.pop() {
             self.contexts[index as usize - 1] = Some(context);
             return index;
@@ -683,12 +686,7 @@ impl Bitmap {
         flip: bool,
         smoothing: bool,
     ) -> Self {
-        let mut context = Context2D::new(
-            clamp_size(width),
-            clamp_size(height),
-            self.profile.clone(),
-            self.float.is_some(),
-        );
+        let mut context = Context2D::new(width, height, self.profile.clone(), self.float.is_some());
         if flip {
             context.set_transform(Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(height)]));
         }
@@ -721,7 +719,8 @@ fn settings(clear: bool) -> RasterizerSettings {
 }
 
 impl Context2D {
-    fn new(width: u16, height: u16, profile: Arc<Profile>, float: bool) -> Self {
+    fn new(width: u32, height: u32, profile: Arc<Profile>, float: bool) -> Self {
+        let (width, height) = clamp_size(width, height);
         let pixels = usize::from(width) * usize::from(height);
         Self {
             width,
@@ -761,12 +760,7 @@ impl Context2D {
 
     pub fn resize(&mut self, width: u32, height: u32) {
         let opaque = self.opaque;
-        *self = Self::new(
-            clamp_size(width),
-            clamp_size(height),
-            self.profile.clone(),
-            self.float.is_some(),
-        );
+        *self = Self::new(width, height, self.profile.clone(), self.float.is_some());
         if opaque {
             self.set_opaque();
         }
@@ -788,8 +782,8 @@ impl Context2D {
     pub fn reset(&mut self) {
         let opaque = self.opaque;
         *self = Self::new(
-            self.width,
-            self.height,
+            self.width.into(),
+            self.height.into(),
             self.profile.clone(),
             self.float.is_some(),
         );
@@ -1837,6 +1831,9 @@ impl Context2D {
 
     pub fn png(&mut self) -> Vec<u8> {
         let (width, height) = (self.width, self.height);
+        if self.empty() {
+            return Vec::new();
+        }
         if self.float.is_some() {
             let mut float = vec![0.0; usize::from(width) * usize::from(height) * 4];
             let profile = self.profile.clone();
