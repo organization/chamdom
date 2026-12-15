@@ -443,10 +443,13 @@ fn gif(bytes: &[u8]) -> Option<Pixmap> {
     let mut decoder = options.read_info(Cursor::new(bytes)).ok()?;
     let width = usize::from(decoder.width());
     let height = usize::from(decoder.height());
+    if width > MAX_SIDE || height > MAX_SIDE {
+        return None;
+    }
     let mut canvas = vec![0; width * height * 4];
     let frame = decoder.read_next_frame().ok()??;
     let (left, top) = (usize::from(frame.left), usize::from(frame.top));
-    let frame_width = usize::from(frame.width);
+    let frame_width = usize::from(frame.width).max(1);
     for (row, line) in frame.buffer.chunks(frame_width * 4).enumerate() {
         let y = top + row;
         if y >= height {
@@ -468,6 +471,9 @@ fn webp(bytes: &[u8]) -> Option<Bitmap> {
     let icc = decoder.icc_profile().ok().flatten();
     let (width, height) = decoder.dimensions();
     let (width, height) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+    if width > MAX_SIDE || height > MAX_SIDE {
+        return None;
+    }
     let mut buffer = vec![0; decoder.output_buffer_size()?];
     decoder.read_image(&mut buffer).ok()?;
     let colorspace = if decoder.has_alpha() {
