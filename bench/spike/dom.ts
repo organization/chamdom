@@ -1,4 +1,4 @@
-import * as native from 'chamdom/binding.js'
+import * as native from '../../napi/chamdom/binding.js'
 
 const FIELDS = 10
 const PARENT = 0

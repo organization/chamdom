@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,10 +17,12 @@ const currentFile = (): string | undefined => {
   }
 }
 
-const isMusl = (): boolean => {
-  ;(process.report as { excludeNetwork?: boolean }).excludeNetwork = true
-  const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header
-  return header?.glibcVersionRuntime === undefined
+const muslFirst = (): boolean => {
+  try {
+    return readFileSync('/usr/bin/ldd', 'latin1').includes('musl')
+  } catch {
+    return false
+  }
 }
 
 function triples(): string[] {
@@ -30,10 +32,10 @@ function triples(): string[] {
       return ['darwin-universal', `darwin-${arch}`]
     case 'win32':
       return [`win32-${arch}-msvc`, `win32-${arch}-gnu`]
-    case 'linux': {
-      const abi = isMusl() ? 'musl' : 'gnu'
-      return [arch === 'arm' ? `linux-arm-${abi}eabihf` : `linux-${arch}-${abi}`]
-    }
+    case 'linux':
+      return (muslFirst() ? ['musl', 'gnu'] : ['gnu', 'musl']).map((abi) =>
+        arch === 'arm' ? `linux-arm-${abi}eabihf` : `linux-${arch}-${abi}`,
+      )
     case 'android':
       return [arch === 'arm' ? 'android-arm-eabi' : `android-${arch}`]
     default:
@@ -63,7 +65,8 @@ export function loadBinding(): { binding: NativeBinding; target: BindingTarget }
         return []
       }
     })
-    return [...new Set([...(here === undefined ? [] : [dirname(dirname(here))]), ...bases.map(dirname), ...roots])]
+    const local = [here, entry].filter((file) => file !== undefined).map(dirname)
+    return [...new Set([...(here === undefined ? [] : [dirname(dirname(here))]), ...local, ...roots])]
   }
   const find = (files: string[], packages: string[]): NativeBinding | undefined => {
     for (const directory of directories()) {

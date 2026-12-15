@@ -1,22 +1,34 @@
+import { types } from 'node:util'
+
 import { type NativeBinding, loadBinding } from './load-binding.ts'
 
 const { binding: loaded, target } = loadBinding()
 
-const wellFormed = (value: unknown): unknown =>
-  typeof value === 'function'
-    ? (...args: unknown[]) =>
-        Reflect.apply(
-          value,
-          undefined,
-          args.map((arg) => (typeof arg === 'string' ? arg.toWellFormed() : arg)),
-        )
-    : value
+const wellFormed = (value: unknown): unknown => {
+  if (typeof value === 'string') {
+    return value.toWellFormed()
+  }
+  if (Array.isArray(value)) {
+    return value.map(wellFormed)
+  }
+  if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value) && !types.isAnyArrayBuffer(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wellFormed(item)]))
+  }
+  return value
+}
 
 // HACK: emnapi's napi_get_value_string_utf8 joins a lone surrogate with the next code unit; V8 gives U+FFFD.
 export const binding: NativeBinding =
   target === 'native'
     ? loaded
-    : (Object.fromEntries(Object.entries(loaded).map(([name, value]) => [name, wellFormed(value)])) as NativeBinding)
+    : (Object.fromEntries(
+        Object.entries(loaded).map(([name, value]) => [
+          name,
+          typeof value === 'function'
+            ? (...args: unknown[]) => Reflect.apply(value, undefined, args.map(wellFormed))
+            : value,
+        ]),
+      ) as NativeBinding)
 
 export const PARENT = 0
 export const FIRST_CHILD = 1
@@ -42,7 +54,6 @@ export const GROUP_ROOT = 1 << 13
 export const NULL_REGISTRY = 1 << 14
 export const INHERIT_REGISTRY = 1 << 15
 
-export const NS_OTHER = 0
 export const NS_HTML = 1
 export const NS_SVG = 2
 export const NS_MATHML = 3
@@ -118,8 +129,6 @@ export const isHTMLElement = (id: number): boolean => {
   const kind = read(id, KIND)
   return (kind & TYPE_MASK) === ELEMENT_NODE && (kind & NAMESPACE_MASK) >>> NAMESPACE_SHIFT === NS_HTML
 }
-
-export const isElement = (id: number): boolean => nodeType(id) === ELEMENT_NODE
 
 export const isXMLDocument = (document: number): boolean => (read(document, KIND) & XML_DOCUMENT) !== 0
 

@@ -7,7 +7,7 @@ import { domException } from '../errors.ts'
 import { IFACE } from '../generated/ids.ts'
 import { DOCUMENT_NODE, KIND, binding, isXMLDocument, read } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
+import { Platform, bufferKind, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { decode } from '../encoding.ts'
 import { nodeId } from '../wrap.ts'
@@ -564,7 +564,7 @@ function extractBody(R: Realm, body: unknown): { bytes: Uint8Array; type: string
   if (typeof body === 'string') {
     return { bytes: Buffer.from(body, 'utf8'), type: 'text/plain;charset=UTF-8' }
   }
-  if (body instanceof ArrayBuffer || (typeof body === 'object' && 'byteLength' in body && ArrayBuffer.isView(body))) {
+  if (bufferKind(body) !== undefined) {
     const view = ArrayBuffer.isView(body) ? body : new Uint8Array(body as ArrayBuffer)
     return { bytes: new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)), type: null }
   }
