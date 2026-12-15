@@ -746,7 +746,6 @@ impl<'a> TElement for ElementRef<'a> {
     }
 }
 
-/// <https://html.spec.whatwg.org/multipage/#rules-for-parsing-a-legacy-font-size>
 const SVG_PRESENTATION: &[&str] = &[
     "alignment-baseline",
     "baseline-shift",

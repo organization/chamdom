@@ -139,10 +139,6 @@ impl Tree {
         root
     }
 
-    pub fn set_shadow_declarative(&mut self, root: NodeId, declarative: bool) {
-        self.store.shadow_record_mut(root).declarative = declarative;
-    }
-
     pub fn shadow_including_inclusive_descendants(&self, node: NodeId) -> Vec<NodeId> {
         let mut nodes = Vec::new();
         let mut stack = vec![node];

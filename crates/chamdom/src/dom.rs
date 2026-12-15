@@ -137,14 +137,6 @@ impl Tree {
         element
     }
 
-    pub fn create_html_element(&mut self, document: NodeId, local: &str) -> NodeId {
-        self.create_element(
-            document,
-            QualName::new(None, ns!(html), LocalName::from(local)),
-            Vec::new(),
-        )
-    }
-
     pub(crate) fn template_owner(&mut self, document: NodeId) -> NodeId {
         if let Some(owner) = self.document(document).template_owner {
             return owner;
@@ -416,38 +408,13 @@ impl Tree {
         Ok(())
     }
 
-    pub fn append_child(&mut self, parent: NodeId, node: NodeId) -> Result<(), DomError> {
-        self.insert_before(parent, node, None)
-    }
-
     pub fn replace_child(
         &mut self,
         parent: NodeId,
         node: NodeId,
         child: NodeId,
     ) -> Result<(), DomError> {
-        use NodeType::{Document, DocumentFragment, DocumentType, Element, Text};
-        let parent_type = self.node_type(parent);
-        if !matches!(parent_type, Document | DocumentFragment | Element)
-            || self.is_host_including_inclusive_ancestor(node, parent)
-        {
-            return Err(DomError::HierarchyRequest);
-        }
-        if self.parent(child) != Some(parent) {
-            return Err(DomError::NotFound);
-        }
-        let node_type = self.node_type(node);
-        if node_type == Document
-            || (matches!(node_type, Text | NodeType::CDataSection) && parent_type == Document)
-            || (node_type == DocumentType && parent_type != Document)
-        {
-            return Err(DomError::HierarchyRequest);
-        }
-        if parent_type == Document
-            && !self.document_accepts(parent, node, Some(child), |other| other == child)
-        {
-            return Err(DomError::HierarchyRequest);
-        }
+        self.insertion_validity(node, parent, Some(child), |other| other == child)?;
         let mut reference = self.next_sibling(child);
         if reference == Some(node) {
             reference = self.next_sibling(node);
@@ -701,22 +668,7 @@ impl Tree {
             || self.last_child(parent),
             |child| self.previous_sibling(child),
         );
-        self.store.set_link(node, Field::Parent, Some(parent));
-        self.store.set_link(node, Field::PreviousSibling, previous);
-        self.store.set_link(node, Field::NextSibling, child);
-        match previous {
-            Some(previous) => self
-                .store
-                .set_link(previous, Field::NextSibling, Some(node)),
-            None => self.store.set_link(parent, Field::FirstChild, Some(node)),
-        }
-        match child {
-            Some(child) => self
-                .store
-                .set_link(child, Field::PreviousSibling, Some(node)),
-            None => self.store.set_link(parent, Field::LastChild, Some(node)),
-        }
-        self.store.bump_tree_version(parent);
+        self.link(node, parent, previous, child);
         if self.is_connected(parent) {
             self.set_connected(node, true);
         }
@@ -745,18 +697,7 @@ impl Tree {
                 ]);
             }
         }
-        match previous {
-            Some(previous) => self.store.set_link(previous, Field::NextSibling, next),
-            None => self.store.set_link(parent, Field::FirstChild, next),
-        }
-        match next {
-            Some(next) => self.store.set_link(next, Field::PreviousSibling, previous),
-            None => self.store.set_link(parent, Field::LastChild, previous),
-        }
-        self.store.set_link(node, Field::Parent, None);
-        self.store.set_link(node, Field::PreviousSibling, None);
-        self.store.set_link(node, Field::NextSibling, None);
-        self.store.bump_tree_version(parent);
+        self.unlink(node, parent);
         if self.is_connected(node) {
             self.set_connected(node, false);
         }
