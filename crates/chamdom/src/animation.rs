@@ -2945,8 +2945,7 @@ impl Tree {
             let guard = self.store.style_lock.read();
             let documents: HashSet<NodeId> = self
                 .sheets
-                .iter()
-                .flatten()
+                .values()
                 .filter(|record| {
                     rules_may_animate(
                         record
