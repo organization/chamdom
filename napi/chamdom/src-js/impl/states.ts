@@ -16,7 +16,7 @@ import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import { flatParent as flatTreeParent, isPopoverOpen, showingPopovers } from './popover.ts'
 import { inTopLayer } from './top-layer.ts'
 import { interestParticipants, isInterestSource, isInterestTarget } from './interest.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, parentOrHost, rootOf } from './tree.ts'
+import { firstChildOf, forEachDescendant, isShadowRootId, kindOf, parentOf, parentOrHost, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
@@ -102,7 +102,7 @@ export function noteStateChange(): void {
 function changesStates(node: number, parent: number): boolean {
   if (
     kindOf(node) === ELEMENT_NODE &&
-    (binding.matches(node, STATEFUL) === 1 || binding.querySelector(node, STATEFUL) > 0)
+    (binding.matches(node, STATEFUL) === 1 || (firstChildOf(node) !== 0 && binding.querySelector(node, STATEFUL) > 0))
   ) {
     return true
   }
