@@ -6,6 +6,7 @@ pub(crate) mod paint;
 mod table;
 mod text_style;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -55,7 +56,9 @@ pub(crate) use self::fonts::PrimaryMetrics;
 use self::fonts::TextContext;
 use self::paint::Drawable;
 use self::table::TableWrapper;
-use self::text_style::{alignment, text_style, vertical_align, white_space_collapse};
+use self::text_style::{
+    alignment, text_style, transform_text, vertical_align, white_space_collapse,
+};
 use crate::element::ElementRecord;
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
@@ -2865,7 +2868,7 @@ impl Builder<'_> {
         let layout = with_text(self.font_set(), |fonts, layout| {
             let mut builder = layout.tree_builder(fonts, 1.0, true, &text_style(brush, &style));
             builder.set_base_direction(base_direction(&style));
-            builder.push_text(text);
+            builder.push_text(&transform_text(text, &style));
             let mut layout = TextLayout::new();
             builder.build_into(&mut layout);
             layout
@@ -3138,8 +3141,15 @@ impl Builder<'_> {
                 if !data.is_empty() {
                     self.after_space = data.ends_with(is_white_space);
                 }
+                let style = self
+                    .tree
+                    .parent(text)
+                    .and_then(|parent| self.styles.get(&parent));
                 builder.push_style_modification_span(&[StyleProperty::Brush(text.get())]);
-                self.text_offsets.insert(text, push_mapped(builder, data));
+                self.text_offsets.insert(
+                    text,
+                    push_mapped(builder, data, style.map(|style| &**style)),
+                );
                 builder.pop_style_span();
             }
             Item::Generated(element, which) => {
@@ -3155,7 +3165,7 @@ impl Builder<'_> {
                     }
                     builder.push_style_span(text_style(element.get(), &style));
                     let start = builder.text().len();
-                    builder.push_text(&text);
+                    builder.push_text(&transform_text(&text, &style));
                     let end = builder.text().len();
                     self.generated_text
                         .entry(root)
@@ -3219,7 +3229,11 @@ fn inline_box(child: usize, out_of_flow: bool, style: &ComputedValues) -> Inline
     }
 }
 
-fn push_mapped(builder: &mut parley::TreeBuilder<'_, u32>, text: &str) -> Vec<[usize; 3]> {
+fn push_mapped(
+    builder: &mut parley::TreeBuilder<'_, u32>,
+    text: &str,
+    style: Option<&ComputedValues>,
+) -> Vec<[usize; 3]> {
     let mut offsets = Vec::new();
     let mut start = 0;
     while let Some(first) = text[start..].chars().next() {
@@ -3227,11 +3241,14 @@ fn push_mapped(builder: &mut parley::TreeBuilder<'_, u32>, text: &str) -> Vec<[u
         let end = text[start..]
             .find(|character| is_white_space(character) != white)
             .map_or(text.len(), |length| start + length);
+        let chunk = style.map_or(Cow::Borrowed(&text[start..end]), |style| {
+            transform_text(&text[start..end], style)
+        });
         let before = builder.text().len();
-        builder.push_text(&text[start..end]);
+        builder.push_text(&chunk);
         let after = builder.text().len();
-        let kept = if after - before >= end - start {
-            end - start
+        let kept = if after - before >= chunk.len() {
+            chunk.len()
         } else {
             0
         };
