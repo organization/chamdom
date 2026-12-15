@@ -174,14 +174,7 @@ import {
   computedStyle,
   inlineStyle,
 } from './style.ts'
-import {
-  adoptedSheets,
-  cssomImplementations,
-  forgetSheets,
-  ownerSheet,
-  setAdoptedSheets,
-  styleSheets,
-} from './cssom.ts'
+import { adoptedSheets, cssomImplementations, ownerSheet, setAdoptedSheets, styleSheets } from './cssom.ts'
 import {
   activationBehavior,
   cloneControlState,
@@ -1018,7 +1011,6 @@ function releaseDocuments(documents: number[]): void {
     documentStates[id] = undefined
   }
   forgetReleased(released)
-  forgetSheets(documents)
   forgetModal(documents)
   forgetAutofocus(documents)
   forgetPopovers(documents)

@@ -509,7 +509,7 @@ fn wav(bytes: &[u8]) -> Option<MediaInfo> {
             b"data" => data = u64::try_from(size.min(bytes.len() - position - 8)).unwrap_or(0),
             _ => {}
         }
-        position = position.checked_add(8 + size + (size & 1))?;
+        position = position.checked_add(size.checked_add(8 + (size & 1))?)?;
     }
     Some(MediaInfo {
         duration: seconds(data, rate),
