@@ -9,8 +9,8 @@ import { inputValue, labelsOf, textareaValue } from './forms.ts'
 import { isBeingRendered } from './html.ts'
 import { asciiLowercase } from './node.ts'
 import { popoverType } from './popover.ts'
-import { findSlottables, hasShadowRoots, isSlot, refreshSlots, resolveReferenceTarget, shadowHost } from './shadow.ts'
-import { childrenOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
+import { findSlottables, hasShadowRoots, isSlot, refreshSlots, resolveReferenceTarget } from './shadow.ts'
+import { childrenOf, kindOf, parentOrHost } from './tree.ts'
 
 const ROLES = new Set([
   'alert',
@@ -232,14 +232,9 @@ const isHTML = (id: number, ...names: string[]): boolean =>
 
 const hasAttribute = (id: number, name: string): boolean => getAttributeValue(id, name) !== null
 
-function flatParent(id: number): number {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? shadowHost(parent) : parent
-}
-
 function ancestorElements(id: number): number[] {
   const result: number[] = []
-  for (let node = flatParent(id); node !== 0 && kindOf(node) === ELEMENT_NODE; node = flatParent(node)) {
+  for (let node = parentOrHost(id); node !== 0 && kindOf(node) === ELEMENT_NODE; node = parentOrHost(node)) {
     result.push(node)
   }
   return result
@@ -287,7 +282,7 @@ function implicitRole(id: number): string {
       return (role === 'textbox' || role === 'searchbox') && hasAttribute(id, 'list') ? 'combobox' : role
     }
     case 'li':
-      return isHTML(flatParent(id), 'ol', 'ul', 'menu') ? 'listitem' : 'generic'
+      return isHTML(parentOrHost(id), 'ol', 'ul', 'menu') ? 'listitem' : 'generic'
     case 'section':
       return hasExplicitName(id) ? 'region' : 'generic'
     case 'select': {

@@ -538,8 +538,8 @@ export function noteDrawableChange(R: Realm): void {
   if (drawableCanvases.size === 0) {
     return
   }
-  const top = topRealm(R)
-  if (hasDrawableCanvases(R) || [...drawableCanvases.keys()].some((realm) => topRealm(realm) === top)) {
+  const top = topOpenRealm(R)
+  if (hasDrawableCanvases(R) || [...drawableCanvases.keys()].some((realm) => topOpenRealm(realm) === top)) {
     scheduleRendering(top)
   }
 }
@@ -554,7 +554,7 @@ interface PaintEvent {
 
 const isClosed = (R: Realm): boolean => R.window === undefined || EventTargetStateImpl.state(R.window).closed === true
 
-function topRealm(R: Realm): Realm {
+function topOpenRealm(R: Realm): Realm {
   let top = R
   while (top.frame !== undefined && !isClosed(top.frame.parent)) {
     top = top.frame.parent
@@ -571,7 +571,7 @@ function frameDepth(R: Realm): number {
 }
 
 export function paintCanvases(R: Realm): void {
-  const top = topRealm(R)
+  const top = topOpenRealm(R)
   if (top !== R) {
     if (hasDrawableCanvases(R)) {
       scheduleRendering(top)
@@ -579,7 +579,7 @@ export function paintCanvases(R: Realm): void {
     return
   }
   const realms = [...drawableCanvases.keys()]
-    .filter((realm) => !isClosed(realm) && topRealm(realm) === R)
+    .filter((realm) => !isClosed(realm) && topOpenRealm(realm) === R)
     .sort((a, b) => frameDepth(b) - frameDepth(a))
   const events: PaintEvent[] = []
   const repainted = new Set<number>()
@@ -686,7 +686,7 @@ function paintRealm(R: Realm, repainted: Set<number>, events: PaintEvent[]): voi
     state.requested = false
   }
   if (waiting) {
-    scheduleRendering(topRealm(R))
+    scheduleRendering(topOpenRealm(R))
   }
 }
 

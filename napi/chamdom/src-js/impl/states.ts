@@ -16,7 +16,7 @@ import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import { flatParent as flatTreeParent, isPopoverOpen, showingPopovers } from './popover.ts'
 import { inTopLayer } from './top-layer.ts'
 import { interestParticipants, isInterestSource, isInterestTarget } from './interest.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { forEachDescendant, isShadowRootId, kindOf, parentOf, parentOrHost, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 
 const ACTIVE = 1
@@ -228,11 +228,6 @@ function editability(): (id: number) => boolean {
   }
 }
 
-function flatParent(id: number): number {
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
-
 let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
 let interestTargets = new Set<number>()
@@ -300,7 +295,7 @@ export function syncStates(context: number): void {
     top = rootOf(host)
   }
   const chain = new Set<number>()
-  for (let node = focused; node !== 0; node = flatParent(node)) {
+  for (let node = focused; node !== 0; node = parentOrHost(node)) {
     chain.add(node)
     if (inTopLayer(node)) {
       break

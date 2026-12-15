@@ -45,6 +45,7 @@ import { isBeingRendered } from './impl/html.ts'
 import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts'
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, type FontOptions, createRealm, type Realm } from './realm.ts'
+import { topRealm } from './impl/tree.ts'
 import {
   type CookieStore,
   type NetworkFetcher,
@@ -1007,14 +1008,6 @@ hooks.allowedToNavigate = (source, target) => {
     )
   }
   return target.auxiliary?.navigator === source
-}
-
-function topRealm(R: Realm): Realm {
-  let top = R
-  while (top.frame !== undefined) {
-    top = top.frame.parent
-  }
-  return top
 }
 
 function chooseNavigable(R: Realm, target: string): Realm | null {

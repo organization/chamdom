@@ -14,6 +14,7 @@ import {
   read,
   treeVersion,
 } from '../native.ts'
+import type { Realm } from '../realm.ts'
 
 export const parentOf = (id: number): number => read(id, PARENT)
 export const firstChildOf = (id: number): number => read(id, FIRST_CHILD)
@@ -35,6 +36,11 @@ export function rootOf(id: number): number {
 }
 
 export const shadowHost = (root: number): number => (isShadowRootId(root) ? read(root, NAME) : 0)
+
+export const parentOrHost = (id: number): number => {
+  const parent = read(id, PARENT)
+  return parent !== 0 && isShadowRootId(parent) ? shadowHost(parent) : parent
+}
 
 export function shadowIncludingRoot(id: number): number {
   let root = rootOf(id)
@@ -163,3 +169,5 @@ export function nextElementSiblingOf(id: number): number {
   }
   return 0
 }
+
+export const topRealm = (R: Realm): Realm => (R.frame === undefined ? R : topRealm(R.frame.parent))

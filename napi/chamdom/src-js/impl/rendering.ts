@@ -8,16 +8,7 @@ import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.t
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
-import {
-  boxOverflow,
-  clampScrollers,
-  clientBox,
-  metrics,
-  parentOrHost,
-  rect,
-  viewOf,
-  viewportRect,
-} from './geometry.ts'
+import { boxOverflow, clampScrollers, clientBox, metrics, rect, viewOf, viewportRect } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
 import { svgContentSize } from './svg-layout.ts'
 import { runFullscreenSteps } from './fullscreen.ts'
@@ -25,7 +16,7 @@ import { hooks } from './hooks.ts'
 import { hasDeferredImages, loadVisibleImages } from './image.ts'
 import { documentElementOf } from './node.ts'
 import { syncStates } from './states.ts'
-import { forEachDescendant, kindOf, parentOf } from './tree.ts'
+import { forEachDescendant, kindOf, parentOf, parentOrHost, topRealm } from './tree.ts'
 import { queueTask, reportMediaChanges } from './window.ts'
 import { reportContainerChanges } from './cssom.ts'
 import { animationsWanted, dispatchAnimationEvents, updateAnimations } from './animations.ts'
@@ -687,8 +678,6 @@ const shift = (box: Box, x: number, y: number): Box => ({
   right: box.right + x,
   bottom: box.bottom + y,
 })
-
-const topRealm = (R: Realm): Realm => (R.frame === undefined ? R : topRealm(R.frame.parent))
 
 interface Clip {
   x: boolean

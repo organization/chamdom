@@ -26,14 +26,13 @@ import {
   establishCloseWatcher,
   flatParent,
   hidePopoversForTopLayer,
-  isShadowIncludingInclusiveAncestor,
   isShowing,
   queueToggleEvent,
   requestCloseWatcher,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
 import { onNodesFreed } from './release.ts'
-import { forEachDescendant, kindOf, rootOf } from './tree.ts'
+import { forEachDescendant, isShadowIncludingInclusiveAncestor, kindOf, rootOf } from './tree.ts'
 import { addToTopLayer, removeFromTopLayer, topLayerOf } from './top-layer.ts'
 
 interface DialogState {
