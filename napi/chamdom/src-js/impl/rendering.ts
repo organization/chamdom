@@ -279,9 +279,12 @@ function finishRendering(R: Realm, rendering: Rendering, time: number): void {
   if (closed(R)) {
     return
   }
-  const frames = [...rendering.frames.values()]
-  rendering.frames.clear()
-  for (const callback of frames) {
+  for (const id of [...rendering.frames.keys()]) {
+    const callback = rendering.frames.get(id)
+    if (callback === undefined) {
+      continue
+    }
+    rendering.frames.delete(id)
     try {
       Reflect.apply(callback, undefined, [time])
     } catch (error) {
