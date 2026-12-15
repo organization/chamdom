@@ -1,4 +1,4 @@
-import { IFACE } from './generated/ids.ts'
+import { IFACE, PARENT as PARENT_INTERFACE } from './generated/ids.ts'
 import { htmlInterface, svgInterface } from './impl/html-elements.ts'
 import {
   CDATA_SECTION_NODE,
@@ -505,25 +505,14 @@ function createWrapper(id: number): object {
   const R = realmOfNode(id)
   let iface = interfaceOf(id, kind)
   while (R.classes[iface] === undefined) {
-    iface = parentInterface(iface)
+    iface = PARENT_INTERFACE[iface]
   }
   const object = create(R, iface, NodeImpl, [id])
   registerWrapper(id, object)
   return object
 }
 
-const parentInterface = (iface: number): number => {
-  if (iface >= IFACE.HTMLElement && iface !== IFACE.HTMLElement) {
-    return IFACE.HTMLElement
-  }
-  return IFACE.Element
-}
-
 export const nodeId = (value: object): number => {
   const target = Platform.unwrap(value)
   return target !== null && NodeImpl.isNode(target) ? NodeImpl.id(target) : 0
 }
-
-export const idOf = (self: Platform): number => NodeImpl.id(self as NodeImpl)
-
-export const wrapSelf = (self: Platform): object => peekWrapper(NodeImpl.id(self as NodeImpl)) ?? self
