@@ -559,6 +559,7 @@ struct Painter<'a> {
     missing: Vec<String>,
     canvases: Vec<NodeId>,
     propagated: Option<usize>,
+    references: Vec<NodeId>,
 }
 
 impl<'a> Painter<'a> {
@@ -1136,33 +1137,23 @@ impl<'a> Painter<'a> {
             clip: Some(area.to_path(0.1)),
             alpha: 1.0,
         });
-        self.svg_children(root, transform * base, viewport, 0);
+        self.svg_children(root, transform * base, viewport);
         self.items.push(Item::Pop);
     }
 
-    fn svg_children(
-        &mut self,
-        parent: NodeId,
-        transform: Affine,
-        viewport: (f64, f64),
-        depth: usize,
-    ) {
-        if depth > 64 {
+    fn svg_children(&mut self, parent: NodeId, transform: Affine, viewport: (f64, f64)) {
+        if self.references.len() > 64 {
             return;
         }
+        self.references.push(parent);
         let children: Vec<NodeId> = self.tree.children(parent).collect();
         for child in children {
-            self.svg_element(child, transform, viewport, depth);
+            self.svg_element(child, transform, viewport);
         }
+        self.references.pop();
     }
 
-    fn svg_element(
-        &mut self,
-        child: NodeId,
-        transform: Affine,
-        viewport: (f64, f64),
-        depth: usize,
-    ) {
+    fn svg_element(&mut self, child: NodeId, transform: Affine, viewport: (f64, f64)) {
         let tree = self.tree;
         let Some(record) = tree.element(child) else {
             return;
@@ -1200,21 +1191,23 @@ impl<'a> Painter<'a> {
             crate::canvas::svg::length(attributes.get(key), basis).unwrap_or(0.0)
         };
         match name.as_str() {
-            "g" | "a" | "switch" => self.svg_children(child, local, viewport, depth + 1),
+            "g" | "a" | "switch" => self.svg_children(child, local, viewport),
             "svg" => {
                 let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
-                self.svg_children(child, local * offset, viewport, depth + 1);
+                self.svg_children(child, local * offset, viewport);
             }
             "use" => {
                 let offset = Affine::translate((value("x", viewport.0), value("y", viewport.1)));
-                if depth < 16
+                self.references.push(child);
+                if self.references.len() < 16
                     && let Some(target) = attributes
                         .get("href")
                         .and_then(|href| self.svg_reference(child, href))
-                    && target != child
+                    && !self.references.contains(&target)
                 {
-                    self.svg_element(target, local * offset, viewport, depth + 1);
+                    self.svg_element(target, local * offset, viewport);
                 }
+                self.references.pop();
             }
             "image" => {
                 if style.get_inherited_box().visibility == Visibility::Visible
@@ -1245,7 +1238,7 @@ impl<'a> Painter<'a> {
                 if style.get_inherited_box().visibility == Visibility::Visible
                     && let Some(path) = crate::canvas::svg::shape(&name, &attributes, viewport)
                 {
-                    self.svg_shape(child, &style, &path, local, viewport, depth);
+                    self.svg_shape(child, &style, &path, local, viewport);
                 }
             }
         }
@@ -1260,13 +1253,12 @@ impl<'a> Painter<'a> {
         url: &str,
         bounds: Rect,
         viewport: (f64, f64),
-        depth: usize,
     ) -> Option<(Rect, Vec<Item>)> {
-        if depth > 16 {
-            return None;
-        }
         let tree = self.tree;
         let element = self.svg_reference(from, url)?;
+        if self.references.len() > 16 || self.references.contains(&element) {
+            return None;
+        }
         let root = self.layout.boxes[self.root].element;
         if !tree
             .inclusive_ancestors(element)
@@ -1328,7 +1320,7 @@ impl<'a> Painter<'a> {
                 None => Affine::IDENTITY,
             };
         let saved = std::mem::take(&mut self.items);
-        self.svg_children(element, content, viewport, depth + 1);
+        self.svg_children(element, content, viewport);
         let items = std::mem::replace(&mut self.items, saved);
         Some((Rect::new(x, y, x + width, y + height), items))
     }
@@ -1466,7 +1458,6 @@ impl<'a> Painter<'a> {
         path: &BezPath,
         transform: Affine,
         viewport: (f64, f64),
-        depth: usize,
     ) {
         use style::values::generics::svg::{SVGLength, SVGOpacity, SVGPaintKind};
         let svg = style.get_inherited_svg();
@@ -1477,7 +1468,7 @@ impl<'a> Painter<'a> {
         if let SVGPaintKind::PaintServer(url) = &svg.fill.kind
             && let Some(url) = url.url()
             && let Some((tile, items)) =
-                self.svg_pattern(element, url.as_str(), path.bounding_box(), viewport, depth)
+                self.svg_pattern(element, url.as_str(), path.bounding_box(), viewport)
         {
             self.items.push(Item::Pattern {
                 transform,
@@ -1590,6 +1581,7 @@ impl<'a> Painter<'a> {
             missing: std::mem::take(&mut self.missing),
             canvases: std::mem::take(&mut self.canvases),
             propagated,
+            references: Vec::new(),
         };
         nested.context(root, transform * Affine::translate((area.x0, area.y0)));
         self.items = nested.items;
@@ -2236,6 +2228,7 @@ impl Tree {
             missing: Vec::new(),
             canvases: Vec::new(),
             propagated: None,
+            references: Vec::new(),
         };
         painter.context(
             index,
