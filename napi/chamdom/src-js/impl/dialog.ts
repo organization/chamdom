@@ -32,7 +32,7 @@ import {
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
 import { onNodesFreed } from './release.ts'
-import { forEachDescendant, isShadowIncludingInclusiveAncestor, kindOf, rootOf } from './tree.ts'
+import { firstChildOf, forEachDescendant, isShadowIncludingInclusiveAncestor, kindOf, rootOf } from './tree.ts'
 import { addToTopLayer, removeFromTopLayer, topLayerOf } from './top-layer.ts'
 
 interface DialogState {
@@ -411,7 +411,10 @@ export function noteMarkup(html: string): void {
 }
 
 export function noteInsertedNode(node: number): void {
-  if (kindOf(node) === ELEMENT_NODE) {
+  if (
+    kindOf(node) === ELEMENT_NODE &&
+    (firstChildOf(node) !== 0 || connected(node) || isDialog(node) || isDetails(node))
+  ) {
     pendingInserted.push(node)
   }
 }
@@ -453,8 +456,10 @@ function forEachShadowIncludingInclusiveDescendant(node: number, visit: (id: num
 let unprocessedDetails = new Set<number>()
 
 export function runInsertionSteps(): void {
-  for (const id of pendingRemoved.splice(0)) {
-    removingSteps(id)
+  if (pendingRemoved.length !== 0) {
+    for (const id of pendingRemoved.splice(0)) {
+      removingSteps(id)
+    }
   }
   if (modal.size !== 0 || openDialogs.size !== 0) {
     for (const id of listedDialogs()) {
@@ -477,7 +482,7 @@ export function runInsertionSteps(): void {
       if (isDialog(id) || isDetails(id)) {
         inserted.push(id)
       }
-      if (kindOf(id) === ELEMENT_NODE && getAttributeValue(id, 'autofocus') !== null && connected(id)) {
+      if (kindOf(id) === ELEMENT_NODE && connected(id) && getAttributeValue(id, 'autofocus') !== null) {
         autofocusInserted(id)
       }
       return true

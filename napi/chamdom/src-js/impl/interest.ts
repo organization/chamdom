@@ -44,6 +44,9 @@ export const interestSources = new Map<number, number>()
 const designated = new Map<number, number>()
 
 onNodesFreed((ids) => {
+  if (interests.size === 0 && interestSources.size === 0 && designated.size === 0) {
+    return
+  }
   for (const id of Array.from(ids)) {
     interests.delete(id)
     interestSources.delete(id)

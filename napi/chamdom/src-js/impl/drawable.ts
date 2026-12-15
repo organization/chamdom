@@ -691,6 +691,9 @@ function paintRealm(R: Realm, repainted: Set<number>, events: PaintEvent[]): voi
 }
 
 onNodesFreed((ids) => {
+  if (drawableCanvases.size === 0 && paintStates.size === 0 && transforms.size === 0) {
+    return
+  }
   for (let index = 0; index < ids.length; index++) {
     const id = ids[index]
     for (const canvases of drawableCanvases.values()) {

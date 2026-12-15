@@ -1,7 +1,6 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer'
 import { readFile, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads'
 
 import { domException } from '../errors.ts'
 import { IFACE } from '../generated/ids.ts'
@@ -281,6 +280,7 @@ function fetchHopSync(R: Realm, url: string, hop: ResourceRequest): StreamedReso
   const headers = { ...hop.headers }
   requestCookies(cookies, url, headers)
   const flag = new Int32Array(new SharedArrayBuffer(4))
+  const { MessageChannel, Worker, receiveMessageOnPort } = process.getBuiltinModule('node:worker_threads')
   const { port1, port2 } = new MessageChannel()
   const worker = new Worker(SYNC_FETCH, {
     eval: true,

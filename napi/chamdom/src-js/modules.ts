@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 
 import { baseURL } from './impl/document.ts'
@@ -433,7 +432,7 @@ function matchesIntegrity(body: Uint8Array, metadata: string): boolean {
   }
   const strongest = Math.max(...parsed.map(([algorithm]) => STRENGTH.indexOf(algorithm)))
   const algorithm = STRENGTH[strongest]
-  const actual = createHash(algorithm).update(body).digest('base64')
+  const actual = process.getBuiltinModule('node:crypto').createHash(algorithm).update(body).digest('base64')
   return parsed.some(([candidate, digest]) => candidate === algorithm && digest === actual)
 }
 

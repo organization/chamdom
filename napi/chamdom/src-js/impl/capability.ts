@@ -104,6 +104,9 @@ export function capabilityConnected(id: number): void {
 }
 
 export function forgetCapabilities(ids: Iterable<number>): void {
+  if (capabilities.size === 0) {
+    return
+  }
   for (const id of ids) {
     capabilities.delete(id)
   }

@@ -856,6 +856,7 @@ function emitInterface(iface: Interface): string {
   }
   lines.push(`  C[${iface.index}] = X`)
   lines.push('  const P = X.prototype')
+  lines.push('  $dictionaryMode(P)')
   if (iface.name === 'DOMException') {
     lines.push('  Object.setPrototypeOf(P, Error.prototype)')
   }
@@ -863,6 +864,7 @@ function emitInterface(iface: Interface): string {
   const target = global ? 'G' : 'P'
   if (global) {
     lines.push('  const G = R.globalDescriptors = {}')
+    lines.push('  $dictionaryMode(G)')
   }
   const unforgeable: string[] = []
   const unscopable: string[] = []

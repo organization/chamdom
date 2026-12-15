@@ -380,7 +380,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   if (namespace === null && localName === 'style') {
     noteStyleAttribute(id, value)
   }
-  if (R.window !== undefined && renderingWanted(R)) {
+  if (R.window !== undefined && (read(id, KIND) & CONNECTED) !== 0 && renderingWanted(R)) {
     scheduleRendering(R)
   }
   if (
@@ -462,7 +462,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
 Object.assign(implementations.Element, ShadowElement)
 Object.assign(implementations.Text, ShadowText)
 
-hooks.afterMutation = (R) => {
+hooks.afterMutation = (R, connected = true) => {
   syncFormAssociated()
   runInsertionSteps()
   removeDisconnectedFullscreen()
@@ -479,7 +479,7 @@ hooks.afterMutation = (R) => {
       focusFixup(document, focused)
     }
   }
-  if (R.window !== undefined && renderingWanted(R)) {
+  if (R.window !== undefined && connected && renderingWanted(R)) {
     scheduleRendering(R)
   }
 }

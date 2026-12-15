@@ -1,5 +1,5 @@
 import { check, domException } from '../errors.ts'
-import { binding, elementLocalName, isHTMLElement } from '../native.ts'
+import { binding, elementLocalName, isConnected, isHTMLElement } from '../native.ts'
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
@@ -17,14 +17,17 @@ const watchMedia = (parent: number): void => {
   }
 }
 
-const after = (R: Realm): void => {
+const after = (R: Realm, target = 0): void => {
   processMutationLog()
-  hooks.afterMutation(R)
+  hooks.afterMutation(R, target === 0 || isConnected(target))
 }
 
 export const instructionAttributes = new Map<number, Map<string, string>>()
 
 export function forgetInstructionAttributes(ids: Iterable<number>): void {
+  if (instructionAttributes.size === 0) {
+    return
+  }
   for (const id of ids) {
     instructionAttributes.delete(id)
   }
@@ -36,14 +39,14 @@ export const mutations = {
     noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, child))
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   append(R: Realm, node: number, parent: number): void {
     watchMedia(parent)
     noteRemoval(parentOf(node))
     check(R, binding.insertBefore(parent, node, 0))
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
     check(R, binding.ensurePreInsertValidity(node, parent, child))
@@ -55,21 +58,21 @@ export const mutations = {
     noteRemoval(parent, node === 0 ? 0 : parentOf(node))
     binding.replaceAll(parent, node)
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
     watchMedia(parent)
     noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
     watchMedia(parent)
     noteRemoval(parent, parentOf(node))
     check(R, binding.replaceChild(parent, node, child))
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   move(R: Realm, node: number, parent: number, child: number): void {
     if (node === 0) {
@@ -78,20 +81,20 @@ export const mutations = {
     watchMedia(parent)
     check(R, binding.moveBefore(parent, node, child))
     regroup(node, parent)
-    after(R)
+    after(R, parent)
   },
   remove(R: Realm, id: number): void {
     const parent = parentOf(id)
     if (parent !== 0) {
       noteRemoval(parent)
       check(R, binding.removeChild(parent, id))
-      after(R)
+      after(R, parent)
     }
   },
   replaceAllWithText(R: Realm, id: number, text: string): void {
     noteRemoval(id)
     binding.setTextContent(id, text)
-    after(R)
+    after(R, id)
   },
   setInnerHTML(R: Realm, id: number, html: string, fragment = 0): void {
     const registry = fragmentRegistry(id)
@@ -106,7 +109,7 @@ export const mutations = {
     }
     parsedWithRegistry(id, registry)
     parsed(id)
-    after(R)
+    after(R, id)
   },
   parseFragment(
     context: number,
@@ -180,7 +183,7 @@ export const mutations = {
     if (parent !== 0) {
       check(R, binding.insertBefore(parent, created, nextSiblingOf(id)))
       regroup(created, parent)
-      after(R)
+      after(R, parent)
       const index = indexOf(id)
       for (const range of liveRanges(id)) {
         if (range.start === id && range.startOffset > offset) {
