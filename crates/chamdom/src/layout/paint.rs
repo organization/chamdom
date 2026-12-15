@@ -317,7 +317,7 @@ pub(crate) struct Drawables {
     contexts: HashMap<NodeId, (u32, bool)>,
     frames: HashMap<NodeId, (NodeId, bool)>,
     sources: HashMap<NodeId, String>,
-    css_images: HashMap<String, Option<(Bitmap, bool)>>,
+    css_images: HashMap<(NodeId, String), Option<(Bitmap, bool)>>,
     scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
 }
@@ -335,6 +335,7 @@ impl Drawables {
         self.frames
             .retain(|&node, &mut (document, _)| live(node) && live(document));
         self.sources.retain(|&node, _| live(node));
+        self.css_images.retain(|&(document, _), _| live(document));
     }
 
     fn insert(&mut self, snapshot: StdArc<Snapshot>) -> u32 {
@@ -540,6 +541,7 @@ fn fill_rule(svg: &style::properties::style_structs::InheritedSVG) -> Fill {
 
 struct Painter<'a> {
     tree: &'a Tree,
+    document: NodeId,
     layout: &'a DocumentLayout,
     root: usize,
     items: Vec<Item>,
@@ -550,6 +552,13 @@ struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
+    fn css_image(&self, url: &str) -> Option<&'a Option<(Bitmap, bool)>> {
+        self.tree
+            .drawables
+            .css_images
+            .get(&(self.document, url.to_owned()))
+    }
+
     fn scroll_offset(&self, index: usize) -> (f64, f64) {
         let item = &self.layout.boxes[index];
         let document = self.tree.owner_document(item.element);
@@ -728,10 +737,7 @@ impl<'a> Painter<'a> {
         else {
             return false;
         };
-        let image = match url
-            .as_ref()
-            .map(|url| (url, self.tree.drawables.css_images.get(url)))
-        {
+        let image = match url.as_ref().map(|url| (url, self.css_image(url))) {
             Some((_, Some(Some((image, true))))) => Some(image.pixmap.clone()),
             Some((url, None)) => {
                 self.missing.push(url.clone());
@@ -795,7 +801,7 @@ impl<'a> Painter<'a> {
             })
             .collect();
         for url in images.iter().rev() {
-            match self.tree.drawables.css_images.get(url) {
+            match self.css_image(url) {
                 Some(Some((image, true))) => {
                     let image = image.clone();
                     let origin = rect(padding_box(item));
@@ -1543,6 +1549,7 @@ impl<'a> Painter<'a> {
         }
         let mut nested = Painter {
             tree: self.tree,
+            document: self.document,
             layout,
             root,
             items: std::mem::take(&mut self.items),
@@ -1581,7 +1588,7 @@ impl<'a> Painter<'a> {
                 });
             }
         } else if let Some(url) = tree.drawables.sources.get(&element) {
-            match tree.drawables.css_images.get(url) {
+            match self.css_image(url) {
                 Some(Some((image, true))) => self.items.push(Item::Image {
                     transform,
                     rect: area,
@@ -2190,6 +2197,7 @@ impl Tree {
         let origin = item.origin;
         let mut painter = Painter {
             tree: self,
+            document,
             layout,
             root: index,
             items: Vec::new(),
@@ -2342,8 +2350,8 @@ impl Tree {
         };
     }
 
-    pub fn set_css_image(&mut self, url: String, image: Option<(Bitmap, bool)>) {
-        self.drawables.css_images.insert(url, image);
+    pub fn set_css_image(&mut self, document: NodeId, url: String, image: Option<(Bitmap, bool)>) {
+        self.drawables.css_images.insert((document, url), image);
     }
 }
 
