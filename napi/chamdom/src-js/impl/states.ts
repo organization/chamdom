@@ -43,8 +43,8 @@ const INTEREST_SOURCE = 2n ** 62n
 const INTEREST_TARGET = 2n ** 63n
 const READ_WRITE = 16777216
 const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dialog,progress,audio,video'
-const STATEFUL = `${SELECTOR},[contenteditable]`
-const CONTENT_STATES = new Set(['datalist', 'fieldset', 'optgroup', 'option', 'select', 'textarea'])
+const STATEFUL = `${SELECTOR},[contenteditable],link,style`
+const CONTENT_STATES = new Set(['datalist', 'fieldset', 'optgroup', 'option', 'select', 'style', 'textarea'])
 
 const STATE_ATTRIBUTES = new Set([
   'checked',
