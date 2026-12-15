@@ -119,11 +119,16 @@ function flatChildren(id: number): number[] {
 }
 
 function hasKeyboardFocusableDescendant(id: number): boolean {
-  return flatChildren(id).some(
-    (child) =>
-      kindOf(child) === ELEMENT_NODE &&
-      ((isFocusable(child) && tabIndexOf(child) >= 0) || hasKeyboardFocusableDescendant(child)),
-  )
+  return flatChildren(id).some((child) => {
+    if (kindOf(child) !== ELEMENT_NODE) {
+      return false
+    }
+    const focusable = canFocus(child) && tabIndexOf(child) >= 0
+    if (focusable && focusableArea(child)) {
+      return true
+    }
+    return hasKeyboardFocusableDescendant(child) || (focusable && isUserScrollable(child))
+  })
 }
 
 const isFocusableScroller = (id: number): boolean =>
