@@ -9,6 +9,7 @@ import { fire } from './events.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
+import { onRealmReleased } from './release.ts'
 import { indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { afterMicrotasks, documentTimeline, renderingTime, scheduleRendering, timelineState } from './rendering.ts'
 import {
@@ -145,6 +146,11 @@ const dropped = new FinalizationRegistry<{ animation: number; effect: number }>(
 })
 
 const effectDropped = new FinalizationRegistry<number>((effect) => binding.effectDrop(effect))
+
+onRealmReleased((R) => {
+  live.delete(R)
+  pendingEvents.delete(R)
+})
 
 const liveOf = (R: Realm): Set<AnimationState> => {
   let set = live.get(R)
@@ -1489,8 +1495,6 @@ function animationsIn(include: (target: number, pseudo: string | null) => boolea
   const result: AnimationState[] = []
   for (const [realm, states] of live) {
     if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
-      live.delete(realm)
-      pendingEvents.delete(realm)
       continue
     }
     for (const state of states) {
@@ -2102,7 +2106,7 @@ export function updateAnimations(R: Realm): boolean {
   if (binding.mayAnimate(document)) {
     flush(document)
   }
-  const states = [...liveOf(R)]
+  const states = [...(live.get(R) ?? [])]
   for (const state of states) {
     if (state.timelineSpec !== null && state.timelineSpec[0] !== 'auto') {
       applyCssTimeline(state)
@@ -2127,7 +2131,7 @@ export function updateAnimations(R: Realm): boolean {
     cssEvents(state)
   }
   removeReplaced(states)
-  const set = liveOf(R)
+  const set = live.get(R) ?? new Set()
   for (const state of states) {
     const finishedTransition = state.kind === CSS_TRANSITION && state.phase === AFTER && playState(state) === 'finished'
     if (
@@ -2140,6 +2144,9 @@ export function updateAnimations(R: Realm): boolean {
     } else if (state.owner === 0 && playState(state) === 'idle' && state.phase === IDLE) {
       set.delete(state)
     }
+  }
+  if (set.size === 0) {
+    live.delete(R)
   }
   if ([...set].some(needsFrames) || (pendingEvents.get(R)?.length ?? 0) > 0) {
     scheduleRendering(R)
@@ -2155,7 +2162,7 @@ const compareEvents = (a: QueuedEvent, b: QueuedEvent): number =>
 
 export function dispatchAnimationEvents(R: Realm, done: () => void): void {
   const queue = pendingEvents.get(R) ?? []
-  pendingEvents.set(R, [])
+  pendingEvents.delete(R)
   queue.sort(compareEvents)
   let index = 0
   const next = (): void => {

@@ -7,6 +7,7 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { isScrollContainer, metrics, scrollPort, scrollingElementOf } from './geometry.ts'
 import { hooks } from './hooks.ts'
+import { onRealmReleased } from './release.ts'
 import { documentElementOf } from './node.ts'
 import { TimelineImpl, type TimelineState, timelineState } from './rendering.ts'
 import { firstChildOf, isShadowRootId, kindOf, nextSiblingOf, parentOf } from './tree.ts'
@@ -59,6 +60,8 @@ const ABSOLUTE: Record<string, number> = {
 const timelines = new Map<Realm, Set<WeakRef<object>>>()
 const cssTimelines = new WeakMap<object, Map<string, object>>()
 let nextKey = 0x80000000
+
+onRealmReleased((R) => timelines.delete(R))
 
 const flatParent = (id: number): number => {
   const parent = parentOf(id)
