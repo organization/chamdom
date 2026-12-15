@@ -56,5 +56,6 @@ Each worker runs in `wpt/worker.ts`:
 
 - Default runs compare outcomes against `wpt/expectations.json`. Running with `--update` rewrites the file, recording only files that do not pass completely.
 - `--engine=jsdom` executes the same test pages in jsdom 30.1.3 against the same server and compares them with `wpt/expectations-jsdom.json`, which `--update` rewrites the same way.
-- CI installs Python 3.12 and runs `dom`, `domparsing` and `html/syntax`.
+- A test gets 10 seconds, or 60 with `<meta name=timeout content=long>`. `--timeout-multiplier=N` multiplies both, the harness's own waits and the watchdog that kills a stuck worker, as wptrunner's option of the same name does.
+- CI installs Python 3.12 and runs `dom`, `domparsing` and `html/syntax` with `--timeout-multiplier=3`. Its runners are slower than the machine the expectations were recorded on, and two `dom/nodes/NodeList-static-length-getter-tampered-*` tests, which read list items through the WebIDL proxy about 250 million times, took over 60 seconds there.
 - `websockets`, recorded on 2026-11-15: 1198 of 1481 subtests pass in 520 files. Without the HTTP/2 variants, `websockets/stream/tentative` (`WebSocketStream`) and the back/forward cache tests, 995 of 1019 pass in 378 files.

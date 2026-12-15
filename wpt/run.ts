@@ -52,6 +52,9 @@ const args = process.argv.slice(2)
 const update = args.includes('--update')
 const verbose = args.includes('--verbose')
 const engine = args.find((arg) => arg.startsWith('--engine='))?.slice('--engine='.length) ?? 'chamdom'
+const multiplier = Number(
+  args.find((arg) => arg.startsWith('--timeout-multiplier='))?.slice('--timeout-multiplier='.length) ?? 1,
+)
 const EXPECTATIONS = fileURLToPath(
   new URL(engine === 'chamdom' ? './expectations.json' : `./expectations-${engine}.json`, import.meta.url),
 )
@@ -159,17 +162,17 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM'] as const) {
 function runBatch(paths: string[]): Promise<void> {
   return new Promise((resolve) => {
     const pending = [...paths]
-    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [engine], {
+    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [engine, String(multiplier)], {
       stdio: ['ignore', 'ignore', verbose ? 'inherit' : 'ignore', 'ipc'],
       execArgv: ['--max-old-space-size=4096'],
       env: workerEnv,
     })
     children.add(child)
-    let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+    let watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000 * multiplier)
     child.on('message', (message: { result?: TestResult; done?: boolean; uncaught?: string; path?: string }) => {
       if (message.uncaught === undefined) {
         clearTimeout(watchdog)
-        watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000)
+        watchdog = setTimeout(() => child.kill('SIGKILL'), 90_000 * multiplier)
       }
       if (message.result !== undefined) {
         results.set(message.result.path, message.result)
