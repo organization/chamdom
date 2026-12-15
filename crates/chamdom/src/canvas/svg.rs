@@ -278,8 +278,8 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
                         * Affine::translate((-values[0], -values[1]))
                 });
             context = Some(Context2D::new(
-                width.ceil() as u16,
-                height.ceil() as u16,
+                width.ceil() as u32,
+                height.ceil() as u32,
                 Profile::srgb(),
                 false,
             ));
