@@ -2631,9 +2631,10 @@ export function setSubmissionValue(id: number, value: string | object | null): v
 }
 
 export function forgetSubmissionValues(ids: Uint32Array): void {
-  if (submissionValues.size !== 0) {
+  if (submissionValues.size !== 0 || selectedCoordinates.size !== 0) {
     for (const id of ids) {
       submissionValues.delete(id)
+      selectedCoordinates.delete(id)
     }
   }
 }

@@ -40,6 +40,7 @@ import {
   setActivated,
   setNavigationStart,
 } from './focus.ts'
+import { attrAssociatedElement, setExplicit } from './aria.ts'
 import { embeddedImplementations } from './embedded.ts'
 import {
   checkRadio,
@@ -69,7 +70,7 @@ import {
   isFullscreen,
   topLevelDocument,
 } from './fullscreen.ts'
-import { isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import { isShadowRootId, kindOf, parentOf } from './tree.ts'
 import { isSelectPicker, optionAccessKey, selectDefaultAction, selectPickerHidden, selectPickerOf } from './picker.ts'
 
 type PopoverType = 'auto' | 'hint' | 'manual'
@@ -120,11 +121,6 @@ interface DocumentPopovers {
 const popovers = new Map<number, PopoverState>()
 const documents = new Map<number, DocumentPopovers>()
 const managers = new WeakMap<Realm, Manager>()
-const explicitElements: Record<string, Map<number, number>> = {
-  popovertarget: new Map(),
-  commandfor: new Map(),
-  interestfor: new Map(),
-}
 const changingTypes = new Map<number, PopoverType | null>()
 
 function popoverState(id: number): PopoverState {
@@ -160,9 +156,6 @@ export function forgetPopovers(ids: Iterable<number>): void {
   for (const id of ids) {
     popovers.delete(id)
     documents.delete(id)
-    explicitElements.popovertarget.delete(id)
-    explicitElements.commandfor.delete(id)
-    explicitElements.interestfor.delete(id)
     topLayerStamps.delete(id)
     interests.delete(id)
     interestSources.delete(id)
@@ -797,21 +790,6 @@ export function hideRemovedPopovers(R: Realm): void {
   }
 }
 
-function associatedElement(id: number, name: string): number {
-  const explicit = explicitElements[name].get(id)
-  if (explicit !== undefined) {
-    const root = rootOf(explicit)
-    for (let scope = rootOf(id); scope !== 0; scope = isShadowRootId(scope) ? rootOf(hooks.shadowHost(scope)) : 0) {
-      if (scope === root && explicit !== root) {
-        return explicit
-      }
-    }
-    return 0
-  }
-  const value = getAttributeValue(id, name)
-  return value === null ? 0 : binding.elementById(rootOf(id), value)
-}
-
 const isButton = (id: number): boolean =>
   isHTMLElement(id) &&
   (elementLocalName(id) === 'button' ||
@@ -821,7 +799,7 @@ function popoverTargetElement(id: number): number {
   if (!isButton(id) || isDisabled(id) || (formOwner(id) !== 0 && isSubmitButton(id))) {
     return 0
   }
-  const popover = resolveReferenceTarget(associatedElement(id, 'popovertarget'))
+  const popover = resolveReferenceTarget(attrAssociatedElement(id, 'popovertarget'))
   return popover !== 0 && popoverType(popover) !== null ? popover : 0
 }
 
@@ -1010,7 +988,7 @@ export function invokerActivation(R: Realm, id: number, eventTarget: number): vo
   if (formOwner(id) !== 0 && !hasButtonState(id)) {
     return
   }
-  const target = elementLocalName(id) === 'button' ? resolveReferenceTarget(associatedElement(id, 'commandfor')) : 0
+  const target = elementLocalName(id) === 'button' ? resolveReferenceTarget(attrAssociatedElement(id, 'commandfor')) : 0
   if (target !== 0) {
     runCommand(R, id, target)
   } else {
@@ -1028,7 +1006,7 @@ function targetPopover(id: number): number {
   if (isDisabled(id)) {
     return 0
   }
-  const target = resolveReferenceTarget(associatedElement(id, 'commandfor'))
+  const target = resolveReferenceTarget(attrAssociatedElement(id, 'commandfor'))
   if (target === 0) {
     return popoverTargetElement(id)
   }
@@ -1540,28 +1518,17 @@ const POPOVER_ELEMENT = {
   },
 }
 
-function setAssociatedElement(R: Realm, id: number, name: string, value: object | null): void {
-  if (value === null) {
-    explicitElements[name].delete(id)
-    removeAttributeValue(R, id, name)
-    return
-  }
-  setAttributeValue(R, id, name, '')
-  explicitElements[name].set(id, nodeId(value))
-}
+const setAssociatedElement = (R: Realm, id: number, name: string, value: object | null): void =>
+  setExplicit(R, id, name, value === null ? null : [value])
 
 const POPOVER_TARGET = {
   get_popoverTargetElement: (_: Realm, self: Platform) =>
-    wrapOrNull(associatedElement(idOfSelf(self), 'popovertarget')),
+    wrapOrNull(attrAssociatedElement(idOfSelf(self), 'popovertarget')),
   set_popoverTargetElement: (R: Realm, self: Platform, value: object | null) =>
     setAssociatedElement(R, idOfSelf(self), 'popovertarget', value),
   get_popoverTargetAction: (_: Realm, self: Platform) => targetAction(idOfSelf(self)),
   set_popoverTargetAction: (R: Realm, self: Platform, value: string) =>
     setAttributeValue(R, idOfSelf(self), 'popovertargetaction', value),
-}
-
-export function elementReferenceChanged(id: number, name: string): void {
-  explicitElements[name]?.delete(id)
 }
 
 interface Interest {
@@ -1607,7 +1574,7 @@ function isInterestInvoker(id: number): boolean {
     : (name === 'a' || name === 'area') && getAttributeValue(id, 'href') !== null
 }
 
-const interestTarget = (id: number): number => resolveReferenceTarget(associatedElement(id, 'interestfor'))
+const interestTarget = (id: number): number => resolveReferenceTarget(attrAssociatedElement(id, 'interestfor'))
 
 const interestReady = (source: number, target: number): boolean =>
   isInterestInvoker(source) &&
@@ -1835,7 +1802,8 @@ export function noteDesignatedElement(R: Realm, document: number, node: number):
 }
 
 const INTEREST_INVOKER = {
-  get_interestForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'interestfor')),
+  get_interestForElement: (_: Realm, self: Platform) =>
+    wrapOrNull(attrAssociatedElement(idOfSelf(self), 'interestfor')),
   set_interestForElement: (R: Realm, self: Platform, value: object | null) =>
     setAssociatedElement(R, idOfSelf(self), 'interestfor', value),
 }
@@ -1853,7 +1821,8 @@ export const popoverImplementations = {
       const command = commandState(idOfSelf(self))
       return command.startsWith('--') ? getAttributeValue(idOfSelf(self), 'command')! : command
     },
-    get_commandForElement: (_: Realm, self: Platform) => wrapOrNull(associatedElement(idOfSelf(self), 'commandfor')),
+    get_commandForElement: (_: Realm, self: Platform) =>
+      wrapOrNull(attrAssociatedElement(idOfSelf(self), 'commandfor')),
     set_commandForElement: (R: Realm, self: Platform, value: object | null) =>
       setAssociatedElement(R, idOfSelf(self), 'commandfor', value),
     ...INTEREST_INVOKER,
