@@ -5,12 +5,10 @@ import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
-import { type FetchedResource, resourceBody } from '../redirects.ts'
 import { canvasGeneration, canvasHeight, canvasWidth, contextState, normalizeRect, offscreenState } from './canvas.ts'
 import { baseURL, originOf } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { createEvent, eventState, fire } from './events.ts'
-import { decodeDataUrl } from './fetch.ts'
 import { metrics } from './geometry.ts'
 import { contentSize } from './image.ts'
 import { type MatrixInit, type MatrixState, createMatrix, fixup, initValues, multiply } from './matrix.ts'
@@ -19,7 +17,8 @@ import { flatParent } from './popover.ts'
 import { enumeratedAttribute } from './reflect.ts'
 import { scheduleRendering } from './rendering.ts'
 import { hooks } from './hooks.ts'
-import { onNodesFreed, onRealmReleased, onWindowClosed } from './release.ts'
+import { onDocumentsReleased, onNodesFreed, onRealmReleased, onWindowClosed } from './release.ts'
+import { loadSubresource } from './subresource.ts'
 import { forEachDescendant, indexOf, isShadowRootId, kindOf, parentOf } from './tree.ts'
 
 interface Snapshot {
@@ -51,7 +50,13 @@ const paintStates = new Map<number, CanvasPaintState>()
 const drawableCanvases = new Map<Realm, Set<number>>()
 const transforms = new Map<number, MatrixState>()
 const released = new FinalizationRegistry<number>((handle) => binding.snapshotRelease(handle))
-const loadingImages = new Set<string>()
+const loadingImages = new Map<number, Set<string>>()
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    loadingImages.delete(document)
+  }
+})
 
 onWindowClosed((R) => drawableCanvases.delete(R))
 onRealmReleased((R) => drawableCanvases.delete(R))
@@ -403,45 +408,28 @@ const eventConstructor =
   (R: Realm, newTarget: Function, type: string, init: Record<string, unknown>): object =>
     createEvent(R, iface, type, init, newTarget)
 
-const originFor = (url: string): string | null => {
-  try {
-    return new URL(url).origin
-  } catch {
-    return null
-  }
-}
-
 function loadCssImages(R: Realm, document: number, urls: string[]): void {
-  const origin = originFor(originOf(document))
+  let loading = loadingImages.get(document)
+  if (loading === undefined) {
+    loading = new Set()
+    loadingImages.set(document, loading)
+  }
   for (const url of urls) {
-    if (loadingImages.has(url)) {
+    if (loading.has(url)) {
       continue
     }
-    const finish = (bytes: Uint8Array | null, clean: boolean): void => {
-      loadingImages.delete(url)
-      const decoded = bytes === null ? [] : binding.imageDecode(bytes)
-      binding.drawableSetCssImage(url, decoded[0] ?? 0, clean)
+    loading.add(url)
+    void loadSubresource(R, url, document).then((resource) => {
+      if (loadingImages.get(document)?.delete(url) !== true || isClosed(R)) {
+        return
+      }
+      const decoded = resource === null ? [] : binding.imageDecode(resource.body)
+      binding.drawableSetCssImage(document, url, decoded[0] ?? 0, resource?.clean ?? false)
       if (decoded[0] !== undefined) {
         binding.imageRelease(decoded[0])
       }
       scheduleRendering(R)
-    }
-    const sameOrigin = (target: string): boolean =>
-      /^(?:data|blob):/i.test(target) || (origin !== null && originFor(target) === origin)
-    loadingImages.add(url)
-    if (url.startsWith('data:')) {
-      finish(decodeDataUrl(url)?.bytes ?? null, true)
-    } else if (R.fetchResource !== undefined) {
-      void R.fetchResource(url, wrap(document), R.requests.signal).then(
-        (result: Uint8Array | FetchedResource | null) => {
-          const urlsSeen = result instanceof Uint8Array || result === null ? [url] : (result.urls ?? [url])
-          finish(resourceBody(result), urlsSeen.every(sameOrigin))
-        },
-        () => finish(null, false),
-      )
-    } else {
-      finish(R.loadBinary?.(url) ?? null, sameOrigin(url))
-    }
+    })
   }
 }
 

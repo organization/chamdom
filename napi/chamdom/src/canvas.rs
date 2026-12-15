@@ -910,10 +910,13 @@ pub fn drawable_set_frame(element: u32, document: u32, clean: bool) {
 }
 
 #[napi(catch_unwind)]
-pub fn drawable_set_css_image(url: String, image: u32, clean: bool) {
+pub fn drawable_set_css_image(document: u32, url: String, image: u32, clean: bool) {
+    let Some(document) = NodeId::new(document) else {
+        return;
+    };
     with(|tree| {
         let bitmap = tree.canvases.shared.image(image);
-        tree.set_css_image(url, bitmap.map(|bitmap| (bitmap, clean)));
+        tree.set_css_image(document, url, bitmap.map(|bitmap| (bitmap, clean)));
     });
 }
 
