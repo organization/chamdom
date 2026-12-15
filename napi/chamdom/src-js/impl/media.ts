@@ -300,6 +300,8 @@ const now = (): number => performance.now()
 
 const endOf = (state: MediaState): number => (Number.isNaN(state.duration) ? 0 : state.duration)
 
+const loops = (state: MediaState): boolean => hasAttribute(state, 'loop') && endOf(state) > 0
+
 const clampPosition = (state: MediaState, position: number): number => Math.min(Math.max(position, 0), endOf(state))
 
 export function currentPosition(state: MediaState): number {
@@ -314,7 +316,7 @@ function endedPlayback(state: MediaState, position = currentPosition(state)): bo
     return false
   }
   if (state.playbackRate >= 0) {
-    return position >= endOf(state) && !hasAttribute(state, 'loop')
+    return position >= endOf(state) && !loops(state)
   }
   return position <= 0
 }
@@ -395,7 +397,7 @@ function tick(R: Realm, state: MediaState): void {
 function reachedEnd(R: Realm, state: MediaState, forwards: boolean): void {
   stopClock(state)
   state.position = forwards ? endOf(state) : 0
-  if (forwards && hasAttribute(state, 'loop')) {
+  if (forwards && loops(state)) {
     seek(R, state, 0)
     return
   }
