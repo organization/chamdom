@@ -1,3 +1,5 @@
+import { types } from 'node:util'
+
 import type { Realm } from './realm.ts'
 
 const proxied = new WeakMap<object, Platform>()
@@ -90,3 +92,24 @@ export function create<T extends Platform>(
   }
   return target
 }
+
+const getter = (prototype: object, key: PropertyKey): ((this: unknown) => unknown) =>
+  Object.getOwnPropertyDescriptor(prototype, key)!.get!
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype) as object
+const typedArrayName = getter(typedArray, Symbol.toStringTag) as (this: unknown) => string | undefined
+const typedArrayBuffer = getter(typedArray, 'buffer')
+const dataViewBuffer = getter(DataView.prototype, 'buffer')
+
+export const bufferKind = (value: unknown): string | undefined =>
+  types.isArrayBuffer(value)
+    ? 'ArrayBuffer'
+    : types.isSharedArrayBuffer(value)
+      ? 'SharedArrayBuffer'
+      : types.isDataView(value)
+        ? 'DataView'
+        : Reflect.apply(typedArrayName, value, [])
+
+export const sharedView = (value: unknown): boolean =>
+  types.isDataView(value)
+    ? types.isSharedArrayBuffer(Reflect.apply(dataViewBuffer, value, []))
+    : types.isTypedArray(value) && types.isSharedArrayBuffer(Reflect.apply(typedArrayBuffer, value, []))
