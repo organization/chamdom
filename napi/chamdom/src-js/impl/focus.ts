@@ -774,7 +774,12 @@ function focusScopes(document: number, elements: number[]) {
   const members = new Map<number, number[]>()
   for (const id of elements) {
     const owner = ownerOf(id)
-    members.set(owner, [...(members.get(owner) ?? []), id])
+    const list = members.get(owner)
+    if (list === undefined) {
+      members.set(owner, [id])
+    } else {
+      list.push(id)
+    }
   }
   const orders = new Map<number, number[]>()
   const membersOf = (owner: number): number[] => members.get(owner) ?? []
