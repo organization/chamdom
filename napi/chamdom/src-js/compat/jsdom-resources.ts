@@ -447,6 +447,8 @@ export function createDispatch(
   }
 }
 
+const requestHops = new WeakMap<AbortSignal, Controller[]>()
+
 export async function send(
   dispatch: Dispatch,
   url: string,
@@ -465,14 +467,21 @@ export async function send(
       : init.body === undefined || init.body === null
         ? null
         : new Uint8Array(await init.body.arrayBuffer())
+  const hops = (signal && requestHops.get(signal)) ?? []
+  if (signal) {
+    requestHops.set(signal, hops)
+  }
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason)
+    let transport: Controller | undefined
+    const abortedHop = (): Controller | undefined => hops.find((hop) => hop !== transport && hop.aborted)
+    const earlier = abortedHop()
+    if (signal?.aborted || earlier !== undefined) {
+      reject(earlier === undefined ? signal!.reason : earlier.reason)
       return
     }
     const parsed = new URL(url)
-    let transport: Controller | undefined
     let open = true
+    let redirect = false
     let sink!: ReadableStreamDefaultController<Uint8Array>
     const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
@@ -480,7 +489,9 @@ export async function send(
       },
       cancel: (reason) => {
         open = false
-        transport?.abort(reason)
+        if (!redirect) {
+          transport?.abort(reason)
+        }
       },
     })
     const onAbort = (): void => transport?.abort(signal!.reason)
@@ -496,14 +507,24 @@ export async function send(
       {
         onRequestStart(controller) {
           transport = controller
-          if (signal?.aborted) {
-            controller.abort(signal.reason)
+          hops.push(controller)
+          const aborted = abortedHop()
+          if (aborted !== undefined || signal?.aborted) {
+            controller.abort(aborted === undefined ? signal!.reason : aborted.reason)
           } else {
             signal?.addEventListener('abort', onAbort, { once: true })
           }
         },
-        onResponseStart: (_, status, headers, statusText) =>
-          resolve({ status, statusText: statusText ?? '', headers, url, body: stream }),
+        onResponseStart(controller, status, headers, statusText) {
+          const aborted = abortedHop()
+          if (aborted === undefined) {
+            redirect = status >= 300 && status < 400 && first(headers.location) !== undefined
+            resolve({ status, statusText: statusText ?? '', headers, url, body: stream })
+          } else {
+            controller.abort(aborted.reason)
+            reject(aborted.reason)
+          }
+        },
         onResponseData(_, chunk) {
           if (open) {
             sink.enqueue(chunk)
@@ -518,7 +539,7 @@ export async function send(
         },
         onResponseError(_, error) {
           signal?.removeEventListener('abort', onAbort)
-          reject(error)
+          reject(abortedHop()?.reason ?? error)
           if (open) {
             open = false
             sink.error(error)

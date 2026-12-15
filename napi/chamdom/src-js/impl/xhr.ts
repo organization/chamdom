@@ -22,6 +22,7 @@ import { onWindowClosed } from './release.ts'
 import { queueTask } from './window.ts'
 import {
   type FetchRequest,
+  type FetchStep,
   type RequestBody,
   type ResourceBody,
   type ResourceRequest,
@@ -312,9 +313,14 @@ function loadSync(R: Realm, request: Request): RawResponse | null {
     })
   }
   const steps = fetchSteps(url.href, networkRequest(request), documentOrigin(R.document))
-  let step = steps.next()
-  while (step.done !== true) {
-    step = steps.next(fetchHopSync(R, ...step.value))
+  let step: IteratorResult<FetchStep, StreamedResource | null>
+  try {
+    step = steps.next()
+    while (step.done !== true) {
+      step = steps.next(fetchHopSync(R, ...step.value))
+    }
+  } catch {
+    return null
   }
   if (step.value === null) {
     return null
