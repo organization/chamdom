@@ -29,6 +29,11 @@ use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, T
 // DRAGOVER bit, so it marks elements whose state JavaScript has pushed.
 pub(crate) const STATE_KNOWN: u64 = ElementState::DRAGOVER.bits();
 
+// HACK: Stylo's invalidation map has no entry for the class prefix selector, so elements tested
+// against one are marked and restyled with their subtree and later siblings when their class
+// changes. Registering the selector in the invalidation map would remove this.
+pub(crate) const CLASS_PREFIX_TESTED: usize = 1 << 20;
+
 static HEADING_OFFSET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingoffset"));
 static HEADING_RESET: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("headingreset"));
 static PSEUDO: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("pseudo"));
@@ -666,7 +671,23 @@ impl Element for ElementRef<'_> {
         matches!(pseudo, PseudoElement::Picker) && self.is_select_picker()
     }
 
-    fn apply_selector_flags(&self, _: ElementSelectorFlags) {}
+    fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
+        let own = flags.for_self();
+        if !own.is_empty() {
+            self.0
+                .selector_flags
+                .fetch_or(own.bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+        let parent = flags.for_parent();
+        if !parent.is_empty()
+            && let Some(parent_element) = self.parent_element()
+        {
+            parent_element
+                .0
+                .selector_flags
+                .fetch_or(parent.bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 
     fn is_link(&self) -> bool {
         ElementRef::is_link(*self)
@@ -690,6 +711,9 @@ impl Element for ElementRef<'_> {
     }
 
     fn has_class_prefix(&self, prefix: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
+        self.0
+            .selector_flags
+            .fetch_or(CLASS_PREFIX_TESTED, std::sync::atomic::Ordering::Relaxed);
         self.0
             .classes()
             .iter()

@@ -186,11 +186,20 @@ impl Tree {
     }
 
     pub fn set_element_state(&mut self, element: NodeId, state: u64) {
-        if let Some(record) = self.store.element(element)
-            && record.state.swap(state | STATE_KNOWN, Relaxed) != state | STATE_KNOWN
+        let state = state | STATE_KNOWN;
+        if self
+            .store
+            .element(element)
+            .is_none_or(|record| record.state.load(Relaxed) == state)
         {
-            self.store.bump_attribute_version(element);
+            return;
         }
+        let tracked = self.will_change_state(element, state);
+        if let Some(record) = self.store.element(element) {
+            record.state.store(state, Relaxed);
+        }
+        self.store.bump_attribute_version(element);
+        self.style_changed(tracked);
     }
 
     pub fn computed_pseudo_style(

@@ -98,7 +98,7 @@ Benchmarks against jsdom, happy-dom and linkedom are in [docs/benchmarks/baselin
 - `:hover` and `:active` follow only trusted pointer input, which the WPT runner sends through its WebDriver stand-in. Events dispatched from scripts, including those from user-event, do not change them.
 - `WebSocket` offers no extensions, so messages are never compressed with permessage-deflate, and it does not connect over HTTP/2.
 - Module scripts need Node's `--experimental-vm-modules` flag. Without it, `<script type=module>` does not run and `import()` rejects.
-- Restyle and relayout redo the whole document instead of the changed parts.
+- Relayout redoes the whole document instead of the changed parts. Restyle covers only the changed parts, except in documents with shadow roots or `:has()` rules.
 - Canvas filters that reference SVG filters with `url()` draw without a filter.
 - Media elements have no frames or sound. They read the resource as it arrives and fire `progress` and `stalled`, but the buffered range and ready state are estimated from the share of bytes received.
 - The window that `createWindow` returns only navigates within its document. Frames and windows from `window.open` navigate to other documents.
