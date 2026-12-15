@@ -168,10 +168,11 @@ pub enum Header {
     AdoptedCount,
     AttributeVersion,
     ResourceCount,
+    BaseVersion,
 }
 
 impl Header {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +211,7 @@ pub struct DocumentRecord {
     pub fonts: u32,
     pub fallback_base: Option<UrlExtraData>,
     pub base_override: Option<UrlExtraData>,
-    pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
+    pub(crate) base_cache: RefCell<Option<(u32, UrlExtraData)>>,
     pub template_source: Option<NodeId>,
     pub(crate) nodes: usize,
     pub(crate) versions: Versions,
@@ -832,8 +833,16 @@ impl Store {
         self.stamp(node, |versions| &versions.attributes);
     }
 
+    pub(crate) fn bump_base_version(&self) {
+        let version = &self.header[Header::BaseVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
     pub(crate) fn attribute_changed(&mut self, element: NodeId) {
         self.bump_attribute_version(element);
+        if self.is_html_element(element, &local_name!("base")) {
+            self.bump_base_version();
+        }
         if self.is_connected(element) {
             self.index_named(element, true);
         }

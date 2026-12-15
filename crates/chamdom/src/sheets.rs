@@ -42,7 +42,7 @@ use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
-use crate::tree::{DomError, NodeId, NodeType, QuirksMode, Tree};
+use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFit {
@@ -740,8 +740,7 @@ impl Tree {
     }
 
     pub(crate) fn document_base(&self, document: NodeId) -> UrlExtraData {
-        let versions = self.store.versions(document);
-        let key = [versions.tree.get(), versions.attributes.get()];
+        let key = self.store.header_value(Header::BaseVersion);
         let record = self.document(document);
         if let Some((cached, base)) = &*record.base_cache.borrow()
             && *cached == key
