@@ -13,6 +13,7 @@ import {
   NS_HTML,
   binding,
   elementLocalName,
+  isHTMLElement,
   namespaceOf,
   read,
   write,
@@ -21,7 +22,7 @@ import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, elementInterfaces, ownerDocumentOf, realmOfNode, registerWrapper, wrap } from '../wrap.ts'
-import { attributeList } from './element.ts'
+import { attributeList, getAttributeValue } from './element.ts'
 import { callbackRealm, reportException } from './events.ts'
 import { formOwner, isDisabled } from './forms.ts'
 import { hooks } from './hooks.ts'
@@ -79,6 +80,8 @@ const documentRegistries = new Map<number, Registry | null>()
 const activeConstructors = new Map<Function, Registry | null>()
 let registriesInUse = false
 const formAssociated = new Map<number, { form: number; disabled: boolean }>()
+const formAttributed = new Set<number>()
+const formAssociatedDirty = new Set<number>()
 const reactionsStack: (number[] | null)[] = []
 const backupQueue: number[] = []
 let processingBackup = false
@@ -353,7 +356,11 @@ function upgrade(definition: Definition, id: number): void {
   state.state = 'custom'
   setDefined(id, true)
   if (definition.formAssociated) {
+    enableMutationLog()
     formAssociated.set(id, { form: 0, disabled: false })
+    if (getAttributeValue(id, 'form') !== null) {
+      formAttributed.add(id)
+    }
     const form = formOwner(id)
     const disabled = isDisabled(id)
     formAssociated.set(id, { form, disabled })
@@ -368,8 +375,34 @@ function upgrade(definition: Definition, id: number): void {
   }
 }
 
+function markFormAssociated(root: number): void {
+  for (let id = root; id !== 0; id = following(id, root)) {
+    if (formAssociated.has(id)) {
+      formAssociatedDirty.add(id)
+    }
+  }
+}
+
+export function formAssociatedTreeChanged(node: number, parent: number): void {
+  if (formAssociated.size === 0) {
+    return
+  }
+  markFormAssociated(node)
+  for (const id of formAttributed) {
+    formAssociatedDirty.add(id)
+  }
+  if (parent !== 0 && isHTMLElement(node) && elementLocalName(node) === 'legend') {
+    markFormAssociated(parent)
+  }
+}
+
 export function syncFormAssociated(): void {
-  for (const [id, last] of formAssociated) {
+  for (const id of formAssociatedDirty) {
+    formAssociatedDirty.delete(id)
+    const last = formAssociated.get(id)
+    if (last === undefined) {
+      continue
+    }
     const form = formOwner(id)
     if (form !== last.form) {
       last.form = form
@@ -565,9 +598,24 @@ export function attributeChanged(
   if (isCustom(id)) {
     enqueueCallback(id, 'attributeChangedCallback', [localName, oldValue, value, namespace])
   }
-  if (formAssociated.size > 0) {
-    syncFormAssociated()
+  if (formAssociated.size === 0 || namespace !== null) {
+    return
   }
+  if (localName === 'form' && formAssociated.has(id)) {
+    if (value === null) {
+      formAttributed.delete(id)
+    } else {
+      formAttributed.add(id)
+    }
+    formAssociatedDirty.add(id)
+  } else if (localName === 'id') {
+    for (const face of formAttributed) {
+      formAssociatedDirty.add(face)
+    }
+  } else if (localName === 'disabled') {
+    markFormAssociated(id)
+  }
+  syncFormAssociated()
 }
 
 export function createElement(
@@ -721,6 +769,7 @@ export function htmlConstructor(R: Realm, newTarget: Function, iface: number): o
     state.is = isValue
     setDefined(id, true)
     if (definition.formAssociated) {
+      enableMutationLog()
       formAssociated.set(id, { form: 0, disabled: false })
     }
     if (isValue !== null) {
@@ -981,6 +1030,8 @@ export function forgetNodes(ids: Uint32Array): void {
   for (const id of ids) {
     elementStates.delete(id)
     formAssociated.delete(id)
+    formAttributed.delete(id)
+    formAssociatedDirty.delete(id)
     nodeRegistries.delete(id)
     documentRegistries.delete(id)
     registries.delete(id)
