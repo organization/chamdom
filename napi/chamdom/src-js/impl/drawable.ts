@@ -721,9 +721,6 @@ export function forgetDrawables(ids: Uint32Array): void {
   }
 }
 
-export const isElementImage = (value: unknown): boolean =>
-  typeof value === 'object' && value !== null && elementImageState(value) !== null
-
 export const drawableImplementations = (): Record<string, Record<string, unknown>> => ({
   HTMLCanvasElement,
   OffscreenCanvas,

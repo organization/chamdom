@@ -551,7 +551,6 @@ export function updateImageData(id: number): void {
     failSoon(source)
     return
   }
-  settleDecodes(R, state, false)
   state.url = url.href
   clearImage(state)
   state.state = 'unavailable'
@@ -701,7 +700,7 @@ export function hasDeferredImages(R: Realm): boolean {
 }
 
 export function loadVisibleImages(R: Realm): void {
-  for (const [id, load] of [...deferred]) {
+  for (const [id, load] of Array.from(deferred)) {
     if (ownerDocumentOf(id) === R.document && (!isLazy(id) || nearViewport(id))) {
       deferred.delete(id)
       load()
