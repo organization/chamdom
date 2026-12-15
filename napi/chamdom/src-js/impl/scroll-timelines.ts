@@ -4,7 +4,7 @@ import { ELEMENT_NODE, binding } from '../native.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
 import { isScrollContainer, metrics, scrollPort, scrollingElementOf } from './geometry.ts'
 import { hooks } from './hooks.ts'
 import { onRealmReleased } from './release.ts'
@@ -43,6 +43,7 @@ export interface ProgressState {
   resolved: number
   snapshot: Snapshot | null
   taken: boolean
+  keep: (object | undefined)[]
 }
 
 const RANGE_NAMES = new Set(['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll'])
@@ -470,14 +471,23 @@ export function updateProgressTimelines(R: Realm): void {
 function newProgressTimeline(
   R: Realm,
   iface: number,
-  progress: Omit<ProgressState, 'realm' | 'snapshot' | 'taken' | 'resolved'>,
+  progress: Omit<ProgressState, 'realm' | 'snapshot' | 'taken' | 'resolved' | 'keep'>,
   newTarget?: Function,
 ): object {
   const state: TimelineState = {
     document: R.document,
     origin: 0,
     key: nextKey++,
-    progress: { ...progress, realm: R, snapshot: null, taken: false, resolved: 0 },
+    progress: {
+      ...progress,
+      realm: R,
+      snapshot: null,
+      taken: false,
+      resolved: 0,
+      keep: [progress.source, progress.subject, progress.owner, progress.declared]
+        .filter((id) => id !== 0)
+        .map((id) => retain(id)),
+    },
   }
   const timeline = create(R, iface, TimelineImpl, [state], newTarget)
   let set = timelines.get(R)

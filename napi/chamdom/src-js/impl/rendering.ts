@@ -4,7 +4,7 @@ import { DOCUMENT_NODE, ELEMENT_NODE, TEXT_NODE, binding, elementLocalName } fro
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
 import { callbackRealm, fire, reportException } from './events.ts'
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus.ts'
@@ -28,6 +28,7 @@ import { unitValue } from './typed-om.ts'
 
 interface ResizeObservation {
   target: number
+  keep: object | undefined
   box: string
   inline: number
   block: number
@@ -42,6 +43,7 @@ interface ResizeState {
 }
 
 interface IntersectionTarget {
+  keep: object | undefined
   index: number
   intersecting: boolean
 }
@@ -61,8 +63,8 @@ interface Rendering {
   scheduled: boolean
   frames: Map<number, Function>
   nextFrame: number
-  resize: Set<ResizeObserverImpl>
-  intersection: Set<IntersectionObserverImpl>
+  resize: Set<WeakRef<ResizeObserverImpl>>
+  intersection: Set<WeakRef<IntersectionObserverImpl>>
   notifying: boolean
   scrolled: object[]
   scrollEnded: object[]
@@ -74,6 +76,49 @@ class IntersectionObserverImpl extends StateImpl<IntersectionState> {}
 class EntryImpl extends StateImpl<Record<string, unknown>> {}
 
 const renderings = new WeakMap<Realm, Rendering>()
+
+const refs = new WeakMap<object, WeakRef<object>>()
+const holders = new WeakMap<object, Set<object>>()
+
+function refOf<T extends object>(observer: T): WeakRef<T> {
+  let ref = refs.get(observer)
+  if (ref === undefined) {
+    ref = new WeakRef(observer)
+    refs.set(observer, ref)
+  }
+  return ref as WeakRef<T>
+}
+
+function alive<T extends object>(set: Set<WeakRef<T>>): T[] {
+  const result: T[] = []
+  for (const ref of set) {
+    const observer = ref.deref()
+    if (observer === undefined) {
+      set.delete(ref)
+    } else {
+      result.push(observer)
+    }
+  }
+  return result
+}
+
+function hold(observer: object, keep: object | undefined): void {
+  if (keep === undefined) {
+    return
+  }
+  let set = holders.get(keep)
+  if (set === undefined) {
+    set = new Set()
+    holders.set(keep, set)
+  }
+  set.add(observer)
+}
+
+function letGo(observer: object, keep: object | undefined, remaining: Iterable<{ keep: object | undefined }>): void {
+  if (keep !== undefined && ![...remaining].some((other) => other.keep === keep)) {
+    holders.get(keep)?.delete(observer)
+  }
+}
 
 const resized = new WeakSet<Realm>()
 
@@ -385,7 +430,7 @@ function observedSize(observation: ResizeObservation, measured = boxes(observati
 const resizeState = (self: Platform): ResizeState => StateImpl.state(self as ResizeObserverImpl)
 
 function gather(rendering: Rendering, shallowest: number): void {
-  for (const observer of rendering.resize) {
+  for (const observer of alive(rendering.resize)) {
     const state = resizeState(observer)
     state.active = []
     state.skipped = false
@@ -410,7 +455,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
   let shallowest = -1
   gather(rendering, shallowest)
   for (;;) {
-    const observers = [...rendering.resize].filter((observer) => resizeState(observer).active.length > 0)
+    const observers = alive(rendering.resize).filter((observer) => resizeState(observer).active.length > 0)
     if (observers.length === 0) {
       break
     }
@@ -456,7 +501,7 @@ function broadcastResize(R: Realm, rendering: Rendering): void {
     shallowest = next
     gather(rendering, shallowest)
   }
-  if ([...rendering.resize].some((observer) => resizeState(observer).skipped)) {
+  if (alive(rendering.resize).some((observer) => resizeState(observer).skipped)) {
     reportException(R, new R.intrinsics.Error('ResizeObserver loop completed with undelivered notifications.'))
   }
 }
@@ -479,23 +524,30 @@ const ResizeObserver = {
       return
     }
     state.observations = state.observations.filter((observation) => observation.target !== id)
-    state.observations.push({ target: id, box, inline: -1, block: -1 })
-    renderingOf(state.realm).resize.add(self as ResizeObserverImpl)
+    const keep = retain(id)
+    state.observations.push({ target: id, keep, box, inline: -1, block: -1 })
+    hold(self, keep)
+    renderingOf(state.realm).resize.add(refOf(self as ResizeObserverImpl))
     scheduleRendering(R)
   },
   unobserve(_: Realm, self: Platform, target: object): void {
     const state = resizeState(self)
     const id = nodeId(target)
+    const removed = state.observations.find((observation) => observation.target === id)
     state.observations = state.observations.filter((observation) => observation.target !== id)
+    letGo(self, removed?.keep, state.observations)
     if (state.observations.length === 0) {
-      renderingOf(state.realm).resize.delete(self as ResizeObserverImpl)
+      renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl))
     }
   },
   disconnect(_: Realm, self: Platform): void {
     const state = resizeState(self)
+    for (const observation of state.observations) {
+      letGo(self, observation.keep, [])
+    }
     state.observations = []
     state.active = []
-    renderingOf(state.realm).resize.delete(self as ResizeObserverImpl)
+    renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl))
   },
 }
 
@@ -719,7 +771,7 @@ function computeIntersection(
 
 function updateIntersections(R: Realm, rendering: Rendering, time: number): void {
   let queued = false
-  for (const observer of rendering.intersection) {
+  for (const observer of alive(rendering.intersection)) {
     const state = intersectionState(observer)
     const bounds = rootBounds(state)
     const root = state.root === null ? 0 : nodeId(state.root)
@@ -774,7 +826,7 @@ function updateIntersections(R: Realm, rendering: Rendering, time: number): void
       R,
       () => {
         rendering.notifying = false
-        for (const observer of rendering.intersection) {
+        for (const observer of alive(rendering.intersection)) {
           const state = intersectionState(observer)
           if (state.queue.length === 0) {
             continue
@@ -842,23 +894,31 @@ const IntersectionObserver = {
     const state = intersectionState(self)
     const id = nodeId(target)
     if (!state.targets.has(id)) {
-      state.targets.set(id, { index: -1, intersecting: false })
+      const keep = retain(id)
+      state.targets.set(id, { keep, index: -1, intersecting: false })
+      hold(self, keep)
     }
-    renderingOf(state.realm).intersection.add(self as IntersectionObserverImpl)
+    renderingOf(state.realm).intersection.add(refOf(self as IntersectionObserverImpl))
     scheduleRendering(R)
   },
   unobserve(_: Realm, self: Platform, target: object): void {
     const state = intersectionState(self)
-    state.targets.delete(nodeId(target))
+    const id = nodeId(target)
+    const removed = state.targets.get(id)
+    state.targets.delete(id)
+    letGo(self, removed?.keep, state.targets.values())
     if (state.targets.size === 0) {
-      renderingOf(state.realm).intersection.delete(self as IntersectionObserverImpl)
+      renderingOf(state.realm).intersection.delete(refOf(self as IntersectionObserverImpl))
     }
   },
   disconnect(_: Realm, self: Platform): void {
     const state = intersectionState(self)
+    for (const observed of state.targets.values()) {
+      letGo(self, observed.keep, [])
+    }
     state.targets.clear()
     state.queue = []
-    renderingOf(state.realm).intersection.delete(self as IntersectionObserverImpl)
+    renderingOf(state.realm).intersection.delete(refOf(self as IntersectionObserverImpl))
   },
   takeRecords(_: Realm, self: Platform): object[] {
     const state = intersectionState(self)
