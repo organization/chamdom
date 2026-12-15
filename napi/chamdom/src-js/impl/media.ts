@@ -533,6 +533,8 @@ function setReadyState(R: Realm, state: MediaState, value: number): void {
 }
 
 function sandboxedAutomaticFeatures(id: number): boolean {
+  // HACK: a frame's initial about:blank document records no sandbox flags, so media inserted into it can autoplay
+  // even in a sandboxed iframe; recording the iframe's flags when openWindow creates that document would remove this.
   const sandbox = documentState(ownerDocumentOf(id)).sandbox
   return sandbox !== undefined && !sandbox.includes('allow-scripts')
 }

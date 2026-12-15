@@ -3,7 +3,7 @@ import { NS_HTML, NS_SVG, binding, elementLocalName, isConnected, isHTMLElement,
 import type { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState, parseURL } from './document.ts'
+import { parseURL } from './document.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { fire } from './events.ts'
 import { type Metrics, metrics } from './geometry.ts'
@@ -637,10 +637,7 @@ const isActive = (R: Realm, id: number): boolean => R.window !== undefined && R.
 
 const deferred = new Map<number, () => void>()
 
-export function scriptingEnabled(id: number): boolean {
-  const sandbox = documentState(ownerDocumentOf(id)).sandbox
-  return realmOfNode(id).runScripts && (sandbox === undefined || sandbox.includes('allow-scripts'))
-}
+export const scriptingEnabled = (id: number): boolean => binding.documentScripting(ownerDocumentOf(id))
 
 export const lazyAttribute = (id: number): boolean => getAttributeValue(id, 'loading')?.toLowerCase() === 'lazy'
 
