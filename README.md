@@ -21,8 +21,8 @@ HTML parsing uses html5ever. Selectors and the CSS cascade use Stylo and the sel
 - Image loading and `FontFace`, including WOFF fonts
 - Media elements that read WebM, MP4, Ogg, WAV, FLAC and MP3 headers and play on a clock without decoding, with text tracks and WebVTT
 - Frame navigation, `window.open`, `<object>` and `<embed>` documents, `BroadcastChannel` and `MessageChannel`
-- Resource loading that streams bodies and runs CORS checks, credentials modes and redirects in chamdom
-- `XMLHttpRequest`, `WebSocket`, `localStorage` and `sessionStorage`
+- Resource loading, `fetch` and `XMLHttpRequest` that stream bodies and run CORS checks, credentials modes, redirects and cookies in chamdom, without CORS preflight requests
+- `WebSocket`, `localStorage` and `sessionStorage`
 - Optional script execution in an isolated `vm` context, with module scripts and import maps when Node runs with `--experimental-vm-modules`
 - `<link rel=preload>`, and speculative fetches of later resources while the parser waits for a script
 - Vitest and Jest environments
