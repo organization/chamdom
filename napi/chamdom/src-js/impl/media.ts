@@ -15,7 +15,7 @@ import { fire } from './events.ts'
 import { BlobImpl, hostBlobOf } from './file.ts'
 import { metrics } from './geometry.ts'
 import { isBeingRendered } from './html.ts'
-import { deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
+import { contentSize, deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
 import { onNodesFreed } from './release.ts'
@@ -566,8 +566,8 @@ const shown = (frame: number): boolean => {
     isBeingRendered(frame) &&
     binding.computedValue(frame, 'visibility') === 'visible' &&
     box !== null &&
-    box.width - box.border[1] - box.border[3] - box.padding[1] - box.padding[3] > 0 &&
-    box.height - box.border[0] - box.border[2] - box.padding[0] - box.padding[2] > 0
+    contentSize(box, 'width') > 0 &&
+    contentSize(box, 'height') > 0
   )
 }
 

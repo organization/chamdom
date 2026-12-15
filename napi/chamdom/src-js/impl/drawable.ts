@@ -6,12 +6,13 @@ import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
 import { type FetchedResource, resourceBody } from '../redirects.ts'
-import { canvasGeneration, canvasHeight, canvasWidth, contextState, offscreenState } from './canvas.ts'
+import { canvasGeneration, canvasHeight, canvasWidth, contextState, normalizeRect, offscreenState } from './canvas.ts'
 import { baseURL, originOf } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { createEvent, eventState, fire } from './events.ts'
 import { decodeDataUrl } from './fetch.ts'
 import { metrics } from './geometry.ts'
+import { contentSize } from './image.ts'
 import { type MatrixInit, type MatrixState, createMatrix, fixup, initValues, multiply } from './matrix.ts'
 import { idOfSelf } from './node.ts'
 import { flatParent } from './popover.ts'
@@ -135,8 +136,8 @@ function gridScale(R: Realm, canvas: number): [number, number] {
   if (found === null) {
     throw domException(R, 'InvalidStateError', 'The canvas is not being rendered.')
   }
-  const width = found.width - found.border[1] - found.border[3] - found.padding[1] - found.padding[3]
-  const height = found.height - found.border[0] - found.border[2] - found.padding[0] - found.padding[2]
+  const width = contentSize(found, 'width')
+  const height = contentSize(found, 'height')
   return [width > 0 ? canvasWidth(canvas) / width : 1, height > 0 ? canvasHeight(canvas) / height : 1]
 }
 
@@ -163,7 +164,7 @@ function convertGeometry(
   return {
     preserve: options.preserveHitTestOrder === true,
     transform: options.canvasTransform === undefined ? undefined : initValues(fixup(R, options.canvasTransform)),
-    clip: clip === undefined ? undefined : normalize(clip.x ?? 0, clip.y ?? 0, clip.width ?? 0, clip.height ?? 0),
+    clip: clip === undefined ? undefined : normalizeRect(clip.x ?? 0, clip.y ?? 0, clip.width ?? 0, clip.height ?? 0),
   }
 }
 
@@ -307,10 +308,6 @@ const OffscreenCanvas = {
   },
 }
 
-function normalize(x: number, y: number, width: number, height: number): [number, number, number, number] {
-  return [width < 0 ? x + width : x, height < 0 ? y + height : y, Math.abs(width), Math.abs(height)]
-}
-
 function drawElementImage(R: Realm, self: Platform, element: object, ...rest: unknown[]): void {
   const state = contextState(self)
   const values = rest.filter((value) => typeof value === 'number')
@@ -343,8 +340,8 @@ function drawElementImage(R: Realm, self: Platform, element: object, ...rest: un
   if (![sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isFinite)) {
     return
   }
-  ;[sx, sy, sw, sh] = normalize(sx, sy, sw, sh)
-  ;[dx, dy, dw, dh] = normalize(dx, dy, dw, dh)
+  ;[sx, sy, sw, sh] = normalizeRect(sx, sy, sw, sh)
+  ;[dx, dy, dw, dh] = normalizeRect(dx, dy, dw, dh)
   if (sw === 0 || sh === 0) {
     return
   }

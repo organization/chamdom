@@ -91,15 +91,19 @@ const STRETCH: Record<string, number> = {
   'ultra-expanded': 200,
 }
 
-function numericDescriptors(descriptors: Record<Descriptor, string>): [number, number, number] {
-  const weightText = descriptors.weight.trim().split(/\s+/)[0]
-  const weight = weightText === 'bold' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
-  const styleText = descriptors.style.trim()
-  const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
-  const stretchText = descriptors.stretch.trim().split(/\s+/)[0]
-  const stretch = STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100)
-  return [weight, style, stretch]
+export function fontAttributes(weight: string, style: string, stretch: string): [number, number, number] {
+  const weightText = weight.trim().split(/\s+/)[0]
+  const styleText = style.trim()
+  const stretchText = stretch.trim().split(/\s+/)[0]
+  return [
+    weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'lighter' ? 100 : Number(weightText) || 400,
+    styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0,
+    STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100),
+  ]
 }
+
+const numericDescriptors = ({ weight, style, stretch }: Record<Descriptor, string>): [number, number, number] =>
+  fontAttributes(weight, style, stretch)
 
 const unquote = (value: string): string => {
   const trimmed = value.trim()

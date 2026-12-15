@@ -11,7 +11,7 @@ import { getAttributeValue, setAttributeValue } from './element.ts'
 import { createBlob, hostBlobOf } from './file.ts'
 import { type MatrixInit, createMatrix, fixup2D, from2D, initValues } from './matrix.ts'
 import { rect } from './geometry.ts'
-import { fontSetOf } from './fonts.ts'
+import { fontAttributes, fontSetOf } from './fonts.ts'
 import { imageHandle, isImage } from './image.ts'
 import { callUserObject, callbackRealm, reportException } from './events.ts'
 import { noteDrawableCanvas } from './drawable.ts'
@@ -1546,7 +1546,7 @@ function setFilter(self: Platform, value: unknown): void {
   applyFilter(self, cssFilter(trimmed))
 }
 
-function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
+export function normalizeRect(x: number, y: number, width: number, height: number): [number, number, number, number] {
   return [width < 0 ? x + width : x, height < 0 ? y + height : y, Math.abs(width), Math.abs(height)]
 }
 
@@ -1573,18 +1573,6 @@ const SIZE_KEYWORDS: Record<string, number> = {
   'x-large': 24,
   'xx-large': 32,
   'xxx-large': 48,
-}
-
-const STRETCH_KEYWORDS: Record<string, number> = {
-  'ultra-condensed': 50,
-  'extra-condensed': 62.5,
-  condensed: 75,
-  'semi-condensed': 87.5,
-  normal: 100,
-  'semi-expanded': 112.5,
-  expanded: 125,
-  'extra-expanded': 150,
-  'ultra-expanded': 200,
 }
 
 interface ResolvedFont {
@@ -1693,26 +1681,13 @@ function resolveFont(context: number, element: number, value: string): ResolvedF
   if (size === null || !Number.isFinite(size)) {
     return null
   }
-  const family = parsed.family
-  const weightText = parsed.weight
-  const weight =
-    weightText === 'bold' || weightText === 'bolder'
-      ? 700
-      : weightText === 'lighter'
-        ? 100
-        : weightText === 'normal' || weightText === ''
-          ? 400
-          : Number(weightText)
-  const styleText = parsed.style
-  const style = styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0
-  const stretchText = parsed.stretch
-  const stretch = STRETCH_KEYWORDS[stretchText] ?? (Number.parseFloat(stretchText) || 100)
-  const caps = parsed.caps
+  const { family, caps } = parsed
+  const [weight, style, stretch] = fontAttributes(parsed.weight, parsed.style, parsed.stretch)
   const parts = [
-    style === 0 ? '' : styleText,
+    style === 0 ? '' : parsed.style,
     caps === 'normal' || caps === '' ? '' : caps,
-    weight === 400 ? '' : weightText,
-    stretchText === 'normal' || stretchText === '' || stretchText === '100%' ? '' : stretchText,
+    weight === 400 ? '' : parsed.weight,
+    parsed.stretch === 'normal' || parsed.stretch === '' || parsed.stretch === '100%' ? '' : parsed.stretch,
     `${Number(size.toFixed(6))}px`,
     family,
   ]
