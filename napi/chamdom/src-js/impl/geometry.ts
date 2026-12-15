@@ -830,19 +830,28 @@ export function keyboardScroll(R: Realm, node: number, key: string, shift: boole
 const setScroll = (R: Realm, self: Platform, axis: 'top' | 'left', value: number): void =>
   void (axis === 'top' ? scrollElementTo(R, self, undefined, value) : scrollElementTo(R, self, value, undefined))
 
-function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> | undefined {
-  let left: number | undefined
-  let top: number | undefined
-  let behavior: unknown
+const finite = (value: unknown): number => {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : 0
+}
+
+export function scrollArguments(args: unknown[]): { left?: number; top?: number; behavior?: unknown } {
   if (args.length >= 2) {
-    left = Number(args[0])
-    top = Number(args[1])
-  } else if (typeof args[0] === 'object' && args[0] !== null) {
-    const options = args[0] as { left?: number; top?: number; behavior?: unknown }
-    left = options.left === undefined ? undefined : Number(options.left)
-    top = options.top === undefined ? undefined : Number(options.top)
-    behavior = options.behavior
+    return { left: finite(args[0]), top: finite(args[1]) }
   }
+  if (typeof args[0] !== 'object' || args[0] === null) {
+    return {}
+  }
+  const options = args[0] as { left?: unknown; top?: unknown; behavior?: unknown }
+  return {
+    left: options.left === undefined ? undefined : finite(options.left),
+    top: options.top === undefined ? undefined : finite(options.top),
+    behavior: options.behavior,
+  }
+}
+
+function scrollElement(R: Realm, self: Platform, args: unknown[], relative: boolean): Promise<unknown> | undefined {
+  const { left, top, behavior } = scrollArguments(args)
   const current = isViewportElement(idOfSelf(self))
     ? { left: scrollValue(self, 'left'), top: scrollValue(self, 'top') }
     : scrollOffsets(self)
