@@ -4,21 +4,16 @@ import { documentState } from './document.ts'
 import { getAttributeValue } from './element.ts'
 import { isModal, modalVersion } from './dialog.ts'
 import { activeElements, focusVersion, focusedElement } from './focus.ts'
-import { formStatesVersion, labeledControl, stateBits } from './forms.ts'
+import { formStatesVersion, labeledControl } from './forms.ts'
+import { stateBits } from './validation.ts'
 import { contentEditable } from './html.ts'
 import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
-import {
-  flatParent as flatTreeParent,
-  inTopLayer,
-  interestParticipants,
-  isInterestSource,
-  isInterestTarget,
-  isPopoverOpen,
-  showingPopovers,
-} from './popover.ts'
+import { flatParent as flatTreeParent, isPopoverOpen, showingPopovers } from './popover.ts'
+import { inTopLayer } from './top-layer.ts'
+import { interestParticipants, isInterestSource, isInterestTarget } from './interest.ts'
 import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker.ts'
 

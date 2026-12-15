@@ -5,7 +5,8 @@ import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf } from '../wrap.ts'
-import { controlValue, inputType, isHTML } from './forms.ts'
+import { controlValue, isHTML } from './forms.ts'
+import { inputType } from './input-types.ts'
 import { idOfSelf } from './node.ts'
 
 interface OpaqueRangeState {

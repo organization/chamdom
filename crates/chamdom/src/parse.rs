@@ -981,6 +981,9 @@ impl TreeSink for Sink {
     }
 
     fn add_attrs_if_missing(&self, target: &NodeId, attributes: Vec<ParserAttribute>) {
+        let template = self.template_sanitizer();
+        let sanitizers: Vec<&Sanitizer> =
+            self.sanitizer.iter().chain(template.as_deref()).collect();
         let mut tree = self.tree();
         let element = tree.store.element_mut(*target);
         for attribute in attributes {
@@ -988,6 +991,9 @@ impl TreeSink for Sink {
                 .attributes
                 .iter()
                 .any(|existing| existing.name == attribute.name)
+                && sanitizers.iter().all(|sanitizer| {
+                    sanitizer.allows_attribute(&attribute.name, &attribute.value, &element.name)
+                })
             {
                 element.attributes.push(Attribute {
                     name: attribute.name,

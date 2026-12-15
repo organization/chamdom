@@ -20,9 +20,9 @@ import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file.
 import { type FormRequest, hooks } from './impl/hooks.ts'
 import { releaseRealm } from './impl/index.ts'
 import { appendParserError } from './impl/parsing.ts'
-import { consumeUserActivation } from './impl/popover.ts'
 import {
   closeWindow,
+  consumeUserActivation,
   hasTransientActivation,
   installNamedProperties,
   windowObject,
