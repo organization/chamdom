@@ -266,6 +266,7 @@ pub struct Store {
     removed_frames: Vec<u32>,
     pub(crate) style_lock: SharedRwLock,
     stamp: Cell<u32>,
+    script_attributes: Cell<u32>,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
     pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
@@ -381,6 +382,7 @@ impl Tree {
             removed_frames: Vec::new(),
             style_lock: SharedRwLock::new(),
             stamp: Cell::new(0),
+            script_attributes: Cell::new(0),
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
             assigned_nodes: HashMap::new(),
@@ -679,12 +681,28 @@ impl Store {
     }
 
     pub(crate) fn versions(&self, document: NodeId) -> &Versions {
+        self.note_script_attributes();
         &self.document(document).versions
     }
 
-    fn stamp(&self, node: NodeId, version: impl Fn(&Versions) -> &Cell<u32>) {
+    fn note_script_attributes(&self) {
+        let header = self.header_value(Header::AttributeVersion);
+        if header != self.script_attributes.replace(header) {
+            let stamp = self.next_stamp();
+            for record in &self.documents {
+                record.versions.attributes.set(stamp);
+            }
+        }
+    }
+
+    fn next_stamp(&self) -> u32 {
         let stamp = self.stamp.get().wrapping_add(1);
         self.stamp.set(stamp);
+        stamp
+    }
+
+    fn stamp(&self, node: NodeId, version: impl Fn(&Versions) -> &Cell<u32>) {
+        let stamp = self.next_stamp();
         version(self.versions(self.owner_document(node))).set(stamp);
     }
 
@@ -807,8 +825,10 @@ impl Store {
     }
 
     pub(crate) fn bump_attribute_version(&self, node: NodeId) {
-        let version = &self.header[Header::AttributeVersion as usize];
-        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
+        self.note_script_attributes();
+        let next = self.header_value(Header::AttributeVersion).wrapping_add(1);
+        self.header[Header::AttributeVersion as usize].store(next, Relaxed);
+        self.script_attributes.set(next);
         self.stamp(node, |versions| &versions.attributes);
     }
 
