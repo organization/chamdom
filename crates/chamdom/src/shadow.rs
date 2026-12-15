@@ -121,10 +121,6 @@ impl Tree {
         };
     }
 
-    pub fn shadow_record(&self, root: NodeId) -> &ShadowRootRecord {
-        &self.store.shadow_roots[self.get(root, Field::Data) as usize]
-    }
-
     pub fn shadow_host(&self, root: NodeId) -> Option<NodeId> {
         self.is_shadow_root(root)
             .then(|| NodeId::new(self.get(root, Field::Name)))

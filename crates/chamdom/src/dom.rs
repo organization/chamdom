@@ -195,8 +195,7 @@ impl Tree {
         public_id: &str,
         system_id: &str,
     ) -> NodeId {
-        let index = to_u32(self.store.doctypes.len());
-        self.store.doctypes.push(Doctype {
+        let index = self.store.store_doctype(Doctype {
             name: name.to_owned(),
             public_id: public_id.to_owned(),
             system_id: system_id.to_owned(),
@@ -224,9 +223,9 @@ impl Tree {
     }
 
     pub fn set_prefix(&mut self, element: NodeId, prefix: Option<&str>) {
+        self.store.element_mut(element).name.prefix = prefix.map(Prefix::from);
         self.store
             .set_flag(element, Flags::PREFIXED, prefix.is_some());
-        self.store.element_mut(element).name.prefix = prefix.map(Prefix::from);
     }
 
     pub fn set_is_value(&mut self, element: NodeId, value: String) {

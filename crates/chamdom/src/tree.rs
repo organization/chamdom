@@ -224,6 +224,7 @@ pub struct Preferences {
     pub reduced_data: bool,
 }
 
+#[derive(Default)]
 pub struct Doctype {
     pub name: String,
     pub public_id: String,
@@ -241,6 +242,7 @@ pub struct Store {
     pub(crate) texts: Vec<String>,
     free_texts: Vec<u32>,
     pub(crate) doctypes: Vec<Doctype>,
+    free_doctypes: Vec<u32>,
     pub(crate) documents: Vec<DocumentRecord>,
     free_documents: Vec<u32>,
     pub(crate) names: Names,
@@ -321,6 +323,7 @@ impl Tree {
             texts: Vec::new(),
             free_texts: Vec::new(),
             doctypes: Vec::new(),
+            free_doctypes: Vec::new(),
             documents: Vec::new(),
             free_documents: Vec::new(),
             names: Names::default(),
@@ -552,8 +555,14 @@ impl Store {
     }
 
     pub(crate) fn element_mut(&mut self, node: NodeId) -> &mut ElementRecord {
-        let index = self.get(node, Field::Data) as usize;
+        let index = self.record_index(node, |kind| kind == NodeType::Element);
         &mut self.elements[index]
+    }
+
+    fn record_index(&self, node: NodeId, expected: impl Fn(NodeType) -> bool) -> usize {
+        let kind = self.node_type(node);
+        assert!(expected(kind), "node {} is a {kind:?}", node.get());
+        self.get(node, Field::Data) as usize
     }
 
     pub fn qualified_name(&self, element: NodeId) -> &QualName {
@@ -570,10 +579,11 @@ impl Store {
     }
 
     pub fn data(&self, node: NodeId) -> &str {
-        &self.texts[self.get(node, Field::Data) as usize]
+        &self.texts[self.record_index(node, NodeType::is_character_data)]
     }
 
     pub(crate) fn data_mut(&mut self, node: NodeId) -> &mut String {
+        let index = self.record_index(node, NodeType::is_character_data);
         self.data_version = self.data_version.wrapping_add(1);
         if self
             .parent(node)
@@ -581,20 +591,19 @@ impl Store {
         {
             self.owner_version.fetch_add(1, Relaxed);
         }
-        let index = self.get(node, Field::Data) as usize;
         &mut self.texts[index]
     }
 
     pub fn doctype(&self, node: NodeId) -> &Doctype {
-        &self.doctypes[self.get(node, Field::Data) as usize]
+        &self.doctypes[self.record_index(node, |kind| kind == NodeType::DocumentType)]
     }
 
     pub fn document(&self, document: NodeId) -> &DocumentRecord {
-        &self.documents[self.get(document, Field::Data) as usize]
+        &self.documents[self.record_index(document, |kind| kind == NodeType::Document)]
     }
 
     pub(crate) fn document_mut(&mut self, document: NodeId) -> &mut DocumentRecord {
-        let index = self.get(document, Field::Data) as usize;
+        let index = self.record_index(document, |kind| kind == NodeType::Document);
         &mut self.documents[index]
     }
 
@@ -656,9 +665,26 @@ impl Store {
         recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record)
     }
 
+    fn shadow_index(&self, root: NodeId) -> usize {
+        assert!(
+            self.is_shadow_root(root),
+            "node {} is not a shadow root",
+            root.get()
+        );
+        self.get(root, Field::Data) as usize
+    }
+
+    pub fn shadow_record(&self, root: NodeId) -> &ShadowRootRecord {
+        &self.shadow_roots[self.shadow_index(root)]
+    }
+
     pub(crate) fn shadow_record_mut(&mut self, root: NodeId) -> &mut ShadowRootRecord {
-        let index = self.get(root, Field::Data) as usize;
+        let index = self.shadow_index(root);
         &mut self.shadow_roots[index]
+    }
+
+    pub(crate) fn store_doctype(&mut self, doctype: Doctype) -> u32 {
+        recycle(&mut self.doctypes, &mut self.free_doctypes, doctype)
     }
 
     pub(crate) fn store_text(&mut self, text: String) -> u32 {
@@ -887,6 +913,10 @@ impl Store {
             kind if kind.is_character_data() => {
                 self.texts[data as usize] = String::new();
                 self.free_texts.push(data);
+            }
+            NodeType::DocumentType => {
+                self.doctypes[data as usize] = Doctype::default();
+                self.free_doctypes.push(data);
             }
             NodeType::DocumentFragment if self.is_shadow_root(node) => {
                 self.free_shadow_roots.push(data);
