@@ -14,7 +14,7 @@ import {
 import { NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, realmOfNode, tie, wrap } from '../wrap.ts'
+import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { createCollection } from './collections.ts'
 import { hooks } from './hooks.ts'
@@ -201,10 +201,13 @@ function replaceAttribute(
 }
 
 export function removeAttributeValue(R: Realm, id: number, localName: string, namespace: string | null = null): void {
-  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null
-  if (binding.removeAttributeNs(id, namespace, localName)) {
-    changed(R, id, localName, namespace, oldValue, null)
+  const value = binding.getAttributeNs(id, namespace, localName)
+  if (value === null) {
+    return
   }
+  detachAttr(id, namespace, localName, value)
+  binding.removeAttributeNs(id, namespace, localName)
+  changed(R, id, localName, namespace, value, null)
 }
 
 const hasHTMLNames = (id: number): boolean => namespaceOf(id) === NS_HTML && !isXMLDocument(ownerDocumentOf(id))
@@ -393,16 +396,20 @@ const findByQualifiedName = (id: number, qualifiedName: string) => {
   )
 }
 
-function detachAttr(element: Platform, namespace: string | null, localName: string, value: string): void {
-  const nodes = attrNodes(element)
+function detachAttr(id: number, namespace: string | null, localName: string, value: string): void {
+  const wrapper = peekWrapper(id)
+  const nodes =
+    wrapper === undefined
+      ? undefined
+      : (NodeImpl.extra(Platform.unwrap(wrapper) as NodeImpl).attrNodes as Map<string, object> | undefined)
   const key = attrKey(namespace, localName)
-  const attr = nodes.get(key)
+  const attr = nodes?.get(key)
   if (attr !== undefined) {
     const state = attrState(Platform.unwrap(attr)!)
-    state.document = ownerDocumentOf(state.element)
+    state.document = ownerDocumentOf(id)
     state.element = 0
     state.value = value
-    nodes.delete(key)
+    nodes!.delete(key)
   }
 }
 
@@ -423,7 +430,7 @@ function setAttributeNode(R: Realm, self: Platform, attr: object): object | null
   let old: object | null = null
   if (existing !== undefined) {
     old = attrNodeFor(R, self, existing.namespace, existing.prefix, existing.localName, existing.value)
-    detachAttr(self, existing.namespace, existing.localName, existing.value)
+    detachAttr(id, existing.namespace, existing.localName, existing.value)
   }
   if (state.document !== ownerDocumentOf(id)) {
     state.document = ownerDocumentOf(id)
@@ -655,7 +662,7 @@ export const Element = {
     if (existing === undefined) {
       return
     }
-    detachAttr(self, existing.namespace, existing.localName, existing.value)
+    detachAttr(id, existing.namespace, existing.localName, existing.value)
     binding.removeAttributeNs(id, existing.namespace, existing.localName)
     changed(R, id, existing.localName, existing.namespace, existing.value, null)
   },
@@ -666,7 +673,7 @@ export const Element = {
     if (value === null) {
       return
     }
-    detachAttr(self, ns, localName, value)
+    detachAttr(id, ns, localName, value)
     binding.removeAttributeNs(id, ns, localName)
     changed(R, id, localName, ns, value, null)
   },
@@ -678,7 +685,7 @@ export const Element = {
     if (existing === undefined && present) {
       changed(R, id, hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName, null, null, '')
     } else if (existing !== undefined && !present) {
-      detachAttr(self, existing.namespace, existing.localName, existing.value)
+      detachAttr(id, existing.namespace, existing.localName, existing.value)
       changed(R, id, existing.localName, existing.namespace, existing.value, null)
     }
     return present
