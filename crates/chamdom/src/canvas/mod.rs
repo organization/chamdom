@@ -461,7 +461,6 @@ impl Canvases {
 
     pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
         let context = slot_mut(&mut self.contexts, handle)?;
-        context.generation += 1;
         Some((context, &mut self.shared))
     }
 
@@ -759,8 +758,9 @@ impl Context2D {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let opaque = self.opaque;
+        let (opaque, generation) = (self.opaque, self.generation);
         *self = Self::new(width, height, self.profile.clone(), self.float.is_some());
+        self.generation = generation.wrapping_add(1);
         if opaque {
             self.set_opaque();
         }
@@ -768,6 +768,7 @@ impl Context2D {
 
     pub fn clear_bitmap(&mut self) {
         self.flush();
+        self.generation = self.generation.wrapping_add(1);
         if let Some(float) = &mut self.float {
             float.fill([0.0; 4]);
         } else {
@@ -780,16 +781,7 @@ impl Context2D {
     }
 
     pub fn reset(&mut self) {
-        let opaque = self.opaque;
-        *self = Self::new(
-            self.width.into(),
-            self.height.into(),
-            self.profile.clone(),
-            self.float.is_some(),
-        );
-        if opaque {
-            self.set_opaque();
-        }
+        self.resize(self.width.into(), self.height.into());
     }
 
     pub fn set_opaque(&mut self) {
@@ -1061,6 +1053,7 @@ impl Context2D {
     }
 
     fn render(&mut self, complete: bool) -> (&mut RenderContext, &mut Resources) {
+        self.generation = self.generation.wrapping_add(1);
         if self.complete == Some(false) && complete {
             self.flush();
         }
@@ -1772,6 +1765,7 @@ impl Context2D {
             }
         }
         self.blank = false;
+        self.generation = self.generation.wrapping_add(1);
         if self.opaque {
             self.force_opaque();
         }
@@ -1824,6 +1818,7 @@ impl Context2D {
             }
         }
         self.blank = false;
+        self.generation = self.generation.wrapping_add(1);
         if self.opaque {
             self.force_opaque();
         }
