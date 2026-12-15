@@ -122,15 +122,24 @@ class ImageDataImpl extends StateImpl<ImageDataState> {}
 const released = new FinalizationRegistry<() => void>((release) => release())
 
 const contextHandles = new Map<number, number>()
+const handleElements = new Map<number, number>()
 const tainted = new Set<number>()
 const openLayers = new Set<number>()
 
+function bindContext(element: number, handle: number): void {
+  contextHandles.set(element, handle)
+  handleElements.set(handle, element)
+  binding.drawableSetContext(element, handle, true)
+}
+
 function taint(handle: number): void {
+  if (tainted.has(handle)) {
+    return
+  }
   tainted.add(handle)
-  for (const [element, owned] of contextHandles) {
-    if (owned === handle) {
-      binding.drawableSetContext(element, handle, false)
-    }
+  const element = handleElements.get(handle)
+  if (element !== undefined) {
+    binding.drawableSetContext(element, handle, false)
   }
 }
 
@@ -138,14 +147,14 @@ function untaint(handle: number): void {
   if (!tainted.delete(handle)) {
     return
   }
-  for (const [element, owned] of contextHandles) {
-    if (owned === handle) {
-      binding.drawableSetContext(element, handle, true)
-    }
+  const element = handleElements.get(handle)
+  if (element !== undefined) {
+    binding.drawableSetContext(element, handle, true)
   }
 }
 
 function releaseCanvas(handle: number): void {
+  handleElements.delete(handle)
   tainted.delete(handle)
   openLayers.delete(handle)
   binding.canvasRelease(handle)
@@ -250,8 +259,7 @@ function createContext(
     binding.canvasSetOpaque(handle)
   }
   if (element !== 0) {
-    contextHandles.set(element, handle)
-    binding.drawableSetContext(element, handle, true)
+    bindContext(element, handle)
   }
   const context = create(R, iface, Context2DImpl, [
     { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
@@ -318,8 +326,7 @@ export function commitPlaceholders(R: Realm): void {
     let target = contextHandles.get(id)
     if (target === undefined) {
       target = binding.canvasCreate(state.width, state.height, 0)
-      contextHandles.set(id, target)
-      binding.drawableSetContext(id, target, true)
+      bindContext(id, target)
     }
     const image = binding.imageFromCanvas(state.handle)
     binding.canvasClearBitmap(target)
@@ -853,8 +860,7 @@ const ImageBitmapRenderingContext = {
       releaseCanvas(previous)
     }
     const handle = binding.canvasCreate(source.width, source.height, 0)
-    contextHandles.set(id, handle)
-    binding.drawableSetContext(id, handle, true)
+    bindContext(id, handle)
     if (source.handle !== 0) {
       const { width, height } = source
       binding.canvasDrawImage(handle, source.handle, new Float64Array([0, 0, width, height, 0, 0, width, height]))
