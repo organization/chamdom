@@ -2,7 +2,6 @@ import { Buffer, Blob as HostBlob } from 'node:buffer'
 import { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { isAnyArrayBuffer } from 'node:util/types'
 
-import { domException } from '../errors.ts'
 import { documentOrigin } from '../loader.ts'
 import { Platform } from '../platform.ts'
 import type { Realm } from '../realm.ts'
@@ -397,12 +396,11 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
         return
       }
       const signal = AbortSignal.any([controller.signal, R.requests.signal])
-      const aborted = (): void =>
-        reject(
-          controller.signal.aborted
-            ? controller.signal.reason
-            : domException(R, 'AbortError', 'The fetch was aborted.'),
-        )
+      const aborted = (): void => {
+        if (controller.signal.aborted) {
+          reject(controller.signal.reason)
+        }
+      }
       const blob = url.protocol === 'blob:' ? resolveObjectURL(url.href) : undefined
       const body =
         init.body !== undefined && init.body !== null
