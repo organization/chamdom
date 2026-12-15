@@ -391,6 +391,29 @@ export function syncFontFaces(document: number): void {
   applyFaces(state)
 }
 
+const syncing = new Set<number>()
+
+export function scheduleFontSync(document: number): void {
+  const R = documentRealms[document]
+  if (R === undefined || R.document !== document || syncing.has(document)) {
+    return
+  }
+  syncing.add(document)
+  const release = delayLoad(document)
+  queueTask(
+    R,
+    () => {
+      syncing.delete(document)
+      try {
+        syncFontFaces(document)
+      } finally {
+        release()
+      }
+    },
+    0,
+  )
+}
+
 export function fontSetOf(R: Realm, document: number): number {
   if (document !== 0) {
     syncFontFaces(document)
@@ -425,10 +448,11 @@ export function fontsOf(R: Realm, document: number): object {
 }
 
 onNodesFreed((ids) => {
-  if (sets.size === 0) {
+  if (sets.size === 0 && syncing.size === 0) {
     return
   }
   for (let index = 0; index < ids.length; index++) {
+    syncing.delete(ids[index])
     const set = sets.get(ids[index])
     if (set === undefined) {
       continue
