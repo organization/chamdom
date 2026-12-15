@@ -483,6 +483,17 @@ pub fn inner_html(target: u32) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn encoding_for_label(label: String) -> Option<String> {
+    encoding_rs::Encoding::for_label(label.as_bytes()).map(|encoding| encoding.name().to_owned())
+}
+
+#[napi(catch_unwind)]
+pub fn decode_text(bytes: Uint8Array, label: String) -> String {
+    let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::UTF_8);
+    encoding.decode_with_bom_removal(&bytes).0.into_owned()
+}
+
+#[napi(catch_unwind)]
 pub fn encode_text(text: String, label: String) -> Uint8Array {
     let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::UTF_8);
     Uint8Array::new(encoding.encode(&text).0.into_owned())

@@ -1,6 +1,6 @@
 import { Blob as HostBlob, Buffer } from 'node:buffer'
 import { IFACE } from './generated/ids.ts'
-import { decode, streamingEncoding, toBytes } from './encoding.ts'
+import { decode, streamingEncoding, textDecoder, toBytes } from './encoding.ts'
 import { openElementsParsed } from './impl/dialog.ts'
 import {
   baseURL,
@@ -617,7 +617,7 @@ async function navigateStreaming(
     }
     return
   }
-  const decoder = new TextDecoder(encoding)
+  const decoder = textDecoder(encoding)
   navigateFrame(R, url, decoder.decode(Buffer.concat(chunks), { stream: true }), contentType, {
     ...navigation,
     encoding,

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { TextDecoderStream } from 'node:stream/web'
 
 import { IFACE } from '../generated/ids.ts'
+import { encodingName, textDecoder } from '../encoding.ts'
 import { domException } from '../errors.ts'
 import { EventTargetStateImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
@@ -198,17 +199,12 @@ const FileList = {
   get_length: (_: Realm, self: Platform) => StateImpl.state(self as FileListImpl).files.length,
 }
 
-function textEncoding(label: string | undefined): string | null {
-  try {
-    return label === undefined ? null : new TextDecoder(label).encoding
-  } catch {
-    return null
-  }
-}
-
 function decodeText(bytes: Uint8Array, label: string | undefined, type: string): string {
   const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type)?.[1]
-  let encoding = textEncoding(label) ?? textEncoding(charset) ?? 'utf-8'
+  let encoding =
+    (label === undefined ? undefined : encodingName(label)) ??
+    (charset === undefined ? undefined : encodingName(charset)) ??
+    'UTF-8'
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     encoding = 'utf-8'
   } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
@@ -216,7 +212,7 @@ function decodeText(bytes: Uint8Array, label: string | undefined, type: string):
   } else if (bytes[0] === 0xff && bytes[1] === 0xfe) {
     encoding = 'utf-16le'
   }
-  return new TextDecoder(encoding).decode(bytes)
+  return textDecoder(encoding).decode(bytes)
 }
 
 interface ReaderState {

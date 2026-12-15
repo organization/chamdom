@@ -1,35 +1,25 @@
 import { binding } from './native.ts'
 
-const NAMES: Record<string, string> = {
-  big5: 'Big5',
-  gbk: 'GBK',
-  ibm866: 'IBM866',
-  shift_jis: 'Shift_JIS',
+export const encodingName = (label: string): string | undefined => binding.encodingForLabel(label) ?? undefined
+
+interface Decoder {
+  decode(bytes?: Uint8Array, options?: { stream?: boolean }): string
 }
 
-const REPLACEMENT_LABELS = new Set([
-  'csiso2022kr',
-  'hz-gb-2312',
-  'iso-2022-cn',
-  'iso-2022-cn-ext',
-  'iso-2022-kr',
-  'replacement',
-])
-
-export function encodingName(label: string): string | undefined {
-  if (REPLACEMENT_LABELS.has(label.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').toLowerCase())) {
-    return 'replacement'
-  }
-  let encoding: string
+export function textDecoder(encoding: string): Decoder {
   try {
-    encoding = new TextDecoder(label.trim()).encoding
+    return new TextDecoder(encoding)
   } catch {
-    return undefined
+    const chunks: Uint8Array[] = []
+    return {
+      decode(bytes, options) {
+        if (bytes !== undefined) {
+          chunks.push(bytes)
+        }
+        return options?.stream === true ? '' : binding.decodeText(Buffer.concat(chunks.splice(0)), encoding)
+      },
+    }
   }
-  if (encoding in NAMES) {
-    return NAMES[encoding]
-  }
-  return /^(windows-|x-|macintosh|gb18030|replacement)/.test(encoding) ? encoding : encoding.toUpperCase()
 }
 
 function bomEncoding(bytes: Uint8Array): string | undefined {
@@ -129,7 +119,7 @@ export function decodeSubresource(bytes: Uint8Array, contentType: string | undef
   if (encoding === 'replacement') {
     return bytes.length === 0 ? '' : '�'
   }
-  return new TextDecoder(encoding ?? 'UTF-8').decode(bytes)
+  return textDecoder(encoding ?? 'UTF-8').decode(bytes)
 }
 
 export function streamingEncoding(head: Uint8Array, contentType: string): string | undefined {
@@ -157,5 +147,5 @@ export function decode(
   if (encoding === 'replacement') {
     return { text: bytes.length === 0 ? '' : '\uFFFD', encoding }
   }
-  return { text: new TextDecoder(encoding).decode(bytes), encoding }
+  return { text: textDecoder(encoding).decode(bytes), encoding }
 }
