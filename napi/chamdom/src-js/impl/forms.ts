@@ -1328,10 +1328,10 @@ function validityOf(id: number): Validity {
       }
       const state = peekState(id)
       if (state !== undefined && state.dirtyValue && state.userEdited) {
-        const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
-        const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
-        result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
-        result.tooShort = Number.isFinite(minLength) && value.length < minLength
+        const maxLength = parseNonNegativeInteger(getAttributeValue(id, 'maxlength') ?? '')
+        const minLength = parseNonNegativeInteger(getAttributeValue(id, 'minlength') ?? '')
+        result.tooLong = maxLength !== null && value.length > maxLength
+        result.tooShort = minLength !== null && value.length < minLength
       }
       const input = NUMERIC_INPUTS[type]
       const number = input?.parse(value) ?? null
@@ -1352,10 +1352,10 @@ function validityOf(id: number): Validity {
     result.valueMissing = required && isMutable(id) && value === ''
     const state = peekState(id)
     if (state !== undefined && state.dirtyValue && state.userEdited) {
-      const maxLength = Number.parseInt(getAttributeValue(id, 'maxlength') ?? '', 10)
-      const minLength = Number.parseInt(getAttributeValue(id, 'minlength') ?? '', 10)
-      result.tooLong = Number.isFinite(maxLength) && value.length > maxLength
-      result.tooShort = value !== '' && Number.isFinite(minLength) && value.length < minLength
+      const maxLength = parseNonNegativeInteger(getAttributeValue(id, 'maxlength') ?? '')
+      const minLength = parseNonNegativeInteger(getAttributeValue(id, 'minlength') ?? '')
+      result.tooLong = maxLength !== null && value.length > maxLength
+      result.tooShort = value !== '' && minLength !== null && value.length < minLength
     }
   } else if (isHTML(id, 'select')) {
     if (required && !isMultiple(id) && displaySize(id) === 1) {
