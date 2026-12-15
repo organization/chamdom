@@ -4,6 +4,7 @@
   "scripts": {
     "build": "pnpm --filter chamdom build",
     "bench": "pnpm --filter @chamdom/bench bench",
+    "bench:check": "pnpm --filter @chamdom/bench check",
     "lint": "oxlint && cargo clippy --workspace --all-targets -- -D warnings",
     "fmt": "oxfmt && cargo fmt --all",
     "typecheck": "tsc -p bench",
