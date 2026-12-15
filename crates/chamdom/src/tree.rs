@@ -259,6 +259,7 @@ pub struct Store {
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
     pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
+    assigned_slots: HashMap<NodeId, NodeId>,
     pub(crate) reference_targets: HashMap<NodeId, String>,
     pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
     pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
@@ -338,6 +339,7 @@ impl Tree {
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
             assigned_nodes: HashMap::new(),
+            assigned_slots: HashMap::new(),
             reference_targets: HashMap::new(),
             container_sizes: HashMap::new(),
             container_scroll_states: HashMap::new(),
@@ -922,13 +924,18 @@ impl Store {
         {
             self.document_mut(owner).nodes -= 1;
         }
+        self.assign_slot(node, Vec::new());
+        if let Some(slot) = self.assigned_slots.remove(&node)
+            && let Some(nodes) = self.assigned_nodes.get_mut(&slot)
+        {
+            nodes.retain(|&other| other != node);
+        }
         match kind {
             NodeType::Element => {
                 self.index_named(node, false);
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
                 self.control_values.remove(&node);
-                self.assigned_nodes.remove(&node);
                 self.scroll_positions.remove(&node);
             }
             NodeType::Document => {
@@ -972,14 +979,40 @@ impl Tree {
     }
 }
 
+impl Store {
+    pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
+        self.assigned_slots.get(&node).copied()
+    }
+
+    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
+        self.assigned_nodes.get(&slot).cloned().unwrap_or_default()
+    }
+
+    fn assign_slot(&mut self, slot: NodeId, nodes: Vec<NodeId>) -> bool {
+        let previous = if nodes.is_empty() {
+            self.assigned_nodes.remove(&slot)
+        } else {
+            self.assigned_nodes.insert(slot, nodes.clone())
+        }
+        .unwrap_or_default();
+        if previous == nodes {
+            return false;
+        }
+        for node in previous {
+            if self.assigned_slots.get(&node) == Some(&slot) {
+                self.assigned_slots.remove(&node);
+            }
+        }
+        for node in nodes {
+            self.assigned_slots.insert(node, slot);
+        }
+        true
+    }
+}
+
 impl Tree {
     pub fn set_assigned_nodes(&mut self, slot: NodeId, nodes: Vec<NodeId>) {
-        let changed = if nodes.is_empty() {
-            self.store.assigned_nodes.remove(&slot).is_some()
-        } else {
-            self.store.assigned_nodes.insert(slot, nodes.clone()) != Some(nodes)
-        };
-        if changed {
+        if self.store.assign_slot(slot, nodes) {
             self.store.bump_attribute_version();
         }
     }

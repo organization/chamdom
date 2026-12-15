@@ -22,7 +22,6 @@ use style::values::{AtomIdent, AtomString, GenericAtomIdent};
 use style_dom::ElementState;
 
 use crate::element::ElementRecord;
-use crate::shadow::SlotAssignment;
 use crate::styling::opaque_element;
 use crate::tree::{DomError, Field, Flags, NodeId, NodeType, QuirksMode, Store, Tree};
 
@@ -45,49 +44,6 @@ fn heading_offset_value(value: &str) -> u64 {
         Ok(number) => number.min(9),
         Err(_) if digits > 0 => 9,
         Err(_) => 0,
-    }
-}
-
-impl Store {
-    pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
-        let name = match self.node_type(node) {
-            NodeType::Element => self
-                .element(node)?
-                .attribute(&ns!(), &local_name!("slot"))
-                .unwrap_or(""),
-            NodeType::Text | NodeType::CDataSection => "",
-            _ => return None,
-        };
-        let host = self.parent(node)?;
-        let root = self.element(host)?.shadow_root?;
-        let record = self.shadow_record(root);
-        if record.init.slot_assignment == SlotAssignment::Manual {
-            return self.assigned_nodes.iter().find_map(|(&slot, nodes)| {
-                (self.root(slot) == root && nodes.contains(&node)).then_some(slot)
-            });
-        }
-        self.descendants(root).find(|&candidate| {
-            self.element(candidate).is_some_and(|element| {
-                element.name.ns == ns!(html)
-                    && element.name.local == local_name!("slot")
-                    && element
-                        .attribute(&ns!(), &local_name!("name"))
-                        .unwrap_or("")
-                        == name
-            })
-        })
-    }
-
-    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
-        let root = self.root(slot);
-        if !self.is_shadow_root(root) {
-            return Vec::new();
-        }
-        NodeId::new(self.get(root, Field::Name)).map_or_else(Vec::new, |host| {
-            self.children(host)
-                .filter(|&child| self.assigned_slot(child) == Some(slot))
-                .collect()
-        })
     }
 }
 
