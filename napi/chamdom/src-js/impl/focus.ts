@@ -19,20 +19,14 @@ import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
 import { documentElementOf } from './node.ts'
 import { blockingDialog } from './dialog.ts'
 import { isCapabilityElement } from './capability.ts'
-import {
-  flatParent,
-  handleInterestChange,
-  hasTransientActivation,
-  inTopLayer,
-  popoverTrigger,
-  showingPopovers,
-} from './popover.ts'
+import { flatParent, handleInterestChange, inTopLayer, popoverTrigger, showingPopovers } from './popover.ts'
 import { parseInteger } from './reflect.ts'
 import { targetElement } from './states.ts'
 import { childrenOf, following, isInclusiveAncestor, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { scheduleRendering } from './rendering.ts'
 import { enableMutationLog } from './observers.ts'
 import { isUserScrollable, scrollIntoView } from './geometry.ts'
+import { hasTransientActivation } from './window.ts'
 
 const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
 
