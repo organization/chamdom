@@ -2052,23 +2052,16 @@ impl Tree {
         }
         let mut current = Some(element);
         while let Some(node) = current {
-            if self.node_type(node) == NodeType::Element
-                && if node == element {
-                    self.computed_style(node)
-                } else {
-                    self.resolve(node, false)
-                }
-                .is_none_or(|style| style.get_box().display.is_none())
+            if if node == element {
+                self.computed_style(node)
+            } else {
+                self.resolve(node, false)
+            }
+            .is_none_or(|style| style.get_box().display.is_none())
             {
                 return false;
             }
-            current = self.parent(node).map(|parent| {
-                if self.is_shadow_root(parent) {
-                    self.shadow_host(parent).unwrap_or(parent)
-                } else {
-                    parent
-                }
-            });
+            current = self.inheritance_parent(node);
         }
         true
     }
