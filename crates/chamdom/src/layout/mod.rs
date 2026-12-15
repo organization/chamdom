@@ -102,11 +102,13 @@ struct LayoutBox {
     hoisted: Vec<usize>,
     out_of_flow: bool,
     text: Option<Box<TextLayout<u32>>>,
+    performed: Option<(f32, Vec<Size<f32>>)>,
     intrinsic: Size<f32>,
     fills_width: bool,
     keeps_ratio: bool,
     cache: Cache,
     layout: Layout,
+    logical: Layout,
     origin: Point<f32>,
     parent: Option<usize>,
     context: WritingMode,
@@ -150,6 +152,8 @@ pub(crate) struct DocumentLayout {
     styles: HashMap<NodeId, Arc<ComputedValues>>,
     generated_styles: Generated,
     anchored: HashMap<usize, anchor::Anchored>,
+    signatures: HashMap<NodeId, [u64; 2]>,
+    free: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -253,7 +257,8 @@ impl Tree {
             let root = self.document_element(document)?;
             let mut before_last = None;
             for _ in 0..CONTAINER_PASSES {
-                let (layout, sizes, scroll_states) = self.build_layout(document, root);
+                let previous = self.layouts.remove(&document);
+                let (layout, sizes, scroll_states) = self.build_layout(document, root, previous);
                 let anchored = layout.anchored_containers();
                 self.layouts.insert(document, Box::new(layout));
                 if self
@@ -309,6 +314,26 @@ impl Tree {
 }
 
 impl DocumentLayout {
+    fn new(key: LayoutKey) -> Self {
+        DocumentLayout {
+            boxes: Vec::new(),
+            principal: HashMap::new(),
+            inline_roots: HashMap::new(),
+            text_offsets: HashMap::new(),
+            generated_text: HashMap::new(),
+            generated: HashMap::new(),
+            containers: Vec::new(),
+            key,
+            extent: Size::ZERO,
+            sticky: false,
+            styles: HashMap::new(),
+            generated_styles: HashMap::new(),
+            anchored: HashMap::new(),
+            signatures: HashMap::new(),
+            free: Vec::new(),
+        }
+    }
+
     fn layout_offset(&self, node: NodeId, offset: usize) -> Option<usize> {
         let offsets = self.text_offsets.get(&node)?;
         let index = offsets

@@ -1,4 +1,4 @@
-use parley::{AlignmentOptions, InlineBoxKind, PositionedLayoutItem};
+use parley::{AlignmentOptions, InlineBoxKind, Layout as TextLayout, PositionedLayoutItem};
 use style::Atom;
 use style::properties::ComputedValues;
 use style::values::computed::CSSPixelLength;
@@ -56,7 +56,23 @@ fn size_containment(style: &ComputedValues) -> Size<bool> {
     }
 }
 
+fn set_inline_sizes(text: &mut TextLayout<u32>, sizes: &[Size<f32>]) {
+    for (inline_box, size) in text.inline_boxes_mut().zip(sizes) {
+        inline_box.width = size.width;
+        inline_box.height = size.height;
+    }
+}
+
+fn break_lines(text: &mut TextLayout<u32>, width: f32, style: &ComputedValues) {
+    text.break_all_lines(Some(width));
+    text.align(
+        alignment(style.get_inherited_text().slow_clone_text_align()),
+        AlignmentOptions::default(),
+    );
+}
+
 pub(super) fn to_physical(item: &mut LayoutBox, container_width: f32) {
+    item.layout = item.logical;
     let mode = item.context;
     if !mode.is_vertical() {
         return;
@@ -362,10 +378,7 @@ impl Pass<'_> {
                 height: output.size.height + margin.top + margin.bottom,
             });
         }
-        for (inline_box, size) in text.inline_boxes_mut().zip(&sizes) {
-            inline_box.width = size.width;
-            inline_box.height = size.height;
-        }
+        set_inline_sizes(&mut text, &sizes);
         let width = match available {
             AvailableSpace::Definite(width) if size.width.is_none() => {
                 let widths = text.calculate_content_widths();
@@ -375,16 +388,7 @@ impl Pass<'_> {
             AvailableSpace::MinContent => text.calculate_content_widths().min,
             AvailableSpace::MaxContent => text.calculate_content_widths().max,
         };
-        text.break_all_lines(Some(width));
-        text.align(
-            alignment(
-                self.boxes[index]
-                    .style
-                    .get_inherited_text()
-                    .slow_clone_text_align(),
-            ),
-            AlignmentOptions::default(),
-        );
+        break_lines(&mut text, width, &self.boxes[index].style);
         let content = Size {
             width: match available {
                 AvailableSpace::Definite(_) => width,
@@ -405,9 +409,19 @@ impl Pass<'_> {
                 .max(edges.height),
         };
         if inputs.run_mode != RunMode::PerformLayout {
-            self.boxes[index].text = Some(text);
+            let item = &mut self.boxes[index];
+            if let Some((width, sizes)) = item
+                .performed
+                .as_ref()
+                .filter(|&performed| *performed != (width, sizes))
+            {
+                set_inline_sizes(&mut text, sizes);
+                break_lines(&mut text, *width, &item.style);
+            }
+            item.text = Some(text);
             return LayoutOutput::from_outer_size(outer);
         }
+        self.boxes[index].performed = Some((width, sizes));
         let mut placed = Vec::new();
         for line in text.lines() {
             for entry in line.items() {
@@ -567,7 +581,9 @@ impl LayoutPartialTree for Pass<'_> {
     }
 
     fn set_unrounded_layout(&mut self, node: taffy::NodeId, layout: &Layout) {
-        self.boxes[box_index(node)].layout = *layout;
+        let item = &mut self.boxes[box_index(node)];
+        item.layout = *layout;
+        item.logical = *layout;
     }
 
     fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
