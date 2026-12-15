@@ -18,6 +18,7 @@ import { isBeingRendered } from './html.ts'
 import { deferUntilVisible, isLazy, lazyAttribute } from './image.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import { enableMutationLog } from './observers.ts'
+import { onNodesFreed } from './release.ts'
 import { noteStateChange } from './states.ts'
 import { loadSubresource } from './subresource.ts'
 import {
@@ -1168,6 +1169,18 @@ export function mediaRemoved(node: number): void {
 }
 
 const parserOpen = new Set<MediaState>()
+
+onNodesFreed((ids) => {
+  if (parserOpen.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const state of parserOpen) {
+    if (freed.has(state.id)) {
+      parserOpen.delete(state)
+    }
+  }
+})
 
 export function mediaParserProgress(document: number, step: number): void {
   for (const state of parserOpen) {
