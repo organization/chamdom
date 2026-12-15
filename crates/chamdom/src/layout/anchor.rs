@@ -159,7 +159,7 @@ fn self_alignment_is_normal(value: SelfAlignment) -> bool {
     matches!(value.0.value(), AlignFlags::NORMAL | AlignFlags::AUTO)
 }
 
-fn uses_anchors(style: &ComputedValues) -> bool {
+pub(super) fn uses_anchors(style: &ComputedValues) -> bool {
     let position = style.get_position();
     has_anchor_functions(position, style.get_margin())
         || !position.position_area.is_none()

@@ -336,11 +336,12 @@ impl Tree {
         styles: &mut Styles,
     ) -> HashMap<NodeId, TableWrapper> {
         let mut wrappers = HashMap::new();
-        let tables: Vec<NodeId> = styles
+        let mut tables: Vec<NodeId> = styles
             .iter()
             .filter(|(_, style)| style.get_box().display.inside() == DisplayInside::Table)
             .map(|(&node, _)| node)
             .collect();
+        tables.sort_by_cached_key(|&table| self.inclusive_ancestors(table).count());
         let mut placed = HashSet::new();
         for table in tables {
             let mut hidden = Vec::new();
