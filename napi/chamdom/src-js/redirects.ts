@@ -301,8 +301,14 @@ export function* fetchSteps(
     cancelBody(result.body)
     const from = new URL(urls.at(-1)!)
     const next = URL.parse(location, from)
-    if (next === null || urls.length > MAX_REDIRECTS || (next.protocol !== 'http:' && next.protocol !== 'https:')) {
-      return null
+    if (next === null) {
+      throw new TypeError(`Invalid redirect URL: ${location}`)
+    }
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+      throw new TypeError(`Cannot redirect to non-HTTP(S) URL: ${next.href}`)
+    }
+    if (urls.length > MAX_REDIRECTS) {
+      throw new TypeError(`Too many redirects (max ${MAX_REDIRECTS})`)
     }
     if (!location.includes('#')) {
       next.hash = from.hash
@@ -325,9 +331,10 @@ export function* fetchSteps(
 export function fetchWithModes(fetcher: ResourceFetcher, documentOrigin: () => string): StreamFetcher {
   return async (url, element, signal, request = { headers: {} }) => {
     const steps = fetchSteps(url, request, request.origin ?? documentOrigin())
+    const hops = AbortSignal.any([signal])
     let step = steps.next()
     while (step.done !== true) {
-      step = steps.next(await fetcher(step.value[0], element, signal, step.value[1]))
+      step = steps.next(await fetcher(step.value[0], element, hops, step.value[1]))
     }
     return step.value
   }
