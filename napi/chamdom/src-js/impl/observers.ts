@@ -11,6 +11,7 @@ import { hooks } from './hooks.ts'
 import { formAssociatedTreeChanged } from './custom-elements.ts'
 import { slotTreeChanged } from './shadow.ts'
 import { noteTreeChange } from './states.ts'
+import { onDocumentsReleased } from './release.ts'
 import { iteratorPreRemove, type NodeIteratorImpl } from './traversal.ts'
 import { parentOf, rootOf } from './tree.ts'
 
@@ -84,6 +85,12 @@ export function rangeMoved(range: LiveRange): void {
     rangesOf(document).add(holder)
   }
 }
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    ranges.delete(document)
+  }
+})
 
 onAdopted((previous) => {
   for (const holder of ranges.get(previous) ?? []) {
