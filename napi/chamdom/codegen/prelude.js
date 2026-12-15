@@ -372,17 +372,19 @@ function $legacyHandler(spec) {
       if (
         typeof key === 'string' &&
         spec.names !== undefined &&
-        spec.names(target).includes(key) &&
-        !spec.overrideBuiltins
+        spec.unforgeable?.includes(key) !== true &&
+        (spec.overrideBuiltins || !$hasOwn(target, key))
       ) {
-        if (spec.setNamed === undefined) {
+        if (spec.setNamed !== undefined) {
+          if (!$hasOwn(descriptor, 'value') && !$hasOwn(descriptor, 'writable')) {
+            return false
+          }
+          spec.setNamed(target, key, descriptor.value)
+          return true
+        }
+        if (spec.names(target).includes(key)) {
           return false
         }
-        if (!$hasOwn(descriptor, 'value')) {
-          return false
-        }
-        spec.setNamed(target, key, descriptor.value)
-        return true
       }
       return Reflect.defineProperty(target, key, descriptor)
     },
