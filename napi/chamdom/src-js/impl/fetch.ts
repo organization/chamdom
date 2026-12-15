@@ -187,6 +187,7 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
     #statusText: string
     #headers: Headers
     #used = false
+    #owner: { response?: Response } = {}
 
     static {
       fromResource = (resource, credentials, method) => {
@@ -202,7 +203,7 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
         if (opaque || method === 'HEAD' || NULL_BODY_STATUSES.has(status)) {
           cancelBody(resource.body)
         } else {
-          response.#stream = streamOf(resource.body)
+          response.#watch(streamOf(resource.body))
         }
         return response
       }
@@ -223,7 +224,7 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
       if (extractedBody.type !== null && !this.#headers.has('content-type')) {
         this.#headers.set('content-type', extractedBody.type)
       }
-      this.#stream =
+      this.#watch(
         body instanceof ReadableStream
           ? (body as ReadableStream<Uint8Array>)
           : new ReadableStream<Uint8Array>(
@@ -234,7 +235,38 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
                 },
               },
               { highWaterMark: 0 },
-            )
+            ),
+      )
+    }
+
+    #watch(source: ReadableStream<Uint8Array>): void {
+      const owner: { response?: Response } = { response: this }
+      const disturb = (): void => {
+        if (owner.response !== undefined) {
+          owner.response.#used = true
+        }
+      }
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+      this.#owner = owner
+      this.#stream = new ReadableStream<Uint8Array>(
+        {
+          pull: async (controller) => {
+            disturb()
+            reader ??= source.getReader()
+            const { done, value } = await reader.read()
+            if (done) {
+              controller.close()
+            } else {
+              controller.enqueue(value)
+            }
+          },
+          cancel: (reason) => {
+            disturb()
+            return (reader ?? source).cancel(reason)
+          },
+        },
+        { highWaterMark: 0 },
+      )
     }
 
     get ok(): boolean {
@@ -277,7 +309,6 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
       if (this.#used) {
         return R.intrinsics.Promise.reject(new R.intrinsics.TypeError('The body has already been used.'))
       }
-      this.#used = true
       return R.intrinsics.Promise.resolve(this.#stream === null ? new Uint8Array() : readBody(this.#stream))
     }
 
@@ -315,7 +346,10 @@ export function fetchGlobals(R: Realm): Record<string, unknown> {
       copy.#statusText = this.#statusText
       copy.#headers = new Headers(this.#headers)
       if (this.#stream !== null) {
-        ;[this.#stream, copy.#stream] = this.#stream.tee()
+        this.#owner.response = undefined
+        const [original, branch] = this.#stream.tee()
+        this.#watch(original)
+        copy.#watch(branch)
       }
       return copy
     }
