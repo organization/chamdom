@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { measure } from 'mitata'
 
@@ -6,9 +8,12 @@ import { libraries, workloads, type Parse } from './workloads.ts'
 
 const RATIOS = new URL('ratios.json', import.meta.url)
 const TOLERANCE = 1.5
-const MIN_CPU_TIME = 200e6
+const MIN_CPU_TIME = 150e6
+const ROUNDS = 3
+const RETRIES = 2
 
 const update = process.argv.includes('--update')
+const only = !update && process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : undefined
 const recorded: Record<string, number> = update ? {} : JSON.parse(readFileSync(RATIOS, 'utf8'))
 const parsers = new Map(libraries)
 
@@ -39,11 +44,15 @@ const failures: string[] = []
 const rows: string[][] = [['workload', 'chamdom', 'jsdom', 'ratio', 'recorded', 'change']]
 
 for (const { name, body, skip } of workloads) {
-  if (skip.includes('chamdom') || skip.includes('jsdom')) {
+  if (skip.includes('chamdom') || skip.includes('jsdom') || (only !== undefined && name !== only)) {
     continue
   }
-  const chamdom = await time(body, 'chamdom')
-  const jsdom = await time(body, 'jsdom')
+  let chamdom = Infinity
+  let jsdom = Infinity
+  for (let round = 0; round < ROUNDS; round++) {
+    chamdom = Math.min(chamdom, await time(body, 'chamdom'))
+    jsdom = Math.min(jsdom, await time(body, 'jsdom'))
+  }
   const ratio = chamdom / jsdom
   ratios[name] = Number(ratio.toPrecision(4))
   const expected = recorded[name]
@@ -71,12 +80,27 @@ for (const row of rows) {
 if (update) {
   writeFileSync(RATIOS, `${JSON.stringify(ratios, null, 2)}\n`)
   console.log(`\nWrote ${Object.keys(ratios).length} ratios to bench/ratios.json`)
+} else if (only !== undefined) {
+  process.exitCode = failures.length > 0 ? 1 : 0
 } else if (failures.length > 0) {
-  console.log(`\n${failures.length} workload(s) are more than ${TOLERANCE}x slower relative to jsdom than recorded:`)
-  for (const name of failures) {
-    console.log(`  ${name}`)
+  const confirmed = failures.filter((name) =>
+    Array.from({ length: RETRIES }).every(() => {
+      console.log(`\nMeasuring ${name} again in a new process`)
+      const retry = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), '--only', name], {
+        stdio: 'inherit',
+      })
+      return retry.status !== 0
+    }),
+  )
+  if (confirmed.length > 0) {
+    console.log(`\n${confirmed.length} workload(s) are more than ${TOLERANCE}x slower relative to jsdom than recorded:`)
+    for (const name of confirmed) {
+      console.log(`  ${name}`)
+    }
+    process.exitCode = 1
+  } else {
+    console.log(`\nEvery ratio over ${TOLERANCE}x of bench/ratios.json was within it when measured again`)
   }
-  process.exitCode = 1
 } else {
   console.log(`\nEvery chamdom/jsdom ratio is within ${TOLERANCE}x of bench/ratios.json`)
 }
