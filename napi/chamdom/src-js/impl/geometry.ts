@@ -30,6 +30,7 @@ import { syncStates } from './states.ts'
 import { type SvgLayout, outerSvg, svgHits, svgLayout, svgTextRects } from './svg-layout.ts'
 import { loadImports } from './style.ts'
 import { cancelFrame, forgetScrollEnd, noteScroll, requestFrame } from './rendering.ts'
+import { onNodesFreed } from './release.ts'
 import { scrolled } from './window.ts'
 import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
@@ -607,6 +608,12 @@ export function performScroll(
 }
 
 const scrolledElements = new Set<number>()
+
+onNodesFreed((ids) => {
+  for (let index = 0; index < ids.length && scrolledElements.size > 0; index++) {
+    scrolledElements.delete(ids[index])
+  }
+})
 
 export function clampScrollers(R: Realm, document: number): void {
   for (const id of scrolledElements) {

@@ -4,7 +4,7 @@ import { ELEMENT_NODE, NS_HTML, NS_MATHML, NS_SVG, binding, namespaceOf } from '
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects.ts'
 import { Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap.ts'
+import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap.ts'
 import { fire } from './events.ts'
 import { getAttributeValue, setAttributeValue } from './element.ts'
 import { cePop, cePush } from './custom-elements.ts'
@@ -65,6 +65,7 @@ interface EffectState {
   realm: Realm
   rust: number
   target: number
+  keep: object | undefined
   pseudo: string | null
   composite: string
   iterationComposite: string
@@ -94,6 +95,7 @@ interface AnimationState {
   id: string
   name: string
   owner: number
+  ownerKeep: object | undefined
   lastOwner: number
   pseudo: string
   styleOverride: boolean
@@ -822,6 +824,7 @@ function newAnimation(R: Realm, rust: number, kind: number, newTarget?: Function
     id: '',
     name: '',
     owner: 0,
+    ownerKeep: undefined,
     lastOwner: 0,
     pseudo: '',
     styleOverride: false,
@@ -856,6 +859,7 @@ function newEffect(R: Realm, rust: number, target: number, pseudo: string | null
         realm: R,
         rust,
         target,
+        keep: target === 0 ? undefined : retain(target),
         pseudo,
         composite: 'replace',
         iterationComposite: 'replace',
@@ -890,6 +894,7 @@ function sync(): void {
       const state = newAnimation(R, change.id, kind)
       state.name = change.name
       state.owner = change.element
+      state.ownerKeep = retain(change.element)
       state.pseudo = change.pseudo ?? ''
       const effect = newEffect(R, change.effect, change.element, change.pseudo ?? null)
       const effectData = effectOf(Platform.unwrap(effect)!)
@@ -1832,6 +1837,7 @@ const KeyframeEffect = {
   set_target(_: Realm, self: Platform, target: object | null): void {
     const effect = effectOf(self)
     effect.target = target === null ? 0 : nodeId(target)
+    effect.keep = effect.target === 0 ? undefined : retain(effect.target)
     pushTarget(effect)
   },
   get_pseudoElement: (_: Realm, self: Platform) => effectOf(self).pseudo,
