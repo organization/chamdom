@@ -7,7 +7,7 @@ import { CookieJar, JSDOM, VirtualConsole, requestInterceptor } from 'jsdom'
 
 import liberation from '../packages/fonts-liberation/index.js'
 import { computedLabel, computedRole } from '../napi/chamdom/dist/impl/accessibility.js'
-import { dispatchTrustedEvent } from '../napi/chamdom/dist/impl/popover.js'
+import { dispatchTrustedEvent } from '../napi/chamdom/dist/impl/trusted-input.js'
 import { isClickFocusable } from '../napi/chamdom/dist/impl/focus.js'
 import { userScrollGesture } from '../napi/chamdom/dist/impl/geometry.js'
 
