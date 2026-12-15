@@ -141,14 +141,6 @@ interface Synced {
 
 const synced = new Map<number, Synced>()
 
-onNodesFreed((ids) => {
-  if (synced.size > 0) {
-    for (let index = 0; index < ids.length; index++) {
-      synced.delete(ids[index])
-    }
-  }
-})
-
 const current = (previous: Synced | undefined): boolean =>
   previous !== undefined &&
   previous.tree === treeVersion() &&
@@ -233,6 +225,23 @@ let popoverTargets = new Set<number>()
 let interestTargets = new Set<number>()
 let pointedTargets = new Set<number>()
 const pointed = { hover: new Map<number, number>(), active: new Map<number, number>() }
+
+onNodesFreed((ids) => {
+  if (synced.size === 0 && pointed.hover.size === 0 && pointed.active.size === 0) {
+    return
+  }
+  const freed = new Set(Array.from(ids))
+  for (const id of freed) {
+    synced.delete(id)
+  }
+  for (const map of [pointed.hover, pointed.active]) {
+    for (const [document, node] of map) {
+      if (freed.has(document) || freed.has(node)) {
+        map.delete(document)
+      }
+    }
+  }
+})
 
 export function setPointedElement(kind: 'hover' | 'active', document: number, node: number): void {
   const map = pointed[kind]
