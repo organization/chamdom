@@ -645,14 +645,12 @@ function innerInvoke(
 
 const incumbents: Realm[] = []
 const incumbentJobs = new AsyncLocalStorage<Realm>()
-let lastIncumbent: Realm | undefined
 
 export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
   if (R === undefined) {
     return steps()
   }
   incumbents.push(R)
-  lastIncumbent = R
   try {
     return incumbentJobs.run(R, steps)
   } finally {
@@ -660,8 +658,7 @@ export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
   }
 }
 
-export const incumbentRealm = (fallback: Realm): Realm =>
-  incumbents.at(-1) ?? incumbentJobs.getStore() ?? lastIncumbent ?? fallback
+export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? incumbentJobs.getStore() ?? fallback
 
 export function callUserObject(
   R: Realm,
