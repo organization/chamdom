@@ -21,22 +21,20 @@ import { hooks } from './hooks.ts'
 import { asciiLowercase, idOfSelf } from './node.ts'
 import {
   type CloseWatcher,
+  type ToggleTracker,
   destroyCloseWatcher,
   establishCloseWatcher,
   flatParent,
   hidePopoversForTopLayer,
+  isShadowIncludingInclusiveAncestor,
   isShowing,
+  queueToggleEvent,
   requestCloseWatcher,
   stampTopLayer,
 } from './popover.ts'
 import { enableMutationLog } from './observers.ts'
 import { onNodesFreed } from './release.ts'
-import { forEachDescendant, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
-
-interface ToggleTracker {
-  oldState: string
-  cancelled: boolean
-}
+import { forEachDescendant, kindOf, rootOf } from './tree.ts'
 
 interface DialogState {
   returnValue: string
@@ -134,29 +132,9 @@ function closedBy(id: number): string {
 
 function queueToggle(id: number, oldState: string, newState: string, source: number): void {
   const state = dialogState(id)
-  if (state.toggle !== null) {
-    oldState = state.toggle.oldState
-    state.toggle.cancelled = true
+  state.toggle = queueToggleEvent(id, state.toggle, oldState, newState, source, () => {
     state.toggle = null
-  }
-  const tracker: ToggleTracker = { oldState, cancelled: false }
-  state.toggle = tracker
-  const R = realmOfNode(id)
-  const target = wrap(id)!
-  const sourceObject = wrapOrNull(source)
-  hooks.setTimeout(
-    R,
-    () => {
-      if (tracker.cancelled) {
-        return
-      }
-      fire(R, target, 'toggle', { oldState, newState, source: sourceObject }, IFACE.ToggleEvent)
-      if (state.toggle === tracker) {
-        state.toggle = null
-      }
-    },
-    0,
-  )
+  })
 }
 
 function beforeOpen(R: Realm, id: number, source: number): boolean {
@@ -221,15 +199,6 @@ export function dialogFocusingSteps(R: Realm, id: number): void {
   }
   focus(R, control, {})
   autofocusDone(ownerDocumentOf(control))
-}
-
-function isShadowIncludingInclusiveAncestor(ancestor: number, node: number): boolean {
-  for (let id = node; id !== 0; id = isShadowRootId(id) ? hooks.shadowHost(id) : parentOf(id)) {
-    if (id === ancestor) {
-      return true
-    }
-  }
-  return false
 }
 
 function containsFocus(dialog: number, focused: number): boolean {
@@ -350,27 +319,9 @@ const isDetails = (id: number): boolean =>
   kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'details'
 
 function queueDetailsToggle(id: number, oldState: string, newState: string): void {
-  const previous = detailsToggles.get(id)
-  if (previous) {
-    oldState = previous.oldState
-    previous.cancelled = true
-  }
-  const tracker: ToggleTracker = { oldState, cancelled: false }
-  detailsToggles.set(id, tracker)
-  const R = realmOfNode(id)
-  const target = wrap(id)!
-  hooks.setTimeout(
-    R,
-    () => {
-      if (tracker.cancelled) {
-        return
-      }
-      fire(R, target, 'toggle', { oldState, newState, source: null }, IFACE.ToggleEvent)
-      if (detailsToggles.get(id) === tracker) {
-        detailsToggles.set(id, null)
-      }
-    },
-    0,
+  detailsToggles.set(
+    id,
+    queueToggleEvent(id, detailsToggles.get(id), oldState, newState, 0, () => detailsToggles.set(id, null)),
   )
 }
 
