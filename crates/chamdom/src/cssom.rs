@@ -1,18 +1,15 @@
 use std::borrow::Cow;
 use std::mem;
-use std::sync::LazyLock;
 
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
-use style::properties::declaration_block::{
-    AppendableValue, SourcePropertyDeclarationUpdate, append_serialization,
-};
+use style::properties::declaration_block::SourcePropertyDeclarationUpdate;
 use style::properties::{
-    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock,
-    PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration,
-    parse_one_declaration_into, parse_style_attribute, property_counts,
+    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
+    ShorthandId, SourcePropertyDeclaration, parse_one_declaration_into, parse_style_attribute,
+    property_counts,
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
@@ -27,38 +24,8 @@ fn parse(css: &str, quirks: QuirksMode, url_data: &UrlExtraData) -> PropertyDecl
     parse_style_attribute(css, url_data, None, quirks, CssRuleType::Style)
 }
 
-static ALL_LONGHANDS: LazyLock<usize> = LazyLock::new(|| ShorthandId::All.longhands().count());
-
-fn only_in_all(id: PropertyDeclarationId) -> bool {
-    match id {
-        PropertyDeclarationId::Longhand(id) => id
-            .shorthands()
-            .all(|shorthand| shorthand == ShorthandId::All),
-        PropertyDeclarationId::Custom(_) => true,
-    }
-}
-
 fn serialize(block: &PropertyDeclarationBlock) -> String {
     let mut text = String::new();
-    if block.len() < *ALL_LONGHANDS
-        && block
-            .declarations()
-            .iter()
-            .all(|declaration| only_in_all(declaration.id()))
-    {
-        let mut first = true;
-        for (declaration, importance) in block.declaration_importance_iter() {
-            append_serialization(
-                &mut text,
-                &declaration.id(),
-                AppendableValue::Declaration(declaration),
-                importance,
-                &mut first,
-            )
-            .expect("writing to a String does not fail");
-        }
-        return text;
-    }
     block
         .to_css(&mut text)
         .expect("writing to a String does not fail");
@@ -237,8 +204,28 @@ impl Tree {
     }
 
     pub fn style_text(&mut self, context: NodeId, inline: Option<NodeId>, css: &str) -> String {
+        if inline.is_none() {
+            return self.read_style(context, css, serialize);
+        }
         let block = self.parse_style(context, css);
         self.keep_inline_style(inline, block)
+    }
+
+    fn read_style<R>(
+        &self,
+        element: NodeId,
+        css: &str,
+        read: impl FnOnce(&PropertyDeclarationBlock) -> R,
+    ) -> R {
+        match self
+            .element(element)
+            .and_then(|record| record.inline_style.as_ref())
+        {
+            Some((source, block)) if source == css => {
+                read(block.read_with(&self.store.style_lock.read()))
+            }
+            _ => read(&self.parse_style(element, css)),
+        }
     }
 
     fn style_block(
@@ -247,11 +234,8 @@ impl Tree {
         inline: Option<NodeId>,
         css: &str,
     ) -> PropertyDeclarationBlock {
-        let cached = inline.and_then(|element| self.element(element)?.inline_style.as_ref());
-        match cached {
-            Some((source, block)) if source == css => {
-                block.read_with(&self.store.style_lock.read()).clone()
-            }
+        match inline {
+            Some(element) if element == context => self.read_style(element, css, Clone::clone),
             _ => self.parse_style(context, css),
         }
     }
@@ -270,15 +254,15 @@ impl Tree {
     }
 
     pub fn style_names(&self, context: NodeId, css: &str) -> Vec<String> {
-        block_names(&self.parse_style(context, css))
+        self.read_style(context, css, block_names)
     }
 
     pub fn style_value(&self, context: NodeId, css: &str, name: &str) -> String {
-        block_value(&self.parse_style(context, css), name)
+        self.read_style(context, css, |block| block_value(block, name))
     }
 
     pub fn style_important(&self, context: NodeId, css: &str, name: &str) -> bool {
-        block_important(&self.parse_style(context, css), name)
+        self.read_style(context, css, |block| block_important(block, name))
     }
 
     pub fn style_set(
