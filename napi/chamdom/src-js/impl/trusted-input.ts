@@ -284,7 +284,7 @@ function activePointer(R: Realm, pointerId: number): Pointer {
   return pointer
 }
 
-export const POINTER_CAPTURE = {
+const POINTER_CAPTURE = {
   setPointerCapture(R: Realm, self: Platform, pointerId: number): void {
     const pointer = activePointer(R, pointerId)
     const id = idOfSelf(self)
