@@ -1,6 +1,6 @@
 import { binding, isXMLDocument } from '../native.ts'
 import { nodeId } from '../wrap.ts'
-import { createWindow } from '../window.ts'
+import { createCollectableWindow } from '../window.ts'
 
 type LinkedomWindow = Window & typeof globalThis
 type JSONValue = number | string
@@ -110,7 +110,7 @@ function install(window: LinkedomWindow): LinkedomWindow {
 }
 
 export function parseHTML(html: string, globals: Record<string, unknown> | null = null): LinkedomWindow {
-  const window = install(createWindow({ html: html === '...' ? EMPTY_DOCUMENT : String(html) }))
+  const window = install(createCollectableWindow({ html: html === '...' ? EMPTY_DOCUMENT : String(html) }))
   if (globals !== null) {
     Object.assign(window, globals)
   }

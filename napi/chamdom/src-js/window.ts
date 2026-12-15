@@ -27,7 +27,7 @@ import {
   installNamedProperties,
   windowObject,
   newRuntime,
-  percentDecode,
+  percentDecodeText,
 } from './impl/window.ts'
 import {
   CONNECTED,
@@ -46,22 +46,25 @@ import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, type FontOptions, createRealm, type Realm } from './realm.ts'
 import {
+  type CookieStore,
   type NetworkFetcher,
   type ResourceBody,
   type ResourceFetcher,
   buffered,
   cancelBody,
-  fetchFollowingRedirects,
+  createCookieStore,
   fetchWithModes,
   readBody,
   resourceHeader,
 } from './redirects.ts'
+import { onDocumentsReleased, onWindowClosed } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, wrap } from './wrap.ts'
 import {
   consumingPreloads,
   delayLoad,
   documentOrigin,
   feedParser,
+  isActive,
   loadDocument,
   runScript,
   startParser,
@@ -69,7 +72,7 @@ import {
   whenLoaded,
   type ResourceLoader,
 } from './loader.ts'
-import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
+import { decodeDataUrl, fetchGlobals, fetchNetwork } from './impl/fetch.ts'
 import type { SocketOpener } from './impl/websocket.ts'
 import { deferUntilVisible, isLazy, scriptingEnabled, svgNatural } from './impl/image.ts'
 
@@ -102,10 +105,7 @@ export interface WindowOptions {
   fonts?: FontOptions
 }
 
-export interface CookieStore {
-  get(url: string, http?: boolean): string
-  set(url: string, value: string, http?: boolean): void
-}
+export type { CookieStore }
 
 const JS_GLOBALS = [
   'Object',
@@ -332,7 +332,12 @@ export function createWindow(options: WindowOptions = {}): Window & typeof globa
   return window
 }
 
-function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = true): Window & typeof globalThis {
+function openWindow(
+  options: WindowOptions,
+  frame: Realm['frame'],
+  fireLoad = true,
+  pinned = true,
+): Window & typeof globalThis {
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true
   const url = new URL(options.url ?? 'about:blank').href
   const R = createRealm(isolated)
@@ -373,11 +378,12 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
       contentType,
       encoding,
       readyState: 'complete',
-      browsingContext: true,
+      browsingContext: pinned,
       referrer: options.referrer ?? '',
     },
     xml ? IFACE.XMLDocument : undefined,
   )
+  documentState(document).browsingContext = true
   R.document = document
   const width = options.width ?? 1024
   const height = options.height ?? 768
@@ -397,11 +403,12 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
   R.visual = options.visual !== false
-  R.cookies = options.cookies
+  R.cookies = options.cookies ?? createCookieStore()
   R.onError = options.onError
   R.onCSSError = options.onCSSError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
   R.frame = frame
+  realmOptions.set(R, options)
   frame?.parent.children.push(R)
   const state: WindowState = {
     realm: R,
@@ -506,8 +513,33 @@ let seenFrames = -1
 
 const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!)
 
-const isActive = (R: Realm | undefined, document: number): R is Realm =>
-  R !== undefined && R.window !== undefined && R.document === document && !windowOf(R).closed
+const realmOptions = new WeakMap<Realm, WindowOptions>()
+
+const INHERITED = [
+  'loadResource',
+  'loadBinary',
+  'fetchResource',
+  'fetchNetwork',
+  'openSocket',
+  'loadSubresources',
+  'storageQuota',
+  'onError',
+  'onCSSError',
+  'onNotImplemented',
+  'visual',
+  'fonts',
+] as const
+
+function childOptions(R: Realm, options: WindowOptions): WindowOptions {
+  const parent = realmOptions.get(R)!
+  return {
+    ...(Object.fromEntries(INHERITED.map((key) => [key, parent[key]])) as WindowOptions),
+    cookies: R.cookies,
+    userAgent: (windowOf(R).runtime as { userAgent: string }).userAgent,
+    console: Reflect.get(R.global, 'console') as Console,
+    ...options,
+  }
+}
 
 function referrerFor(source: number, target: string): string {
   const referrer = new URL(documentState(source).url)
@@ -787,18 +819,36 @@ function loadFrame(
     return
   }
   if (request !== undefined) {
-    const fetcher = (R.frame?.parent ?? R).fetchNetwork ?? fetchFollowingRedirects
-    const headers = { 'content-type': request.contentType }
-    void fetcher(url.href, { method: 'POST', headers, body: Buffer.from(request.body) }, undefined).then(
-      async (response) => {
-        const body =
-          response.body === null ? new Uint8Array() : new Uint8Array(await new Response(response.body).arrayBuffer())
-        const type = [...response.headers].find(([name]) => name.toLowerCase() === 'content-type')?.[1]
-        if (current()) {
-          navigateFrame(R, response.url === '' ? url.href : response.url, body, type, { initiator })
-        }
+    const source = initiator ?? (element === 0 ? R.auxiliary!.creator : ownerDocumentOf(element))
+    const signal = R.requests.signal
+    void fetchNetwork(
+      R,
+      url.href,
+      {
+        headers: { 'content-type': request.contentType },
+        method: 'POST',
+        body: request.body,
+        mode: 'navigate',
+        credentials: 'include',
+        origin: documentOrigin(source),
       },
-      failed,
+      signal,
+    ).then(
+      (result) => {
+        if (result === null || signal.aborted || !current()) {
+          if (result !== null) {
+            cancelBody(result.body)
+          } else if (!signal.aborted) {
+            failed()
+          }
+          return
+        }
+        const final = result.urls?.at(-1) ?? url.href
+        navigateFrame(R, final, result.body, resourceHeader(result, 'content-type') ?? frameContentType(final), {
+          initiator,
+        })
+      },
+      () => signal.aborted || failed(),
     )
     return
   }
@@ -1011,26 +1061,12 @@ function openAuxiliary(R: Realm, target: string, noopener: boolean): Realm | nul
   const runtime = windowOf(top).runtime as { innerWidth: number; innerHeight: number; userAgent: string }
   const runScripts = top.auxiliary?.runScripts ?? top.runScripts
   const window = openWindow(
-    {
+    childOptions(R, {
       width: runtime.innerWidth,
       height: runtime.innerHeight,
       isolated: true,
-      loadResource: R.loadResource,
-      loadBinary: R.loadBinary,
-      fetchResource: R.fetcher,
-      fetchNetwork: R.fetchNetwork,
-      openSocket: R.openSocket,
-      loadSubresources: R.loadSubresources,
-      storageQuota: R.storageQuota,
-      cookies: R.cookies,
-      onError: R.onError,
-      onCSSError: R.onCSSError,
-      visual: R.visual,
       userAgent: runtime.userAgent,
-      onNotImplemented: R.notImplemented,
-      console: Reflect.get(R.global, 'console') as Console,
-      fonts: R.fonts,
-    },
+    }),
     undefined,
     false,
   )
@@ -1257,7 +1293,7 @@ function navigateToJavaScriptURL(
     const result =
       R.context === undefined || !R.runScripts
         ? undefined
-        : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
+        : runScript(R, percentDecodeText(url.href.slice('javascript:'.length)), url.href)
     if (typeof result === 'string' && !windowOf(R).closed && host.navigation === navigation) {
       navigateFrame(R, documentState(R.document).url, result, 'text/html')
     } else if (initial && !windowOf(R).closed && R.frame !== undefined) {
@@ -1284,25 +1320,11 @@ const frameSize = (element: number, name: string, fallback: number): number => {
 
 function openFrame(parent: Realm, element: number): Realm {
   const window = openWindow(
-    {
+    childOptions(parent, {
       width: frameSize(element, 'width', 300),
       height: frameSize(element, 'height', 150),
       runScripts: parent.runScripts,
-      loadResource: parent.loadResource,
-      loadBinary: parent.loadBinary,
-      fetchResource: parent.fetcher,
-      fetchNetwork: parent.fetchNetwork,
-      openSocket: parent.openSocket,
-      loadSubresources: parent.loadSubresources,
-      storageQuota: parent.storageQuota,
-      cookies: parent.cookies,
-      onError: parent.onError,
-      onCSSError: parent.onCSSError,
-      visual: parent.visual,
-      userAgent: (windowOf(parent).runtime as { userAgent: string }).userAgent,
-      onNotImplemented: parent.notImplemented,
-      console: Reflect.get(parent.global, 'console') as Console,
-    },
+    }),
     { element, parent },
   )
   const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
@@ -1704,15 +1726,71 @@ hooks.forgetFrames = (R) => {
 
 hooks.frames = frameList
 
+function scheduleRelease(state: WindowState): void {
+  if (state.released !== true) {
+    state.released = true
+    setImmediate(() => releaseRealm(state.realm))
+  }
+}
+
+onWindowClosed((R) => {
+  if (R.frame === undefined && R.auxiliary === undefined) {
+    scheduleRelease(windowOf(R))
+  }
+})
+
+const collectable = new Map<number, Realm>()
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    const R = collectable.get(document)
+    if (R !== undefined) {
+      collectable.delete(document)
+      R.document = 0
+      windowOf(R).document = 0
+      closeWindow(windowOf(R))
+    }
+  }
+})
+
+const SELF = new Set<PropertyKey>(['window', 'self', 'globalThis', 'frames'])
+
+export function createCollectableWindow(options: WindowOptions): Window & typeof globalThis {
+  const window = openWindow(options, undefined, true, false)
+  const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm
+  const document = wrap(R.document)
+  collectable.set(R.document, R)
+  const methods = new WeakMap<Function, Function>()
+  const view: object = new Proxy(window, {
+    get(target, key) {
+      if (key === 'document') {
+        return document
+      }
+      if (SELF.has(key)) {
+        return view
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== 'function' || (typeof key === 'string' && /^[A-Z]/.test(key))) {
+        return value
+      }
+      let bound = methods.get(value)
+      if (bound === undefined) {
+        bound = value.bind(target) as Function
+        methods.set(value, bound)
+      }
+      return bound
+    },
+    set: (target, key, value) => Reflect.set(target, key, value, target),
+  })
+  return view as Window & typeof globalThis
+}
+
 export function closeChamdomWindow(window: object): void {
   const target = Platform.unwrap(window)
   if (target instanceof WindowImpl) {
     const state = EventTargetStateImpl.state(target)
     closeWindow(state)
-    if (state.released !== true) {
-      state.released = true
-      setImmediate(() => releaseRealm(state.realm))
-    }
+    scheduleRelease(state)
   }
 }
 

@@ -21,8 +21,8 @@
 
 - Runs the checks the WebSockets standard puts in the constructor and methods, throwing `DOMException`: URL parsing against the document base URL, `http`/`https` to `ws`/`wss`, no fragment, subprotocols that are valid tokens and not repeated (compared without case), close code 1000 or 3000 to 4999, close reason at most 123 bytes of UTF-8, and `send` before the connection opens.
 - Manages `readyState`, `bufferedAmount` (grows on `send`, shrinks when the socket has taken the bytes), `binaryType`, and the `open`, `message`, `error` and `close` events, fired from queued tasks.
-- Rejects requests that Fetch blocks: bad ports (the list moved from `compat/jsdom-resources.ts` to `redirects.ts`), and `ws:` from an `https:` document unless the host is loopback (mixed content). These fail the connection with `error` and `close`.
-- Sets the `Origin` header from the document origin, adds `Authorization: Basic` when the URL has credentials, and sends and stores cookies through the window's `cookies` option.
+- Rejects requests that Fetch blocks: bad ports (the list moved from `compat/jsdom-resources.ts` to `redirects.ts`), and `ws:` from an `https:` document unless the host is potentially trustworthy (`localhost`, `*.localhost`, `127.0.0.0/8` or `[::1]`; mixed content). These fail the connection with `error` and `close`.
+- Sets the `Origin` header from the document origin, adds `Authorization: Basic` when the URL has credentials, adds the `Cookie` header from the window's cookie store, and stores the `Set-Cookie` headers of the handshake response there.
 - Runs handshakes to the same host and port one at a time, as RFC 6455 section 4.1 requires.
 - Reads `Blob` data asynchronously, queuing sends behind a pending `Blob` to keep the order.
 - Destroys the window's sockets in `closeWindow`.
@@ -32,8 +32,8 @@
 - JS carries the HTTP upgrade request, because the jsdom module has to send it through an undici dispatcher. Rust gives JS the request headers and gets back the response status and headers.
 - `web_socket_upgrade` writes that status and those headers back out as an HTTP response head and feeds it to tungstenite's client handshake, so the response checks are tungstenite's own code. The request bytes that tungstenite serialized are thrown away, since JS sent the request.
 - `createWindow` uses `node:http` or `node:https` `request()` with the upgrade headers. The `upgrade` event hands over the socket.
-- A window option `openSocket(url, headers, signal, cookies)` replaces that. It resolves to `{ status, headers, socket }`, with `socket: null` when the server did not switch protocols.
-- In the jsdom module, `openSocket` dispatches `{ upgrade: 'websocket' }` through the same chain as every other request (user interceptors, cookies, then the base dispatcher), and takes the socket from `onRequestUpgrade`. undici writes `Connection` and `Upgrade` itself and rejects them as headers, so they are left out. Dispatchers from the older `undici.globalDispatcher.1` slot call `onUpgrade` instead, which is mapped. A redirect response to an upgrade request is not followed. A `Response` returned by `requestInterceptor` is not a 101, so the connection fails.
+- A window option `openSocket(url, headers, signal)` replaces that. It resolves to `{ status, headers, socket }`, with `socket: null` when the server did not switch protocols.
+- In the jsdom module, `openSocket` dispatches `{ upgrade: 'websocket' }` through the same chain as every other request (user interceptors, then the base dispatcher), and takes the socket from `onRequestUpgrade`. undici writes `Connection` and `Upgrade` itself and rejects them as headers, so they are left out. Dispatchers from the older `undici.globalDispatcher.1` slot call `onUpgrade` instead, which is mapped. A redirect response to an upgrade request is not followed. A `Response` returned by `requestInterceptor` is not a 101, so the connection fails.
 - Checked by hand on Node 22.13.0 (undici 6.21.0), 24.12.0 (undici 7.16.0) and 26.13.0 (undici 8.12.2).
 
 ## Who owns the socket

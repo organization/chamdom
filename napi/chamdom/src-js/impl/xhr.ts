@@ -5,6 +5,7 @@ import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_thread
 
 import { domException } from '../errors.ts'
 import { IFACE } from '../generated/ids.ts'
+import { documentOrigin } from '../loader.ts'
 import { DOCUMENT_NODE, KIND, binding, isXMLDocument, read } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects.ts'
 import { Platform, bufferKind, create } from '../platform.ts'
@@ -12,12 +13,25 @@ import type { Realm } from '../realm.ts'
 import { decode } from '../encoding.ts'
 import { nodeId } from '../wrap.ts'
 import { baseURL, documentState } from './document.ts'
-import { contentTypeOf, decodeDataUrl, httpCookies } from './fetch.ts'
+import { contentTypeOf, decodeDataUrl, fetchNetwork } from './fetch.ts'
 import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
 import { fire, objectOf } from './events.ts'
+import { formBoundary, multipartBlob } from './form-encoding.ts'
 import { formDataEntries } from './submission.ts'
+import { onWindowClosed } from './release.ts'
 import { queueTask } from './window.ts'
-import { MAX_REDIRECTS, fetchFollowingRedirects, type NetworkFetcher } from '../redirects.ts'
+import {
+  type FetchRequest,
+  type RequestBody,
+  type ResourceBody,
+  type ResourceRequest,
+  type StreamedResource,
+  cancelBody,
+  fetchSteps,
+  requestCookies,
+  responseHeaders,
+  storeCookies,
+} from '../redirects.ts'
 
 const UNSENT = 0
 const OPENED = 1
@@ -25,13 +39,16 @@ const HEADERS_RECEIVED = 2
 const LOADING = 3
 const DONE = 4
 
+const SYNC_LIMIT = 60_000
+
 interface RawResponse {
   status: number
   statusText: string
   url: string
   headers: [string, string][]
-  body: Uint8Array
-  stream?: ReadableStream<Uint8Array> | null
+  chunks: Uint8Array[]
+  length: number
+  stream?: ResourceBody
 }
 
 interface Request {
@@ -39,9 +56,8 @@ interface Request {
   url: URL
   blob: HostBlob | undefined
   headers: [string, string][]
-  body: Uint8Array | null
-  timeout: number
-  credentials: boolean
+  body: RequestBody | null
+  withCredentials: boolean
 }
 
 interface XHRState {
@@ -62,6 +78,7 @@ interface XHRState {
   overrideMime: string | null
   response: RawResponse | null
   cached: { value: unknown } | undefined
+  text: { response: RawResponse; length: number; value: string } | undefined
   generation: number
   timer: ReturnType<typeof setTimeout> | undefined
   controller?: AbortController
@@ -104,29 +121,42 @@ const isForbiddenHeader = (name: string): boolean => {
   return FORBIDDEN_HEADERS.has(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-')
 }
 
-const exposedHeaders = (headers: [string, string][]): [string, string][] =>
-  headers.filter(([name]) => !/^set-cookie2?$/i.test(name))
+const live = new WeakMap<Realm, Set<XHRState>>()
+
+onWindowClosed((R) => {
+  for (const state of live.get(R) ?? []) {
+    terminate(state)
+    state.send = false
+  }
+})
+
+const localResponse = (url: string, headers: [string, string][], body: Uint8Array): RawResponse => ({
+  status: 200,
+  statusText: 'OK',
+  url,
+  headers,
+  chunks: [body],
+  length: body.length,
+})
 
 function notFound(url: string): RawResponse {
-  return { status: 404, statusText: 'Not Found', url, headers: [], body: new Uint8Array() }
+  return { status: 404, statusText: 'Not Found', url, headers: [], chunks: [], length: 0 }
 }
 
-function localResponse(R: Realm, url: URL, read: (path: string) => Uint8Array | null): RawResponse | null {
+function readLocal(R: Realm, url: URL, read: (path: string) => Uint8Array | null): RawResponse | null {
   if (url.protocol === 'data:') {
     const decoded = decodeDataUrl(url.href)
-    return decoded === null
-      ? null
-      : { status: 200, statusText: 'OK', url: url.href, headers: [['content-type', decoded.type]], body: decoded.bytes }
+    return decoded === null ? null : localResponse(url.href, [['content-type', decoded.type]], decoded.bytes)
   }
   const type = url.protocol === 'file:' ? undefined : contentTypeOf(url)
   const headers: [string, string][] = type === undefined ? [] : [['content-type', type]]
   if (R.loadBinary !== undefined) {
     const bytes = R.loadBinary(url.href)
-    return bytes === null ? notFound(url.href) : { status: 200, statusText: 'OK', url: url.href, headers, body: bytes }
+    return bytes === null ? notFound(url.href) : localResponse(url.href, headers, bytes)
   }
   if (url.protocol === 'file:') {
     const bytes = read(fileURLToPath(url))
-    return bytes === null ? null : { status: 200, statusText: 'OK', url: url.href, headers, body: bytes }
+    return bytes === null ? null : localResponse(url.href, headers, bytes)
   }
   return null
 }
@@ -134,10 +164,23 @@ function localResponse(R: Realm, url: URL, read: (path: string) => Uint8Array | 
 const isNetwork = (R: Realm, url: URL): boolean =>
   R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')
 
-function withCookies(R: Realm, request: Request): [string, string][] {
-  const cookie = request.credentials ? R.cookies?.get(request.url.href, true) : undefined
-  return cookie === undefined || cookie === '' ? request.headers : [...request.headers, ['cookie', cookie]]
-}
+const networkRequest = (request: Request): FetchRequest => ({
+  headers: Object.fromEntries(request.headers),
+  method: request.method,
+  body: request.body ?? undefined,
+  mode: 'cors',
+  credentials: request.withCredentials ? 'include' : 'same-origin',
+})
+
+const networkResponse = (result: StreamedResource, request: Request): RawResponse => ({
+  status: result.status ?? 200,
+  statusText: result.statusText ?? '',
+  url: result.urls?.at(-1) ?? request.url.href,
+  headers: responseHeaders(result.headers ?? [], result.tainting, request.withCredentials ? 'include' : 'same-origin'),
+  chunks: [],
+  length: 0,
+  stream: result.body,
+})
 
 async function load(R: Realm, request: Request, signal: AbortSignal): Promise<RawResponse | null> {
   const { url } = request
@@ -146,39 +189,21 @@ async function load(R: Realm, request: Request, signal: AbortSignal): Promise<Ra
     if (blob === undefined || request.method !== 'GET') {
       return null
     }
-    const body = new Uint8Array(await blob.arrayBuffer())
-    return { status: 200, statusText: 'OK', url: url.href, headers: [['content-type', blob.type]], body }
+    return localResponse(url.href, [['content-type', blob.type]], new Uint8Array(await blob.arrayBuffer()))
   }
   if (!isNetwork(R, url)) {
     return new Promise((resolve) => {
       if (url.protocol === 'file:' && R.loadBinary === undefined) {
         readFile(fileURLToPath(url), (error, bytes) => {
-          resolve(error === null ? localResponse(R, url, () => bytes) : null)
+          resolve(error === null ? readLocal(R, url, () => bytes) : null)
         })
       } else {
-        resolve(localResponse(R, url, () => null))
+        resolve(readLocal(R, url, () => null))
       }
     })
   }
-  const fetchNetwork: NetworkFetcher = R.fetchNetwork ?? fetchFollowingRedirects
-  const response = await fetchNetwork(
-    url.href,
-    {
-      method: request.method,
-      headers: request.headers,
-      body: request.body === null ? undefined : Buffer.from(request.body),
-      signal,
-    },
-    request.credentials ? httpCookies(R) : undefined,
-  )
-  return {
-    status: response.status,
-    statusText: response.statusText,
-    url: response.url,
-    headers: [...response.headers],
-    body: new Uint8Array(),
-    stream: response.body as ReadableStream<Uint8Array> | null,
-  }
+  const result = await fetchNetwork(R, url.href, networkRequest(request), signal)
+  return result === null ? null : networkResponse(result, request)
 }
 
 const SYNC_FETCH = `
@@ -186,6 +211,11 @@ const { workerData } = require('node:worker_threads')
 const { resolve } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { request, port, flag } = workerData
+const wake = () => {
+  Atomics.store(flag, 0, 1)
+  Atomics.notify(flag, 0)
+}
+process.on('exit', wake)
 const split = (text) => {
   const tokens = []
   let token = ''
@@ -234,46 +264,46 @@ const preload = async () => {
 }
 const run = async () => {
   await preload()
-  const cookies = []
-  let current = request.url
-  let method = request.method
-  let body = request.body ?? undefined
-  const signal = request.timeout > 0 ? AbortSignal.timeout(request.timeout) : undefined
-  for (let hop = 0; hop <= ${MAX_REDIRECTS}; hop++) {
-    const response = await fetch(current, { method, headers: request.headers, body, signal, redirect: 'manual' })
-    for (const value of response.headers.getSetCookie()) {
-      cookies.push([current, value])
-    }
-    const location = response.headers.get('location')
-    if (response.status < 300 || response.status >= 400 || location === null) {
-      const data = new Uint8Array(await response.arrayBuffer())
-      const headers = [...response.headers]
-      return { status: response.status, statusText: response.statusText, url: response.url || current, headers, cookies, body: data }
-    }
-    await response.body?.cancel()
-    current = new URL(location, current).href
-    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
-      method = 'GET'
-      body = undefined
-    }
-  }
-  throw new TypeError('Too many redirects')
+  const { url, method, headers, body } = request
+  const response = await fetch(url, { method, headers, body, redirect: 'manual' })
+  const data = new Uint8Array(await response.arrayBuffer())
+  return { status: response.status, statusText: response.statusText, headers: [...response.headers], body: data }
 }
-run()
-  .then(
-    (result) => port.postMessage(result, [result.body.buffer]),
-    (error) => port.postMessage({ error: error?.name === 'TimeoutError' ? 'timeout' : 'network' }),
-  )
-  .finally(() => {
-    Atomics.store(flag, 0, 1)
-    Atomics.notify(flag, 0)
-  })
+run().then(
+  (result) => port.postMessage(result, [result.body.buffer]),
+  () => port.postMessage({ error: true }),
+).finally(wake)
 `
 
-function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
+function fetchHopSync(R: Realm, url: string, hop: ResourceRequest): StreamedResource | null {
+  const cookies = hop.credentials === 'include' ? R.cookies : undefined
+  const headers = { ...hop.headers }
+  requestCookies(cookies, url, headers)
+  const flag = new Int32Array(new SharedArrayBuffer(4))
+  const { port1, port2 } = new MessageChannel()
+  const worker = new Worker(SYNC_FETCH, {
+    eval: true,
+    workerData: { request: { url, method: hop.method, headers, body: hop.body }, port: port2, flag },
+    transferList: [port2],
+  })
+  Atomics.wait(flag, 0, 0, SYNC_LIMIT)
+  const message = receiveMessageOnPort(port1)?.message as
+    | { status: number; statusText: string; headers: [string, string][]; body: Uint8Array }
+    | { error: true }
+    | undefined
+  port1.close()
+  void worker.terminate()
+  if (message === undefined || 'error' in message) {
+    return null
+  }
+  storeCookies(cookies, url, message.headers)
+  return { ...message, urls: [url] }
+}
+
+function loadSync(R: Realm, request: Request): RawResponse | null {
   const { url } = request
   if (!isNetwork(R, url)) {
-    return localResponse(R, url, (path) => {
+    return readLocal(R, url, (path) => {
       try {
         return readFileSync(path)
       } catch {
@@ -281,48 +311,17 @@ function loadSync(R: Realm, request: Request): RawResponse | 'timeout' | null {
       }
     })
   }
-  const flag = new Int32Array(new SharedArrayBuffer(4))
-  const { port1, port2 } = new MessageChannel()
-  const worker = new Worker(SYNC_FETCH, {
-    eval: true,
-    workerData: {
-      request: {
-        url: url.href,
-        method: request.method,
-        headers: withCookies(R, request),
-        body: request.body,
-        timeout: request.timeout,
-      },
-      port: port2,
-      flag,
-    },
-    transferList: [port2],
-  })
-  const waited = Atomics.wait(flag, 0, 0, request.timeout > 0 ? request.timeout + 1000 : undefined)
-  const parsed = receiveMessageOnPort(port1)?.message as
-    | (RawResponse & { cookies: [string, string][] })
-    | { error: string }
-    | undefined
-  port1.close()
-  void worker.terminate()
-  if (parsed === undefined) {
-    return waited === 'timed-out' ? 'timeout' : null
+  const steps = fetchSteps(url.href, networkRequest(request), documentOrigin(R.document))
+  let step = steps.next()
+  while (step.done !== true) {
+    step = steps.next(fetchHopSync(R, ...step.value))
   }
-  if ('error' in parsed) {
-    return parsed.error === 'timeout' ? 'timeout' : null
+  if (step.value === null) {
+    return null
   }
-  if (request.credentials && R.cookies !== undefined) {
-    for (const [url, cookie] of parsed.cookies) {
-      R.cookies.set(url, cookie, true)
-    }
-  }
-  return {
-    status: parsed.status,
-    statusText: parsed.statusText,
-    url: parsed.url,
-    headers: parsed.headers,
-    body: parsed.body,
-  }
+  const response = networkResponse(step.value, request)
+  const body = response.stream as Uint8Array
+  return { ...response, stream: undefined, chunks: [body], length: body.length }
 }
 
 function progress(R: Realm, target: object, type: string, loaded: number, total: number): void {
@@ -338,7 +337,7 @@ function requestError(R: Realm, self: Platform, event: 'error' | 'abort' | 'time
   state.send = false
   state.response = null
   state.cached = undefined
-  clearTimeout(state.timer)
+  settle(state)
   if (!state.async) {
     throw domException(
       R,
@@ -361,7 +360,14 @@ function requestError(R: Realm, self: Platform, event: 'error' | 'abort' | 'time
 function contentLength(response: RawResponse): number {
   const value = header(response.headers, 'content-length')
   const length = value === null ? Number.NaN : Number(value)
-  return Number.isFinite(length) ? length : response.body.length
+  return Number.isFinite(length) ? length : response.length
+}
+
+function bodyOf(response: RawResponse): Uint8Array {
+  if (response.chunks.length !== 1) {
+    response.chunks = [Buffer.concat(response.chunks, response.length)]
+  }
+  return response.chunks[0]
 }
 
 const stale = (self: Platform, generation: number): boolean => stateOf(self).generation !== generation
@@ -387,10 +393,8 @@ function receiveHeaders(R: Realm, self: Platform, response: RawResponse): void {
 function receiveBody(R: Realm, self: Platform, chunk: Uint8Array): void {
   const state = stateOf(self)
   const response = state.response!
-  const body = new Uint8Array(response.body.length + chunk.length)
-  body.set(response.body)
-  body.set(chunk, response.body.length)
-  response.body = body
+  response.chunks.push(chunk)
+  response.length += chunk.length
   state.cached = undefined
   if (!state.async) {
     return
@@ -402,14 +406,14 @@ function receiveBody(R: Realm, self: Platform, chunk: Uint8Array): void {
       return
     }
   }
-  progress(R, target(self), 'progress', body.length, contentLength(response))
+  progress(R, target(self), 'progress', response.length, contentLength(response))
 }
 
 function finishResponse(R: Realm, self: Platform): void {
   const state = stateOf(self)
-  clearTimeout(state.timer)
+  settle(state)
   const response = state.response!
-  const length = response.body.length
+  const length = response.length
   const total = contentLength(response)
   state.readyState = DONE
   state.send = false
@@ -420,13 +424,12 @@ function finishResponse(R: Realm, self: Platform): void {
 
 function receive(R: Realm, self: Platform, response: RawResponse): void {
   const generation = stateOf(self).generation
-  const body = response.body
-  receiveHeaders(R, self, { ...response, body: new Uint8Array() })
+  receiveHeaders(R, self, { ...response, chunks: [], length: 0 })
   if (stale(self, generation) || stateOf(self).readyState === UNSENT) {
     return
   }
-  if (body.length > 0) {
-    receiveBody(R, self, body)
+  for (const chunk of response.chunks.filter((part) => part.length > 0)) {
+    receiveBody(R, self, chunk)
     if (stale(self, generation)) {
       return
     }
@@ -434,13 +437,13 @@ function receive(R: Realm, self: Platform, response: RawResponse): void {
   finishResponse(R, self)
 }
 
-async function pump(R: Realm, self: Platform, generation: number, stream: ReadableStream<Uint8Array>): Promise<void> {
-  const reader = stream.getReader()
+async function pump(R: Realm, self: Platform, generation: number, body: AsyncIterable<Uint8Array>): Promise<void> {
+  const iterator = body[Symbol.asyncIterator]()
   try {
     for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await iterator.next()
       if (stale(self, generation)) {
-        await reader.cancel().catch(() => {})
+        await iterator.return?.()?.catch(() => {})
         return
       }
       if (done) {
@@ -470,14 +473,21 @@ function mimeOf(state: XHRState): { essence: string; charset: string | undefined
 }
 
 function textOf(state: XHRState): string {
-  const body = state.response?.body ?? new Uint8Array()
-  let label = mimeOf(state).charset ?? 'utf-8'
-  try {
-    return new TextDecoder(label).decode(body)
-  } catch {
-    label = 'utf-8'
-    return new TextDecoder(label).decode(body)
+  const response = state.response
+  if (response === null) {
+    return ''
   }
+  if (state.text?.response !== response || state.text.length !== response.length) {
+    const body = bodyOf(response)
+    let value: string
+    try {
+      value = new TextDecoder(mimeOf(state).charset ?? 'utf-8').decode(body)
+    } catch {
+      value = new TextDecoder().decode(body)
+    }
+    state.text = { response, length: response.length, value }
+  }
+  return state.text.value
 }
 
 const isXMLType = (essence: string): boolean => /^(application|text)\/([a-z0-9.+-]*\+)?xml$/.test(essence)
@@ -491,7 +501,7 @@ function documentOf(R: Realm, state: XHRState): unknown {
   const parser = new (R.global.DOMParser as new () => DOMParser)()
   const decoded = html
     ? decode(
-        state.response?.body ?? new Uint8Array(),
+        state.response === null ? new Uint8Array() : bodyOf(state.response),
         charset === undefined ? '' : `;charset=${charset}`,
         false,
         'UTF-8',
@@ -510,54 +520,7 @@ function documentOf(R: Realm, state: XHRState): unknown {
   return document
 }
 
-function encodeMultipart(R: Realm, entries: [string, string | object][]): { bytes: Uint8Array; type: string } {
-  const boundary = `----chamdom${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`
-  const escape = (value: string): string => value.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
-  const parts: Buffer[] = []
-  for (const [name, value] of entries) {
-    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escape(name)}"`
-    if (typeof value === 'string') {
-      parts.push(Buffer.from(`${head}\r\n\r\n${value.replace(/\r?\n|\r/g, '\r\n')}\r\n`))
-      continue
-    }
-    const blob = hostBlobOf(value) as HostBlob & { name?: string }
-    const file = (value as { name?: unknown }).name
-    head += `; filename="${escape(typeof file === 'string' ? file : 'blob')}"\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`
-    parts.push(Buffer.from(head), blobBytes(R, value), Buffer.from('\r\n'))
-  }
-  parts.push(Buffer.from(`--${boundary}--\r\n`))
-  return { bytes: Buffer.concat(parts), type: `multipart/form-data; boundary=${boundary}` }
-}
-
-const blobBytes = (R: Realm, value: object): Buffer => {
-  const bytes = blobCache.get(hostBlobOf(value))
-  if (bytes === undefined) {
-    throw domException(R, 'NotSupportedError', 'Blob bodies must be read before a synchronous send.')
-  }
-  return bytes
-}
-
-const blobCache = new WeakMap<HostBlob, Buffer>()
-
-async function readBlobs(body: unknown): Promise<void> {
-  const blobs: HostBlob[] = []
-  const unwrapped = typeof body === 'object' && body !== null ? Platform.unwrap(body) : null
-  const entries = unwrapped === null ? null : formDataEntries(unwrapped)
-  if (entries !== null) {
-    for (const [, value] of entries) {
-      if (typeof value !== 'string') {
-        blobs.push(hostBlobOf(value))
-      }
-    }
-  } else if (unwrapped !== null && Platform.iface(unwrapped) >= IFACE.Blob && Platform.iface(unwrapped) <= IFACE.File) {
-    blobs.push(hostBlobOf(body as object))
-  }
-  for (const blob of blobs) {
-    blobCache.set(blob, Buffer.from(await blob.arrayBuffer()))
-  }
-}
-
-function extractBody(R: Realm, body: unknown): { bytes: Uint8Array; type: string | null } | null {
+function extractBody(R: Realm, body: unknown): { bytes: RequestBody; type: string | null } | null {
   if (body === null || body === undefined) {
     return null
   }
@@ -575,12 +538,13 @@ function extractBody(R: Realm, body: unknown): { bytes: Uint8Array; type: string
   if (unwrapped !== null) {
     const entries = formDataEntries(unwrapped)
     if (entries !== null) {
-      return encodeMultipart(R, entries)
+      const boundary = formBoundary()
+      return { bytes: multipartBlob(entries, 'UTF-8', boundary), type: `multipart/form-data; boundary=${boundary}` }
     }
     const iface = Platform.iface(unwrapped)
     if (iface >= IFACE.Blob && iface <= IFACE.File) {
-      const type = hostBlobOf(body as object).type
-      return { bytes: blobBytes(R, body as object), type: type === '' ? null : type }
+      const blob = hostBlobOf(body as object)
+      return { bytes: blob, type: blob.type === '' ? null : blob.type }
     }
     if (NodeImpl.isNode(unwrapped) && (read(NodeImpl.id(unwrapped), KIND) & 0xf) === DOCUMENT_NODE) {
       const document = NodeImpl.id(unwrapped)
@@ -600,9 +564,14 @@ function addContentType(request: Request, extracted: { type: string | null } | n
   }
 }
 
+function settle(state: XHRState): void {
+  clearTimeout(state.timer)
+  live.get(state.realm)?.delete(state)
+}
+
 function terminate(state: XHRState): void {
   state.generation++
-  clearTimeout(state.timer)
+  settle(state)
   state.controller?.abort()
   state.controller = undefined
 }
@@ -622,68 +591,40 @@ function startTimer(R: Realm, self: Platform, controller: AbortController): void
   }, state.timeout)
 }
 
-function sendAsync(R: Realm, self: Platform, request: Request, body: unknown): void {
+function sendAsync(R: Realm, self: Platform, request: Request): void {
   const state = stateOf(self)
   const generation = state.generation
   const controller = new AbortController()
   state.controller = controller
-  const windowSignal = R.requests.signal
-  const signal = AbortSignal.any([controller.signal, windowSignal])
+  live.set(R, (live.get(R) ?? new Set()).add(state))
   startTimer(R, self, controller)
-  readBlobs(body)
-    .then(() => {
-      if (state.generation !== generation) {
-        return null
-      }
-      const extracted = extractBody(R, body)
-      addContentType(request, extracted)
-      return load(R, { ...request, body: extracted?.bytes ?? null }, signal)
-    })
-    .then(
-      (response) => {
-        queueTask(
-          R,
-          () => {
-            if (state.generation !== generation) {
-              return
+  load(R, request, controller.signal).then(
+    (response) =>
+      queueTask(
+        R,
+        () => {
+          const stream = response?.stream
+          if (stale(self, generation)) {
+            if (stream !== undefined) {
+              cancelBody(stream)
             }
-            if (response === null) {
-              requestError(R, self, 'error')
-            } else if (response.stream !== undefined) {
-              receiveHeaders(R, self, response)
-              if (response.stream === null) {
-                if (!stale(self, generation)) {
-                  finishResponse(R, self)
-                }
-              } else if (stale(self, generation)) {
-                void response.stream.cancel().catch(() => {})
-              } else {
-                void pump(R, self, generation, response.stream)
-              }
+          } else if (response === null) {
+            requestError(R, self, 'error')
+          } else if (stream === undefined || stream instanceof Uint8Array) {
+            receive(R, self, stream === undefined ? response : { ...response, chunks: [stream], length: stream.length })
+          } else {
+            receiveHeaders(R, self, response)
+            if (stale(self, generation)) {
+              cancelBody(stream)
             } else {
-              receive(R, self, response)
+              void pump(R, self, generation, stream)
             }
-          },
-          0,
-        )
-      },
-      () => {
-        if (windowSignal.aborted) {
-          terminate(state)
-          state.send = false
-          return
-        }
-        queueTask(
-          R,
-          () => {
-            if (state.generation === generation) {
-              requestError(R, self, 'error')
-            }
-          },
-          0,
-        )
-      },
-    )
+          }
+        },
+        0,
+      ),
+    () => queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0),
+  )
 }
 
 const XMLHttpRequest = {
@@ -706,6 +647,7 @@ const XMLHttpRequest = {
       overrideMime: null,
       response: null,
       cached: undefined,
+      text: undefined,
       generation: 0,
       timer: undefined,
     }
@@ -810,17 +752,16 @@ const XMLHttpRequest = {
       throw domException(R, 'InvalidStateError', 'The object state must be OPENED.')
     }
     const payload = state.method === 'GET' || state.method === 'HEAD' ? null : (body ?? null)
-    const url = state.url!
-    const sameOrigin = R.document === 0 || new URL(baseURL(R.document)).origin === url.origin
+    const extracted = extractBody(R, payload)
     const request: Request = {
       method: state.method,
-      url,
+      url: state.url!,
       blob: state.blob,
       headers: [...state.headers],
-      body: null,
-      timeout: state.timeout,
-      credentials: state.withCredentials || sameOrigin,
+      body: extracted?.bytes ?? null,
+      withCredentials: state.withCredentials,
     }
+    addContentType(request, extracted)
     state.uploadComplete = payload === null
     state.send = true
     state.response = null
@@ -838,14 +779,12 @@ const XMLHttpRequest = {
       if (state.readyState !== OPENED || !state.send) {
         return
       }
-      sendAsync(R, self, request, payload)
+      sendAsync(R, self, request)
       return
     }
-    const extracted = extractBody(R, payload)
-    addContentType(request, extracted)
-    const response = loadSync(R, { ...request, body: extracted?.bytes ?? null })
-    if (response === null || response === 'timeout') {
-      requestError(R, self, response === null ? 'error' : 'timeout')
+    const response = loadSync(R, request)
+    if (response === null) {
+      requestError(R, self, 'error')
       return
     }
     receive(R, self, response)
@@ -877,14 +816,14 @@ const XMLHttpRequest = {
   get_statusText: (_: Realm, self: Platform) => stateOf(self).response?.statusText ?? '',
   getResponseHeader(_: Realm, self: Platform, name: string): string | null {
     const response = stateOf(self).response
-    return response === null ? null : header(exposedHeaders(response.headers), name)
+    return response === null ? null : header(response.headers, name)
   },
   getAllResponseHeaders(_: Realm, self: Platform): string {
     const response = stateOf(self).response
     if (response === null) {
       return ''
     }
-    const names = [...new Set(exposedHeaders(response.headers).map(([name]) => name.toLowerCase()))].sort()
+    const names = [...new Set(response.headers.map(([name]) => name.toLowerCase()))].sort()
     return names.map((name) => `${name}: ${header(response.headers, name)}\r\n`).join('')
   },
   overrideMimeType(R: Realm, self: Platform, mime: string): void {
@@ -916,7 +855,7 @@ const XMLHttpRequest = {
     if (state.cached !== undefined) {
       return state.cached.value
     }
-    const body = state.response.body
+    const body = bodyOf(state.response)
     let value: unknown = null
     switch (state.responseType) {
       case 'arraybuffer': {

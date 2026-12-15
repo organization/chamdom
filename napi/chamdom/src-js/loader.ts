@@ -68,7 +68,7 @@ import {
   TYPE_MASK,
   write,
 } from './native.ts'
-import type { EventTargetImpl } from './objects.ts'
+import { type EventTargetImpl, EventTargetStateImpl, type WindowState } from './objects.ts'
 import { Platform } from './platform.ts'
 import type { Realm } from './realm.ts'
 import type { SanitizerConfig } from './impl/sanitizer.ts'
@@ -80,6 +80,7 @@ import {
   referrerPolicy,
   resourceBody,
 } from './redirects.ts'
+import { onWindowClosed } from './impl/release.ts'
 import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap.ts'
 
 export type ResourceLoader = (url: string) => string | null
@@ -390,6 +391,25 @@ interface ParserSession {
 
 const sessions = new WeakMap<DocumentState, ParserSession>()
 
+interface ParserInput {
+  version: number
+  speculated: number
+  tail: string
+  shadowRoots: boolean
+}
+
+const inputs = new WeakMap<DocumentState, ParserInput>()
+
+function noteInput(document: number, text: string): void {
+  noteMarkup(text)
+  const state = documentState(document)
+  const input = inputs.get(state) ?? { version: 0, speculated: -1, tail: '', shadowRoots: false }
+  input.version++
+  input.shadowRoots ||= /shadowrootmode/i.test(input.tail + text)
+  input.tail = text.slice(-13)
+  inputs.set(state, input)
+}
+
 const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
 
 const XLINK = 'http://www.w3.org/1999/xlink'
@@ -519,10 +539,18 @@ function evaluate(
 }
 
 function executeScript(R: Realm, script: number, session?: ParserSession): void {
-  const job = prepared.get(script)!
+  const job = prepared.get(script)
+  if (job === undefined) {
+    return
+  }
   prepared.delete(script)
   try {
-    if (job.code === CANCELED || job.code === undefined || ownerDocumentOf(script) !== job.document) {
+    if (
+      job.code === CANCELED ||
+      job.code === undefined ||
+      ownerDocumentOf(script) !== job.document ||
+      !isActive(R, job.document)
+    ) {
       return
     }
     if (job.code === null) {
@@ -704,6 +732,14 @@ export function setScriptAsync(script: number): void {
 
 export function forgetResources(ids: Iterable<number>): void {
   for (const id of ids) {
+    prepared.delete(id)
+    implicitlyBlocking.delete(id)
+    inOrderScripts.delete(id)
+    blockingSheets.delete(id)
+    loadingSheets.delete(id)
+    sheetWaiters.delete(id)
+    renderBlocking.delete(id)
+    expectLinks.delete(id)
     asyncCleared.delete(id)
     linkURLs.delete(id)
     dirtyLinks.delete(id)
@@ -815,14 +851,18 @@ function speculativeSource(document: number, id: number): string | null {
 }
 
 function speculate(R: Realm, document: number, script: number): void {
+  const state = documentState(document)
+  const input = inputs.get(state)
+  if (input === undefined || input.speculated === input.version) {
+    return
+  }
+  input.speculated = input.version
   const parent = parentOf(script)
   const context = isElementId(parent) ? parent : documentElementOf(document)
-  // ponytail: reparses all remaining input at every blocking script, O(input × scripts); keep one speculative parser running if that gets slow
   const scratch = context === 0 || R.fetchResource === undefined ? 0 : binding.speculativeParse(document, context)
   if (scratch === 0) {
     return
   }
-  const state = documentState(document)
   const urls = speculativeURLs.get(state) ?? new Set<string>()
   speculativeURLs.set(state, urls)
   const entries = preloadsOf(R)
@@ -876,7 +916,7 @@ function speculate(R: Realm, document: number, script: number): void {
 
 function flushWrites(document: number, session: ParserSession): void {
   if (session.writes !== '') {
-    noteMarkup(session.writes)
+    noteInput(document, session.writes)
     binding.parserWrite(document, session.writes)
     session.writes = ''
   }
@@ -924,8 +964,10 @@ function runParser(R: Realm, document: number, session: ParserSession, writtenOn
     processMutationLog()
     hooks.afterMutation(R)
     mediaParserProgress(document, step)
-    // ponytail: rescans the document for declarative shadow roots after every script, O(nodes × scripts)
-    hooks.registerParsedShadowRoots(document)
+    if (inputs.get(documentState(document))?.shadowRoots === true) {
+      // HACK: documents whose markup has declarative shadow roots are rescanned after every script; a list of the roots the parser attached would remove the walk
+      hooks.registerParsedShadowRoots(document)
+    }
     cePop(document)
     if (step <= 0) {
       return step
@@ -955,8 +997,11 @@ function runDeferred(R: Realm, session: ParserSession, then: () => void): void {
       return
     }
     scripts.forEach((script, index) => {
-      prepared.get(script)!.code = codes[index]
-      executeScript(R, script, session)
+      const job = prepared.get(script)
+      if (job !== undefined) {
+        job.code = codes[index]
+        executeScript(R, script, session)
+      }
     })
     then()
   }
@@ -1010,7 +1055,7 @@ function finishParsing(R: Realm, document: number, session: ParserSession): void
 }
 
 export function startParser(document: number, html: string, scripting: boolean, locations = false, close = true): void {
-  noteMarkup(html)
+  noteInput(document, html)
   binding.openParser(document, scripting, locations)
   binding.parserAppend(document, html)
   if (close) {
@@ -1023,7 +1068,7 @@ export function feedParser(R: Realm, document: number, text: string, done: boole
   if (session === undefined || session.scriptCreated || !binding.hasParser(document)) {
     return false
   }
-  noteMarkup(text)
+  noteInput(document, text)
   binding.parserAppend(document, text)
   if (done) {
     binding.closeParser(document)
@@ -1195,7 +1240,11 @@ function runStreamDeferred(R: Realm, scripts: number[]): void {
     return
   }
   void fetchScript(R, script).then((code) => {
-    prepared.get(script)!.code = code
+    const job = prepared.get(script)
+    if (job === undefined) {
+      return
+    }
+    job.code = code
     hooks.setTimeout(
       R,
       () => {
@@ -1315,8 +1364,17 @@ export function abortHTMLStream(stream: HTMLStream): Promise<void> | undefined {
   })
 }
 
-const isActive = (R: Realm | undefined, document: number): R is Realm =>
-  R !== undefined && R.window !== undefined && R.document === document
+onWindowClosed((R) => {
+  if (R.document !== 0) {
+    sessions.delete(documentState(R.document))
+  }
+})
+
+export const isActive = (R: Realm | undefined, document: number): R is Realm =>
+  R !== undefined &&
+  R.window !== undefined &&
+  R.document === document &&
+  !EventTargetStateImpl.state<WindowState>(R.window).closed
 
 export function loadLink(id: number, changed = false): void {
   const document = ownerDocumentOf(id)
