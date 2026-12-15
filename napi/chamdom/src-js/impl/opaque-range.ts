@@ -4,7 +4,7 @@ import { CONNECTED, KIND, read } from '../native.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
-import { ownerDocumentOf } from '../wrap.ts'
+import { ownerDocumentOf, tie } from '../wrap.ts'
 import { controlValue, inputType, isHTML } from './forms.ts'
 import { idOfSelf } from './node.ts'
 
@@ -16,6 +16,7 @@ interface OpaqueRangeState {
   value: string
   start: number
   end: number
+  ref?: WeakRef<OpaqueRangeState>
 }
 
 class OpaqueRangeImpl extends StateImpl<OpaqueRangeState> {
@@ -28,12 +29,33 @@ class OpaqueRangeImpl extends StateImpl<OpaqueRangeState> {
 
 const OPAQUE_RANGE_TYPES = new Set(['text', 'search', 'tel', 'url', 'password'])
 
-const associated = new Map<number, Set<OpaqueRangeState>>()
+const associated = new Map<number, Set<WeakRef<OpaqueRangeState>>>()
+
+function forget(element: number, ref: WeakRef<OpaqueRangeState>): void {
+  const ranges = associated.get(element)
+  ranges?.delete(ref)
+  if (ranges?.size === 0) {
+    associated.delete(element)
+  }
+}
+
+const collected = new FinalizationRegistry<{ element: number; ref: WeakRef<OpaqueRangeState> }>(({ element, ref }) =>
+  forget(element, ref),
+)
+
+function* rangesOf(element: number): Generator<OpaqueRangeState> {
+  for (const ref of associated.get(element) ?? []) {
+    const state = ref.deref()
+    if (state !== undefined) {
+      yield state
+    }
+  }
+}
 
 const typeOf = (id: number): string => (isHTML(id, 'textarea') ? 'textarea' : inputType(id))
 
 function disconnect(state: OpaqueRangeState): void {
-  associated.get(state.element)?.delete(state)
+  forget(state.element, state.ref!)
   state.element = 0
   state.start = 0
   state.end = 0
@@ -54,8 +76,8 @@ function replace(state: OpaqueRangeState, offset: number, count: number, inserte
   }
 }
 
-// ponytail: removal, adoption, type changes and whole-value replacements are noticed when the range
-// is next read, so a change undone before that read goes unseen; hook the mutations if that matters.
+// HACK: removal, adoption and type changes are noticed when the range is next read, so one undone
+// before that read goes unseen; hooking those mutations would remove this.
 function sync(state: OpaqueRangeState, value = state.element === 0 ? '' : controlValue(state.element)): boolean {
   const id = state.element
   if (id === 0) {
@@ -76,7 +98,7 @@ function sync(state: OpaqueRangeState, value = state.element === 0 ? '' : contro
 
 export function forgetOpaqueRanges(ids: Iterable<number>): void {
   for (const id of ids) {
-    for (const state of associated.get(id) ?? []) {
+    for (const state of rangesOf(id)) {
       disconnect(state)
     }
     associated.delete(id)
@@ -90,7 +112,7 @@ export function opaqueRangeReplacement(
   count: number,
   inserted: number,
 ): void {
-  for (const state of associated.get(id) ?? []) {
+  for (const state of rangesOf(id)) {
     if (sync(state, oldValue)) {
       replace(state, offset, count, inserted)
       state.value = controlValue(id)
@@ -149,7 +171,7 @@ export const ValueRangeElement = {
     if (start > value.length || end > value.length) {
       throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the value.')
     }
-    const state = {
+    const state: OpaqueRangeState = {
       element: id,
       connected: (read(id, KIND) & CONNECTED) !== 0,
       document: ownerDocumentOf(id),
@@ -158,12 +180,14 @@ export const ValueRangeElement = {
       start,
       end: Math.max(start, end),
     }
+    state.ref = new WeakRef(state)
     let ranges = associated.get(id)
     if (ranges === undefined) {
       ranges = new Set()
       associated.set(id, ranges)
     }
-    ranges.add(state)
-    return create(R, IFACE.OpaqueRange, OpaqueRangeImpl, [state])
+    ranges.add(state.ref)
+    collected.register(state, { element: id, ref: state.ref })
+    return tie(create(R, IFACE.OpaqueRange, OpaqueRangeImpl, [state]), self)
   },
 }
