@@ -53,7 +53,7 @@ pub(crate) struct DocumentStyle {
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
     pub(super) cache: UndisplayedStyleCache,
-    pub(super) pseudos: HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    pub(super) pseudos: HashMap<NodeId, EagerPseudos>,
     traversed: bool,
     key: Option<StyleKey>,
     pub(super) prepared: Option<[u32; 5]>,
@@ -138,9 +138,21 @@ fn specifies_animations(style: Option<&Arc<ComputedValues>>) -> bool {
     })
 }
 
+pub(super) type EagerPseudos = [Option<Arc<ComputedValues>>; 4];
+
+fn eager_pseudos(styles: &ElementStyles) -> EagerPseudos {
+    [
+        PseudoElement::Before,
+        PseudoElement::After,
+        PseudoElement::FirstLetter,
+        PseudoElement::FirstLine,
+    ]
+    .map(|pseudo| styles.pseudos.get(&pseudo).cloned())
+}
+
 fn collect_traversed(
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    pseudos: &mut HashMap<NodeId, EagerPseudos>,
     root: ElementRef<'_>,
     animations: &mut Animations,
 ) {
@@ -165,7 +177,7 @@ fn collect_traversed(
         }
         if !primary.is_display_contents() {
             cache.insert(opaque_element(node), primary.clone());
-            pseudos.insert(node, [before.cloned(), after.cloned()]);
+            pseudos.insert(node, eager_pseudos(styles));
         }
         animations
             .before_change
@@ -260,7 +272,7 @@ fn animate_styles(
 fn resolve_element<'a>(
     context: &mut StyleContext<'_, ElementRef<'a>>,
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, [Option<Arc<ComputedValues>>; 2]>,
+    pseudos: &mut HashMap<NodeId, EagerPseudos>,
     animations: &mut Animations,
     cx: &Cx<'_>,
     element: ElementRef<'a>,
@@ -309,13 +321,7 @@ fn resolve_element<'a>(
             note_root_style(context.shared.stylist.device(), styles.primary());
         }
         cache.insert(opaque_element(element.0.node()), styles.primary().clone());
-        pseudos.insert(
-            element.0.node(),
-            [
-                styles.pseudos.get(&PseudoElement::Before).cloned(),
-                styles.pseudos.get(&PseudoElement::After).cloned(),
-            ],
-        );
+        pseudos.insert(element.0.node(), eager_pseudos(&styles));
         // SAFETY: no traversal runs while lazy resolution does, so nothing else holds this data.
         unsafe { element.ensure_data() }.styles = styles;
     }
@@ -759,7 +765,7 @@ impl Tree {
             .get(&document)
             .and_then(|style| style.pseudos.get(&element))
         {
-            return found.clone();
+            return [found[0].clone(), found[1].clone()];
         }
         let found = self.resolve(element, true).map_or([None, None], |primary| {
             [
@@ -768,7 +774,8 @@ impl Tree {
             ]
         });
         if let Some(style) = self.styles.get_mut(&document) {
-            style.pseudos.insert(element, found.clone());
+            let [before, after] = found.clone();
+            style.pseudos.insert(element, [before, after, None, None]);
         }
         found
     }

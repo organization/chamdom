@@ -4,6 +4,7 @@ use selectors::SelectorList;
 use selectors::parser::{Combinator, Component, ParseRelative};
 use style::Atom;
 use style::computed_value_flags::ComputedValueFlags;
+use style::context::CascadeInputs;
 use style::dom::TNode;
 use style::properties::StyleBuilder;
 use style::properties::{
@@ -209,6 +210,8 @@ impl Tree {
         let index = match pseudo {
             PseudoElement::Before => 0,
             PseudoElement::After => 1,
+            PseudoElement::FirstLetter => 2,
+            PseudoElement::FirstLine => 3,
             _ => return None,
         };
         let style = self.styles.get(&self.owner_document(element))?;
@@ -221,8 +224,13 @@ impl Tree {
         pseudo: PseudoElement,
         primary: &ComputedValues,
     ) -> Option<Arc<ComputedValues>> {
-        if let Some(found) = self.eager_pseudo_style(element, pseudo) {
-            return Some(found);
+        let found = self.eager_pseudo_style(element, pseudo);
+        let reparent = matches!(
+            pseudo,
+            PseudoElement::FirstLetter | PseudoElement::FirstLine
+        );
+        if !reparent && found.is_some() {
+            return found;
         }
         let style = self.styles.get(&self.owner_document(element))?;
         let author = self.store.style_lock.read();
@@ -232,6 +240,19 @@ impl Tree {
             ua_or_user: &ua,
         };
         let target = ElementRef::new(&self.store, element)?;
+        if reparent {
+            let inputs = CascadeInputs::new_from_style(&*found?);
+            thread_state::enter(ThreadState::LAYOUT);
+            let result = style.stylist.compute_pseudo_element_style_with_inputs(
+                inputs,
+                &pseudo,
+                &guards,
+                Some(primary),
+                Some(target),
+            );
+            thread_state::exit(ThreadState::LAYOUT);
+            return Some(result);
+        }
         let writing_mode = primary.writing_mode;
         let same_pseudo = |candidate: &PseudoElement| match (*candidate, pseudo) {
             (PseudoElement::ScrollButton(rule), PseudoElement::ScrollButton(wanted)) => rule
