@@ -27,7 +27,7 @@ import {
   installNamedProperties,
   windowObject,
   newRuntime,
-  percentDecode,
+  percentDecodeText,
 } from './impl/window.ts'
 import {
   CONNECTED,
@@ -46,12 +46,13 @@ import { WindowImpl, type WindowState, EventTargetStateImpl } from './objects.ts
 import { Platform, create, registerProxy } from './platform.ts'
 import { type CSSError, type FontOptions, createRealm, type Realm } from './realm.ts'
 import {
+  type CookieStore,
   type NetworkFetcher,
   type ResourceBody,
   type ResourceFetcher,
   buffered,
   cancelBody,
-  fetchFollowingRedirects,
+  createCookieStore,
   fetchWithModes,
   readBody,
   resourceHeader,
@@ -69,7 +70,7 @@ import {
   whenLoaded,
   type ResourceLoader,
 } from './loader.ts'
-import { decodeDataUrl, fetchGlobals } from './impl/fetch.ts'
+import { decodeDataUrl, fetchGlobals, fetchNetwork } from './impl/fetch.ts'
 import type { SocketOpener } from './impl/websocket.ts'
 import { deferUntilVisible, isLazy, scriptingEnabled, svgNatural } from './impl/image.ts'
 
@@ -102,10 +103,7 @@ export interface WindowOptions {
   fonts?: FontOptions
 }
 
-export interface CookieStore {
-  get(url: string, http?: boolean): string
-  set(url: string, value: string, http?: boolean): void
-}
+export type { CookieStore }
 
 const JS_GLOBALS = [
   'Object',
@@ -397,7 +395,7 @@ function openWindow(options: WindowOptions, frame: Realm['frame'], fireLoad = tr
   R.loadSubresources = options.loadSubresources !== false
   R.storageQuota = options.storageQuota ?? 5_000_000
   R.visual = options.visual !== false
-  R.cookies = options.cookies
+  R.cookies = options.cookies ?? createCookieStore()
   R.onError = options.onError
   R.onCSSError = options.onCSSError
   R.urlOnlyNavigation = options.urlOnlyNavigation === true
@@ -787,18 +785,36 @@ function loadFrame(
     return
   }
   if (request !== undefined) {
-    const fetcher = (R.frame?.parent ?? R).fetchNetwork ?? fetchFollowingRedirects
-    const headers = { 'content-type': request.contentType }
-    void fetcher(url.href, { method: 'POST', headers, body: Buffer.from(request.body) }, undefined).then(
-      async (response) => {
-        const body =
-          response.body === null ? new Uint8Array() : new Uint8Array(await new Response(response.body).arrayBuffer())
-        const type = [...response.headers].find(([name]) => name.toLowerCase() === 'content-type')?.[1]
-        if (current()) {
-          navigateFrame(R, response.url === '' ? url.href : response.url, body, type, { initiator })
-        }
+    const source = initiator ?? (element === 0 ? R.auxiliary!.creator : ownerDocumentOf(element))
+    const signal = R.requests.signal
+    void fetchNetwork(
+      R,
+      url.href,
+      {
+        headers: { 'content-type': request.contentType },
+        method: 'POST',
+        body: request.body,
+        mode: 'navigate',
+        credentials: 'include',
+        origin: documentOrigin(source),
       },
-      failed,
+      signal,
+    ).then(
+      (result) => {
+        if (result === null || signal.aborted || !current()) {
+          if (result !== null) {
+            cancelBody(result.body)
+          } else if (!signal.aborted) {
+            failed()
+          }
+          return
+        }
+        const final = result.urls?.at(-1) ?? url.href
+        navigateFrame(R, final, result.body, resourceHeader(result, 'content-type') ?? frameContentType(final), {
+          initiator,
+        })
+      },
+      () => signal.aborted || failed(),
     )
     return
   }
@@ -1257,7 +1273,7 @@ function navigateToJavaScriptURL(
     const result =
       R.context === undefined || !R.runScripts
         ? undefined
-        : runScript(R, percentDecode(url.href.slice('javascript:'.length)), url.href)
+        : runScript(R, percentDecodeText(url.href.slice('javascript:'.length)), url.href)
     if (typeof result === 'string' && !windowOf(R).closed && host.navigation === navigation) {
       navigateFrame(R, documentState(R.document).url, result, 'text/html')
     } else if (initial && !windowOf(R).closed && R.frame !== undefined) {

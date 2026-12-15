@@ -29,7 +29,8 @@ import {
 import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
 import { createEvent, dispatch, eventState, fire } from './events.ts'
 import { documentState, originOf, parseURL } from './document.ts'
-import { fetchFollowingRedirects } from '../redirects.ts'
+import { cancelBody } from '../redirects.ts'
+import { fetchNetwork } from './fetch.ts'
 import { File as HostFile } from 'node:buffer'
 
 import { createBlob, createFileList, hostBlobOf } from './file.ts'
@@ -3282,12 +3283,13 @@ function sendPings(R: Realm, id: number, document: number, target: string): void
       (policy === 'same-origin' && url.origin !== origin)
         ? 'null'
         : origin
-    void (R.fetchNetwork ?? fetchFollowingRedirects)(
+    void fetchNetwork(
+      R,
       url.href,
-      { method: 'POST', headers, body: 'PING' },
-      R.cookies,
+      { headers, method: 'POST', body: new TextEncoder().encode('PING'), mode: 'no-cors', credentials: 'include' },
+      R.requests.signal,
     ).then(
-      (response) => response.body?.cancel(),
+      (result) => result !== null && cancelBody(result.body),
       () => {},
     )
   }
