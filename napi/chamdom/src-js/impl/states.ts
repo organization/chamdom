@@ -10,6 +10,7 @@ import { isMediaElement, mediaFlags } from './embedded.ts'
 import { formAssociatedCustomElements } from './custom-elements.ts'
 import { hooks } from './hooks.ts'
 import { enableMutationLog } from './observers.ts'
+import { onNodesFreed } from './release.ts'
 import { fullscreenElements, isFullscreen } from './fullscreen.ts'
 import {
   flatParent as flatTreeParent,
@@ -144,6 +145,14 @@ interface Synced {
 }
 
 const synced = new Map<number, Synced>()
+
+onNodesFreed((ids) => {
+  if (synced.size > 0) {
+    for (let index = 0; index < ids.length; index++) {
+      synced.delete(ids[index])
+    }
+  }
+})
 
 const current = (previous: Synced | undefined): boolean =>
   previous !== undefined &&
