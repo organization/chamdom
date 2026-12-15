@@ -1921,7 +1921,7 @@ impl Tree {
     pub(crate) fn resolve_tree(
         &mut self,
         root: NodeId,
-        children: impl Fn(&Self, NodeId) -> Vec<NodeId>,
+        children: impl Fn(&Store, NodeId) -> Vec<NodeId>,
     ) -> Vec<(NodeId, Arc<ComputedValues>)> {
         let document = self.owner_document(root);
         self.prepare_styles(document);
@@ -1935,18 +1935,24 @@ impl Tree {
                 stack.extend(shadow.into_iter().flat_map(|root| self.children(root)));
             }
         }
-        let Some(mut style) = self.styles.remove(&document) else {
+        let Self {
+            store,
+            styles,
+            animations,
+            ..
+        } = self;
+        let store: &Store = store;
+        let Some(style) = styles.get_mut(&document) else {
             return Vec::new();
         };
-        let mut animations = std::mem::take(&mut self.animations);
         let DocumentStyle {
             stylist,
             cache,
             pseudos,
             traversed,
             ..
-        } = &mut *style;
-        let author = self.store.style_lock.read();
+        } = &mut **style;
+        let author = store.style_lock.read();
         let ua = USER_AGENT.lock.read();
         let traversal = Restyle {
             shared: SharedStyleContext {
@@ -1966,7 +1972,7 @@ impl Tree {
         };
         thread_state::enter(ThreadState::LAYOUT);
         if !*traversed
-            && let Some(element) = ElementRef::new(&self.store, root)
+            && let Some(element) = ElementRef::new(store, root)
             && element.as_node_ref().traversal_parent().is_none()
         {
             // SAFETY: no other code reads or writes style data while the traversal runs.
@@ -1975,7 +1981,7 @@ impl Tree {
             if token.should_traverse() {
                 traverse_dom(&traversal, token, None);
             }
-            collect_traversed(cache, pseudos, element, &mut animations);
+            collect_traversed(cache, pseudos, element, animations);
             *traversed = true;
         }
         let mut thread_local = ThreadLocalStyleContext::new();
@@ -1986,13 +1992,13 @@ impl Tree {
         let cx = Cx {
             stylist: traversal.shared.stylist,
             guards: &traversal.shared.guards,
-            lock: &self.store.style_lock,
+            lock: &store.style_lock,
             document,
         };
         let mut resolved = Vec::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
-            let Some(element) = ElementRef::new(&self.store, node) else {
+            let Some(element) = ElementRef::new(store, node) else {
                 continue;
             };
             let primary = if let Some(cached) = cache.get(&opaque_element(node)) {
@@ -2003,7 +2009,7 @@ impl Tree {
                     &mut context,
                     cache,
                     pseudos,
-                    &mut animations,
+                    animations,
                     &cx,
                     element,
                     depth,
@@ -2013,15 +2019,10 @@ impl Tree {
                 continue;
             }
             resolved.push((node, primary));
-            stack.extend(children(self, node).into_iter().rev());
+            stack.extend(children(store, node).into_iter().rev());
         }
         drop(thread_local);
         thread_state::exit(ThreadState::LAYOUT);
-        drop(traversal);
-        drop(ua);
-        drop(author);
-        self.animations = animations;
-        self.styles.insert(document, style);
         resolved
     }
 

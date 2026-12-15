@@ -38,7 +38,7 @@ use style::values::specified::position::PositionTryFallbacksTryTactic;
 use style_traits::{ParsingMode, ToCss};
 
 use crate::select::{ElementRef, URL_DATA};
-use crate::tree::{NodeId, Tree};
+use crate::tree::{NodeId, Store, Tree};
 
 pub(crate) type Key = (NodeId, Option<PseudoElement>);
 
@@ -2811,7 +2811,7 @@ impl Tree {
         let Some(root) = self.document_element(document) else {
             return;
         };
-        let resolved = self.resolve_tree(root, Self::layout_children);
+        let resolved = self.resolve_tree(root, Store::layout_children);
         let containers = resolved.iter().any(|(_, style)| {
             style.flags.intersects(
                 ComputedValueFlags::SELF_OR_ANCESTOR_HAS_SIZE_CONTAINER_TYPE
