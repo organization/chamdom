@@ -8,7 +8,9 @@ let clock = 0
 
 export const topLayerOf = (document: number): readonly number[] => layers.get(document) ?? []
 
-export const topLayers = (): [number, readonly number[]][] => [...layers]
+const NONE: [number, readonly number[]][] = []
+
+export const topLayers = (): [number, readonly number[]][] => (layers.size === 0 ? NONE : [...layers])
 
 export const inTopLayer = (id: number): boolean => entries.has(id)
 

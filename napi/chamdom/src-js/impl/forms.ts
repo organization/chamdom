@@ -41,6 +41,7 @@ import { parseFloatingPoint, reflect } from './reflect.ts'
 import {
   childrenOf,
   currentAttributeVersion,
+  firstChildOf,
   following,
   isInclusiveAncestor,
   kindOf,
@@ -332,7 +333,11 @@ export function radiosInserted(root: number): void {
   if (kindOf(root) !== ELEMENT_NODE) {
     return
   }
-  const radios = isHTML(root, 'input') ? [root] : (binding.querySelectorAll(root, 'input[type=radio i]') ?? [])
+  const input = isHTML(root, 'input')
+  if (!input && firstChildOf(root) === 0) {
+    return
+  }
+  const radios = input ? [root] : (binding.querySelectorAll(root, 'input[type=radio i]') ?? [])
   for (const id of radios) {
     const changed = (read(id, KIND) & CONNECTED) !== 0 || formOwner(id) !== 0
     if (changed && inputType(id) === 'radio' && isChecked(id)) {
