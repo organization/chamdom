@@ -117,12 +117,33 @@ export function lengthOf(id: number, dataLength: (id: number) => number): number
 }
 
 let attributeVersion = 0
+const watchedVersions = new Map<string, number>()
 
-export const bumpAttributeVersion = (): void => {
+export const bumpAttributeVersion = (localName?: string): void => {
   attributeVersion++
+  if (localName !== undefined && watchedVersions.has(localName)) {
+    watchedVersions.set(localName, attributeVersion)
+  }
 }
 
-export const currentAttributeVersion = (): number => attributeVersion
+export function watchAttributes(names: readonly string[]): void {
+  for (const name of names) {
+    if (!watchedVersions.has(name)) {
+      watchedVersions.set(name, attributeVersion)
+    }
+  }
+}
+
+export function currentAttributeVersion(names?: readonly string[]): number {
+  if (names === undefined) {
+    return attributeVersion
+  }
+  let version = 0
+  for (const name of names) {
+    version = Math.max(version, watchedVersions.get(name)!)
+  }
+  return version
+}
 
 export { treeVersion }
 

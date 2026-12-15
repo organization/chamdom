@@ -85,7 +85,7 @@ export function rangeMoved(range: LiveRange): void {
 }
 
 onAdopted((previous) => {
-  for (const holder of [...(ranges.get(previous) ?? [])]) {
+  for (const holder of ranges.get(previous) ?? []) {
     const range = holder.ref.deref()
     if (range !== undefined) {
       rangeMoved(range)
