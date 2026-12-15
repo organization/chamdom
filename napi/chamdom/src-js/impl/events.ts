@@ -656,7 +656,11 @@ export function trackRejections(): void {
   process.on('unhandledRejection', (reason, promise) => {
     const R = rejectionRealm(promise)
     if (R === undefined) {
-      if (process.listenerCount('unhandledRejection') === 1 && nodeThrowsOnUnhandled()) {
+      if (
+        callbackRealm(promise)?.window === undefined &&
+        process.listenerCount('unhandledRejection') === 1 &&
+        nodeThrowsOnUnhandled()
+      ) {
         throw reason
       }
       return
