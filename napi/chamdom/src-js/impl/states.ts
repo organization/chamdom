@@ -224,6 +224,7 @@ let focusTargets = new Set<number>()
 let popoverTargets = new Set<number>()
 let interestTargets = new Set<number>()
 let pointedTargets = new Set<number>()
+let fullscreenTargets = new Set<number>()
 const pointed = { hover: new Map<number, number>(), active: new Map<number, number>() }
 
 onNodesFreed((ids) => {
@@ -233,6 +234,23 @@ onNodesFreed((ids) => {
   const freed = new Set(Array.from(ids))
   for (const id of freed) {
     synced.delete(id)
+  }
+  for (const targets of [
+    ...Array.from(synced.values(), (entry) => entry.targets),
+    focusTargets,
+    popoverTargets,
+    interestTargets,
+    pointedTargets,
+    fullscreenTargets,
+  ]) {
+    for (const id of freed) {
+      targets.delete(id)
+    }
+  }
+  for (const entry of synced.values()) {
+    if (freed.has(entry.target)) {
+      entry.target = 0
+    }
   }
   for (const map of [pointed.hover, pointed.active]) {
     for (const [document, node] of map) {
@@ -274,7 +292,6 @@ function pointedChain(node: number): Set<number> {
   }
   return chain
 }
-let fullscreenTargets = new Set<number>()
 
 export function syncStates(context: number): void {
   const root = rootOf(context)
