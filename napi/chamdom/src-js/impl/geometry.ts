@@ -32,7 +32,17 @@ import { loadImports } from './style.ts'
 import { cancelFrame, forgetScrollEnd, noteScroll, requestFrame } from './rendering.ts'
 import { onNodesFreed } from './release.ts'
 import { percentDecode, scrolled } from './window.ts'
-import { following, indexOf, isShadowRootId, kindOf, parentOf, rootOf } from './tree.ts'
+import {
+  firstChildOf,
+  following,
+  followingSkippingChildren,
+  indexOf,
+  isShadowRootId,
+  kindOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree.ts'
 import { RangeImpl, collapsedRange, comparePoints, nodeLength } from './range.ts'
 import { isOpaqueRange, opaqueRangeText, textEntryValue } from './opaque-range.ts'
 
@@ -224,17 +234,34 @@ const apply = (matrix: number[], x: number, y: number): [number, number] => {
   return [(matrix[0] * x + matrix[4] * y + matrix[12]) / w, (matrix[1] * x + matrix[5] * y + matrix[13]) / w]
 }
 
-function placed(id: number, transform: number[], x: number, y: number, width: number, height: number): RectState {
+function toViewport(
+  id: number,
+  transform = binding.layoutTransform(id),
+): (x: number, y: number, width: number, height: number) => RectState {
   const shift = scrollShift(id)
-  const box =
-    transform.length === 0
-      ? { x, y, width, height }
-      : pointBounds(rectCorners(x, y, width, height).map(([px, py]) => apply(transform, px, py)))
-  return { x: box.x - shift.x, y: box.y - shift.y, width: box.width, height: box.height }
+  return (x, y, width, height) => {
+    const box =
+      transform.length === 0
+        ? { x, y, width, height }
+        : pointBounds(rectCorners(x, y, width, height).map(([px, py]) => apply(transform, px, py)))
+    return { x: box.x - shift.x, y: box.y - shift.y, width: box.width, height: box.height }
+  }
 }
 
 export const viewportRect = (id: number, x: number, y: number, width: number, height: number): RectState =>
-  placed(id, binding.layoutTransform(id), x, y, width, height)
+  toViewport(id)(x, y, width, height)
+
+function viewportRects(id: number, values: number[]): RectState[] {
+  if (values.length < 4) {
+    return []
+  }
+  const place = toViewport(id)
+  const rects: RectState[] = []
+  for (let index = 0; index + 3 < values.length; index += 4) {
+    rects.push(place(values[index], values[index + 1], values[index + 2], values[index + 3]))
+  }
+  return rects
+}
 
 function nearViewport(id: number): boolean {
   const found = metrics(id)
@@ -266,7 +293,7 @@ export function svgRect(id: number, given?: SvgLayout): RectState | null {
     return null
   }
   const { box, matrix } = layout
-  return placed(id, matrix, box.x, box.y, box.width, box.height)
+  return toViewport(id, matrix)(box.x, box.y, box.width, box.height)
 }
 
 export function clientBox(id: number, insetBorder = false): RectState | null {
@@ -286,11 +313,7 @@ function getBoundingClientRect(R: Realm, self: Platform): object {
 function getClientRects(R: Realm, self: Platform): object {
   const id = idOfSelf(self)
   const values = clientRects(id)
-  const rects: object[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
-    rects.push(rect(R, box.x, box.y, box.width, box.height))
-  }
+  const rects = viewportRects(id, values).map((box) => rect(R, box.x, box.y, box.width, box.height))
   const svg = values.length === 0 ? svgRect(id) : null
   if (svg !== null) {
     rects.push(rect(R, svg.x, svg.y, svg.width, svg.height))
@@ -1387,13 +1410,9 @@ function getBoxQuads(R: Realm, self: Platform, options: { box?: BoxType; relativ
     return [convertQuad(R, target, rectQuad(0, 0, view.innerWidth, view.innerHeight), wrap(document)!)]
   }
   if (kindOf(id) !== ELEMENT_NODE) {
-    const values = clientRects(id)
-    const result: object[] = []
-    for (let index = 0; index + 3 < values.length; index += 4) {
-      const box = viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3])
-      result.push(convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!))
-    }
-    return result
+    return viewportRects(id, clientRects(id)).map((box) =>
+      convertQuad(R, target, rectQuad(box.x, box.y, box.width, box.height), wrap(document)!),
+    )
   }
   const found = metrics(id)
   const node = wrap(id)!
@@ -1445,22 +1464,12 @@ const GeometryUtils = {
 
 function textRects(id: number, start: number, end: number): RectState[] {
   syncStates(id)
-  const values = binding.layoutTextRects(id, start, end)
-  const rects: RectState[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(viewportRect(id, values[index], values[index + 1], values[index + 2], values[index + 3]))
-  }
-  return rects
+  return viewportRects(id, binding.layoutTextRects(id, start, end))
 }
 
 function controlRects(element: number, value: string, start: number, end: number): RectState[] {
   syncStates(element)
-  const values = binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea'))
-  const rects: RectState[] = []
-  for (let index = 0; index + 3 < values.length; index += 4) {
-    rects.push(viewportRect(element, values[index], values[index + 1], values[index + 2], values[index + 3]))
-  }
-  return rects
+  return viewportRects(element, binding.controlTextRects(element, value, start, end, isHTML(element, 'textarea')))
 }
 
 function rangeRects(self: Platform): RectState[] {
@@ -1479,7 +1488,16 @@ function rangeRects(self: Platform): RectState[] {
     comparePoints(id, nodeLength(id), end, endOffset) === -1
   const rects: RectState[] = []
   const root = rootOf(start)
-  for (let node = root; node !== 0; node = following(node, root)) {
+  const boundary = (node: number, offset: number): number => {
+    let child = firstChildOf(node)
+    for (let index = 0; index < offset && child !== 0; index++) {
+      child = nextSiblingOf(child)
+    }
+    return child !== 0 ? child : followingSkippingChildren(node, root)
+  }
+  const first = isText(start) ? start : boundary(start, startOffset)
+  const stop = boundary(end, endOffset)
+  for (let node = first; node !== 0 && node !== stop; node = following(node, root)) {
     if (isText(node) && (node === start || node === end || contained(node))) {
       const from = node === start ? startOffset : 0
       const to = node === end ? endOffset : nodeLength(node)
@@ -1492,9 +1510,7 @@ function rangeRects(self: Platform): RectState[] {
       }
     } else if (kindOf(node) === ELEMENT_NODE && contained(node) && !contained(parentOf(node))) {
       const values = clientRects(node)
-      for (let index = 0; index + 3 < values.length; index += 4) {
-        rects.push(viewportRect(node, values[index], values[index + 1], values[index + 2], values[index + 3]))
-      }
+      rects.push(...viewportRects(node, values))
       const svg = values.length === 0 ? svgRect(node) : null
       if (svg !== null) {
         rects.push(svg)
