@@ -35,6 +35,8 @@ import { documentElementOf } from './node.ts'
 import { runScript } from '../loader.ts'
 import { type ActiveScript, activeScript, scriptOptions } from '../modules.ts'
 import { runWindowClosed } from './release.ts'
+import { percentDecode } from './fetch.ts'
+import { trustworthy } from '../redirects.ts'
 import {
   type SerializedWithTransfer,
   serializableInterfaces,
@@ -251,20 +253,7 @@ function setDocumentURL(state: WindowState, url: URL): void {
   noteStateChange()
 }
 
-export function percentDecode(value: string): string {
-  const input = Buffer.from(value)
-  const bytes: number[] = []
-  for (let index = 0; index < input.length; index++) {
-    const hex = input[index] === 0x25 ? input.subarray(index + 1, index + 3).toString() : ''
-    if (/^[\da-f]{2}$/i.test(hex)) {
-      bytes.push(Number.parseInt(hex, 16))
-      index += 2
-    } else {
-      bytes.push(input[index])
-    }
-  }
-  return Buffer.from(bytes).toString()
-}
+export const percentDecodeText = (value: string): string => new TextDecoder().decode(percentDecode(value))
 
 function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): void {
   if (!hooks.allowedToNavigate(incumbentRealm(R), state.realm)) {
@@ -275,7 +264,7 @@ function navigate(R: Realm, state: WindowState, url: URL, replace: boolean): voi
     return
   }
   if (url.protocol === 'javascript:') {
-    const source = percentDecode(url.href.slice('javascript:'.length))
+    const source = percentDecodeText(url.href.slice('javascript:'.length))
     queueTask(state.realm, () => runScript(state.realm, source, url.href), 0)
     return
   }
@@ -928,14 +917,17 @@ const Window = {
   get_event: (_: Realm, self: Platform) => windowState(self).currentEvent,
   get_origin: (_: Realm, self: Platform) => new URL(originOf(windowState(self).document)).origin,
   get_isSecureContext(_: Realm, self: Platform): boolean {
-    const url = documentURL(windowState(self))
+    let top = windowState(self).realm
+    while (top.frame !== undefined) {
+      top = top.frame.parent
+    }
+    const url = new URL(documentState(top.document).url)
+    const origin = URL.parse(originOf(top.document))
     return (
-      url.protocol === 'https:' ||
-      url.protocol === 'wss:' ||
-      url.hostname === 'localhost' ||
-      url.hostname === '127.0.0.1' ||
-      url.protocol === 'file:' ||
-      url.protocol === 'about:'
+      url.protocol === 'data:' ||
+      /^about:(blank|srcdoc)$/.test(url.href.replace(/[?#].*$/, '')) ||
+      trustworthy(url) ||
+      (origin !== null && trustworthy(origin))
     )
   },
   get_crossOriginIsolated: () => false,

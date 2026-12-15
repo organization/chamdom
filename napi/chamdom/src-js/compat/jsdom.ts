@@ -9,16 +9,24 @@ import * as toughCookie from 'tough-cookie'
 
 import { documentState, syncDocumentBase } from '../impl/document.ts'
 import { toBytes } from '../encoding.ts'
-import type { CookieAccess, NetworkFetcher } from '../redirects.ts'
+import {
+  type CookieStore,
+  type NetworkFetcher,
+  type RequestBody,
+  type ResourceFetcher,
+  fetchWithModes,
+  readBody,
+  resourceHeader,
+} from '../redirects.ts'
 import { binding, isXMLDocument } from '../native.ts'
 import {
   createDispatch,
   type Dispatch,
   type Dispatcher,
-  first,
+  dispatchFetcher,
+  hasHeader,
   headerPairs,
   type Interceptor,
-  readAll,
   requestInterceptor,
   send,
   upgrade,
@@ -115,10 +123,12 @@ function consoleFor(virtualConsole: VirtualConsole): Console {
   return target as unknown as Console
 }
 
-const jarAccess = (jar: CookieJar): CookieAccess => ({
-  get: (url) => jar.getCookieStringSync(url),
-  set: (url, value) => {
-    jar.setCookieSync(value, url, { ignoreError: true })
+const jarStore = (jar: CookieJar): CookieStore => ({
+  get: (url, http) => jar.getCookieStringSync(url, { http: http === true }),
+  set: (url, value, http) => {
+    try {
+      jar.setCookieSync(value, url, { http: http === true, ignoreError: true })
+    } catch {}
   },
 })
 
@@ -130,34 +140,38 @@ interface ResourceOptions {
 
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`
 
-function resourceDispatch(resources: ConstructorOptions['resources'], cookieJar: CookieJar): Dispatch {
+function resourceDispatch(resources: ConstructorOptions['resources']): Dispatch {
   const options = resources === undefined || resources === 'usable' ? {} : resources
   if (typeof options !== 'object' || options === null) {
     throw new TypeError('resources must be undefined, "usable", or an object')
   }
-  return createDispatch(
-    options.dispatcher,
-    jarAccess(cookieJar),
-    options.userAgent ?? DEFAULT_USER_AGENT,
-    options.interceptors ?? [],
-  )
+  return createDispatch(options.dispatcher, options.userAgent ?? DEFAULT_USER_AGENT, options.interceptors ?? [])
 }
 
 function resourceFetcher(
   dispatch: Dispatch,
+  cookies: CookieStore,
   virtualConsole: VirtualConsole,
   referrer: () => string,
-): (url: string, element: object | null, signal: AbortSignal) => Promise<Uint8Array | null> {
-  return async (url, element, signal) => {
+): ResourceFetcher {
+  const fetcher = dispatchFetcher(dispatch, cookies)
+  return async (url, element, signal, request) => {
     const frame = element !== null && /^i?frame$/.test((element as Element).localName)
     try {
-      const headers: Record<string, string> = referrer() === '' ? {} : { Referer: referrer() }
-      const response = await send(dispatch, url, { headers, element, signal })
-      const body = await readAll(response.body)
-      if ((response.status < 200 || response.status > 299) && !frame) {
-        throw new Error(`Resource was not loaded. Status: ${response.status}`)
+      const headers = { ...request.headers }
+      if (!hasHeader(headers, 'referer') && referrer() !== '') {
+        headers.Referer = referrer()
       }
-      return body
+      const result = await fetcher(url, element, signal, { ...request, headers })
+      const status = result.status ?? 200
+      if (status >= 300 && status < 400 && resourceHeader(result, 'location') !== undefined) {
+        return result
+      }
+      const body = await readBody(result.body)
+      if ((status < 200 || status > 299) && !frame) {
+        throw new Error(`Resource was not loaded. Status: ${status}`)
+      }
+      return { ...result, body }
     } catch (cause) {
       if (element !== null && !signal.aborted) {
         const name = (element as Element).localName
@@ -176,13 +190,12 @@ function resourceFetcher(
 
 const networkFetcher =
   (dispatch: Dispatch): NetworkFetcher =>
-  async (url, init, cookies) => {
+  async (url, init) => {
     const response = await send(dispatch, url, {
       method: init.method,
       headers: Object.fromEntries(new Headers(init.headers)),
-      body: init.body,
+      body: init.body as RequestBody | undefined,
       signal: init.signal,
-      credentials: cookies !== undefined,
     })
     return { ...response, headers: headerPairs(response.headers) }
   }
@@ -239,7 +252,8 @@ export class JSDOM {
     if (!(virtualConsole instanceof VirtualConsole)) {
       throw new TypeError('virtualConsole must be an instance of VirtualConsole')
     }
-    const dispatch = resourceDispatch(options.resources, cookieJar)
+    const dispatch = resourceDispatch(options.resources)
+    const cookies = jarStore(cookieJar)
     const runScripts = options.runScripts === undefined ? undefined : String(options.runScripts)
     if (runScripts !== undefined && runScripts !== 'dangerously' && runScripts !== 'outside-only') {
       throw new RangeError('runScripts must be undefined, "dangerously", or "outside-only"')
@@ -253,20 +267,13 @@ export class JSDOM {
       isolated: runScripts !== undefined,
       runScripts: runScripts === 'dangerously',
       console: consoleFor(virtualConsole),
-      cookies: {
-        get: (target, http) => cookieJar.getCookieStringSync(target, { http: http === true }),
-        set: (target, value, http) => {
-          try {
-            cookieJar.setCookieSync(value, target, { http: http === true, ignoreError: true })
-          } catch {}
-        },
-      },
+      cookies,
       loadSubresources: options.resources !== undefined,
       storageQuota: options.storageQuota === undefined ? undefined : Number(options.storageQuota),
       fetchResource:
         options.resources === undefined
           ? undefined
-          : resourceFetcher(dispatch, virtualConsole, () => this[kWindow]?.document.URL ?? ''),
+          : resourceFetcher(dispatch, cookies, virtualConsole, () => this[kWindow]?.document.URL ?? ''),
       fetchNetwork: networkFetcher(dispatch),
       openSocket: (target, headers, signal) => upgrade(dispatch, target, headers, signal),
       userAgent:
@@ -396,22 +403,30 @@ export class JSDOM {
       normalized.referrer = new URL(options.referrer).href
     }
     normalized.cookieJar ??= new CookieJar()
-    const dispatch = resourceDispatch(options.resources ?? 'usable', normalized.cookieJar)
+    const fetcher = dispatchFetcher(resourceDispatch(options.resources ?? 'usable'), jarStore(normalized.cookieJar))
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     }
     if (normalized.referrer !== undefined) {
       headers.Referer = normalized.referrer
     }
-    const response = await send(dispatch, requested.href, { headers })
-    const body = await readAll(response.body)
-    if (response.status < 200 || response.status > 299) {
-      throw new Error(`Resource was not loaded. Status: ${response.status}`)
+    const response = await fetchWithModes(fetcher, () => 'null')(requested.href, null, new AbortController().signal, {
+      headers,
+      mode: 'navigate',
+      credentials: 'include',
+    })
+    if (response === null) {
+      throw new Error(`Could not load ${requested.href}`)
+    }
+    const body = await readBody(response.body)
+    const status = response.status ?? 200
+    if (status < 200 || status > 299) {
+      throw new Error(`Resource was not loaded. Status: ${status}`)
     }
     return new JSDOM(body, {
       ...normalized,
-      url: response.url,
-      contentType: first(response.headers['content-type']),
+      url: response.urls?.at(-1) ?? requested.href,
+      contentType: resourceHeader(response, 'content-type'),
     })
   }
 }

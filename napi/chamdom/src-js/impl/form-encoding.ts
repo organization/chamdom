@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer'
+import { type BlobPart, Blob as HostBlob } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 
 import { encodingName } from '../encoding.ts'
@@ -57,13 +57,9 @@ const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replac
 
 export const formBoundary = (): string => `----chamdomFormBoundary${randomBytes(12).toString('hex')}`
 
-export async function multipart(
-  entries: Entry[],
-  encoding: string,
-  boundary = formBoundary(),
-): Promise<{ body: Uint8Array; boundary: string }> {
-  const parts: Uint8Array[] = []
-  const text = (value: string): number => parts.push(encodeText(value, encoding))
+export function multipartBlob(entries: Entry[], encoding: string, boundary: string): HostBlob {
+  const parts: BlobPart[] = []
+  const text = (value: string): number => parts.push(encodeText(value, encoding) as Uint8Array<ArrayBuffer>)
   for (const [name, value] of entries) {
     text(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeQuoted(normalizeNewlines(name))}"`)
     if (typeof value === 'string') {
@@ -74,11 +70,19 @@ export async function multipart(
     text(
       `; filename="${escapeQuoted(blobNameOf(value))}"\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`,
     )
-    parts.push(new Uint8Array(await blob.arrayBuffer()))
+    parts.push(blob)
     text('\r\n')
   }
   text(`--${boundary}--\r\n`)
-  return { body: Buffer.concat(parts), boundary }
+  return new HostBlob(parts)
+}
+
+export async function multipart(
+  entries: Entry[],
+  encoding: string,
+  boundary = formBoundary(),
+): Promise<{ body: Uint8Array; boundary: string }> {
+  return { body: new Uint8Array(await multipartBlob(entries, encoding, boundary).arrayBuffer()), boundary }
 }
 
 export function outputEncoding(label: string): string {

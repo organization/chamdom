@@ -1,3 +1,5 @@
+import type { Blob as HostBlob } from 'node:buffer'
+
 export type ResourceBody = Uint8Array | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
 
 export type Tainting = 'basic' | 'cors' | 'opaque'
@@ -8,6 +10,7 @@ export interface FetchedResource {
   urls?: string[]
   headers?: Iterable<[string, string]>
   status?: number
+  statusText?: string
   tainting?: Tainting
 }
 
@@ -15,10 +18,14 @@ export interface StreamedResource extends Omit<FetchedResource, 'body'> {
   body: ResourceBody
 }
 
+export type RequestBody = Uint8Array | HostBlob
+
 export interface ResourceRequest {
   headers: Record<string, string>
   credentials: 'include' | 'omit'
   redirect: 'manual'
+  method?: string
+  body?: RequestBody
 }
 
 export type ResourceFetcher = (
@@ -33,6 +40,8 @@ export interface FetchRequest {
   mode?: 'navigate' | 'same-origin' | 'no-cors' | 'cors'
   credentials?: 'omit' | 'same-origin' | 'include'
   origin?: string
+  method?: string
+  body?: RequestBody
 }
 
 export type StreamFetcher = (
@@ -91,24 +100,19 @@ export function cancelBody(body: ResourceBody): void {
   }
 }
 
-export interface CookieAccess {
-  get(url: string): string
-  set(url: string, value: string): void
+export interface CookieStore {
+  get(url: string, http?: boolean): string
+  set(url: string, value: string, http?: boolean): void
 }
 
 export interface NetworkResponse {
   status: number
   statusText: string
-  url: string
   headers: Iterable<[string, string]>
   body: ReadableStream<Uint8Array> | null
 }
 
-export type NetworkFetcher = (
-  url: string,
-  init: RequestInit,
-  cookies: CookieAccess | undefined,
-) => Promise<NetworkResponse>
+export type NetworkFetcher = (url: string, init: RequestInit) => Promise<NetworkResponse>
 
 export const MAX_REDIRECTS = 20
 
@@ -118,42 +122,6 @@ export const BAD_PORTS = new Set([
   540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
   6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
 ])
-
-export async function fetchFollowingRedirects(
-  url: string,
-  init: RequestInit,
-  cookies: CookieAccess | undefined,
-): Promise<Response> {
-  let current = url
-  let method = init.method ?? 'GET'
-  let body = init.body
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const headers = new Headers(init.headers)
-    const cookie = cookies?.get(current) ?? ''
-    if (cookie !== '') {
-      headers.set('cookie', cookie)
-    }
-    const response = await fetch(current, { ...init, method, body, headers, redirect: 'manual' })
-    for (const value of response.headers.getSetCookie()) {
-      cookies?.set(current, value)
-    }
-    const location = response.headers.get('location')
-    if (response.status < 300 || response.status >= 400 || location === null) {
-      return response
-    }
-    await response.body?.cancel()
-    try {
-      current = new URL(location, current).href
-    } catch {
-      throw new TypeError(`Invalid redirect URL: ${location}`)
-    }
-    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
-      method = 'GET'
-      body = undefined
-    }
-  }
-  throw new TypeError(`Too many redirects for ${url}`)
-}
 
 const REFERRER_POLICIES = new Set([
   'no-referrer',
@@ -179,14 +147,14 @@ export function referrerPolicyHeader(value: string | undefined): string {
   return policy
 }
 
-const trustworthy = (url: URL): boolean =>
+export const trustworthy = (url: URL): boolean =>
   url.protocol === 'https:' ||
   url.protocol === 'wss:' ||
   url.protocol === 'file:' ||
   url.hostname === 'localhost' ||
   url.hostname.endsWith('.localhost') ||
   url.hostname === '[::1]' ||
-  url.hostname.startsWith('127.')
+  /^127(\.\d+){3}$/.test(url.hostname)
 
 export function referrerFor(source: string, target: string, policy: string): string {
   let referrer: URL
@@ -269,56 +237,280 @@ function corsCheck(result: StreamedResource, origin: string, include: boolean): 
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const CONTENT_HEADERS = ['content-encoding', 'content-language', 'content-location', 'content-type']
+
+function deleteHeaders(headers: Record<string, string>, names: string[]): void {
+  for (const key of Object.keys(headers)) {
+    if (names.includes(key.toLowerCase())) {
+      delete headers[key]
+    }
+  }
+}
+
+export type FetchStep = [url: string, request: ResourceRequest]
+
+export function* fetchSteps(
+  url: string,
+  request: FetchRequest,
+  origin: string,
+): Generator<FetchStep, StreamedResource | null, Uint8Array | StreamedResource | null> {
+  const mode = request.mode ?? 'no-cors'
+  const credentials = request.credentials ?? 'include'
+  const headers = { ...request.headers }
+  let method = request.method ?? 'GET'
+  let body = request.body
+  const urls = [url]
+  for (;;) {
+    const tainting = responseTainting(mode, urls, origin)
+    if (tainting === null) {
+      return null
+    }
+    const current = urls.at(-1)!
+    const hop = { ...headers }
+    if (
+      tainting === 'cors' ||
+      (method !== 'GET' && method !== 'HEAD' && !Object.keys(hop).some((key) => key.toLowerCase() === 'origin'))
+    ) {
+      deleteHeaders(hop, ['origin'])
+      hop.origin = serializedOrigin(urls, origin)
+    }
+    const include = credentials === 'include' || (credentials === 'same-origin' && tainting === 'basic')
+    const fetched = yield [
+      current,
+      { headers: hop, credentials: include ? 'include' : 'omit', redirect: 'manual', method, body },
+    ]
+    if (fetched === null) {
+      return null
+    }
+    const result: StreamedResource = fetched instanceof Uint8Array ? { body: fetched } : { ...fetched }
+    urls.push(...(result.urls ?? [current]).slice(1))
+    const final = responseTainting(mode, urls, origin)
+    if (
+      final === null ||
+      (final === 'cors' &&
+        result.headers !== undefined &&
+        !corsCheck(result, serializedOrigin(urls, origin), credentials === 'include'))
+    ) {
+      cancelBody(result.body)
+      return null
+    }
+    const location = resourceHeader(result, 'location')
+    if (result.status === undefined || !REDIRECT_STATUSES.has(result.status) || location === undefined) {
+      return { ...result, urls, tainting: final }
+    }
+    cancelBody(result.body)
+    const from = new URL(urls.at(-1)!)
+    const next = URL.parse(location, from)
+    if (next === null || urls.length > MAX_REDIRECTS || (next.protocol !== 'http:' && next.protocol !== 'https:')) {
+      return null
+    }
+    if (!location.includes('#')) {
+      next.hash = from.hash
+    }
+    if (
+      ((result.status === 301 || result.status === 302) && method === 'POST') ||
+      (result.status === 303 && method !== 'GET' && method !== 'HEAD')
+    ) {
+      method = 'GET'
+      body = undefined
+      deleteHeaders(headers, CONTENT_HEADERS)
+    }
+    if (next.origin !== from.origin) {
+      deleteHeaders(headers, ['authorization'])
+    }
+    urls.push(next.href)
+  }
+}
 
 export function fetchWithModes(fetcher: ResourceFetcher, documentOrigin: () => string): StreamFetcher {
   return async (url, element, signal, request = { headers: {} }) => {
-    const mode = request.mode ?? 'no-cors'
-    const credentials = request.credentials ?? 'include'
-    const origin = request.origin ?? documentOrigin()
-    const urls = [url]
-    for (;;) {
-      const tainting = responseTainting(mode, urls, origin)
-      if (tainting === null) {
-        return null
-      }
-      const headers = { ...request.headers }
-      if (tainting === 'cors') {
-        headers.origin = serializedOrigin(urls, origin)
-      }
-      const include = credentials === 'include' || (credentials === 'same-origin' && tainting === 'basic')
-      const current = urls.at(-1)!
-      const fetched = await fetcher(current, element, signal, {
-        headers,
-        credentials: include ? 'include' : 'omit',
-        redirect: 'manual',
-      })
-      if (fetched === null) {
-        return null
-      }
-      const result: StreamedResource = fetched instanceof Uint8Array ? { body: fetched } : { ...fetched }
-      urls.push(...(result.urls ?? [current]).slice(1))
-      const final = responseTainting(mode, urls, origin)
-      if (
-        final === null ||
-        (final === 'cors' &&
-          result.headers !== undefined &&
-          !corsCheck(result, serializedOrigin(urls, origin), credentials === 'include'))
-      ) {
-        cancelBody(result.body)
-        return null
-      }
-      const location = resourceHeader(result, 'location')
-      if (result.status !== undefined && REDIRECT_STATUSES.has(result.status) && location !== undefined) {
-        cancelBody(result.body)
-        const next = URL.parse(location, urls.at(-1))
-        if (next === null || urls.length > MAX_REDIRECTS) {
-          return null
-        }
-        urls.push(next.href)
-        continue
-      }
-      return { ...result, urls, tainting: final }
+    const steps = fetchSteps(url, request, request.origin ?? documentOrigin())
+    let step = steps.next()
+    while (step.done !== true) {
+      step = steps.next(await fetcher(step.value[0], element, signal, step.value[1]))
     }
+    return step.value
+  }
+}
+
+export function requestCookies(cookies: CookieStore | undefined, url: string, headers: Record<string, string>): void {
+  const cookie = cookies?.get(url, true) ?? ''
+  if (cookie !== '') {
+    headers.cookie = cookie
+  }
+}
+
+export function storeCookies(cookies: CookieStore | undefined, url: string, headers: Iterable<[string, string]>): void {
+  for (const [name, value] of headers) {
+    if (name.toLowerCase() === 'set-cookie') {
+      cookies?.set(url, value, true)
+    }
+  }
+}
+
+const fetchHop: NetworkFetcher = (url, init) => fetch(url, init)
+
+export const networkFetcher =
+  (transport: NetworkFetcher | undefined, cookies: CookieStore | undefined): ResourceFetcher =>
+  async (url, _, signal, request) => {
+    const store = request.credentials === 'include' ? cookies : undefined
+    const headers = { ...request.headers }
+    requestCookies(store, url, headers)
+    const response = await (transport ?? fetchHop)(url, {
+      method: request.method ?? 'GET',
+      headers,
+      body: request.body as BodyInit | undefined,
+      signal,
+      redirect: 'manual',
+    })
+    const pairs = [...response.headers]
+    storeCookies(store, url, pairs)
+    return {
+      body: response.body ?? new Uint8Array(),
+      status: response.status,
+      statusText: response.statusText,
+      headers: pairs,
+      urls: [url],
+    }
+  }
+
+const SAFELISTED_RESPONSE_HEADERS = new Set([
+  'cache-control',
+  'content-language',
+  'content-length',
+  'content-type',
+  'expires',
+  'last-modified',
+  'pragma',
+])
+
+export function responseHeaders(
+  headers: Iterable<[string, string]>,
+  tainting: Tainting | undefined,
+  credentials: string,
+): [string, string][] {
+  const list = [...headers].filter(([name]) => !/^set-cookie2?$/i.test(name))
+  if (tainting !== 'cors') {
+    return tainting === 'opaque' ? [] : list
+  }
+  const exposed = new Set(
+    list
+      .filter(([name]) => name.toLowerCase() === 'access-control-expose-headers')
+      .flatMap(([, value]) => value.split(',').map((token) => token.trim().toLowerCase())),
+  )
+  if (exposed.has('*') && credentials !== 'include') {
+    return list
+  }
+  return list.filter(([name]) => SAFELISTED_RESPONSE_HEADERS.has(name.toLowerCase()) || exposed.has(name.toLowerCase()))
+}
+
+interface Cookie {
+  name: string
+  value: string
+  domain: string
+  hostOnly: boolean
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  expires: number
+}
+
+const domainMatch = (host: string, domain: string): boolean =>
+  host === domain || (host.endsWith(`.${domain}`) && !/^[\d.]+$|^\[/.test(host))
+
+const pathMatch = (path: string, cookiePath: string): boolean =>
+  path === cookiePath || (path.startsWith(cookiePath) && (cookiePath.endsWith('/') || path[cookiePath.length] === '/'))
+
+const defaultPath = (path: string): string =>
+  path.startsWith('/') && path.lastIndexOf('/') > 0 ? path.slice(0, path.lastIndexOf('/')) : '/'
+
+export function createCookieStore(): CookieStore {
+  let cookies: Cookie[] = []
+  return {
+    get(url, http = false) {
+      const target = URL.parse(url)
+      if (target === null) {
+        return ''
+      }
+      const host = target.hostname.toLowerCase()
+      const now = Date.now()
+      return cookies
+        .filter(
+          (cookie) =>
+            cookie.expires > now &&
+            (cookie.hostOnly ? host === cookie.domain : domainMatch(host, cookie.domain)) &&
+            pathMatch(target.pathname, cookie.path) &&
+            (!cookie.secure || trustworthy(target)) &&
+            (http || !cookie.httpOnly),
+        )
+        .sort((a, b) => b.path.length - a.path.length)
+        .map((cookie) => (cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`))
+        .join('; ')
+    },
+    set(url, header, http = false) {
+      const target = URL.parse(url)
+      if (target === null) {
+        return
+      }
+      const [pair, ...attributes] = header.split(';')
+      const separator = pair.indexOf('=')
+      const name = separator === -1 ? '' : pair.slice(0, separator).trim()
+      const value = (separator === -1 ? pair : pair.slice(separator + 1)).trim()
+      const host = target.hostname.toLowerCase()
+      const cookie: Cookie = {
+        name,
+        value,
+        domain: host,
+        hostOnly: true,
+        path: defaultPath(target.pathname),
+        secure: false,
+        httpOnly: false,
+        expires: Infinity,
+      }
+      let maxAge: number | undefined
+      for (const attribute of attributes) {
+        const equals = attribute.indexOf('=')
+        const key = (equals === -1 ? attribute : attribute.slice(0, equals)).trim().toLowerCase()
+        const argument = equals === -1 ? '' : attribute.slice(equals + 1).trim()
+        if (key === 'expires' && !Number.isNaN(Date.parse(argument))) {
+          cookie.expires = Date.parse(argument)
+        } else if (key === 'max-age' && /^-?\d+$/.test(argument)) {
+          maxAge = Number(argument)
+        } else if (key === 'domain' && argument.replace(/^\./, '') !== '') {
+          cookie.domain = argument.replace(/^\./, '').toLowerCase()
+          cookie.hostOnly = false
+        } else if (key === 'path') {
+          cookie.path = argument.startsWith('/') ? argument : cookie.path
+        } else if (key === 'secure') {
+          cookie.secure = true
+        } else if (key === 'httponly') {
+          cookie.httpOnly = true
+        }
+      }
+      if (maxAge !== undefined) {
+        cookie.expires = maxAge <= 0 ? -Infinity : Date.now() + maxAge * 1000
+      }
+      const now = Date.now()
+      cookies = cookies.filter((existing) => existing.expires > now)
+      const index = cookies.findIndex(
+        (existing) => existing.name === name && existing.domain === cookie.domain && existing.path === cookie.path,
+      )
+      if (
+        (name === '' && value === '') ||
+        !domainMatch(host, cookie.domain) ||
+        (!http && (cookie.httpOnly || cookies[index]?.httpOnly === true)) ||
+        (cookie.secure && !trustworthy(target))
+      ) {
+        return
+      }
+      if (cookie.expires <= now) {
+        cookies = cookies.filter((_, position) => position !== index)
+      } else if (index === -1) {
+        cookies.push(cookie)
+      } else {
+        cookies[index] = cookie
+      }
+    },
   }
 }
 
