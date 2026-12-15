@@ -2,7 +2,7 @@
 
 ## Context
 
-chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The Rust side lives in `crates/chamdom` (`styling.rs`, `sheets.rs`, `cssom.rs`, `layout/`), and the JavaScript side in `napi/chamdom/src-js/impl` (`style.ts`, `cssom.ts`, `states.ts`, `geometry.ts`, `rendering.ts`, `animations.ts`). Animations live in `crates/chamdom/src/animation.rs`.
+chamdom computes styles with Stylo and lays out boxes with taffy and Parley. The Rust side lives in `crates/chamdom` (`styling/`, `sheets.rs`, `cssom.rs`, `layout/`), and the JavaScript side in `napi/chamdom/src-js/impl` (`style.ts`, `cssom.ts`, `states.ts`, `geometry.ts`, `rendering.ts`, `animations.ts`). Animations live in `crates/chamdom/src/animation/`.
 
 ## Style
 
@@ -30,7 +30,7 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 
 - The user agent sheets in `crates/chamdom/css` (`user-agent.css`, `servo.css`, `presentational-hints.css`, `quirks-mode.css`, `html-mode.css`) are copied from Servo's `components/layout/stylesheets` and keep an MPL-2.0 header. `servo.css` no longer hides every child of `svg`, so SVG children compute their real `display`, and it adds the SVG user agent rules that clip `svg:not(:root)`, `symbol`, `image` and other elements. The focus outline applies only to `:focus-visible`; Servo's outline rules for `a:focus` and focused form controls were removed.
 - Preferences that Servo leaves off, such as `:has()`, `:nth-child(of)`, container queries, `@page`, `writing-mode`, counters, columns, masks and the fork's properties above, are turned on at start. `zoom` stays off because layout and the geometry APIs do not apply it.
-- Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle, and CSSOM rules are identified by Stylo's `Arc` pointer.
+- Author sheets come from `<style>`, `<link rel=stylesheet>` (read through the window's `loadResource` option, or asynchronously through `fetchResource` when it is set), constructable sheets and `adoptedStyleSheets`. A registry gives each sheet a handle that is never reused. Each sheet numbers its CSSOM rules with ids that are never reused either, so a rule removed by `deleteRule` cannot edit a rule inserted later. A sheet that no element, script object, `@import` rule or adoption holds any more is freed, with its imported sheets.
 - `@import` rules get an empty child sheet and are queued. Before a style or layout read, JavaScript loads each queued URL through `loadResource`, resolved against the parent import, the `<link>` href or the document URL, and Rust parses the text into the child sheet. Nested imports are queued the same way. Constructed sheets ignore `@import`.
 - The list of sheet owners in a document is cached. It is collected again only when the tree changes or a `<style>` or `<link>` element's attributes or text change.
 - `CSSStyleDeclaration` gets its camel-cased, webkit-cased and dashed attributes from Stylo's enabled longhands, shorthands and aliases, so the attributes match what `CSS.supports` accepts.
@@ -41,7 +41,7 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 
 ### Resolving styles
 
-- Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. The cache is cleared when the tree version, the attribute version or the set of sheets changes, and style preparation is skipped when none of them changed since the last call.
+- Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. Each document keeps its own change counters for its tree, attributes, text, owners and sheets, and the cache is cleared only when one of that document's counters changes, so a change in one window or frame does not clear another document's cache. Style preparation is skipped when none of them changed since the last call.
 - Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:popover-open`, `:fullscreen`, `:hover`, `:active`, `:user-valid`, `:user-invalid`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`, `:open`, `:interest-source`, `:interest-target`, and the playing, paused, seeking, buffering and muted states of media elements) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits. `:buffering` matches a playing media element that is still loading with a `readyState` of at most `HAVE_CURRENT_DATA`, and `:stalled` never matches. Every bit that Servo matches is taken, so the bit that marks elements whose state JavaScript has pushed reuses the Gecko-only `DRAGOVER` bit.
 - `:focus-visible` follows the Selectors 4 heuristics per document: a trusted `keydown` without a modifier key turns it on, focus moved by a trusted `mousedown` turns it off unless the element is editable or a `select`, focus moved by a script keeps the current setting, and `focus({ focusVisible })` sets it.
 - `:hover` and `:active` follow the target of trusted pointer events, which only the WPT runner sends. The chain includes flat tree ancestors and the control of a hovered or pressed `label`, and stops at top layer elements.
@@ -75,7 +75,7 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 
 ## Layout
 
-Layout runs on the first geometry query and is cached until the tree, attributes, text, stylesheets or viewport change. Any of those changes causes a full relayout; a 20,000-row table lays out in about 0.36 s. A change in animation state counts as an attribute change, so while an animation runs the document is restyled and laid out again every frame.
+Layout runs on the first geometry query and is cached until the document's tree, attributes, text, stylesheets or viewport change. Any of those changes causes a full relayout; a 20,000-row table lays out in about 0.36 s. A change in animation state counts as an attribute change of the animated element's document, so while an animation runs that document is restyled and laid out again every frame. The keyframe values of each effect are cached against the element's base style.
 
 ### Box tree
 
@@ -210,11 +210,11 @@ Intersection rectangles are not clipped by ancestors' overflow.
 
 ### WPT
 
-The default WPT run has 9,153 files: the DOM, HTML, shadow DOM and custom elements directories from M1, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer` and `html/canvas`, plus the `parsing/` folder of every other CSS spec. Files with variants run once per variant, which makes 9,501 runs. Both engines load the tests from wptserve, as [wpt.md](wpt.md) describes.
+The default WPT run has 9,501 files: the DOM, HTML, shadow DOM and custom elements directories from M1, `css/cssom`, `css/cssom-view`, `css/css-cascade`, `css/css-nesting`, `css/css-variables`, `css/selectors`, `css/css-conditional`, `css/mediaqueries`, `resize-observer`, `intersection-observer` and `html/canvas`, plus the `parsing/` folder of every other CSS spec. Files with variants run once per variant, which makes 9,501 runs. Both engines load the tests from wptserve, as [wpt.md](wpt.md) describes.
 
 | Files                            | chamdom           | jsdom 30.1.3      |
 | -------------------------------- | ----------------- | ----------------- |
-| All 9,153 files                  | 235,572 / 237,310 | 156,412 / 221,031 |
+| All 9,501 files                  | 235,573 / 237,311 | 156,412 / 221,031 |
 | The 2,576 CSS and observer files | 51,005 / 51,445   | 28,391 / 47,890   |
 | The 1,186 CSS `parsing/` files   | 31,850 / 32,010   | 18,423 / 31,882   |
 
