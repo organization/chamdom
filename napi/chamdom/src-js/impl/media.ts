@@ -756,13 +756,16 @@ function streamResource(R: Realm, state: MediaState, url: URL, failed: () => voi
           return
         }
         waitForData()
-        chunks.push(chunk)
         state.received += chunk.length
+        if (info === null) {
+          chunks.push(chunk)
+        }
         if (info === null && state.received >= probed * 2) {
           probed = state.received
           const found = binding.mediaProbe(Buffer.concat(chunks))
           if (found.length >= 5 && found.join() === previous) {
             info = found
+            chunks.length = 0
             queueMediaTask(R, state, () => metadata(R, state, found))
           }
           previous = found.join()
