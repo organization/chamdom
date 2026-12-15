@@ -135,11 +135,16 @@ function groupOf(document: number): Group {
 export function pinDocument(document: number): void {
   pinned[document] = true
   const group = groups[document]?.deref()
-  if (group !== undefined) {
-    for (const [id, object] of group.wrappers) {
-      wrappers[id] = object
-    }
-    group.wrappers.clear()
+  if (group === undefined) {
+    return
+  }
+  registry.unregister(group.token)
+  tokens[document] = undefined
+  groups[document] = undefined
+  for (const [id, object] of group.wrappers) {
+    Platform.keep(Platform.unwrap(object)!, undefined)
+    wrappers[id] = object
+    strongLive++
   }
 }
 
