@@ -88,13 +88,13 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 ## Media elements
 
 - `crates/chamdom/src/media.rs` reads container headers for WebM/Matroska, MP4 (including fragmented MP4), Ogg (Vorbis, Opus, FLAC, Theora), WAV, FLAC and MP3. It extracts duration, the size of the first video track, audio and video track counts, and WebVTT track kinds inside WebM. It does not decode media.
-- The whole resource is fetched through `fetchResource`, `data:`, `blob:`, or a `Blob` in `srcObject` before its header is read.
+- `fetchResource` delivers the resource as it arrives, and the header is read once enough bytes are in; only those bytes are kept. `loadBinary`, `data:`, `blob:` and a `Blob` in `srcObject` deliver the whole resource at once.
 - The HTML media steps run for metadata, `readyState` changes and events, autoplay, suspending on `preload="none"`, `play()` and `pause()` promises, and `load()` resolving or rejecting pending play promises.
 - A playback clock advances `currentTime` in real time with `playbackRate`. `timeupdate` fires every 250 ms. `seeking`, `seeked`, `loop` and `ended` work. `buffered`, `played` and `seekable` return ranges, and a `#t=` media fragment sets the start position.
 - Poster images give a video its size, and lazy posters wait until the video is visible. `controlsList`, `AudioTrack` lists and `VideoTrack` lists are implemented. Media elements removed from the document pause, and playing elements are kept alive from garbage collection.
 - Text tracks support `TextTrack`, `TextTrackList`, `TextTrackCueList`, `VTTCue` with `getCueAsHTML`, `<track>` loading steps, automatic text track selection and a WebVTT parser. The cue processing algorithm runs on the playback clock, firing `enter`, `exit` and `cuechange` events and handling `pauseOnExit`. Character references in cue text are decoded with html5ever's table in `crates/chamdom/src/escape.rs`.
 - Under the tentative permissions policy for media playback while not visible, when an iframe allow attribute disables the feature and an ancestor frame is not rendered, has `visibility: hidden`, or has an empty content box, `play()` rejects with `NotAllowedError` and playing media pauses.
-- Media elements do not decode video frames or play audio. The full resource is fetched at once, so streaming, `stalled` events and partial buffered ranges are not supported. Text track loading does not perform CORS checks, so a cross-origin track without a `crossorigin` attribute fails. `MediaSource` and Web Audio are not implemented, and video frames cannot be used as canvas image sources.
+- Media elements do not decode video frames or play audio. Without decoding, `buffered` is the share of bytes received. Text track loading does not perform CORS checks, so a cross-origin track without a `crossorigin` attribute fails. `MediaSource` and Web Audio are not implemented, and video frames cannot be used as canvas image sources.
 
 ## Fonts
 
