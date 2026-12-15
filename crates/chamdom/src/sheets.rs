@@ -42,7 +42,7 @@ use style_traits::{ParseError, ParsingMode, StyleParseErrorKind, ToCss};
 
 use crate::select::URL_DATA;
 use crate::styling::{DEFAULT_VIEWPORT, make_device};
-use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree};
+use crate::tree::{DomError, Header, NodeId, NodeType, QuirksMode, Tree, forget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFit {
@@ -1059,13 +1059,13 @@ impl Tree {
     }
 
     pub(crate) fn forget_owner(&mut self, node: NodeId) {
-        self.link_sources.remove(&node);
-        self.script_lines.remove(&node);
-        self.image_sizes.remove(&node);
-        self.is_values.remove(&node);
-        self.adopted_sheets.remove(&node);
-        self.sheet_lists.remove(&node);
-        if let Some(handle) = self.owner_sheets.remove(&node) {
+        forget(&mut self.link_sources, node);
+        forget(&mut self.script_lines, node);
+        forget(&mut self.image_sizes, node);
+        forget(&mut self.is_values, node);
+        forget(&mut self.adopted_sheets, node);
+        forget(&mut self.sheet_lists, node);
+        if let Some(handle) = forget(&mut self.owner_sheets, node) {
             self.detach_sheet(handle);
         }
     }
