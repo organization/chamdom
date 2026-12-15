@@ -212,6 +212,7 @@ pub struct DocumentRecord {
     pub base_override: Option<UrlExtraData>,
     pub(crate) base_cache: RefCell<Option<([u32; 2], UrlExtraData)>>,
     pub template_source: Option<NodeId>,
+    pub(crate) nodes: usize,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -658,7 +659,19 @@ impl Store {
         }
         self.set(node, Field::Kind, kind);
         self.set_link(node, Field::OwnerDocument, owner);
+        if let Some(owner) = owner {
+            self.document_mut(owner).nodes += 1;
+        }
         node
+    }
+
+    pub(crate) fn set_owner_document(&mut self, node: NodeId, document: NodeId) {
+        let previous = self.owner_document(node);
+        if previous != document {
+            self.document_mut(previous).nodes -= 1;
+            self.document_mut(document).nodes += 1;
+            self.set_link(node, Field::OwnerDocument, Some(document));
+        }
     }
 
     pub(crate) fn store_shadow_root(&mut self, record: ShadowRootRecord) -> u32 {
@@ -869,32 +882,47 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
-        let mut released = Vec::new();
-        for slot in 1..self.next_slot {
-            let Some(node) = NodeId::new(slot) else {
-                continue;
-            };
-            if self.get(node, Field::Kind) == 0 {
-                continue;
+    fn owned_nodes(&self, documents: &[NodeId]) -> Vec<NodeId> {
+        let owned = |node: NodeId| documents.contains(&self.owner_document(node));
+        let mut nodes = Vec::new();
+        let mut stack = documents.to_vec();
+        while let Some(node) = stack.pop() {
+            if self.node_type(node) != NodeType::Document && owned(node) {
+                nodes.push(node);
             }
-            let owner = if self.node_type(node) == NodeType::Document {
-                node
-            } else {
-                self.owner_document(node)
-            };
-            if documents.contains(&owner) {
-                self.release(node);
-                released.push(node);
+            stack.extend(self.children(node));
+            if let Some(element) = self.element(node) {
+                stack.extend(element.shadow_root);
+                stack.extend(element.template_contents);
             }
         }
-        released
+        let expected: usize = documents
+            .iter()
+            .map(|&document| self.document(document).nodes)
+            .sum();
+        if nodes.len() != expected {
+            nodes = (1..self.next_slot)
+                .filter_map(NodeId::new)
+                .filter(|&node| {
+                    let kind = self.get(node, Field::Kind) & Flags::TYPE;
+                    kind != 0 && kind != NodeType::Document as u32 && owned(node)
+                })
+                .collect();
+        }
+        nodes.extend_from_slice(documents);
+        nodes
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
         self.bump_attribute_version();
         let data = self.get(node, Field::Data);
-        match self.node_type(node) {
+        let kind = self.node_type(node);
+        let owner = self.owner_document(node);
+        if owner != node && self.get(owner, Field::Kind) & Flags::TYPE == NodeType::Document as u32
+        {
+            self.document_mut(owner).nodes -= 1;
+        }
+        match kind {
             NodeType::Element => {
                 self.index_named(node, false);
                 self.elements[data as usize].clear();
@@ -983,12 +1011,14 @@ impl Tree {
     }
 
     pub fn release_documents(&mut self, documents: &[NodeId]) -> Vec<NodeId> {
-        let mut all = documents.to_vec();
-        for &document in documents {
-            self.parsers.remove(&document);
-            self.styles.remove(&document);
-            self.release_layouts(document);
-            self.sheet_lists.remove(&document);
+        let mut all: Vec<NodeId> = documents
+            .iter()
+            .copied()
+            .filter(|&document| {
+                self.get(document, Field::Kind) & Flags::TYPE == NodeType::Document as u32
+            })
+            .collect();
+        for document in all.clone() {
             if let Some(owner) = self.document(document).template_owner
                 && self.document(owner).template_source == Some(document)
                 && !all.contains(&owner)
@@ -996,45 +1026,37 @@ impl Tree {
                 all.push(owner);
             }
         }
-        self.release_sheets(&all);
-        let released = self.store.release_documents(&all);
-        let live = |store: &Store, node: NodeId| {
-            let kind = store.get(node, Field::Kind) & Flags::TYPE;
-            kind == 9 || (kind != 0 && store.is_shadow_root(node))
-        };
-        let store = &*self.store;
-        self.link_sources
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.script_lines
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.locations
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.image_sizes
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.anchor_memory
-            .retain(|&(node, _), _| store.get(node, Field::Kind) != 0);
-        self.implicit_anchors.retain(|&node, &mut anchor| {
-            store.get(node, Field::Kind) != 0 && store.get(anchor, Field::Kind) != 0
-        });
-        self.drawables
-            .retain(|node| store.get(node, Field::Kind) != 0);
-        self.is_values
-            .retain(|&node, _| store.get(node, Field::Kind) != 0);
-        self.sheet_lists.retain(|&root, _| live(store, root));
-        self.adopted_sheets.retain(|&root, _| live(store, root));
-        let dead: Vec<NodeId> = self
-            .store
-            .shadow_styles
-            .keys()
-            .copied()
-            .filter(|&root| !live(&self.store, root))
-            .collect();
-        for root in dead {
-            self.store.shadow_styles.remove(&root);
+        for &document in &all {
+            self.parsers.remove(&document);
+            self.styles.remove(&document);
+            self.release_layouts(document);
         }
-        let forgotten: HashSet<NodeId> = released.iter().copied().collect();
-        self.animations.forget_nodes(&forgotten);
+        self.release_sheets(&all);
+        let released = self.store.owned_nodes(&all);
+        self.forget_nodes(&released);
         released
+    }
+
+    pub(crate) fn forget_nodes(&mut self, nodes: &[NodeId]) {
+        for &node in nodes {
+            self.forget_owner(node);
+            self.locations.remove(&node);
+            self.implicit_anchors.remove(&node);
+            self.store.shadow_styles.remove(&node);
+        }
+        let (documents, others): (Vec<NodeId>, Vec<NodeId>) = nodes
+            .iter()
+            .partition(|&&node| self.node_type(node) == NodeType::Document);
+        for node in others.into_iter().chain(documents) {
+            self.store.release(node);
+        }
+        let released: HashSet<NodeId> = nodes.iter().copied().collect();
+        self.implicit_anchors
+            .retain(|_, anchor| !released.contains(anchor));
+        self.anchor_memory
+            .retain(|(node, _), _| !released.contains(node));
+        self.drawables.retain(|node| !released.contains(&node));
+        self.animations.forget_nodes(&released);
     }
 
     pub fn set_image_size(&mut self, element: NodeId, size: Option<NaturalSize>) {

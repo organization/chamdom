@@ -822,8 +822,7 @@ impl Tree {
         self.store.bump_attribute_version();
         let descendants = self.shadow_including_inclusive_descendants(node);
         for descendant in descendants {
-            self.store
-                .set_link(descendant, Field::OwnerDocument, Some(document));
+            self.store.set_owner_document(descendant, document);
             if self.flags(descendant) & Flags::WRAPPED != 0 {
                 self.store.record_adopted(descendant, old_document);
             }
@@ -862,8 +861,7 @@ impl Tree {
         {
             return;
         }
-        let forgotten: HashSet<NodeId> = nodes.iter().copied().collect();
-        for node in nodes {
+        for &node in &nodes {
             if let Some(contents) = self
                 .element(node)
                 .and_then(|element| element.template_contents)
@@ -871,11 +869,9 @@ impl Tree {
                 self.store.set(contents, Field::Name, 0);
                 ensure_sufficient_stack(|| self.release_unreachable_into(contents, released));
             }
-            self.forget_owner(node);
-            self.store.release(node);
-            released.push(node);
         }
-        self.animations.forget_nodes(&forgotten);
+        self.forget_nodes(&nodes);
+        released.extend(nodes);
     }
 
     pub fn release_detached(&mut self, root: NodeId) -> Vec<NodeId> {

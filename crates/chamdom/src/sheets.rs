@@ -1012,6 +1012,8 @@ impl Tree {
         self.script_lines.remove(&node);
         self.image_sizes.remove(&node);
         self.is_values.remove(&node);
+        self.adopted_sheets.remove(&node);
+        self.sheet_lists.remove(&node);
         if let Some(handle) = self.owner_sheets.remove(&node) {
             self.detach_sheet(handle);
         }
