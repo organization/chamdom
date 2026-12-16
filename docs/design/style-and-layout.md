@@ -42,7 +42,7 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 ### Resolving styles
 
 - Styles are resolved on demand with Stylo's `resolve_style` and an `UndisplayedStyleCache` per document. Each document keeps its own change counters for its tree, attributes, text, owners and sheets, so a change in one window or frame does not touch another document's cache. Style preparation is skipped when none of them changed since the last call.
-- Restyles are incremental. Before an element's attributes or state change, Rust records a Stylo element snapshot, and Stylo's invalidation map turns the snapshots into restyle hints for the element, its descendants and its later siblings. Inserted subtrees are styled from scratch, and the selector flags recorded during matching decide which siblings an insertion, a removal or an `:empty` change restyles. A `style` attribute change replaces only the style attribute rule. An attribute change also restyles its element when the element has presentational hints or its style reads attributes through `attr()`, and the elements below it that depend on container style queries when the document uses them. Once a layout has styled the whole document, Stylo's traversal visits only the hinted elements and the others keep their computed styles; before that, the hints only drop the cached styles they affect. When a container element restyles, its subtree restyles too, so container queries see the new container. Stylesheet, media, viewport and font changes, changes to `dir`, `lang`, `slot` or `part`, documents with shadow roots or `:has()` rules, and size container passes in layout still restyle the whole document.
+- Restyles are incremental. Before an element's attributes or state change, Rust records a Stylo element snapshot, and Stylo's invalidation map turns the snapshots into restyle hints for the element, its descendants and its later siblings. Inserted subtrees are styled from scratch, and the selector flags recorded during matching decide which siblings an insertion, a removal or an `:empty` change restyles. A `style` attribute change replaces only the style attribute rule. An attribute change also restyles its element when the element has presentational hints or its style reads attributes through `attr()`, and the elements below it that depend on container style queries when the document uses them. Once a layout has styled the whole document, Stylo's traversal visits only the hinted elements and the others keep their computed styles; before that, the hints only drop the cached styles they affect. When a container element restyles, its subtree restyles too, so container queries see the new container. Stylesheet, media, viewport and font changes, changes to `dir`, `lang`, `slot` or `part`, documents with `:has()` rules, any document while a shadow root exists anywhere in the process (the check counts the shadow roots of the whole node store, not of one document), and size container passes in layout still restyle the whole document.
 - Element state for pseudo-classes (`:checked`, `:disabled`, `:valid`, `:invalid`, `:read-only`, `:read-write`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:modal`, `:popover-open`, `:fullscreen`, `:hover`, `:active`, `:user-valid`, `:user-invalid`, `:placeholder-shown`, `:default`, `:indeterminate`, `:required`, `:optional`, `:open`, `:interest-source`, `:interest-target`, and the playing, paused, seeking, buffering and muted states of media elements) is computed in JavaScript and pushed to Rust as Stylo `ElementState` bits. `:buffering` matches a playing media element that is still loading with a `readyState` of at most `HAVE_CURRENT_DATA`, and `:stalled` never matches. Every bit that Servo matches is taken, so the bit that marks elements whose state JavaScript has pushed reuses the Gecko-only `DRAGOVER` bit.
 - `:focus-visible` follows the Selectors 4 heuristics per document: a trusted `keydown` without a modifier key turns it on, focus moved by a trusted `mousedown` turns it off unless the element is editable or a `select`, focus moved by a script keeps the current setting, and `focus({ focusVisible })` sets it.
 - `:hover` and `:active` follow the target of trusted pointer events, which only the WPT runner sends. The chain includes flat tree ancestors and the control of a hovered or pressed `label`, and stops at top layer elements.
@@ -76,7 +76,16 @@ Smaller additions are `:current` after `::search-text`, `counter()` in the alter
 
 ## Layout
 
-Layout runs on the first geometry query and is cached until the document's tree, attributes, text, stylesheets or viewport change. Any of those changes causes a full relayout; a 20,000-row table lays out in about 0.36 s. A change in animation state counts as an attribute change of the animated element's document, so while an animation runs that document is restyled and laid out again every frame. The keyframe values of each effect are cached against the element's base style.
+Layout runs on the first geometry query and is cached until the document's tree, attributes, text, stylesheets or viewport change. A 20,000-row table lays out from scratch in about 0.36 s. A change in animation state counts as an attribute change of the animated element's document, so while an animation runs that document is restyled and laid out again every frame. The keyframe values of each effect are cached against the element's base style.
+
+Relayout keeps the previous layout and rebuilds only the boxes that changed:
+
+- Each rendered element has a signature: its flat tree children with their text, its replaced size and attributes, and whether it is in the top layer. Its style is compared with the previous one through Stylo's `ServoRestyleDamage::compute_style_difference`, plus writing mode and zoom. A style that is the same `Arc` as before, which incremental restyle keeps for untouched elements, compares by pointer.
+- A changed element is rebuilt from its nearest ancestor whose box can be rebuilt on its own: an element with its own box and its own style, not a table, a caption or the root, whose display, position, float and replaced status did not change. The rebuilt box keeps its index, and unchanged child elements keep their boxes, so their shaped text and taffy caches survive. Taffy's caches are cleared on the rebuilt boxes and all their ancestors.
+- A change that only needs repainting, such as `color`, swaps the box styles and lays nothing out.
+- Each box keeps the width and inline box sizes of its last final layout, so a later measurement at another width does not leave its text broken at the measuring width.
+- Scrollable overflow, the extent, sticky boxes, size containers and their sizes and scroll states are recomputed after every layout.
+- Font, font set and viewport changes, anchor-positioned boxes, drawable canvases and changes that rebuild the root box still lay out the whole document. When a float is present, every taffy cache is cleared after a rebuild, because cached children would not register their floats again.
 
 ### Box tree
 
@@ -235,20 +244,22 @@ Most of the remaining `scroll-animations` failures are the `animation-trigger` t
 
 ### Benchmarks
 
-Apple M5 Pro, Node 26.11.1, one library per process, `bench/baseline.ts`.
+Apple M5 Pro, Node 26.15.0, release build, one workload per process, `bench/baseline.ts`, median of 3 runs, recorded on 2026-12-15. All workloads are in `docs/benchmarks/baseline.md`.
 
-| Workload                                    | chamdom | happy-dom | jsdom   |
-| ------------------------------------------- | ------- | --------- | ------- |
-| toggle class + `getComputedStyle` x100      | 0.75 ms | 24.3 ms   | 13.4 ms |
-| `getComputedStyle(li).color` for every `li` | 99 µs   | 99 µs     | 171 µs  |
-| `getBoundingClientRect` for every button    | ~100 µs | ~2 µs     | ~2 µs   |
+| Workload                                    | chamdom  | happy-dom | jsdom    |
+| ------------------------------------------- | -------- | --------- | -------- |
+| toggle class + `getComputedStyle` x100      | 693 µs   | 17.96 ms  | 7.80 ms  |
+| `getComputedStyle(li).color` for every `li` | 139 µs   | 87 µs     | 134 µs   |
+| `getBoundingClientRect` for every button    | 167 µs   | 1.06 µs   | 1.27 µs  |
+| set paragraph text + `offsetHeight` x100    | 16.83 ms | 134 µs    | 299 µs   |
+| `style.cssText` write + read x1000          | 1.31 ms  | 10.24 ms  | 19.48 ms |
 
-happy-dom and jsdom do not lay out, so their `getBoundingClientRect` returns zeros.
+happy-dom and jsdom do not lay out, so their `getBoundingClientRect` and `offsetHeight` return zeros.
 
 ## Not done yet
 
 - `:hover` and `:active` do not follow events dispatched from scripts.
-- Relayout is not incremental, and a running animation restyles and lays out the document every frame.
+- A running animation restyles the whole document every frame, and relayout falls back to a full layout in the cases listed under Layout.
 - The animation approximations above remain, and `animation-trigger` is missing.
 - Anchor positioning does not handle multicolumn fragments, inline anchors or inline containing blocks, or viewport scrolling in right-to-left and vertical documents. Hit testing ignores the scroll compensation of anchored boxes, and `position-visibility` does not hide boxes.
 - Custom highlights are registered but not painted.
