@@ -279,6 +279,20 @@ workload('getBoundingClientRect for every button', function* (parse) {
   }
 })
 
+workload('set paragraph text + offsetHeight x100', function* (parse) {
+  const document = parse(STYLED)
+  const paragraphs = Array.from(document.querySelectorAll('p'))
+  const last = document.body.lastElementChild as HTMLElement
+  yield () => {
+    let height = 0
+    for (let i = 0; i < 100; i++) {
+      paragraphs[(i * 7) % paragraphs.length].textContent = `paragraph ${i}`
+      height += last.offsetHeight
+    }
+    return do_not_optimize(height)
+  }
+})
+
 workload('style.cssText write + read x1000', function* (parse) {
   const document = parse(ARTICLE)
   const element = document.createElement('div')
