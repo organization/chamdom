@@ -2,19 +2,9 @@
 
 # chamdom
 
-A DOM implementation for Node.js written in Rust, designed as a replacement for jsdom, happy-dom, and linkedom in Vitest and Jest test suites. The native addon also loads in Electron.
+A DOM implementation for Node.js written in Rust.
 
 > _chamdom_ (참돔) is Korean for red sea bream, and also a pun on "true DOM" (_cham_ = true).
-
-chamdom connects to Node.js through Node-API (napi-rs). The node tree lives in Rust memory and is mapped into V8 as shared memory pages (`Uint32Array` views), so JavaScript reads tree links (`parentNode`, `firstChild`, `nextSibling`, `nodeType`) without calling into Rust. Writes and whole-tree operations call into Rust.
-
-| Subsystem                    | Engine / Crates                                           |
-| ---------------------------- | --------------------------------------------------------- |
-| HTML parsing                 | `html5ever`                                               |
-| Selectors and CSS cascade    | `Stylo`, `selectors` (from Servo and Firefox)             |
-| Layout and inline text       | `taffy` (block, flex, grid, emulated tables), `Parley`    |
-| Canvas 2D and image decoding | `vello_cpu`, `zune-png`, `zune-jpeg`, `gif`, `image-webp` |
-| WebSocket protocol           | `tungstenite` (over Node sockets)                         |
 
 ## Status and benchmarks
 
