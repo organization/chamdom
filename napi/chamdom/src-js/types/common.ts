@@ -71,7 +71,9 @@ export interface WindowState {
 
 export interface PinnedDoc {
   document: number;
+  base: number;
   wrappers: (object | undefined)[];
+  overflow?: Map<number, object>;
   strongIds: Set<number>;
   strongCreated: number;
   strongLive: number;

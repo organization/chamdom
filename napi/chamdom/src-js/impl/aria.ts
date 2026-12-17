@@ -31,7 +31,7 @@ const contentName = (idl: string): string =>
     .replace(/Elements?$/, '')
     .toLowerCase()}`;
 
-const REFERENCE_ATTRIBUTES = new Set([
+export const REFERENCE_ATTRIBUTES = new Set([
   ...(ATTRIBUTES.Element ?? []).filter((name) => /^aria.*Elements?$/.test(name)).map(contentName),
   'popovertarget',
   'commandfor',

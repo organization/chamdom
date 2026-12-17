@@ -47,8 +47,12 @@ export type CSSError = { sheetText: string; cause: SyntaxError } | { url: string
 export interface Realm {
   classes: AnyConstructor[];
   exposed: Record<string, AnyConstructor>;
+  lazyExposed: Record<string, () => AnyConstructor>;
+  ensureClass: (iface: number) => AnyConstructor | undefined;
+  materializeAll: () => void;
   unforgeable: Record<number, object>;
   unforgeableDescriptors: Record<number, PropertyDescriptorMap>;
+  unforgeableEntries: Record<number, [PropertyKey, PropertyDescriptor][]>;
   legacy: Record<number, ProxyHandler<object>>;
   globalDescriptors: Record<string, PropertyDescriptor> | undefined;
   global: Record<PropertyKey, unknown>;
@@ -80,6 +84,9 @@ export interface Realm {
   allowFileUrls: FileUrlAccess | undefined;
   storageQuota: number;
   visual: boolean;
+  layout: boolean;
+  styleAccessorsInstalled?: boolean;
+  activeToken?: { closed: boolean };
   cookies:
     | { get(url: string, http?: boolean): string; set(url: string, value: string, http?: boolean): void }
     | undefined;

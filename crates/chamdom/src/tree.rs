@@ -169,10 +169,11 @@ pub enum Header {
     AttributeVersion,
     ResourceCount,
     BaseVersion,
+    MutationLogLen,
 }
 
 impl Header {
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +406,7 @@ pub struct Tree {
     pub(crate) animations: Box<crate::animation::Animations>,
     pub(crate) animated_sheets: (u32, HashSet<NodeId>),
     pub(crate) drawables: crate::layout::paint::Drawables,
+    pub(crate) inline_decl_cache: Vec<Option<crate::cssom::CachedDeclaration>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -495,6 +497,7 @@ impl Tree {
             animations: Box::default(),
             animated_sheets: (u32::MAX, HashSet::new()),
             drawables: crate::layout::paint::Drawables::default(),
+            inline_decl_cache: Vec::new(),
         }
     }
 }
@@ -939,6 +942,18 @@ impl Store {
         std::mem::take(&mut self.adopted)
     }
 
+    pub(crate) fn sync_log_len(&self) {
+        let len = self.log.as_ref().map_or(0, Vec::len);
+        self.header[Header::MutationLogLen as usize].store(to_u32(len), Relaxed);
+    }
+
+    pub(crate) fn push_log(&mut self, entries: &[u32]) {
+        if let Some(log) = &mut self.log {
+            log.extend_from_slice(entries);
+            self.header[Header::MutationLogLen as usize].store(to_u32(log.len()), Relaxed);
+        }
+    }
+
     pub(crate) fn header_value(&self, field: Header) -> u32 {
         self.header[field as usize].load(Relaxed)
     }
@@ -996,6 +1011,46 @@ impl Store {
             self.index_named(element, true);
         }
         self.update_drawable_canvas(element, connected);
+        if self.owns_sheet(element) {
+            self.stamp(element, |versions| &versions.owners);
+        }
+        if self.is_element_named(element, &local_name!("meta")) {
+            self.stamp(element, |versions| &versions.meta);
+        }
+    }
+
+    pub(crate) fn attribute_changed_for(
+        &mut self,
+        element: NodeId,
+        namespace: &Namespace,
+        local: &LocalName,
+    ) {
+        let connected = self.is_connected(element);
+        if *namespace == ns!() {
+            if (*local == local_name!("dir") || &**local == "headingoffset")
+                && let Some(record) = self.element(element)
+                && record.name.ns == ns!(html)
+            {
+                if *local == local_name!("dir") && record.attribute(&ns!(), local).is_some() {
+                    self.any_dir_or_bdi.set(true);
+                } else if &**local == "headingoffset" && record.attribute(&ns!(), local).is_some() {
+                    self.any_heading_offset.set(true);
+                }
+            }
+            if *local == local_name!("dir") || *local == local_name!("type") {
+                self.bump_dir_version();
+            }
+            if connected && (*local == local_name!("id") || *local == local_name!("name")) {
+                self.index_named(element, true);
+            }
+            if *local == local_name!("content") {
+                self.update_drawable_canvas(element, connected);
+            }
+        }
+        self.bump_attribute_version(element);
+        if self.is_html_element(element, &local_name!("base")) {
+            self.bump_base_version();
+        }
         if self.owns_sheet(element) {
             self.stamp(element, |versions| &versions.owners);
         }

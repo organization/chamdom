@@ -24,7 +24,9 @@ import {
   setDocumentRealm,
   tie,
   wrap,
+  wrapNewElement,
 } from '../wrap';
+import { htmlInterface } from './html-elements';
 import { attrState, createAttr } from './attr';
 import { cachedList, createCollection, filteredNodeList } from './collections';
 import { GetElements, getAttributeValue, removeAttributeValue, setAttributeValue } from './element';
@@ -36,6 +38,7 @@ import {
   creationOptions,
   documentRegistry,
   elementCreated,
+  hasCustomElements,
   isScoped,
 } from './custom-elements';
 import { processMutationLog } from './observers';
@@ -357,6 +360,16 @@ const EVENT_INTERFACE_NAMES: Record<string, string> = {
 const ids = IFACE as Record<string, number>;
 
 const createElementFor = (R: Realm, document: number, localName: string, options: unknown): object => {
+  if (
+    options === undefined &&
+    !hasCustomElements() &&
+    !isXMLDocument(document) &&
+    documentState(document).contentType === 'text/html'
+  ) {
+    const lowered = asciiLowercase(localName);
+    const id = check(R, binding.createElement(document, lowered));
+    return wrapNewElement(R, document, id, htmlInterface(lowered));
+  }
   const [registry, is] = creationOptions(R, document, options);
   const contentType = documentState(document).contentType;
   if (contentType !== 'text/html' && contentType !== 'application/xhtml+xml') {

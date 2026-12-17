@@ -22,6 +22,7 @@ import {
   dispatch,
   fire,
   incumbentRealm,
+  noteRealmClosed,
   objectOf,
   removeEventListener,
   reportException,
@@ -246,6 +247,7 @@ export const closeWindow = (state: WindowState): void => {
     return;
   }
   state.closed = true;
+  noteRealmClosed(state.realm.activeToken);
   state.abortCleanup?.();
   state.abortCleanup = undefined;
   const children = [...state.realm.children];

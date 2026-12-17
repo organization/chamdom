@@ -112,7 +112,7 @@ import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from
 import { drawableImplementations, noteDrawableChange } from './drawable';
 import { tableImplementations } from './tables';
 import { elementInternalsImplementations } from './element-internals';
-import { ariaImplementations, ariaReferenceChanged } from './aria';
+import { ariaImplementations, ariaReferenceChanged, REFERENCE_ATTRIBUTES } from './aria';
 import {
   embeddedImplementations,
   mediaAttributeChanged,
@@ -123,6 +123,7 @@ import {
 import { matrixImplementations } from './matrix';
 import {
   HTMLImageElement,
+  SOURCE_ATTRIBUTES,
   imageAttributeChanged,
   imagesAdopted,
   pictureChildInserted,
@@ -131,8 +132,9 @@ import {
 import { fontImplementations } from './fonts';
 import { typedOMImplementations } from './typed-om';
 import { workletImplementations } from './worklet';
-import { noteAttribute } from './states';
+import { STATE_ATTRIBUTES, noteAttribute } from './states';
 import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen';
+import { hasTopLayers } from './top-layer';
 import {
   HTMLDialogElement,
   forgetModal,
@@ -328,7 +330,7 @@ hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
       ? createEvent(R, iface, '', { bubbles: false, cancelable: false, composed: false })
-      : constructObject(R.classes[iface], ['']);
+      : constructObject(R.classes[iface] ?? R.ensureClass(iface), ['']);
   eventState(Platform.unwrap(event)!).flags &= ~EventFlag.INITIALIZED;
   return event;
 };
@@ -364,11 +366,65 @@ hooks.borderBox = (id) => {
   const box = clientBox(id);
   return box === null ? null : [box.x, box.y, box.width, box.height];
 };
+const LINK_ATTRIBUTES = new Set(['href', 'rel', 'disabled', 'type']);
+const HOOKED_ATTRIBUTES = new Set([
+  ...STATE_ATTRIBUTES,
+  ...REFERENCE_ATTRIBUTES,
+  ...SOURCE_ATTRIBUTES,
+  'style',
+  'open',
+  'name',
+  'autofocus',
+  'popover',
+  'inert',
+  'interestfor',
+  'id',
+  'slot',
+  'checked',
+  'selected',
+  'size',
+  'multiple',
+  'disabled',
+  'type',
+  'form',
+  'alpha',
+  'colorspace',
+  'src',
+  'href',
+  'srcdoc',
+  'data',
+  'width',
+  'height',
+  'rel',
+  'content',
+  'srcset',
+  'sizes',
+  'crossorigin',
+  'referrerpolicy',
+  'loading',
+  'preload',
+  'poster',
+  'loop',
+]);
+
 hooks.fireSlotChanges = fireSlotChanges;
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName);
   if (namespace === null && localName === 'style') {
     noteStyleAttribute(id, value);
+    if (R.window !== undefined && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && renderingWanted(R)) {
+      scheduleRendering(R);
+    }
+    hooks.frameResized(id);
+    noteDrawableChange(R);
+    return;
+  }
+  if (namespace === null && !HOOKED_ATTRIBUTES.has(localName) && !localName.startsWith('on')) {
+    if (R.window !== undefined && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && renderingWanted(R)) {
+      scheduleRendering(R);
+    }
+    noteDrawableChange(R);
+    return;
   }
   if (R.window !== undefined && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && renderingWanted(R)) {
     scheduleRendering(R);
@@ -436,7 +492,7 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   } else if (localName === 'width' || localName === 'height' || localName === 'style') {
     hooks.frameResized(id);
   }
-  if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
+  if (LINK_ATTRIBUTES.has(localName) && elementLocalName(id) === 'link') {
     if (localName === 'disabled' && value === null) {
       linkDisabledRemoved(id);
     }
@@ -455,18 +511,23 @@ Object.assign(implementations.Text, ShadowText);
 hooks.afterMutation = (R, connected) => {
   syncFormAssociated();
   runInsertionSteps();
-  removeDisconnectedFullscreen();
-  hideRemovedPopovers(R);
+  if (hasTopLayers()) {
+    removeDisconnectedFullscreen();
+    hideRemovedPopovers(R);
+  }
   hooks.reconcileFrames();
   syncResources();
   flushSelectedContent(R);
   if (hasShadowRoots()) {
     refreshSlots();
   }
-  for (const document of focusedDocuments()) {
-    const focused = documentState(document).activeElement;
-    if (focused !== 0 && (read(focused, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
-      focusFixup(document, focused);
+  const focusedDocs = focusedDocuments();
+  if (focusedDocs.size > 0) {
+    for (const document of focusedDocs) {
+      const focused = documentState(document).activeElement;
+      if (focused !== 0 && (read(focused, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
+        focusFixup(document, focused);
+      }
     }
   }
   if (R.window !== undefined && connected !== false && renderingWanted(R)) {
@@ -897,8 +958,10 @@ for (const group of [
 
 hooks.htmlConstructor = htmlConstructor;
 hooks.insertedFromLog = (node) => {
-  connected(node);
-  hideNonce(node);
+  if ((read(node, NodeField.KIND) & NodeFlag.CONNECTED) !== 0) {
+    connected(node);
+    hideNonce(node);
+  }
   selectedContentInserted(node);
   radiosInserted(node);
   noteInsertedNode(node);

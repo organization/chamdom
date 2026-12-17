@@ -1,4 +1,4 @@
-import { NodeType, binding, elementLocalName, isHTMLElement, treeVersion } from '../native';
+import { NodeField, NodeFlag, NodeType, binding, elementLocalName, isHTMLElement, read, treeVersion } from '../native';
 import { ownerDocumentOf } from '../wrap';
 import { documentState } from './document';
 import { getAttributeValue } from './element';
@@ -10,7 +10,7 @@ import { contentEditable } from './html';
 import { isMediaElement, mediaFlags } from './embedded';
 import { formAssociatedCustomElements } from './custom-elements';
 import { hooks } from './hooks';
-import { enableMutationLog } from './observers';
+import { syncMutationLog } from './observers';
 import { onNodesFreed } from './release';
 import { fullscreenElements, isFullscreen } from './fullscreen';
 import { flatParent as flatTreeParent, isPopoverOpen, showingPopovers } from './popover';
@@ -49,7 +49,7 @@ const SELECTOR = 'input,select,textarea,button,form,fieldset,option,optgroup,dia
 const STATEFUL = `${SELECTOR},[contenteditable],link,style`;
 const CONTENT_STATES = new Set(['datalist', 'fieldset', 'optgroup', 'option', 'select', 'style', 'textarea']);
 
-const STATE_ATTRIBUTES = new Set([
+export const STATE_ATTRIBUTES = new Set([
   'checked',
   'contenteditable',
   'dir',
@@ -106,10 +106,38 @@ export const noteStateChange = (): void => {
   stateChanges++;
 };
 
+const STATEFUL_TAGS = new Set([
+  'input',
+  'select',
+  'textarea',
+  'button',
+  'form',
+  'fieldset',
+  'option',
+  'optgroup',
+  'dialog',
+  'progress',
+  'audio',
+  'video',
+  'link',
+  'style',
+]);
+
+let lastRoot = 0;
+let lastTree = -1;
+let lastChanges = -1;
+let lastForms = -1;
+let lastFocus = -1;
+let lastModal = -1;
+
+export const hasStateSync = (): boolean => checkingTree && synced.size > 0;
+
 const changesStates = (node: number, parent: number): boolean => {
   if (
     kindOf(node) === NodeType.ELEMENT &&
-    (binding.matches(node, STATEFUL) === 1 || (firstChildOf(node) !== 0 && binding.querySelector(node, STATEFUL) > 0))
+    (STATEFUL_TAGS.has(elementLocalName(node)) ||
+      getAttributeValue(node, 'contenteditable') !== null ||
+      (firstChildOf(node) !== 0 && binding.querySelector(node, STATEFUL) > 0))
   ) {
     return true;
   }
@@ -129,9 +157,21 @@ const changesStates = (node: number, parent: number): boolean => {
 };
 
 export const noteTreeChange = (node: number, parent: number): void => {
-  if (checkingTree && changesStates(node, parent)) {
+  if (!checkingTree) {
+    return;
+  }
+  if (synced.size === 0) {
+    checkingTree = false;
+    syncMutationLog();
+    return;
+  }
+  if ((read(node, NodeField.KIND) & NodeFlag.CONNECTED) === 0 && !synced.has(rootOf(node))) {
+    return;
+  }
+  if (changesStates(node, parent)) {
     treeChanges++;
     checkingTree = false;
+    syncMutationLog();
   }
 };
 
@@ -228,8 +268,15 @@ onNodesFreed((ids) => {
     return;
   }
   const freed = new Set(Array.from(ids));
+  if (freed.has(lastRoot)) {
+    lastRoot = 0;
+  }
   for (const id of freed) {
     synced.delete(id);
+  }
+  if (synced.size === 0 && checkingTree) {
+    checkingTree = false;
+    syncMutationLog();
   }
   for (const targets of [
     ...Array.from(synced.values(), (entry) => entry.targets),
@@ -290,12 +337,34 @@ const pointedChain = (node: number): Set<number> => {
 };
 
 export const syncStates = (context: number): void => {
-  const root = rootOf(context);
-  const previous = synced.get(root);
-  if (current(previous)) {
+  const root =
+    (read(context, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && !hooks.anyShadowRoots()
+      ? ownerDocumentOf(context)
+      : rootOf(context);
+  const tree = treeVersion();
+  const forms = formStatesVersion();
+  const focus = focusVersion();
+  const modal = modalVersion();
+  if (
+    root === lastRoot &&
+    lastTree === tree &&
+    lastChanges === stateChanges &&
+    lastForms === forms &&
+    lastFocus === focus &&
+    lastModal === modal
+  ) {
     return;
   }
-  enableMutationLog();
+  const previous = synced.get(root);
+  if (current(previous)) {
+    lastRoot = root;
+    lastTree = tree;
+    lastChanges = stateChanges;
+    lastForms = forms;
+    lastFocus = focus;
+    lastModal = modal;
+    return;
+  }
   const rescan =
     previous === undefined ||
     previous.treeChanges !== treeChanges ||
@@ -435,14 +504,25 @@ export const syncStates = (context: number): void => {
     synced.clear();
   }
   checkingTree = true;
+  const syncedTree = treeVersion();
+  const syncedForms = formStatesVersion();
+  const syncedFocus = focusVersion();
+  const syncedModal = modalVersion();
   synced.set(root, {
-    tree: treeVersion(),
+    tree: syncedTree,
     treeChanges,
     target,
     changes: stateChanges,
-    forms: formStatesVersion(),
-    focus: focusVersion(),
-    modal: modalVersion(),
+    forms: syncedForms,
+    focus: syncedFocus,
+    modal: syncedModal,
     targets: updated,
   });
+  lastRoot = root;
+  lastTree = syncedTree;
+  lastChanges = stateChanges;
+  lastForms = syncedForms;
+  lastFocus = syncedFocus;
+  lastModal = syncedModal;
+  syncMutationLog();
 };

@@ -380,6 +380,39 @@ impl Tree {
         .find(|&ancestor| ancestor != element)
     }
 
+    pub fn layout_bounding_rect(&mut self, element: NodeId) -> Option<[f64; 4]> {
+        let metrics = self.layout_metrics(element, None)?;
+        let [x, y, width, height] = metrics.rect.map(f64::from);
+        let document = self.owner_document(element);
+        let has_transforms = self
+            .layouts
+            .get(&document)
+            .is_some_and(|layout| layout.has_transforms_or_drawables);
+        if has_transforms && let Some(matrix) = self.layout_transform(element) {
+            let corners = [
+                (x, y),
+                (x + width, y),
+                (x, y + height),
+                (x + width, y + height),
+            ];
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for (px, py) in corners {
+                let w = matrix[3] * px + matrix[7] * py + matrix[15];
+                let tx = (matrix[0] * px + matrix[4] * py + matrix[12]) / w;
+                let ty = (matrix[1] * px + matrix[5] * py + matrix[13]) / w;
+                min_x = min_x.min(tx);
+                min_y = min_y.min(ty);
+                max_x = max_x.max(tx);
+                max_y = max_y.max(ty);
+            }
+            return Some([min_x, min_y, max_x - min_x, max_y - min_y]);
+        }
+        Some([x, y, width, height])
+    }
+
     pub fn layout_transform(&mut self, element: NodeId) -> Option<[f64; 16]> {
         if !self.is_connected(element) {
             return None;
@@ -387,6 +420,9 @@ impl Tree {
         let document = self.owner_document(element);
         self.document_layout(document)?;
         let layout = self.layouts.get(&document)?;
+        if !layout.has_transforms_or_drawables {
+            return None;
+        }
         let mut matrix: Option<Transform3D<f64>> = None;
         let mut node = Some(element);
         while let Some(current) = node {

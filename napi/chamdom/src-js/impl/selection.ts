@@ -282,7 +282,9 @@ export const Selection = {
     if (range === null) {
       return [];
     }
-    const StaticRange = R.classes[IFACE.StaticRange] as new (init: object) => object;
+    const StaticRange = (R.classes[IFACE.StaticRange] ?? R.ensureClass(IFACE.StaticRange)) as new (
+      init: object,
+    ) => object;
     return [
       new StaticRange({
         startContainer: wrap(range.start),

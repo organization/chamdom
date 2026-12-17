@@ -12,6 +12,8 @@ const NONE: [number, readonly number[]][] = [];
 
 export const topLayers = (): [number, readonly number[]][] => (layers.size === 0 ? NONE : [...layers]);
 
+export const hasTopLayers = (): boolean => layers.size > 0;
+
 export const inTopLayer = (id: number): boolean => entries.has(id);
 
 export const addToTopLayer = (id: number): void => {

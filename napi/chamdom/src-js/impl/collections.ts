@@ -1,7 +1,7 @@
 import { IFACE } from '../generated/ids';
 import { binding, isHTMLElement } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { type Platform, create } from '../platform';
+import { type Platform, create1 } from '../platform';
 import { tie, wrap } from '../wrap';
 import {
   childVersionOf,
@@ -20,39 +20,35 @@ import type { Realm } from '../types/realm';
 export class NodeListImpl extends StateImpl<NodeListState> {}
 
 const listIds = (state: NodeListState): number[] => {
-  if (state.collection !== undefined) {
-    return collectionIds(state.collection);
-  }
-  if (state.parent === 0) {
-    return state.ids!;
-  }
-  const version = childVersionOf(state.parent);
-  if (state.ids === null || state.version !== version) {
+  if (state.parent !== 0) {
+    const version = childVersionOf(state.parent);
+    if (state.ids !== null && state.version === version) {
+      return state.ids;
+    }
     const ids: number[] = [];
     for (let child = firstChildOf(state.parent); child !== 0; child = nextSiblingOf(child)) {
       ids.push(child);
     }
     state.ids = ids;
     state.version = version;
+    return ids;
   }
-  return state.ids;
+  return state.collection === undefined ? state.ids! : collectionIds(state.collection);
 };
 
 export const childNodesList = (R: Realm, parent: number): object =>
-  tie(create(R, IFACE.NodeList, NodeListImpl, [{ parent, version: -1, ids: null }]), parent);
+  tie(create1(R, IFACE.NodeList, NodeListImpl, { parent, version: -1, ids: null }), parent);
 
 export const staticNodeList = (R: Realm, ids: number[]): object =>
-  tie(create(R, IFACE.NodeList, NodeListImpl, [{ parent: 0, version: 0, ids }]), ids[0] ?? 0);
+  tie(create1(R, IFACE.NodeList, NodeListImpl, { parent: 0, version: 0, ids }), ids[0] ?? 0);
 
 export const liveNodeList = (R: Realm, iface: number, source: () => number[]): object =>
-  create(R, iface, NodeListImpl, [
-    {
-      parent: 0,
-      version: 0,
-      ids: null,
-      collection: collectionStateOf(0, () => true, { source, attributeSensitive: true }),
-    },
-  ]);
+  create1(R, iface, NodeListImpl, {
+    parent: 0,
+    version: 0,
+    ids: null,
+    collection: collectionStateOf(0, () => true, { source, attributeSensitive: true }),
+  });
 
 export const filteredNodeList = (
   R: Realm,
@@ -61,9 +57,12 @@ export const filteredNodeList = (
   attributes: readonly string[],
 ): object =>
   tie(
-    create(R, IFACE.NodeList, NodeListImpl, [
-      { parent: 0, version: 0, ids: null, collection: collectionStateOf(root, filter, { attributes }) },
-    ]),
+    create1(R, IFACE.NodeList, NodeListImpl, {
+      parent: 0,
+      version: 0,
+      ids: null,
+      collection: collectionStateOf(root, filter, { attributes }),
+    }),
     root,
   );
 
@@ -75,6 +74,20 @@ export const NodeList = {
   item(_: Realm, self: Platform, index: number): object | null {
     const ids = listIds(nodeListState(self));
     return index < ids.length ? wrap(ids[index]) : null;
+  },
+  indexedAt(_: Realm, self: Platform, index: number, miss: symbol): unknown {
+    const state = nodeListState(self);
+    const ids =
+      state.parent !== 0 && state.ids !== null && state.version === childVersionOf(state.parent)
+        ? state.ids
+        : listIds(state);
+    return index < ids.length ? wrap(ids[index]) : miss;
+  },
+  fastLength(_: Realm, self: Platform): number {
+    const state = nodeListState(self);
+    return state.parent !== 0 && state.ids !== null && state.version === childVersionOf(state.parent)
+      ? state.ids.length
+      : listIds(state).length;
   },
   get_length: (_: Realm, self: Platform) => listIds(nodeListState(self)).length,
 };
@@ -151,7 +164,7 @@ export const createCollection = (
   options: CollectionOptions = {},
 ): object => {
   return tie(
-    create(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, [collectionStateOf(root, filter, options)]),
+    create1(R, options.iface ?? IFACE.HTMLCollection, HTMLCollectionImpl, collectionStateOf(root, filter, options)),
     root,
   );
 };
@@ -196,9 +209,14 @@ export const namedMatch = (id: number, name: string): boolean =>
 
 export const HTMLCollection = {
   get_length: (_: Realm, self: Platform) => collectionIds(collectionState(self)).length,
+  fastLength: (_: Realm, self: Platform) => collectionIds(collectionState(self)).length,
   item(_: Realm, self: Platform, index: number): object | null {
     const ids = collectionIds(collectionState(self));
     return index < ids.length ? wrap(ids[index]) : null;
+  },
+  indexedAt(_: Realm, self: Platform, index: number, miss: symbol): unknown {
+    const ids = collectionIds(collectionState(self));
+    return index < ids.length ? wrap(ids[index]) : miss;
   },
   namedItem(_: Realm, self: Platform, name: string): object | null {
     if (name === '') {

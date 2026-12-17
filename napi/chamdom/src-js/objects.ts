@@ -4,6 +4,7 @@ import type { Listener, NodeExtra, WindowState } from './types/common';
 export class EventTargetImpl extends Platform {
   #listeners: Map<string, Listener[]> | undefined;
   #handlers: Map<string, { value: unknown; listener?: Listener }> | undefined;
+  #captureCount = 0;
 
   static listeners(target: EventTargetImpl): Map<string, Listener[]> {
     return (target.#listeners ??= new Map<string, Listener[]>());
@@ -21,22 +22,28 @@ export class EventTargetImpl extends Platform {
     return target.#handlers;
   }
 
+  static captureCount(target: EventTargetImpl): number {
+    return target.#captureCount;
+  }
+
+  static adjustCapture(target: EventTargetImpl, delta: number): void {
+    target.#captureCount += delta;
+  }
+
   static isEventTarget(value: unknown): value is EventTargetImpl {
     return typeof value === 'object' && value !== null && #listeners in value;
   }
 }
 
 export class NodeImpl extends EventTargetImpl {
-  #id: number;
   #extra: NodeExtra | undefined;
 
   constructor(iface: number, id: number) {
-    super(iface);
-    this.#id = id;
+    super(iface, id);
   }
 
   static id(node: NodeImpl): number {
-    return node.#id;
+    return Platform.id(node);
   }
 
   static extra(node: NodeImpl): NodeExtra {
@@ -44,7 +51,7 @@ export class NodeImpl extends EventTargetImpl {
   }
 
   static isNode(value: unknown): value is NodeImpl {
-    return typeof value === 'object' && value !== null && #id in value;
+    return Platform.isNode(value);
   }
 }
 

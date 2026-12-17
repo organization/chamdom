@@ -149,6 +149,7 @@ pub(crate) struct DocumentLayout {
     key: LayoutKey,
     extent: Size<f32>,
     sticky: bool,
+    pub(super) has_transforms_or_drawables: bool,
     styles: HashMap<NodeId, Arc<ComputedValues>>,
     generated_styles: Generated,
     anchored: HashMap<usize, anchor::Anchored>,
@@ -316,7 +317,13 @@ impl Tree {
             let mut before_last = None;
             for _ in 0..CONTAINER_PASSES {
                 let previous = self.layouts.remove(&document);
-                let (layout, sizes, scroll_states) = self.build_layout(document, root, previous);
+                let (mut layout, sizes, scroll_states) =
+                    self.build_layout(document, root, previous);
+                layout.has_transforms_or_drawables = layout.boxes.iter().any(|item| {
+                    item.drawable.is_root()
+                        || item.drawable.is_canvas()
+                        || box_transform(item).is_some()
+                });
                 let anchored = layout.anchored_containers();
                 self.layouts.insert(document, Box::new(layout));
                 if self
@@ -384,6 +391,7 @@ impl DocumentLayout {
             key,
             extent: Size::ZERO,
             sticky: false,
+            has_transforms_or_drawables: false,
             styles: HashMap::new(),
             generated_styles: HashMap::new(),
             anchored: HashMap::new(),

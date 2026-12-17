@@ -13,7 +13,7 @@ import {
 } from './impl/document';
 import { getAttributeValue } from './impl/element';
 import { asciiLowercase } from './impl/node';
-import { fire, trackRejections } from './impl/events';
+import { fire, noteRealmOpened, noteRealmClosed, trackRejections } from './impl/events';
 import { metrics } from './impl/geometry';
 import { noteResize, now, paintTimes, scheduleRendering } from './impl/rendering';
 import { createObjectURL, resolveObjectURL, revokeObjectURL } from './impl/file';
@@ -139,6 +139,14 @@ const JS_GLOBALS = [
 ];
 
 const XML_TYPES = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i;
+
+const JS_GLOBAL_DESCRIPTORS: PropertyDescriptorMap = {};
+for (const name of JS_GLOBALS) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+  if (descriptor !== undefined) {
+    JS_GLOBAL_DESCRIPTORS[name] = descriptor;
+  }
+}
 
 const frameAllowsScripts = (element: number): boolean => {
   const sandbox = elementLocalName(element) === 'iframe' ? getAttributeValue(element, 'sandbox') : null;
@@ -275,16 +283,15 @@ const hideVisualApis = (global: Record<PropertyKey, unknown>): void => {
 };
 
 export const defineLazy = (target: object, name: string, get: () => unknown): void => {
-  const define = (value: unknown): void => {
-    Object.defineProperty(target, name, { value, writable: true, enumerable: false, configurable: true });
-  };
   Object.defineProperty(target, name, {
     get() {
       const value = get();
-      define(value);
+      Object.defineProperty(target, name, { value, writable: true, enumerable: false, configurable: true });
       return value;
     },
-    set: define,
+    set(value: unknown) {
+      Object.defineProperty(target, name, { value, writable: true, enumerable: false, configurable: true });
+    },
     enumerable: false,
     configurable: true,
   });
@@ -319,6 +326,11 @@ const frameSandbox = (element: number): string[] | undefined => {
   return inherited === undefined ? own : (own?.filter((token) => inherited.includes(token)) ?? inherited);
 };
 
+const releaseActiveRealm =
+  (token: { closed: boolean }): (() => void) =>
+  () =>
+    noteRealmClosed(token);
+
 const openWindow = (
   options: WindowOptions,
   frame: Realm['frame'],
@@ -328,6 +340,9 @@ const openWindow = (
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true;
   const url = new URL(options.url ?? 'about:blank').href;
   const R = createRealm(isolated);
+  const activeToken = noteRealmOpened();
+  R.activeToken = activeToken;
+  registerRealmCleanup(R, releaseActiveRealm(activeToken));
   R.fonts = frame === undefined ? options.fonts : frame.parent.fonts;
   fontSet(R.fonts);
   const runScripts = options.runScripts === true;
@@ -394,6 +409,7 @@ const openWindow = (
   R.allowFileUrls = options.allowFileUrls;
   R.storageQuota = options.storageQuota ?? 5_000_000;
   R.visual = options.visual !== false;
+  R.layout = options.layout !== false;
   R.cookies = options.cookies ?? createCookieStore();
   R.onError = options.onError;
   R.onCSSError = options.onCSSError;
@@ -434,6 +450,14 @@ const openWindow = (
   for (const [name, value] of Object.entries(R.exposed)) {
     Object.defineProperty(global, name, { value, writable: true, enumerable: false, configurable: true });
   }
+  if (R.context === undefined) {
+    for (const [name, get] of Object.entries(R.lazyExposed)) {
+      if (!(name in R.exposed)) {
+        defineLazy(global, name, get);
+      }
+    }
+    defineLazy(global, 'HTMLDocument', () => R.classes[IFACE.Document] ?? R.ensureClass(IFACE.Document));
+  }
   if (R.globalDescriptors !== undefined) {
     Object.defineProperties(global, Object.getOwnPropertyDescriptors(R.globalDescriptors));
   }
@@ -442,7 +466,6 @@ const openWindow = (
     Object.defineProperties(global, Object.getOwnPropertyDescriptors(unforgeable));
   }
   const extras: Record<string, unknown> = {
-    HTMLDocument: R.exposed.Document,
     console: options.console ?? console,
     performance: realmPerformance(R),
     PerformancePaintTiming,
@@ -458,13 +481,10 @@ const openWindow = (
     crypto: globalThis.crypto,
     ...fetchGlobals(R),
   };
-  if (R.context === undefined) {
-    for (const name of JS_GLOBALS) {
-      const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
-      if (descriptor !== undefined) {
-        Object.defineProperty(global, name, descriptor);
-      }
-    }
+  if (R.context !== undefined) {
+    extras.HTMLDocument = R.exposed.Document;
+  } else {
+    Object.defineProperties(global, JS_GLOBAL_DESCRIPTORS);
     Object.defineProperty(global, 'globalThis', {
       value: global,
       writable: true,

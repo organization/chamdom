@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import vm from 'node:vm';
+import { IFACE } from './generated/ids';
 import type { Callable } from './types/common';
 import type {
   ActiveScript,
@@ -307,7 +308,7 @@ const syntheticValue = (R: Realm, type: ModuleType, source: string, url: string)
     case 'json':
       return R.intrinsics.JSON.parse(source);
     case 'css': {
-      const Sheet = R.exposed.CSSStyleSheet as typeof CSSStyleSheet;
+      const Sheet = (R.classes[IFACE.CSSStyleSheet] ?? R.ensureClass(IFACE.CSSStyleSheet)) as typeof CSSStyleSheet;
       const sheet = new Sheet({ baseURL: url });
       Sheet.prototype.replaceSync.call(sheet, source);
       return sheet;

@@ -25,6 +25,7 @@ export interface WindowOptions {
   allowFileUrls?: FileUrlAccess;
   storageQuota?: number;
   visual?: boolean;
+  layout?: boolean;
   contentType?: string;
   cookies?: CookieStore;
   onError?: (error: unknown) => void;
