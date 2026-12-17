@@ -1,10 +1,10 @@
 import { IFACE } from '../generated/ids.ts'
-import { domException } from '../errors.ts'
+import { domException, typeError } from '../errors.ts'
 import { StateImpl } from '../objects.ts'
 import { type Platform, create } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, retain, tie, wrap } from '../wrap.ts'
-import { callUserObject } from './events.ts'
+import { callUserObject, fromInactiveWindow } from './events.ts'
 import { enableMutationLog, registerIterator } from './observers.ts'
 import {
   firstChildOf,
@@ -58,6 +58,9 @@ function filterNode(state: TraversalState, node: number): number {
   }
   if (state.filter === null) {
     return FILTER_ACCEPT
+  }
+  if (fromInactiveWindow(state.filter)) {
+    throw typeError(state.realm, 'The filter belongs to an inactive window.')
   }
   state.active = true
   let result: unknown

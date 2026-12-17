@@ -10,7 +10,7 @@ import { implementations } from './impl/index.ts'
 import type { SocketOpener } from './impl/websocket.ts'
 import type { WindowImpl } from './objects.ts'
 import { contextOptions, scriptOptions } from './modules.ts'
-import { realmsByPrototype } from './platform.ts'
+import { proxyRealms, realmsByPrototype } from './platform.ts'
 import type { BufferedFetcher, NetworkFetcher, ResourceFetcher, StreamFetcher } from './redirects.ts'
 
 export interface FontOptions {
@@ -208,6 +208,14 @@ export function createRealm(isolated: boolean): Realm {
   if (context !== undefined) {
     realmsByPrototype.set(vm.runInContext('Function.prototype', context) as object, R)
     realmsByPrototype.set(intrinsics.Object.prototype, R)
+    const revocable = global.Proxy.revocable
+    global.Proxy.revocable = new Proxy(revocable, {
+      apply(target, thisArg, args) {
+        const result = Reflect.apply(target, thisArg, args) as { proxy: object; revoke: () => void }
+        proxyRealms.set(result.proxy, R)
+        return result
+      },
+    })
   }
   factory(implementations, H, R)
   if (!cacheWritten) {

@@ -16,6 +16,7 @@ interface BlobState {
   blob: HostBlob
   name: string
   lastModified: number
+  realm: Realm
 }
 
 export class BlobImpl extends StateImpl<BlobState> {
@@ -54,6 +55,11 @@ function toParts(parts: unknown[] | undefined): (HostBlob | ArrayBufferView | Ar
 export const blobNameOf = (value: object): string => {
   const target = Platform.unwrap(value)
   return target !== null && target instanceof BlobImpl ? blobState(target).name : ''
+}
+
+export const blobLastModifiedOf = (value: object): number | undefined => {
+  const target = Platform.unwrap(value)
+  return target !== null && target instanceof BlobImpl ? blobState(target).lastModified : undefined
 }
 
 const blobURLStore = new Map<string, HostBlob>()
@@ -96,16 +102,19 @@ export function resolveObjectURL(url: string): HostBlob | undefined {
 
 export function createBlob(R: Realm, blob: HostBlob, name?: string, lastModified?: number): object {
   if (name !== undefined) {
-    return create(R, IFACE.File, BlobImpl, [{ blob, name, lastModified: lastModified ?? Date.now() }])
+    return create(R, IFACE.File, BlobImpl, [{ blob, name, lastModified: lastModified ?? Date.now(), realm: R }])
   }
-  return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0 }])
+  return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0, realm: R }])
 }
 
 for (const iface of [IFACE.Blob, IFACE.File]) {
   serializableInterfaces.set(iface, {
-    serialize: (_: Realm, value: Platform) => ({ ...blobState(value), file: iface === IFACE.File }),
+    serialize(_: Realm, value: Platform) {
+      const { blob, name, lastModified } = blobState(value)
+      return { blob, name, lastModified, file: iface === IFACE.File }
+    },
     deserialize(R: Realm, data: unknown): object {
-      const { blob, name, lastModified, file } = data as BlobState & { file: boolean }
+      const { blob, name, lastModified, file } = data as Omit<BlobState, 'realm'> & { file: boolean }
       return createBlob(R, blob, file ? name : undefined, lastModified)
     },
   })
@@ -122,18 +131,19 @@ const Blob = {
       type: options.type,
       endings: options.endings as 'transparent',
     })
-    return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0 }], newTarget)
+    return create(R, IFACE.Blob, BlobImpl, [{ blob, name: '', lastModified: 0, realm: R }], newTarget)
   },
   get_size: (_: Realm, self: Platform) => blobState(self).blob.size,
   get_type: (_: Realm, self: Platform) => blobState(self).blob.type,
   slice(
-    R: Realm,
+    _R: Realm,
     self: Platform,
     start: number | undefined,
     end: number | undefined,
     contentType: string | undefined,
   ): object {
-    return createBlob(R, blobState(self).blob.slice(start, end, contentType))
+    const state = blobState(self)
+    return createBlob(state.realm, state.blob.slice(start, end, contentType))
   },
   stream: (_: Realm, self: Platform) => blobState(self).blob.stream(),
   textStream: (_: Realm, self: Platform) => blobState(self).blob.stream().pipeThrough(new TextDecoderStream()),
@@ -179,7 +189,7 @@ const File = {
       R,
       IFACE.File,
       BlobImpl,
-      [{ blob, name, lastModified: options.lastModified ?? Date.now() }],
+      [{ blob, name, lastModified: options.lastModified ?? Date.now(), realm: R }],
       newTarget,
     )
   },

@@ -1,4 +1,4 @@
-import { ELEMENT_NODE, TEXT_NODE, binding } from '../native.ts'
+import { ELEMENT_NODE, TEXT_NODE, binding, isConnected } from '../native.ts'
 import type { Realm } from '../realm.ts'
 import { ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
 import { getAttributeValue } from './element.ts'
@@ -21,6 +21,7 @@ import {
 import { clientBox, metrics, scrollIntoView } from './geometry.ts'
 import { hidePopover, isShowing, showPopover } from './popover.ts'
 import { refreshSlots, setUserAgentSlottables, trackShadowRoot } from './shadow.ts'
+import { noteStateChange } from './states.ts'
 import { childrenOf, firstElementChildOf, following, followingSkippingChildren, kindOf, parentOf } from './tree.ts'
 import { queueTask } from './window.ts'
 
@@ -34,6 +35,7 @@ interface Parts {
 
 const parts = new Map<number, Parts>()
 const owners = new Map<number, number>()
+const nativeOpenSelects = new Set<number>()
 
 export const isSelectPicker = (id: number): boolean =>
   parts.get(owners.get(id) ?? 0)?.popover === id && getAttributeValue(id, 'pseudo') !== null
@@ -42,7 +44,10 @@ export const selectPickerOf = (select: number): number => parts.get(select)?.pop
 
 export const isPickerOpen = (select: number): boolean => {
   const popover = parts.get(select)?.popover
-  return popover !== undefined && isShowing(popover) && rendersAsDropDown(select)
+  if (popover !== undefined && isShowing(popover) && rendersAsDropDown(select)) {
+    return true
+  }
+  return nativeOpenSelects.has(select) && rendersAsDropDown(select) && !isDisabled(select) && isConnected(select)
 }
 
 const usesBaseAppearance = (select: number): boolean => binding.computedValue(select, 'appearance') === 'base-select'
@@ -175,6 +180,13 @@ function initialOption(select: number): number {
 }
 
 export function showSelectPicker(R: Realm, select: number): void {
+  if (!usesBaseAppearance(select)) {
+    if (rendersAsDropDown(select) && !isDisabled(select) && isConnected(select) && !nativeOpenSelects.has(select)) {
+      nativeOpenSelects.add(select)
+      noteStateChange()
+    }
+    return
+  }
   if (!isDropDownBase(select) || isDisabled(select) || isPickerOpen(select)) {
     return
   }
@@ -202,6 +214,12 @@ export function selectPickerHidden(R: Realm, popover: number, focusPrevious: boo
 }
 
 export function updateSelectPickers(R: Realm): void {
+  for (const select of nativeOpenSelects) {
+    if (realmOfNode(select) === R && (!rendersAsDropDown(select) || isDisabled(select) || !isConnected(select))) {
+      nativeOpenSelects.delete(select)
+      noteStateChange()
+    }
+  }
   for (const [select, picker] of parts) {
     if (!isShowing(picker.popover) || realmOfNode(select) !== R) {
       continue
@@ -213,6 +231,11 @@ export function updateSelectPickers(R: Realm): void {
 }
 
 export function forgetPickers(ids: Iterable<number>): void {
+  if (nativeOpenSelects.size !== 0) {
+    for (const id of ids) {
+      nativeOpenSelects.delete(id)
+    }
+  }
   if (parts.size === 0) {
     return
   }
@@ -449,6 +472,19 @@ function rowsOf(select: number): number[] {
 function nativeAction(R: Realm, select: number, type: string, init: Record<string, unknown>): SelectAction {
   if (isDisabled(select)) {
     return 'none'
+  }
+  if (type === 'mousedown' && rendersAsDropDown(select) && (init.button ?? 0) === 0 && isConnected(select)) {
+    if (nativeOpenSelects.has(select)) {
+      nativeOpenSelects.delete(select)
+    } else {
+      nativeOpenSelects.add(select)
+    }
+    noteStateChange()
+    return 'none'
+  }
+  if (type === 'keydown' && String(init.key) === 'Escape' && nativeOpenSelects.delete(select)) {
+    noteStateChange()
+    return 'handled'
   }
   if (type === 'mousedown' && !rendersAsDropDown(select) && (init.button ?? 0) === 0) {
     const box = clientBox(select)

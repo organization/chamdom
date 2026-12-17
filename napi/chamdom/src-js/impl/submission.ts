@@ -8,7 +8,7 @@ import { getAttributeValue } from './element.ts'
 import { createEvent, dispatch } from './events.ts'
 import { documentState, parseURL } from './document.ts'
 import { File as HostFile } from 'node:buffer'
-import { createBlob, hostBlobOf } from './file.ts'
+import { blobLastModifiedOf, createBlob, hostBlobOf } from './file.ts'
 import { isFormAssociatedCustomElement } from './custom-elements.ts'
 import { closeDialog } from './dialog.ts'
 import { multipart, outputEncoding, textPlain, urlencoded } from './form-encoding.ts'
@@ -289,7 +289,13 @@ export function entryValue(R: Realm, value: string | object, filename: string | 
   }
   const blob = hostBlobOf(value)
   const name = filename ?? (iface === IFACE.File ? (blob as HostFile).name : 'blob')
-  return createBlob(R, new HostFile([blob], name, { type: blob.type }), name)
+  const lastModified = iface === IFACE.File ? blobLastModifiedOf(value) : undefined
+  return createBlob(
+    R,
+    new HostFile([blob], name, lastModified === undefined ? { type: blob.type } : { type: blob.type, lastModified }),
+    name,
+    lastModified,
+  )
 }
 
 function wrappedTextareaValue(id: number): string {

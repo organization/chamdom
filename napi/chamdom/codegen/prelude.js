@@ -380,7 +380,7 @@ function $legacyHandler(spec) {
           return true
         }
       }
-      const descriptor = own(target, key, spec.setNamed !== undefined)
+      const descriptor = own(target, key, true)
       if (descriptor === undefined) {
         const proto = $getPrototypeOf(target)
         if (proto !== null) {

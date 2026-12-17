@@ -930,6 +930,10 @@ impl Store {
                     || element.name.local == local_name!("video")
                     || element.name.local == local_name!("source")
                     || element.name.local == local_name!("canvas")
+                    || (element.name.local == local_name!("input")
+                        && element
+                            .attribute(&ns!(), &local_name!("type"))
+                            .is_some_and(|value| value.eq_ignore_ascii_case("image")))
                     || matches!(
                         &*element.name.local,
                         "camera" | "geolocation" | "install" | "microphone" | "usermedia"

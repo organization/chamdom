@@ -477,14 +477,6 @@
     "pass": 0,
     "total": 1
   },
-  "css/selectors/invalidation/open-pseudo-class-in-has.html": {
-    "pass": 8,
-    "total": 9
-  },
-  "css/selectors/open-pseudo.html": {
-    "pass": 2,
-    "total": 3
-  },
   "css/selectors/parsing/parse-has-slotted.tentative.html": {
     "pass": 22,
     "total": 23
@@ -588,10 +580,6 @@
   "custom-elements/upgrading/upgrade-custom-element-error-event.html": {
     "pass": 0,
     "total": 4
-  },
-  "dom/collections/HTMLCollection-as-prototype.html": {
-    "pass": 1,
-    "total": 2
   },
   "dom/events/click-on-absolute-pseudo.html": {
     "pass": 0,
@@ -756,18 +744,10 @@
     "pass": 1,
     "total": 2
   },
-  "dom/nodes/moveBefore/nonce.html": {
-    "pass": 0,
-    "total": 1
-  },
   "dom/nodes/moveBefore/relevant-mutations.html": {
     "pass": 0,
     "total": 2,
     "status": "TIMEOUT"
-  },
-  "dom/nodes/moveBefore/select-option-optgroup.html": {
-    "pass": 1,
-    "total": 2
   },
   "dom/nodes/moveBefore/selection-preserve.html": {
     "pass": 1,
@@ -813,10 +793,6 @@
     "pass": 66,
     "total": 68
   },
-  "dom/nodes/ParentNode-querySelector-host-pseudo-class.html": {
-    "pass": 0,
-    "total": 1
-  },
   "dom/nodes/processing-instruction-attributes.html": {
     "pass": 130,
     "total": 140
@@ -848,14 +824,6 @@
   "dom/ranges/Range-extractContents-around-shadow.tentative.html": {
     "pass": 9,
     "total": 10
-  },
-  "dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html": {
-    "pass": 0,
-    "total": 5
   },
   "domparsing/html-unsafe-external-scripts-async.html": {
     "pass": 12,
@@ -947,12 +915,8 @@
     "status": "ERROR"
   },
   "domparsing/XMLSerializer-serializeToString.html": {
-    "pass": 30,
+    "pass": 31,
     "total": 33
-  },
-  "FileAPI/Blob-methods-from-detached-frame.html": {
-    "pass": 4,
-    "total": 5
   },
   "FileAPI/BlobURL/cross-partition-navigation.https.html": {
     "pass": 0,
@@ -979,8 +943,7 @@
   },
   "FileAPI/historical.https.html": {
     "pass": 11,
-    "total": 11,
-    "status": "ERROR"
+    "total": 12
   },
   "FileAPI/idlharness.any.js": {
     "pass": 0,
@@ -3825,18 +3788,6 @@
     "total": 1
   },
   "websockets/unload-a-document/005.html?wpt_flags=h2": {
-    "pass": 0,
-    "total": 1
-  },
-  "xhr/formdata/constructor-submitter-coordinate.html": {
-    "pass": 0,
-    "total": 1
-  },
-  "xhr/formdata/set-blob.any.js": {
-    "pass": 5,
-    "total": 6
-  },
-  "xhr/formdata/submitter-coordinate-value.html": {
     "pass": 0,
     "total": 1
   }

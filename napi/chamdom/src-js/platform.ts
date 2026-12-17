@@ -5,6 +5,7 @@ import type { Realm } from './realm.ts'
 const proxied = new WeakMap<object, Platform>()
 
 export const realmsByPrototype = new WeakMap<object, Realm>()
+export const proxyRealms = new WeakMap<object, Realm>()
 
 export class Platform {
   #iface: number
