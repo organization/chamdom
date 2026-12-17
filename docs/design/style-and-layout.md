@@ -244,15 +244,15 @@ Most of the remaining `scroll-animations` failures are the `animation-trigger` t
 
 ### Benchmarks
 
-Apple M5 Pro, Node 26.15.0, release build, one workload per process, `bench/baseline.ts`, median of 3 runs, recorded on 2026-12-15. All workloads are in `docs/benchmarks/baseline.md`.
+Apple M5 Pro, Node 26.15.0, release build, one workload per process, `bench/baseline.ts`, median of 3 runs, recorded on 2026-12-17. All workloads are in `docs/benchmarks/baseline.md`.
 
 | Workload                                    | chamdom  | happy-dom | jsdom    |
 | ------------------------------------------- | -------- | --------- | -------- |
-| toggle class + `getComputedStyle` x100      | 693 µs   | 17.96 ms  | 7.80 ms  |
-| `getComputedStyle(li).color` for every `li` | 139 µs   | 87 µs     | 134 µs   |
-| `getBoundingClientRect` for every button    | 167 µs   | 1.06 µs   | 1.27 µs  |
-| set paragraph text + `offsetHeight` x100    | 16.83 ms | 134 µs    | 299 µs   |
-| `style.cssText` write + read x1000          | 1.31 ms  | 10.24 ms  | 19.48 ms |
+| toggle class + `getComputedStyle` x100      | 755 µs   | 19.69 ms  | 9.48 ms  |
+| `getComputedStyle(li).color` for every `li` | 147 µs   | 105 µs    | 140 µs   |
+| `getBoundingClientRect` for every button    | 185 µs   | 1.22 µs   | 1.41 µs  |
+| set paragraph text + `offsetHeight` x100    | 13.57 ms | 140 µs    | 319 µs   |
+| `style.cssText` write + read x1000          | 1.34 ms  | 10.14 ms  | 20.28 ms |
 
 happy-dom and jsdom do not lay out, so their `getBoundingClientRect` and `offsetHeight` return zeros.
 
