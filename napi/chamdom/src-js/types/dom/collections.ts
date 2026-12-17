@@ -17,6 +17,7 @@ export interface CollectionState {
   ids: number[] | null;
   source?: () => number[];
   names?: { ids: number[]; version: number; names: string[] };
+  firstByName?: { ids: number[]; version: number; map: Map<string, number> };
 }
 
 export interface CollectionOptions {

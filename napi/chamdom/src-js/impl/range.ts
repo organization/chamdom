@@ -10,7 +10,17 @@ import { mutations } from './mutations';
 import { isCharacterData, nodeDocument } from './node';
 import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range';
 import { rangeMoved, registerRange } from './observers';
-import { firstChildOf, following, indexOf, isInclusiveAncestor, kindOf, nextSiblingOf, parentOf, rootOf } from './tree';
+import {
+  firstChildOf,
+  following,
+  followingSkippingChildren,
+  indexOf,
+  isInclusiveAncestor,
+  kindOf,
+  nextSiblingOf,
+  parentOf,
+  rootOf,
+} from './tree';
 import type { AnyConstructor } from '../types/common';
 import type { Level, LiveRange } from '../types/dom';
 import type { Realm } from '../types/realm';
@@ -82,18 +92,20 @@ const isFollowing = (a: number, b: number): boolean => {
   }
   const chainA: number[] = [];
   for (let current = a; current !== 0; current = parentOf(current)) {
-    chainA.unshift(current);
+    chainA.push(current);
   }
   const chainB: number[] = [];
   for (let current = b; current !== 0; current = parentOf(current)) {
-    chainB.unshift(current);
+    chainB.push(current);
   }
-  let i = 0;
-  while (i < chainA.length && i < chainB.length && chainA[i] === chainB[i]) {
-    i++;
+  let indexA = chainA.length - 1;
+  let indexB = chainB.length - 1;
+  while (indexA >= 0 && indexB >= 0 && chainA[indexA] === chainB[indexB]) {
+    indexA--;
+    indexB--;
   }
-  const childA = chainA[i];
-  const childB = chainB[i];
+  const childA = chainA[indexA];
+  const childB = chainB[indexB];
   for (let sibling = nextSiblingOf(childB); sibling !== 0; sibling = nextSiblingOf(sibling)) {
     if (sibling === childA) {
       return true;
@@ -157,14 +169,6 @@ const setBoundary = (R: Realm, state: LiveRange, node: number, offset: number, s
 };
 
 const isCollapsed = (state: LiveRange): boolean => state.start === state.end && state.startOffset === state.endOffset;
-
-const isContained = (state: LiveRange, node: number): boolean => {
-  return (
-    rootOf(node) === rootOfRange(state) &&
-    comparePoints(node, 0, state.start, state.startOffset) === PointOrder.AFTER &&
-    comparePoints(node, nodeLength(node), state.end, state.endOffset) === PointOrder.BEFORE
-  );
-};
 
 const isPartiallyContained = (state: LiveRange, node: number): boolean =>
   isInclusiveAncestor(node, state.start) !== isInclusiveAncestor(node, state.end);
@@ -452,20 +456,36 @@ const parentForBoundary = (R: Realm, id: number): number => {
   return parent;
 };
 
+const nthChild = (parent: number, index: number): number => {
+  let child = firstChildOf(parent);
+  for (let i = 0; i < index && child !== 0; i++) {
+    child = nextSiblingOf(child);
+  }
+  return child;
+};
+
 export const stringify = (state: LiveRange, included: (text: number) => boolean = () => true): string => {
   const { start, startOffset, end, endOffset } = state;
   if (start === end && isText(start)) {
     return included(start) ? binding.data(start).substring(startOffset, endOffset) : '';
+  }
+  if (start === end && startOffset === endOffset) {
+    return '';
   }
   let result = '';
   if (isText(start) && included(start)) {
     result += binding.data(start).substring(startOffset);
   }
   const root = rootOfRange(state);
-  for (let node = following(root, root); node !== 0; node = following(node, root)) {
-    if (isText(node) && isContained(state, node) && included(node)) {
+  let node = isCharacterData(kindOf(start))
+    ? following(start, root)
+    : nthChild(start, startOffset) || followingSkippingChildren(start, root);
+  const stop = isCharacterData(kindOf(end)) ? end : nthChild(end, endOffset) || followingSkippingChildren(end, root);
+  while (node !== 0 && node !== stop) {
+    if (isText(node) && included(node)) {
       result += binding.data(node);
     }
+    node = following(node, root);
   }
   if (isText(end) && included(end)) {
     result += binding.data(end).substring(0, endOffset);
@@ -598,9 +618,11 @@ export const Range = {
   surroundContents(R: Realm, self: Platform, newParent: object): void {
     const state = rangeState(self);
     const root = rootOfRange(state);
-    for (let node = following(root, root); node !== 0; node = following(node, root)) {
-      if (!isText(node) && isPartiallyContained(state, node)) {
-        throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.');
+    for (const boundary of [state.start, state.end]) {
+      for (let node = boundary; node !== root && node !== 0; node = parentOf(node)) {
+        if (!isText(node) && isPartiallyContained(state, node)) {
+          throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.');
+        }
       }
     }
     const parent = contentNode(R, newParent);

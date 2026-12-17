@@ -40,4 +40,5 @@ export interface NamedItemCache {
   tree: number;
   attributes: number;
   names: string[];
+  byName: Map<string, number[]>;
 }

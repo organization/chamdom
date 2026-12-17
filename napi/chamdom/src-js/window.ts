@@ -47,7 +47,7 @@ import { Platform, create, registerProxy } from './platform';
 import { createRealm } from './realm';
 import { buffered, cancelBody, createCookieStore, fetchWithModes, readBody, resourceHeader } from './redirects';
 import { onDocumentsReleased } from './impl/release';
-import { documentRealms, ownerDocumentOf, wrap } from './wrap';
+import { documentRealms, ownerDocumentOf, setDocumentRealm, wrap } from './wrap';
 import {
   consumingPreloads,
   delayLoad,
@@ -248,7 +248,9 @@ const realmURL = (R: Realm): typeof URL => {
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36 (KHTML, like Gecko) chamdom/0.0.0`;
 
 hooks.registerRealm = (document, R) => {
-  documentRealms[document] ??= R;
+  if (documentRealms[document] === undefined) {
+    setDocumentRealm(document, R);
+  }
 };
 
 const realmTextEncoder = (R: Realm): typeof TextEncoder => {

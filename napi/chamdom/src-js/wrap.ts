@@ -18,15 +18,45 @@ import type { Detached, Group, Held } from './types/common';
 import type { Realm } from './types/realm';
 
 const wrappers: (object | undefined)[] = [];
+const strongIds = new Set<number>();
 export const documentRealms: (Realm | undefined)[] = [];
+const realmDocuments = new WeakMap<Realm, Set<number>>();
 export const documentInterfaces: (number | undefined)[] = [];
 export const elementInterfaces: (number | undefined)[] = [];
+
+export const setDocumentRealm = (document: number, R: Realm): void => {
+  const previous = documentRealms[document];
+  if (previous === R) {
+    return;
+  }
+  if (previous !== undefined) {
+    realmDocuments.get(previous)?.delete(document);
+  }
+  documentRealms[document] = R;
+  let documents = realmDocuments.get(R);
+  if (documents === undefined) {
+    documents = new Set();
+    realmDocuments.set(R, documents);
+  }
+  documents.add(document);
+};
+
+export const takeRealmDocuments = (R: Realm): number[] => {
+  const documents = realmDocuments.get(R);
+  if (documents === undefined) {
+    return [];
+  }
+  realmDocuments.delete(R);
+  return Array.from(documents);
+};
 
 export const realmOf = (document: number): Realm => {
   let realm = documentRealms[document];
   for (let source = realm === undefined ? binding.templateSource(document) : 0; source !== 0 && realm === undefined;) {
     realm = documentRealms[source];
-    documentRealms[document] = realm;
+    if (realm !== undefined) {
+      setDocumentRealm(document, realm);
+    }
     source = realm === undefined ? binding.templateSource(source) : 0;
   }
   if (realm === undefined) {
@@ -121,6 +151,7 @@ export const pinDocument = (document: number): void => {
   for (const [id, object] of group.wrappers) {
     Platform.keep(Platform.unwrap(object)!, undefined);
     wrappers[id] = object;
+    strongIds.add(id);
     strongLive++;
   }
 };
@@ -184,7 +215,7 @@ const detachedGroup = (root: number): Detached => {
     const ref = new WeakRef(created);
     held.ref = ref;
     detached.set(root, ref);
-    detachedRegistry.register(created, held);
+    detachedRegistry.register(created, held, held);
     write(root, NodeField.KIND, read(root, NodeField.KIND) | NodeFlag.GROUP_ROOT);
     group = created;
   }
@@ -203,9 +234,23 @@ const join = (group: Detached, id: number, object: object): void => {
 const leave = (id: number): object | undefined => {
   const group = memberOf[id]?.deref();
   memberOf[id] = undefined;
-  const object = group?.members.get(id);
-  group?.members.delete(id);
-  group?.held.ids.delete(id);
+  if (group === undefined) {
+    return undefined;
+  }
+  const object = group.members.get(id);
+  group.members.delete(id);
+  group.held.ids.delete(id);
+  if (group.members.size === 0) {
+    detachedRegistry.unregister(group.held);
+    if (detached.get(group.held.root) === group.held.ref) {
+      detached.delete(group.held.root);
+    }
+    const root = group.held.root;
+    const kind = read(root, NodeField.KIND);
+    if ((kind & NodeFlag.GROUP_ROOT) !== 0) {
+      write(root, NodeField.KIND, kind & ~NodeFlag.GROUP_ROOT);
+    }
+  }
   return object;
 };
 
@@ -214,6 +259,7 @@ const strengthen = (id: number): void => {
   if (object !== undefined) {
     Platform.keep(Platform.unwrap(object)!, undefined);
     wrappers[id] = object;
+    strongIds.add(id);
     strongLive++;
   }
 };
@@ -221,6 +267,7 @@ const strengthen = (id: number): void => {
 const placeDetached = (id: number, object: object, root: number): void => {
   if ((read(root, NodeField.KIND) & 0xf) === NodeType.DOCUMENT) {
     wrappers[id] = object;
+    strongIds.add(id);
     strongLive++;
     return;
   }
@@ -249,9 +296,10 @@ const sweep = (): void => {
     }
     return root;
   };
-  for (let id = 1; id < wrappers.length; id++) {
+  for (const id of strongIds) {
     const object = wrappers[id];
     if (object === undefined) {
+      strongIds.delete(id);
       continue;
     }
     const kind = read(id, NodeField.KIND);
@@ -262,6 +310,7 @@ const sweep = (): void => {
     ) {
       continue;
     }
+    strongIds.delete(id);
     wrappers[id] = undefined;
     strongLive--;
     placeDetached(id, object, rootOf(id));
@@ -364,7 +413,11 @@ export const regroup = (node: number, parent: number): void => {
   if (group === undefined) {
     return;
   }
-  const kept = fragment && memberOf[node] === group.held.ref ? leave(node) : undefined;
+  const hasNode = fragment && memberOf[node] === group.held.ref;
+  if (hasNode && group.members.size === 1) {
+    return;
+  }
+  const kept = hasNode ? leave(node) : undefined;
   if ((read(parent, NodeField.KIND) & NodeFlag.CONNECTED) !== 0) {
     for (const id of group.members.keys()) {
       strengthen(id);
@@ -404,6 +457,7 @@ export const registerWrapper = (id: number, object: object): void => {
   const document = ownerDocumentOf(id);
   if (pinned[document] === true) {
     wrappers[id] = object;
+    strongIds.add(id);
     strongLive++;
     if (++strongCreated > Math.max(8192, liveAtSweep)) {
       sweep();
@@ -435,6 +489,7 @@ export const syncAdopted = (): void => {
     if (pinned[previous] === true) {
       object = wrappers[id] ?? leave(id);
       if (wrappers[id] !== undefined) {
+        strongIds.delete(id);
         strongLive--;
       }
       wrappers[id] = undefined;
@@ -454,6 +509,7 @@ export const syncAdopted = (): void => {
 export const forgetReleased = (ids: Uint32Array): void => {
   for (const id of ids) {
     if (wrappers[id] !== undefined) {
+      strongIds.delete(id);
       strongLive--;
       wrappers[id] = undefined;
     }
@@ -472,6 +528,7 @@ export const forgetReleased = (ids: Uint32Array): void => {
       pinned[id] = false;
     }
     if (documentRealms[id] !== undefined) {
+      realmDocuments.get(documentRealms[id])?.delete(id);
       documentRealms[id] = undefined;
     }
     if (documentInterfaces[id] !== undefined) {

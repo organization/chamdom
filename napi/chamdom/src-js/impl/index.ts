@@ -16,6 +16,7 @@ import {
   realmOf,
   retain,
   retainDocument,
+  takeRealmDocuments,
   wrap,
   nodeId as nodeIdOf,
 } from '../wrap';
@@ -984,13 +985,7 @@ export const releaseRealm = (R: Realm): void => {
   R.children = [];
   hooks.forgetFrames(R);
   runRealmReleased(R);
-  const documents: number[] = [];
-  documentRealms.forEach((realm, id) => {
-    if (realm === R) {
-      documents.push(id);
-    }
-  });
-  releaseDocuments(documents);
+  releaseDocuments(takeRealmDocuments(R));
 };
 
 const releaseDocuments = (documents: number[]): void => {

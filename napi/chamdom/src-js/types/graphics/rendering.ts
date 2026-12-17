@@ -14,7 +14,7 @@ export interface ResizeObservation {
 export interface ResizeState {
   realm: Realm;
   callback: Callable;
-  observations: ResizeObservation[];
+  observations: Map<number, ResizeObservation>;
   active: ResizeObservation[];
   skipped: boolean;
 }

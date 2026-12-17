@@ -22,4 +22,12 @@ export interface ControlState {
   userInput: boolean;
   type: string;
   settled: string;
+  settledTree?: number;
+  settledAttr?: number;
+}
+
+export interface SyncCache {
+  defaultSubmitters: Map<number, number>;
+  radioChecked: Map<string, boolean>;
+  settledSelects: Set<number>;
 }

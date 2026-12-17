@@ -17,16 +17,16 @@ import { NodeImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
 import {
   documentInterfaces,
-  documentRealms,
   nodeId,
   ownerDocumentOf,
   pinDocument,
   registerWrapper,
+  setDocumentRealm,
   tie,
   wrap,
 } from '../wrap';
 import { attrState, createAttr } from './attr';
-import { cachedList, collectionIds, collectionState, createCollection, filteredNodeList } from './collections';
+import { cachedList, createCollection, filteredNodeList } from './collections';
 import { GetElements, getAttributeValue, removeAttributeValue, setAttributeValue } from './element';
 import { eventImplementations } from './events';
 import { hooks } from './hooks';
@@ -130,7 +130,7 @@ export const registerDocument = (
   state: Partial<DocumentState> = {},
   iface?: number,
 ): void => {
-  documentRealms[document] = R;
+  setDocumentRealm(document, R);
   if (R.fonts !== undefined) {
     binding.setDocumentFonts(document, fontSet(R.fonts));
   }
@@ -401,28 +401,45 @@ const namedItemNames = (id: number): string[] => {
   }
   const name = getAttributeValue(id, 'name') ?? '';
   const own = localName === 'object' || (localName === 'img' && name !== '') ? (getAttributeValue(id, 'id') ?? '') : '';
-  return [own, name].filter((value) => value !== '');
+  if (own !== '' && name !== '' && own !== name) {
+    return [own, name];
+  }
+  const single = own || name;
+  return single === '' ? [] : [single];
 };
 
-const supportedNames = (self: Platform): string[] => {
+const namedItemCache = (self: Platform): NamedItemCache => {
   const extra = NodeImpl.extra(self as NodeImpl);
   const tree = treeVersion();
   const attributes = currentAttributeVersion(NAMED_ITEM_ATTRIBUTES);
   const cache = extra.namedItems as NamedItemCache | undefined;
   if (cache !== undefined && cache.tree === tree && cache.attributes === attributes) {
-    return cache.names;
+    return cache;
   }
-  const names = new Set<string>();
+  const byName = new Map<string, number[]>();
   forEachDescendant(docOf(self), (id) => {
     if (kindOf(id) === NodeType.ELEMENT) {
       for (const name of namedItemNames(id)) {
-        names.add(name);
+        let list = byName.get(name);
+        if (list === undefined) {
+          list = [];
+          byName.set(name, list);
+        }
+        list.push(id);
       }
     }
   });
-  extra.namedItems = { tree, attributes, names: [...names] };
-  return [...names];
+  const next: NamedItemCache = {
+    tree,
+    attributes,
+    names: Array.from(byName.keys()),
+    byName,
+  };
+  extra.namedItems = next;
+  return next;
 };
+
+const supportedNames = (self: Platform): string[] => namedItemCache(self).names;
 
 class DOMImplementationImpl extends StateImpl<{ document: number }> {}
 
@@ -797,13 +814,20 @@ export const Document = {
   close: () => {},
   supportedPropertyNames: (_: Realm, self: Platform) => supportedNames(self),
   namedGetter(R: Realm, self: Platform, name: string): object | undefined {
-    const filter = (id: number): boolean => namedItemNames(id).includes(name);
-    const collection = namedElements(R, self, `named:${name}`, filter, NAMED_ITEM_ATTRIBUTES);
-    const ids = collectionIds(collectionState(Platform.unwrap(collection)!));
-    if (ids.length === 1) {
-      return (isHTML(ids[0], 'iframe') ? hooks.contentWindow(ids[0]) : null) ?? wrap(ids[0])!;
+    const ids = namedItemCache(self).byName.get(name);
+    if (ids === undefined || ids.length === 0) {
+      return undefined;
     }
-    return ids.length === 0 ? undefined : collection;
+    if (ids.length === 1) {
+      const id = ids[0];
+      return (isHTML(id, 'iframe') ? hooks.contentWindow(id) : null) ?? wrap(id)!;
+    }
+    return cachedList(self, `named:${name}`, () =>
+      createCollection(R, idOfSelf(self), () => true, {
+        attributes: NAMED_ITEM_ATTRIBUTES,
+        source: () => namedItemCache(self).byName.get(name) ?? [],
+      }),
+    );
   },
 };
 

@@ -424,11 +424,21 @@ const isLabelable = (id: number): boolean =>
   (isHTML(id, ...LABELABLE) && !(isHTML(id, 'input') && inputType(id) === 'hidden')) ||
   isFormAssociatedCustomElement(id);
 
+export const filterScope = (id: number, predicate: (node: number) => boolean): number[] => {
+  const matched: number[] = [];
+  for (const node of referenceScope(id)) {
+    if (predicate(node)) {
+      matched.push(node);
+    }
+  }
+  return matched;
+};
+
 export const labelsOf = (id: number): number[] => {
   if (!isLabelable(id)) {
     return [];
   }
-  return [...referenceScope(id)].filter((node) => isHTML(node, 'label') && labeledControl(node) === id);
+  return filterScope(id, (node) => isHTML(node, 'label') && labeledControl(node) === id);
 };
 
 export const referenceScope = function* (id: number): Generator<number> {
@@ -1132,7 +1142,7 @@ const formElements = (R: Realm, form: number): object => {
   return createCollection(R, form, filter, {
     iface: IFACE.HTMLFormControlsCollection,
     attributeSensitive: true,
-    source: () => [...referenceScope(form)].filter(filter),
+    source: () => filterScope(form, filter),
   });
 };
 
@@ -1206,18 +1216,21 @@ const HTMLFormElement = {
     return found;
   },
   supportedPropertyNames(R: Realm, self: Platform): string[] {
-    const names: string[] = [...pastNamesOf(idOfSelf(self)).keys()];
+    const names = new Set<string>(pastNamesOf(idOfSelf(self)).keys());
     const ids = collectionIds(
       StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
     );
     for (const id of ids) {
-      for (const name of [getAttributeValue(id, 'id'), getAttributeValue(id, 'name')]) {
-        if (name !== null && name !== '' && !names.includes(name)) {
-          names.push(name);
-        }
+      const own = getAttributeValue(id, 'id');
+      if (own !== null && own !== '') {
+        names.add(own);
+      }
+      const elementName = getAttributeValue(id, 'name');
+      if (elementName !== null && elementName !== '') {
+        names.add(elementName);
       }
     }
-    return names;
+    return Array.from(names);
   },
   submit: (R: Realm, self: Platform) => submitForm(R, idOfSelf(self), idOfSelf(self), true),
   requestSubmit(R: Realm, self: Platform, submitter: object | null): void {
@@ -1436,11 +1449,13 @@ const FormData = {
   },
   delete(_: Realm, self: Platform, name: string): void {
     const entries = entriesOf(self);
-    for (let index = entries.length - 1; index >= 0; index--) {
-      if (entries[index][0] === name) {
-        entries.splice(index, 1);
+    let write = 0;
+    for (let index = 0; index < entries.length; index++) {
+      if (entries[index][0] !== name) {
+        entries[write++] = entries[index];
       }
     }
+    entries.length = write;
   },
   get: (_: Realm, self: Platform, name: string) => entriesOf(self).find(([key]) => key === name)?.[1] ?? null,
   getAll: (_: Realm, self: Platform, name: string) =>
@@ -1451,16 +1466,22 @@ const FormData = {
   set(R: Realm, self: Platform, name: string, value: string | object, filename?: string): void {
     const entries = entriesOf(self);
     const entry: Entry = [name, entryValue(R, value, filename)];
-    const first = entries.findIndex(([key]) => key === name);
+    let first = -1;
+    let write = 0;
+    for (let index = 0; index < entries.length; index++) {
+      if (entries[index][0] === name) {
+        if (first === -1) {
+          first = write;
+          entries[write++] = entry;
+        }
+      } else {
+        entries[write++] = entries[index];
+      }
+    }
     if (first === -1) {
       entries.push(entry);
-      return;
-    }
-    entries[first] = entry;
-    for (let index = entries.length - 1; index > first; index--) {
-      if (entries[index][0] === name) {
-        entries.splice(index, 1);
-      }
+    } else {
+      entries.length = write;
     }
   },
   pairs: (_: Realm, self: Platform) => entriesOf(self),

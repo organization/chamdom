@@ -58,6 +58,7 @@ const formAttributed = new Set<number>();
 const formAssociatedDirty = new Set<number>();
 const reactionsStack: (number[] | null)[] = [];
 const backupQueue: number[] = [];
+let backupHead = 0;
 let processingBackup = false;
 let anyDefinitions = false;
 
@@ -72,6 +73,7 @@ const elementState = (id: number): ElementState => {
       definition: null,
       is: undefinedState && namespaceOf(id) === NamespaceCode.HTML ? binding.getAttributeNs(id, null, 'is') : null,
       reactions: [],
+      reactionHead: 0,
     };
     elementStates.set(id, state);
   }
@@ -103,6 +105,8 @@ const newRegistryState = (R: Realm, document: number): RegistryState => ({
   scoped: document === 0,
   documents: new Set(),
   definitions: [],
+  byName: new Map(),
+  byConstructor: new Map(),
   running: false,
   whenDefined: new Map(),
 });
@@ -178,12 +182,18 @@ const lookUp = (
   if (!namespaceHTML || !anyDefinitions || registry === null) {
     return null;
   }
-  const definitions = registryState(registry).definitions;
-  return (
-    definitions.find((definition) => definition.name === localName && definition.localName === localName) ??
-    definitions.find((definition) => definition.name === is && definition.localName === localName) ??
-    null
-  );
+  const byName = registryState(registry).byName;
+  const direct = byName.get(localName);
+  if (direct !== undefined && direct.localName === localName) {
+    return direct;
+  }
+  if (is !== null) {
+    const customized = byName.get(is);
+    if (customized !== undefined && customized.localName === localName) {
+      return customized;
+    }
+  }
+  return null;
 };
 
 const markupInsertionCounters = new Map<number, number>();
@@ -244,7 +254,7 @@ const enqueueCallback = (id: number, name: string, args: unknown[]): void => {
   if (callback === null) {
     return;
   }
-  if (name === 'attributeChangedCallback' && !definition.observedAttributes.includes(args[0] as string)) {
+  if (name === 'attributeChangedCallback' && !definition.observedSet.has(args[0] as string)) {
     return;
   }
   state.reactions.push({ type: 'callback', name, callback, args });
@@ -257,11 +267,10 @@ const enqueueUpgrade = (id: number, definition: Definition): void => {
 };
 
 const invokeReactions = (queue: number[], parsing = 0): void => {
-  while (queue.length > 0) {
-    const id = queue.shift()!;
+  const processElement = (id: number): void => {
     const state = elementState(id);
-    while (state.reactions.length > 0) {
-      const reaction = state.reactions.shift()!;
+    while (state.reactionHead < state.reactions.length) {
+      const reaction = state.reactions[state.reactionHead++];
       const counted = parsing !== 0 && (reaction.type === 'upgrade' || reaction.name === 'attributeChangedCallback');
       if (counted) {
         markupInsertionCounters.set(parsing, (markupInsertionCounters.get(parsing) ?? 0) + 1);
@@ -285,7 +294,26 @@ const invokeReactions = (queue: number[], parsing = 0): void => {
         }
       }
     }
+    if (state.reactionHead === state.reactions.length && state.reactions.length > 0) {
+      state.reactions.length = 0;
+      state.reactionHead = 0;
+    }
+  };
+
+  if (queue === backupQueue) {
+    while (backupHead < backupQueue.length) {
+      processElement(backupQueue[backupHead++]);
+    }
+    if (backupHead === backupQueue.length && backupQueue.length > 0) {
+      backupQueue.length = 0;
+      backupHead = 0;
+    }
+    return;
   }
+  for (let i = 0; i < queue.length; i++) {
+    processElement(queue[i]);
+  }
+  queue.length = 0;
 };
 
 const upgrade = (definition: Definition, id: number): void => {
@@ -410,11 +438,17 @@ const activate = (constructor: AnyConstructor, registry: Registry | null): (() =
 };
 
 export const tryUpgrade = (id: number): void => {
-  if (kindOf(id) !== NodeType.ELEMENT) {
+  if (!anyDefinitions || kindOf(id) !== NodeType.ELEMENT) {
     return;
   }
-  const state = elementState(id);
-  const definition = lookUp(registryOf(id), namespaceOf(id) === NamespaceCode.HTML, elementLocalName(id), state.is);
+  const existing = elementStates.get(id);
+  const is =
+    existing !== undefined
+      ? existing.is
+      : (read(id, NodeField.KIND) & NodeFlag.NOT_DEFINED) !== 0 && namespaceOf(id) === NamespaceCode.HTML
+        ? binding.getAttributeNs(id, null, 'is')
+        : null;
+  const definition = lookUp(registryOf(id), namespaceOf(id) === NamespaceCode.HTML, elementLocalName(id), is);
   if (definition !== null) {
     enqueueUpgrade(id, definition);
   }
@@ -717,8 +751,7 @@ export const htmlConstructor = (R: Realm, newTarget: AnyConstructor, iface: numb
   const registry = activeConstructors.has(newTarget)
     ? activeConstructors.get(newTarget)!
     : documentRegistry(R.document);
-  const definition =
-    registry === null ? undefined : registryState(registry).definitions.find((item) => item.constructor === newTarget);
+  const definition = registry === null ? undefined : registryState(registry).byConstructor.get(newTarget);
   if (definition === undefined) {
     throw typeError(R, 'Illegal constructor');
   }
@@ -844,10 +877,10 @@ export const CustomElementRegistry = {
     if (!isValidCustomElementName(name)) {
       throw domException(R, 'SyntaxError', `'${name}' is not a valid custom element name.`);
     }
-    if (registry.definitions.some((definition) => definition.name === name)) {
+    if (registry.byName.has(name)) {
       throw domException(R, 'NotSupportedError', `'${name}' has already been defined as a custom element.`);
     }
-    if (registry.definitions.some((definition) => definition.constructor === constructor)) {
+    if (registry.byConstructor.has(constructor)) {
       throw domException(R, 'NotSupportedError', 'This constructor has already been used with this registry.');
     }
     let localName = name;
@@ -913,6 +946,7 @@ export const CustomElementRegistry = {
       localName,
       constructor,
       observedAttributes,
+      observedSet: new Set(observedAttributes),
       callbacks,
       constructionStack: [],
       formAssociated,
@@ -921,6 +955,8 @@ export const CustomElementRegistry = {
       registry,
     };
     registry.definitions.push(definition);
+    registry.byName.set(name, definition);
+    registry.byConstructor.set(constructor, definition);
     anyDefinitions = true;
     enableMutationLog();
     if (registry.scoped) {
@@ -937,10 +973,10 @@ export const CustomElementRegistry = {
     }
   },
   get(_: Realm, self: Platform, name: string): AnyConstructor | undefined {
-    return registryState(self).definitions.find((definition) => definition.name === name)?.constructor;
+    return registryState(self).byName.get(name)?.constructor;
   },
   getName(_: Realm, self: Platform, constructor: AnyConstructor): string | null {
-    return registryState(self).definitions.find((definition) => definition.constructor === constructor)?.name ?? null;
+    return registryState(self).byConstructor.get(constructor)?.name ?? null;
   },
   whenDefined(R: Realm, self: Platform, name: string): Promise<unknown> {
     if (!isValidCustomElementName(name)) {
@@ -949,7 +985,7 @@ export const CustomElementRegistry = {
       );
     }
     const registry = registryState(self);
-    const definition = registry.definitions.find((item) => item.name === name);
+    const definition = registry.byName.get(name);
     if (definition !== undefined) {
       return R.intrinsics.Promise.resolve(definition.constructor);
     }

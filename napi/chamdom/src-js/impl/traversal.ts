@@ -28,6 +28,8 @@ export class NodeIteratorImpl extends StateImpl<TraversalState> {}
 
 const traversalState = (self: Platform): TraversalState => StateImpl.state(self as TreeWalkerImpl);
 
+export const iteratorRoot = (iterator: NodeIteratorImpl): number => traversalState(iterator).root;
+
 const moveTo = (state: TraversalState, node: number): object => {
   state.current = node;
   state.keep = retain(node);
@@ -67,7 +69,7 @@ export const createNodeIterator = (R: Realm, root: object, whatToShow: number, f
     ]),
     root,
   );
-  registerIterator(iterator);
+  registerIterator(iterator, id);
   return iterator;
 };
 
