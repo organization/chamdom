@@ -6,10 +6,8 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use app_units::Au;
 use html5ever::{LocalName, Namespace, local_name, ns};
-use selectors::matching::{
-    ElementSelectorFlags, MatchingContext, MatchingForInvalidation, MatchingMode,
-    NeedsSelectorFlags, QuirksMode as SelectorQuirksMode, SelectorCaches, VisitedHandlingMode,
-};
+use selectors::context::{QuirksMode as SelectorQuirksMode, VisitedHandlingMode};
+use selectors::matching::ElementSelectorFlags;
 use selectors::sink::Push;
 use selectors::{Element, OpaqueElement};
 use style::Atom;
@@ -20,9 +18,7 @@ use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNod
 use style::logical_geometry::WritingMode;
 use style::properties::{Importance, PropertyDeclaration, PropertyDeclarationBlock};
 use style::rule_tree::{CascadeLevel, CascadeOrigin};
-use style::selector_parser::{
-    AttrValue, Lang, NonTSPseudoClass, PseudoElement, extended_filtering,
-};
+use style::selector_parser::{AttrValue, Lang, PseudoElement, extended_filtering};
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock};
 use style::stylesheets::container_rule::ContainerScrollState;
@@ -228,16 +224,29 @@ impl<'a> TNode for NodeRef<'a> {
     }
 }
 
-pub struct Children<'a> {
-    store: &'a Store,
-    nodes: std::vec::IntoIter<NodeId>,
+pub enum Children<'a> {
+    Siblings {
+        store: &'a Store,
+        next: Option<NodeId>,
+    },
+    Slice {
+        store: &'a Store,
+        iter: std::slice::Iter<'a, NodeId>,
+    },
 }
 
 impl<'a> Iterator for Children<'a> {
     type Item = NodeRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.nodes.next().map(|id| NodeRef::new(self.store, id))
+        match self {
+            Self::Siblings { store, next } => {
+                let current = (*next)?;
+                *next = store.next_sibling(current);
+                Some(NodeRef::new(store, current))
+            }
+            Self::Slice { store, iter } => iter.next().map(|&id| NodeRef::new(store, id)),
+        }
     }
 }
 
@@ -264,17 +273,19 @@ impl<'a> TElement for ElementRef<'a> {
     fn traversal_children(&self) -> LayoutIterator<Self::TraversalChildrenIterator> {
         let store = self.0.store();
         let node = self.0.node();
-        let mut nodes = if self.is_html_slot_element() {
-            store.assigned_nodes(node)
-        } else {
-            Vec::new()
-        };
-        if nodes.is_empty() {
-            nodes = store.children(self.0.shadow_root.unwrap_or(node)).collect();
+        if self.is_html_slot_element()
+            && let Some(assigned) = store.assigned_nodes.get(&node)
+            && !assigned.is_empty()
+        {
+            return LayoutIterator(Children::Slice {
+                store,
+                iter: assigned.iter(),
+            });
         }
-        LayoutIterator(Children {
+        let parent = self.0.shadow_root.unwrap_or(node);
+        LayoutIterator(Children::Siblings {
             store,
-            nodes: nodes.into_iter(),
+            next: store.first_child(parent),
         })
     }
 
@@ -345,44 +356,7 @@ impl<'a> TElement for ElementRef<'a> {
                 | ElementState::HAS_SLOTTED,
         );
         state.insert(self.direction_state() | self.heading_state() | self.has_slotted_state());
-        if self.0.name.ns != ns!(html)
-            || !matches!(
-                self.0.name.local,
-                local_name!("button")
-                    | local_name!("details")
-                    | local_name!("dialog")
-                    | local_name!("fieldset")
-                    | local_name!("input")
-                    | local_name!("optgroup")
-                    | local_name!("option")
-                    | local_name!("select")
-                    | local_name!("textarea")
-            )
-        {
-            return state;
-        }
-        let mut caches = SelectorCaches::default();
-        let mut context = MatchingContext::new(
-            MatchingMode::Normal,
-            None,
-            &mut caches,
-            SelectorQuirksMode::NoQuirks,
-            NeedsSelectorFlags::No,
-            MatchingForInvalidation::No,
-        );
-        for pseudo_class in [
-            NonTSPseudoClass::Checked,
-            NonTSPseudoClass::Disabled,
-            NonTSPseudoClass::Enabled,
-            NonTSPseudoClass::Open,
-            NonTSPseudoClass::Optional,
-            NonTSPseudoClass::Required,
-        ] {
-            state.set(
-                pseudo_class.state_flag(),
-                self.match_non_ts_pseudo_class(&pseudo_class, &mut context),
-            );
-        }
+        self.apply_control_states(&mut state, raw);
         state
     }
 

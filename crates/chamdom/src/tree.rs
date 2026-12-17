@@ -215,7 +215,7 @@ pub struct DocumentRecord {
     pub template_source: Option<NodeId>,
     pub(crate) nodes: usize,
     pub(crate) versions: Versions,
-    pub(crate) schemes_key: Option<[u32; 2]>,
+    pub(crate) schemes_key: Option<u32>,
 }
 
 #[derive(Default)]
@@ -245,6 +245,60 @@ pub struct Doctype {
     pub system_id: String,
 }
 
+pub(crate) enum NamedBucket {
+    One(NodeId),
+    Many(HashSet<NodeId>),
+}
+
+impl NamedBucket {
+    pub(crate) fn iter(&self) -> NamedBucketIter<'_> {
+        match self {
+            Self::One(node) => NamedBucketIter::One(Some(*node)),
+            Self::Many(nodes) => NamedBucketIter::Many(nodes.iter().copied()),
+        }
+    }
+
+    fn insert(&mut self, node: NodeId) {
+        match self {
+            Self::One(existing) if *existing == node => {}
+            Self::One(existing) => {
+                let mut set = HashSet::from([*existing, node]);
+                set.shrink_to_fit();
+                *self = Self::Many(set);
+            }
+            Self::Many(nodes) => {
+                nodes.insert(node);
+            }
+        }
+    }
+
+    fn remove(&mut self, node: NodeId) -> bool {
+        match self {
+            Self::One(existing) => *existing == node,
+            Self::Many(nodes) => {
+                nodes.remove(&node);
+                nodes.is_empty()
+            }
+        }
+    }
+}
+
+pub(crate) enum NamedBucketIter<'a> {
+    One(Option<NodeId>),
+    Many(std::iter::Copied<std::collections::hash_set::Iter<'a, NodeId>>),
+}
+
+impl Iterator for NamedBucketIter<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::One(node) => node.take(),
+            Self::Many(iter) => iter.next(),
+        }
+    }
+}
+
 pub struct Store {
     root: NonNull<Store>,
     header: Page,
@@ -270,6 +324,11 @@ pub struct Store {
     pub(crate) style_lock: SharedRwLock,
     stamp: Cell<u32>,
     script_attributes: Cell<u32>,
+    pub(crate) dir_version: Cell<u32>,
+    pub(crate) any_dir_or_bdi: Cell<bool>,
+    pub(crate) any_heading_offset: Cell<bool>,
+    pub(crate) connected_frames: HashSet<NodeId>,
+    pub(crate) drawable_canvases: HashSet<NodeId>,
     pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
     pub(crate) control_values: HashMap<NodeId, String>,
     pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
@@ -280,7 +339,7 @@ pub struct Store {
     pub(crate) container_fallbacks:
         HashMap<NodeId, HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)>>,
     pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
-    pub(crate) named: HashMap<Atom, Vec<NodeId>>,
+    pub(crate) named: HashMap<Atom, NamedBucket>,
     named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
 }
 
@@ -333,7 +392,7 @@ pub struct Tree {
     pub(crate) locations: HashMap<NodeId, crate::parse::NodeLocation>,
     pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
     pub(crate) preferred_sheet_sets: HashMap<NodeId, String>,
-    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 3], Vec<u32>)>,
+    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 2], Vec<u32>)>,
     pub(crate) imports: HashMap<u32, ImportRecord>,
     pub(crate) next_import: u32,
     pub(crate) pending_imports: Vec<u32>,
@@ -386,6 +445,11 @@ impl Tree {
             style_lock: SharedRwLock::new(),
             stamp: Cell::new(0),
             script_attributes: Cell::new(0),
+            dir_version: Cell::new(1),
+            any_dir_or_bdi: Cell::new(false),
+            any_heading_offset: Cell::new(false),
+            connected_frames: HashSet::new(),
+            drawable_canvases: HashSet::new(),
             shadow_styles: HashMap::new(),
             control_values: HashMap::new(),
             assigned_nodes: HashMap::new(),
@@ -717,8 +781,23 @@ impl Store {
         version(self.versions(self.owner_document(node))).set(stamp);
     }
 
+    pub(crate) fn bump_owners_version(&self, node: NodeId) {
+        self.stamp(node, |versions| &versions.owners);
+    }
+
+    pub(crate) fn bump_meta_version(&self, node: NodeId) {
+        self.stamp(node, |versions| &versions.meta);
+    }
+
+    pub(crate) fn bump_dir_version(&self) {
+        if self.any_dir_or_bdi.get() {
+            self.dir_version.set(self.dir_version.get().wrapping_add(1));
+        }
+    }
+
     pub(crate) fn bump_data_version(&self, node: NodeId) {
         self.stamp(node, |versions| &versions.data);
+        self.bump_dir_version();
     }
 
     pub(crate) fn bump_sheets_version(&self, document: NodeId) {
@@ -730,6 +809,10 @@ impl Store {
         let version = &self.header[Header::TreeVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
         self.stamp(parent, |versions| &versions.tree);
+        if self.owns_sheet(parent) {
+            self.stamp(parent, |versions| &versions.owners);
+        }
+        self.bump_dir_version();
         self.set(
             parent,
             Field::ChildVersion,
@@ -821,6 +904,20 @@ impl Store {
         name: QualName,
         attributes: Vec<Attribute>,
     ) -> u32 {
+        if name.ns == ns!(html) {
+            if name.local == local_name!("bdi")
+                || attributes.iter().any(|attribute| {
+                    attribute.name.ns == ns!() && attribute.name.local == local_name!("dir")
+                })
+            {
+                self.any_dir_or_bdi.set(true);
+            }
+            if attributes.iter().any(|attribute| {
+                attribute.name.ns == ns!() && &*attribute.name.local == "headingoffset"
+            }) {
+                self.any_heading_offset.set(true);
+            }
+        }
         let record = ElementRecord::new(node, self.root, name, attributes);
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
@@ -852,14 +949,46 @@ impl Store {
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
     }
 
+    pub(crate) fn is_drawable_canvas_element(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|element| {
+            element.name.ns == ns!(html)
+                && element.name.local == local_name!("canvas")
+                && is_drawable_content(element.attribute(&ns!(), &local_name!("content")))
+        })
+    }
+
+    pub(crate) fn update_drawable_canvas(&mut self, node: NodeId, connected: bool) {
+        if connected && self.is_drawable_canvas_element(node) {
+            self.drawable_canvases.insert(node);
+        } else {
+            self.drawable_canvases.remove(&node);
+        }
+    }
+
     pub(crate) fn attribute_changed(&mut self, element: NodeId) {
+        let connected = self.is_connected(element);
+        if let Some(record) = self.element(element)
+            && record.name.ns == ns!(html)
+        {
+            if record.attribute(&ns!(), &local_name!("dir")).is_some() {
+                self.any_dir_or_bdi.set(true);
+            }
+            if record
+                .attribute(&ns!(), &LocalName::from("headingoffset"))
+                .is_some()
+            {
+                self.any_heading_offset.set(true);
+            }
+        }
+        self.bump_dir_version();
         self.bump_attribute_version(element);
         if self.is_html_element(element, &local_name!("base")) {
             self.bump_base_version();
         }
-        if self.is_connected(element) {
+        if connected {
             self.index_named(element, true);
         }
+        self.update_drawable_canvas(element, connected);
         if self.owns_sheet(element) {
             self.stamp(element, |versions| &versions.owners);
         }
@@ -897,19 +1026,23 @@ impl Store {
             return;
         }
         for key in old.into_iter().flatten() {
-            if let Entry::Occupied(mut entry) = self.named.entry(key) {
-                entry.get_mut().retain(|&other| other != node);
-                if entry.get().is_empty() {
-                    entry.remove();
-                }
+            if let Entry::Occupied(mut entry) = self.named.entry(key)
+                && entry.get_mut().remove(node)
+            {
+                entry.remove();
             }
         }
         for key in keys.into_iter().flatten() {
-            self.named.entry(key).or_default().push(node);
+            match self.named.entry(key) {
+                Entry::Occupied(mut entry) => entry.get_mut().insert(node),
+                Entry::Vacant(entry) => {
+                    entry.insert(NamedBucket::One(node));
+                }
+            }
         }
     }
 
-    fn owns_sheet(&self, node: NodeId) -> bool {
+    pub(crate) fn owns_sheet(&self, node: NodeId) -> bool {
         self.element(node).is_some_and(|element| {
             (element.name.local == local_name!("style")
                 && (element.name.ns == ns!(html) || element.name.ns == ns!(svg)))
@@ -995,16 +1128,12 @@ impl Store {
     }
 
     pub(crate) fn connected_frames(&self) -> Vec<NodeId> {
-        (1..self.next_slot)
-            .filter_map(NodeId::new)
-            .filter(|&node| {
-                self.get(node, Field::Kind) & Flags::CONNECTED != 0 && self.is_frame(node)
-            })
-            .collect()
+        self.connected_frames.iter().copied().collect()
     }
 
     fn owned_nodes(&self, documents: &[NodeId]) -> Vec<NodeId> {
-        let owned = |node: NodeId| documents.contains(&self.owner_document(node));
+        let document_set: HashSet<NodeId> = documents.iter().copied().collect();
+        let owned = |node: NodeId| document_set.contains(&self.owner_document(node));
         let mut nodes = Vec::new();
         let mut stack = documents.to_vec();
         while let Some(node) = stack.pop() {
@@ -1059,6 +1188,8 @@ impl Store {
                 if !self.named_keys.is_empty() {
                     self.index_named(node, false);
                 }
+                self.connected_frames.remove(&node);
+                self.drawable_canvases.remove(&node);
                 self.elements[data as usize].clear();
                 self.free_elements.push(data);
                 forget(&mut self.control_values, node);
@@ -1099,6 +1230,7 @@ impl Tree {
         });
         let changed = self.store.control_values.get(&element) != Some(&value);
         self.store.control_values.insert(element, value);
+        self.store.bump_dir_version();
         if automatic && changed {
             self.store.bump_attribute_version(element);
         }
@@ -1108,10 +1240,6 @@ impl Tree {
 impl Store {
     pub(crate) fn assigned_slot(&self, node: NodeId) -> Option<NodeId> {
         self.assigned_slots.get(&node).copied()
-    }
-
-    pub(crate) fn assigned_nodes(&self, slot: NodeId) -> Vec<NodeId> {
-        self.assigned_nodes.get(&slot).cloned().unwrap_or_default()
     }
 
     fn assign_slot(&mut self, slot: NodeId, nodes: Vec<NodeId>) -> bool {
@@ -1140,6 +1268,7 @@ impl Tree {
     pub fn set_assigned_nodes(&mut self, slot: NodeId, nodes: Vec<NodeId>) {
         if self.store.assign_slot(slot, nodes) {
             self.store.bump_attribute_version(slot);
+            self.store.bump_dir_version();
         }
     }
 }
@@ -1226,10 +1355,22 @@ impl Tree {
             self.style_changed(document);
         }
         let released: HashSet<NodeId> = nodes.iter().copied().collect();
-        self.implicit_anchors
-            .retain(|_, anchor| !released.contains(anchor));
-        self.anchor_memory
-            .retain(|(node, _), _| !released.contains(node));
+        if !self.implicit_anchors.is_empty() {
+            self.implicit_anchors
+                .retain(|_, anchor| !released.contains(anchor));
+        }
+        if !self.anchor_memory.is_empty() {
+            if nodes.len() * 4 < self.anchor_memory.len() {
+                for &node in nodes {
+                    for index in 0..4 {
+                        self.anchor_memory.remove(&(node, index));
+                    }
+                }
+            } else {
+                self.anchor_memory
+                    .retain(|(node, _), _| !released.contains(node));
+            }
+        }
         self.drawables.retain(|node| !released.contains(&node));
         self.animations.forget_nodes(&released);
     }

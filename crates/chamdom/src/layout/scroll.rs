@@ -5,7 +5,7 @@ use style::stylesheets::container_rule::ContainerScrollState;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::position::Inset;
 use style::values::generics::length::GenericLengthPercentageOrAuto;
-use style::values::specified::box_::DisplayInside;
+use style::values::specified::box_::{DisplayInside, ScrollSnapAlign};
 use style_traits::ToCss;
 use stylo_taffy::{TaffyStyloStyle, WritingModeExt};
 use taffy::{
@@ -536,13 +536,9 @@ impl Tree {
         let limits = self.scroll_limits(layout, document, scroller);
         let enabled = [axes.x, axes.y];
         let mut best: [Option<f32>; 2] = [None, None];
+        let none_align = ScrollSnapAlign::none();
         for target in 0..layout.boxes.len() {
-            if layout.boxes[target]
-                .style
-                .get_box()
-                .scroll_snap_align
-                .to_css_string()
-                == "none"
+            if layout.boxes[target].style.get_box().scroll_snap_align == none_align
                 || self.scrollport(layout, document, target).0 != scroller
             {
                 continue;

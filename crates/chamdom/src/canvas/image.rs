@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -304,12 +305,12 @@ fn encode(
     out
 }
 
-fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Vec<u8>> {
+fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Cow<'_, [u8]>> {
     Some(match colorspace {
-        ColorSpace::RGBA => samples.to_vec(),
-        ColorSpace::RGB => simd::expand_rgb_to_rgba8(samples),
-        ColorSpace::Luma => simd::expand_luma_to_rgba8(samples),
-        ColorSpace::LumaA => simd::expand_lumaa_to_rgba8(samples),
+        ColorSpace::RGBA => Cow::Borrowed(samples),
+        ColorSpace::RGB => Cow::Owned(simd::expand_rgb_to_rgba8(samples)),
+        ColorSpace::Luma => Cow::Owned(simd::expand_luma_to_rgba8(samples)),
+        ColorSpace::LumaA => Cow::Owned(simd::expand_lumaa_to_rgba8(samples)),
         _ => return None,
     })
 }
@@ -343,23 +344,23 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
                 && let Some(pixels) = from_rgba_f32(width, height, &rgba)
                 && let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height))
             {
-                return Bitmap::from_float(w, h, pixels, profile.unwrap_or_else(Profile::srgb))
-                    .map(|mut bitmap| {
-                        bitmap.pixmap = Arc::new(pixmap);
-                        bitmap
-                    });
+                return Some(Bitmap {
+                    pixmap: Arc::new(pixmap),
+                    float: Some(Arc::new(FloatPixmap::new(w, h, pixels)?)),
+                    profile: profile.unwrap_or_else(Profile::srgb),
+                });
             }
         }
     }
     Some(tagged(pixmap, profile))
 }
 
-fn expand_f32(samples: &[f32], colorspace: ColorSpace) -> Option<Vec<f32>> {
+fn expand_f32(samples: &[f32], colorspace: ColorSpace) -> Option<Cow<'_, [f32]>> {
     Some(match colorspace {
-        ColorSpace::RGBA => samples.to_vec(),
-        ColorSpace::RGB => simd::expand_rgb_to_rgba_f32(samples),
-        ColorSpace::Luma => simd::expand_luma_to_rgba_f32(samples),
-        ColorSpace::LumaA => simd::expand_lumaa_to_rgba_f32(samples),
+        ColorSpace::RGBA => Cow::Borrowed(samples),
+        ColorSpace::RGB => Cow::Owned(simd::expand_rgb_to_rgba_f32(samples)),
+        ColorSpace::Luma => Cow::Owned(simd::expand_luma_to_rgba_f32(samples)),
+        ColorSpace::LumaA => Cow::Owned(simd::expand_lumaa_to_rgba_f32(samples)),
         _ => return None,
     })
 }
@@ -416,7 +417,7 @@ fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
     let (width, height) = decoder.dimensions()?;
     let (rgba, profile) = match &cmyk {
         Some(cmyk) => (
-            cmyk_to_rgba(&samples, input == ColorSpace::YCCK, cmyk),
+            Cow::Owned(cmyk_to_rgba(&samples, input == ColorSpace::YCCK, cmyk)),
             Some(Profile::predefined(2)),
         ),
         None => (

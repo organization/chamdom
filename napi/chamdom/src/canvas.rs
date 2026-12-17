@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use chamdom::canvas::kurbo::{Affine, BezPath, Point, Rect, Vec2};
 use chamdom::canvas::peniko::Fill;
 use chamdom::canvas::text::FontSpec;
@@ -72,13 +74,15 @@ fn affine(values: [f64; 6]) -> Affine {
     Affine::new(values)
 }
 
-fn device_path(context: &Context2D, shared: &Shared, path: u32) -> Option<BezPath> {
+fn explicit_path(transform: Affine, shared: &Shared, path: u32) -> Option<BezPath> {
+    shared.path(path).map(|path| path.transformed(transform))
+}
+
+fn device_path<'a>(context: &'a Context2D, shared: &Shared, path: u32) -> Option<Cow<'a, BezPath>> {
     if path == 0 {
-        Some(context.path.transformed(Affine::IDENTITY))
+        Some(Cow::Borrowed(context.current_path()))
     } else {
-        shared
-            .path(path)
-            .map(|path| path.transformed(context.transform()))
+        explicit_path(context.transform(), shared, path).map(Cow::Owned)
     }
 }
 
@@ -398,7 +402,10 @@ pub fn path2d_add_path(target: u32, source: u32, matrix: Float64Array) {
 #[napi(catch_unwind)]
 pub fn canvas_fill(handle: u32, path: u32, fill_rule: u32) {
     with_context(handle, |context, shared| {
-        if let Some(device) = device_path(context, shared, path & !PATH_FLAG) {
+        let path = path & !PATH_FLAG;
+        if path == 0 {
+            context.fill_current(shared, rule(fill_rule));
+        } else if let Some(device) = explicit_path(context.transform(), shared, path) {
             context.fill_path(shared, &device, rule(fill_rule));
         }
     });
@@ -407,7 +414,10 @@ pub fn canvas_fill(handle: u32, path: u32, fill_rule: u32) {
 #[napi(catch_unwind)]
 pub fn canvas_stroke(handle: u32, path: u32) {
     with_context(handle, |context, shared| {
-        if let Some(device) = device_path(context, shared, path & !PATH_FLAG) {
+        let path = path & !PATH_FLAG;
+        if path == 0 {
+            context.stroke_current(shared);
+        } else if let Some(device) = explicit_path(context.transform(), shared, path) {
             context.stroke_path(shared, &device);
         }
     });
@@ -416,7 +426,10 @@ pub fn canvas_stroke(handle: u32, path: u32) {
 #[napi(catch_unwind)]
 pub fn canvas_clip(handle: u32, path: u32, fill_rule: u32) {
     with_context(handle, |context, shared| {
-        if let Some(device) = device_path(context, shared, path & !PATH_FLAG) {
+        let path = path & !PATH_FLAG;
+        if path == 0 {
+            context.clip_current(rule(fill_rule));
+        } else if let Some(device) = explicit_path(context.transform(), shared, path) {
             context.clip(&device, rule(fill_rule));
         }
     });

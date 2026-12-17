@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -146,7 +146,7 @@ pub(super) struct Restyle<'a> {
     pub(super) shared: SharedStyleContext<'a>,
     pub(super) full: bool,
     pub(super) restyled: Mutex<Vec<(NodeId, ElementStyles)>>,
-    pub(super) noted: Mutex<Vec<NodeId>>,
+    pub(super) noted: Mutex<HashSet<NodeId>>,
     pub(super) style_queries: AtomicBool,
 }
 
@@ -179,7 +179,7 @@ impl<'a> DomTraversal<ElementRef<'a>> for Restyle<'_> {
                 .expect("the style traversal runs on one thread");
             noted.clear();
             recalc_style_at(self, context, element, &mut data, |child: NodeRef<'a>| {
-                noted.push(child.id);
+                noted.insert(child.id);
                 note_child(child);
             });
             let restyled =
@@ -283,7 +283,10 @@ pub(super) fn collect_traversed(
         }
         if !primary.is_display_contents() {
             cache.insert(opaque_element(node), primary.clone());
-            pseudos.insert(node, eager_pseudos(styles));
+            let eager = eager_pseudos(styles);
+            if eager.iter().any(Option::is_some) {
+                pseudos.insert(node, eager);
+            }
         }
         animations
             .before_change
@@ -391,6 +394,9 @@ fn resolve_element<'a>(
     {
         path.push(parent);
     }
+    let mut ancestor_rendered = path
+        .last()
+        .is_some_and(|top| ancestors_rendered(cache, *top));
     for (index, element) in path.into_iter().enumerate().rev() {
         let parent = element.as_node_ref().traversal_parent();
         let parent_style =
@@ -407,10 +413,10 @@ fn resolve_element<'a>(
         )
         .resolve_style(parent_style.as_deref(), layout_parent_style.as_deref())
         .into();
-        let rendered = parent_style
-            .as_ref()
-            .is_none_or(|style| !style.get_box().display.is_none())
-            && (!animations.has_document(cx.document) || ancestors_rendered(cache, element));
+        let rendered = ancestor_rendered
+            && parent_style
+                .as_ref()
+                .is_none_or(|style| !style.get_box().display.is_none());
         let styles = animate_styles(
             animations,
             cx,
@@ -428,12 +434,16 @@ fn resolve_element<'a>(
             note_root_style(context.shared.stylist.device(), styles.primary());
         }
         let node = element.0.node();
-        let undisplayed = parent_style
-            .as_ref()
-            .is_some_and(|style| style.get_box().display.is_none())
-            || !ancestors_rendered(cache, element);
+        let undisplayed = !rendered
+            || parent_style
+                .as_ref()
+                .is_some_and(|style| style.get_box().display.is_none());
+        ancestor_rendered = rendered && !styles.primary().get_box().display.is_none();
         cache.insert(opaque_element(node), styles.primary().clone());
-        pseudos.insert(node, eager_pseudos(&styles));
+        let eager = eager_pseudos(&styles);
+        if eager.iter().any(Option::is_some) {
+            pseudos.insert(node, eager);
+        }
         if lazy.active
             || undisplayed
             || !element.as_node_ref().is_in_document()
@@ -585,7 +595,7 @@ impl Tree {
                     .as_ref()
                     .is_some_and(|pending| pending.expected == [key.tree, key.attributes])
         });
-        self.refresh_color_schemes(document, key.tree);
+        self.refresh_color_schemes(document);
         let quirks = self.document(document).quirks_mode;
         let created = (!self.styles.contains_key(&document)).then(|| {
             (
@@ -847,7 +857,7 @@ impl Tree {
     pub(crate) fn resolve_tree(
         &mut self,
         root: NodeId,
-        children: impl Fn(&Store, NodeId) -> Vec<NodeId>,
+        children: impl for<'a> Fn(&'a Store, NodeId) -> crate::layout::LayoutChildren<'a>,
     ) -> Vec<(NodeId, Arc<ComputedValues>)> {
         let document = self.owner_document(root);
         self.prepare_styles(document);
@@ -940,7 +950,7 @@ impl Tree {
                 continue;
             }
             resolved.push((node, primary));
-            stack.extend(children(store, node).into_iter().rev());
+            stack.extend(children(store, node).rev());
         }
         drop(thread_local);
         thread_state::exit(ThreadState::LAYOUT);
@@ -949,12 +959,13 @@ impl Tree {
 
     pub(crate) fn generated_styles(&mut self, element: NodeId) -> [Option<Arc<ComputedValues>>; 2] {
         let document = self.owner_document(element);
-        if let Some(found) = self
-            .styles
-            .get(&document)
-            .and_then(|style| style.pseudos.get(&element))
-        {
-            return [found[0].clone(), found[1].clone()];
+        if let Some(style) = self.styles.get(&document) {
+            if let Some(found) = style.pseudos.get(&element) {
+                return [found[0].clone(), found[1].clone()];
+            }
+            if style.cache.contains_key(&opaque_element(element)) {
+                return [None, None];
+            }
         }
         let found = self.resolve(element, true).map_or([None, None], |primary| {
             [
@@ -963,8 +974,10 @@ impl Tree {
             ]
         });
         if let Some(style) = self.styles.get_mut(&document) {
-            let [before, after] = found.clone();
-            style.pseudos.insert(element, [before, after, None, None]);
+            if found[0].is_some() || found[1].is_some() {
+                let [before, after] = found.clone();
+                style.pseudos.insert(element, [before, after, None, None]);
+            }
             if style.lazy.active {
                 style.lazy.nodes.push(element);
             }

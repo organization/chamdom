@@ -112,10 +112,18 @@ pub struct PatternRecord {
     transform: Affine,
 }
 
-#[derive(Default)]
 struct Clip {
-    paths: Vec<(BezPath, Fill)>,
+    parent: Option<Arc<Clip>>,
+    path: BezPath,
+    rule: Fill,
+    depth: usize,
     mask: OnceLock<Option<Mask>>,
+}
+
+impl Clip {
+    fn single(&self) -> Option<(&BezPath, Fill)> {
+        (self.depth == 1).then_some((&self.path, self.rule))
+    }
 }
 
 #[derive(Clone)]
@@ -396,18 +404,22 @@ pub struct Canvases {
 #[derive(Default)]
 pub struct Shared {
     gradients: Vec<Option<GradientRecord>>,
+    free_gradients: Vec<u32>,
     patterns: Vec<Option<PatternRecord>>,
+    free_patterns: Vec<u32>,
     paths: Vec<Option<CanvasPath>>,
+    free_paths: Vec<u32>,
     images: Vec<Option<Bitmap>>,
+    free_images: Vec<u32>,
 }
 
-fn insert<T>(items: &mut Vec<Option<T>>, item: T) -> u32 {
-    let index = items.iter().position(Option::is_none).unwrap_or_else(|| {
-        items.push(None);
-        items.len() - 1
-    });
-    items[index] = Some(item);
-    u32::try_from(index + 1).expect("fewer than 2^32 canvas objects")
+fn insert_into<T>(items: &mut Vec<Option<T>>, free: &mut Vec<u32>, item: T) -> u32 {
+    if let Some(handle) = free.pop() {
+        items[handle as usize - 1] = Some(item);
+        return handle;
+    }
+    items.push(Some(item));
+    u32::try_from(items.len()).expect("fewer than 2^32 canvas objects")
 }
 
 fn slot<T>(items: &[Option<T>], handle: u32) -> Option<&T> {
@@ -418,12 +430,13 @@ fn slot_mut<T>(items: &mut [Option<T>], handle: u32) -> Option<&mut T> {
     items.get_mut((handle as usize).checked_sub(1)?)?.as_mut()
 }
 
-fn release<T>(items: &mut [Option<T>], handle: u32) {
+fn release_from<T>(items: &mut [Option<T>], free: &mut Vec<u32>, handle: u32) {
     if let Some(item) = (handle as usize)
         .checked_sub(1)
         .and_then(|index| items.get_mut(index))
+        && item.take().is_some()
     {
-        *item = None;
+        free.push(handle);
     }
 }
 
@@ -445,18 +458,11 @@ fn clamp_size(width: u32, height: u32) -> (u16, u16) {
 impl Canvases {
     pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>, float: bool) -> u32 {
         let context = Box::new(Context2D::new(width, height, profile, float));
-        if let Some(index) = self.free_contexts.pop() {
-            self.contexts[index as usize - 1] = Some(context);
-            return index;
-        }
-        insert(&mut self.contexts, context)
+        insert_into(&mut self.contexts, &mut self.free_contexts, context)
     }
 
     pub fn release(&mut self, handle: u32) {
-        if slot(&self.contexts, handle).is_some() {
-            release(&mut self.contexts, handle);
-            self.free_contexts.push(handle);
-        }
+        release_from(&mut self.contexts, &mut self.free_contexts, handle);
     }
 
     pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
@@ -485,8 +491,9 @@ impl Canvases {
 
 impl Shared {
     pub fn create_gradient(&mut self, shape: GradientShape) -> u32 {
-        insert(
+        insert_into(
             &mut self.gradients,
+            &mut self.free_gradients,
             GradientRecord {
                 shape,
                 stops: Vec::new(),
@@ -506,7 +513,7 @@ impl Shared {
     }
 
     pub fn release_gradient(&mut self, gradient: u32) {
-        release(&mut self.gradients, gradient);
+        release_from(&mut self.gradients, &mut self.free_gradients, gradient);
     }
 
     pub fn create_pattern(&mut self, image: Bitmap, repetition: &str) -> u32 {
@@ -516,8 +523,9 @@ impl Shared {
             "no-repeat" => (false, false),
             _ => (true, true),
         };
-        insert(
+        insert_into(
             &mut self.patterns,
+            &mut self.free_patterns,
             PatternRecord {
                 image,
                 repeat_x,
@@ -534,11 +542,11 @@ impl Shared {
     }
 
     pub fn release_pattern(&mut self, pattern: u32) {
-        release(&mut self.patterns, pattern);
+        release_from(&mut self.patterns, &mut self.free_patterns, pattern);
     }
 
     pub fn create_path(&mut self, path: CanvasPath) -> u32 {
-        insert(&mut self.paths, path)
+        insert_into(&mut self.paths, &mut self.free_paths, path)
     }
 
     pub fn path(&self, handle: u32) -> Option<&CanvasPath> {
@@ -550,11 +558,11 @@ impl Shared {
     }
 
     pub fn release_path(&mut self, handle: u32) {
-        release(&mut self.paths, handle);
+        release_from(&mut self.paths, &mut self.free_paths, handle);
     }
 
     pub fn add_image(&mut self, image: Bitmap) -> u32 {
-        insert(&mut self.images, image)
+        insert_into(&mut self.images, &mut self.free_images, image)
     }
 
     pub fn image(&self, handle: u32) -> Option<Bitmap> {
@@ -562,7 +570,7 @@ impl Shared {
     }
 
     pub fn release_image(&mut self, handle: u32) {
-        release(&mut self.images, handle);
+        release_from(&mut self.images, &mut self.free_images, handle);
     }
 
     fn paint(
@@ -1157,9 +1165,15 @@ impl Context2D {
     fn clip_mask(&self, clip: &Clip) -> Option<Mask> {
         clip.mask
             .get_or_init(|| {
+                let mut chain: Vec<(&BezPath, Fill)> = Vec::with_capacity(clip.depth);
+                let mut cursor = Some(clip);
+                while let Some(node) = cursor {
+                    chain.push((&node.path, node.rule));
+                    cursor = node.parent.as_deref();
+                }
                 let mut render = render_context(self.width, self.height);
-                for (path, rule) in &clip.paths {
-                    render.set_fill_rule(*rule);
+                for &(path, rule) in chain.iter().rev() {
+                    render.set_fill_rule(rule);
                     render.push_clip_layer(path);
                 }
                 render.set_paint(PaintType::Solid(AlphaColor::BLACK));
@@ -1169,7 +1183,7 @@ impl Context2D {
                     f64::from(self.width),
                     f64::from(self.height),
                 ));
-                for _ in &clip.paths {
+                for _ in &chain {
                     render.pop_layer();
                 }
                 let mut pixmap = Pixmap::new(self.width.max(1), self.height.max(1));
@@ -1217,7 +1231,7 @@ impl Context2D {
         let clip = self.state.clip.clone();
         let mask = clip
             .as_ref()
-            .filter(|clip| clip.paths.len() > 1)
+            .filter(|clip| clip.depth > 1)
             .and_then(|clip| self.clip_mask(clip));
         let shape = Drawing {
             paint: paint_type,
@@ -1238,13 +1252,10 @@ impl Context2D {
             if !layered {
                 return;
             }
-            let single = clip
-                .as_ref()
-                .filter(|clip| clip.paths.len() == 1)
-                .map(|clip| &clip.paths[0]);
+            let single = clip.as_deref().and_then(Clip::single);
             render.set_transform(Affine::IDENTITY);
             if let Some((_, rule)) = single {
-                render.set_fill_rule(*rule);
+                render.set_fill_rule(rule);
             }
             #[allow(clippy::cast_possible_truncation)]
             render.push_layer(
@@ -1526,8 +1537,18 @@ impl Context2D {
         }
     }
 
+    pub fn current_path(&self) -> &BezPath {
+        &self.path.path
+    }
+
     pub fn fill_path(&mut self, shared: &Shared, path: &BezPath, rule: Fill) {
         self.draw(shared, path, Affine::IDENTITY, &Action::Fill(rule));
+    }
+
+    pub fn fill_current(&mut self, shared: &Shared, rule: Fill) {
+        let current = std::mem::take(&mut self.path.path);
+        self.draw(shared, &current, Affine::IDENTITY, &Action::Fill(rule));
+        self.path.path = current;
     }
 
     pub fn stroke_path(&mut self, shared: &Shared, device_path: &BezPath) {
@@ -1538,6 +1559,12 @@ impl Context2D {
         let mut path = device_path.clone();
         path.apply_affine(transform.inverse());
         self.draw(shared, &path, transform, &Action::Stroke);
+    }
+
+    pub fn stroke_current(&mut self, shared: &Shared) {
+        let current = std::mem::take(&mut self.path.path);
+        self.stroke_path(shared, &current);
+        self.path.path = current;
     }
 
     pub fn fill_rect(&mut self, shared: &Shared, x: f64, y: f64, width: f64, height: f64) {
@@ -1589,16 +1616,13 @@ impl Context2D {
         let clip = self.state.clip.clone();
         let mask = clip
             .as_ref()
-            .filter(|clip| clip.paths.len() > 1)
+            .filter(|clip| clip.depth > 1)
             .and_then(|clip| self.clip_mask(clip));
         let (render, _) = self.render(true);
-        let single = clip
-            .as_ref()
-            .filter(|clip| clip.paths.len() == 1)
-            .map(|clip| &clip.paths[0]);
+        let single = clip.as_deref().and_then(Clip::single);
         render.set_transform(Affine::IDENTITY);
         if let Some((_, rule)) = single {
-            render.set_fill_rule(*rule);
+            render.set_fill_rule(rule);
         }
         render.push_layer(
             single.map(|(path, _)| path),
@@ -1616,17 +1640,20 @@ impl Context2D {
     }
 
     pub fn clip(&mut self, path: &BezPath, rule: Fill) {
-        let mut paths = self
-            .state
-            .clip
-            .as_ref()
-            .map(|clip| clip.paths.clone())
-            .unwrap_or_default();
-        paths.push((path.clone(), rule));
+        let parent = self.state.clip.clone();
+        let depth = parent.as_ref().map_or(1, |clip| clip.depth + 1);
         self.state.clip = Some(Arc::new(Clip {
-            paths,
+            parent,
+            path: path.clone(),
+            rule,
+            depth,
             mask: OnceLock::new(),
         }));
+    }
+
+    pub fn clip_current(&mut self, rule: Fill) {
+        let path = self.path.path.clone();
+        self.clip(&path, rule);
     }
 
     pub fn is_point_in_path(path: &BezPath, point: Point, rule: Fill) -> bool {

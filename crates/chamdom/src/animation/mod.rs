@@ -43,8 +43,6 @@ type KeyframeText = (
     Vec<(String, String)>,
 );
 
-type PseudoStyle = (Option<PseudoElement>, Arc<ComputedValues>);
-
 const EPSILON: f64 = 1e-7;
 
 const fn linear() -> TimingFunction {
@@ -231,6 +229,12 @@ pub(crate) struct Cx<'a> {
     pub document: NodeId,
 }
 
+pub(super) struct PropertyTrack {
+    property: OwnedPropertyDeclarationId,
+    offsets: Vec<f64>,
+    steps: Vec<(TimingFunction, Composite, Option<AnimationValue>)>,
+}
+
 struct Frame {
     offset: f64,
     easing: TimingFunction,
@@ -243,7 +247,7 @@ struct FrameCache {
     named: Option<[f64; 14]>,
     easing: TimingFunction,
     composite: [Composite; 2],
-    frames: Rc<[Frame]>,
+    tracks: Rc<[PropertyTrack]>,
 }
 
 pub const OVERRIDE_DELAY: u32 = 1;
@@ -257,35 +261,68 @@ pub const OVERRIDE_DURATION: u32 = 1 << 5;
 pub const OVERRIDE_DIRECTION: u32 = 1 << 6;
 
 #[derive(Default)]
-pub struct BeforeChange(HashMap<NodeId, Vec<PseudoStyle>>);
+pub struct BeforeChangeEntry {
+    primary: Option<Arc<ComputedValues>>,
+    pseudos: Option<Vec<(PseudoElement, Arc<ComputedValues>)>>,
+}
+
+impl BeforeChangeEntry {
+    fn is_empty(&self) -> bool {
+        self.primary.is_none() && self.pseudos.as_ref().is_none_or(Vec::is_empty)
+    }
+}
+
+#[derive(Default)]
+pub struct BeforeChange(HashMap<NodeId, BeforeChangeEntry>);
 
 impl BeforeChange {
     pub(crate) fn insert(&mut self, (node, pseudo): Key, style: Arc<ComputedValues>) {
-        let styles = self.0.entry(node).or_default();
-        match styles.iter_mut().find(|(other, _)| *other == pseudo) {
-            Some(entry) => entry.1 = style,
-            None => styles.push((pseudo, style)),
+        let entry = self.0.entry(node).or_default();
+        match pseudo {
+            None => entry.primary = Some(style),
+            Some(pseudo) => {
+                let list = entry.pseudos.get_or_insert_with(Vec::new);
+                match list.iter_mut().find(|(other, _)| *other == pseudo) {
+                    Some(slot) => slot.1 = style,
+                    None => list.push((pseudo, style)),
+                }
+            }
         }
     }
 
     fn get(&self, (node, pseudo): &Key) -> Option<&Arc<ComputedValues>> {
-        self.0
-            .get(node)?
-            .iter()
-            .find(|(other, _)| other == pseudo)
-            .map(|(_, style)| style)
+        let entry = self.0.get(node)?;
+        match pseudo {
+            None => entry.primary.as_ref(),
+            Some(pseudo) => entry
+                .pseudos
+                .as_ref()?
+                .iter()
+                .find(|(other, _)| other == pseudo)
+                .map(|(_, style)| style),
+        }
     }
 
     fn remove(&mut self, (node, pseudo): &Key) {
-        if let Some(styles) = self.0.get_mut(node) {
-            styles.retain(|(other, _)| other != pseudo);
-            if styles.is_empty() {
+        if let Some(entry) = self.0.get_mut(node) {
+            match pseudo {
+                None => entry.primary = None,
+                Some(pseudo) => {
+                    if let Some(list) = &mut entry.pseudos {
+                        list.retain(|(other, _)| other != pseudo);
+                    }
+                }
+            }
+            if entry.is_empty() {
                 self.0.remove(node);
             }
         }
     }
 
     fn forget(&mut self, nodes: &HashSet<NodeId>) {
+        if self.0.is_empty() {
+            return;
+        }
         if nodes.len() < self.0.len() {
             for node in nodes {
                 self.0.remove(node);
@@ -605,7 +642,15 @@ impl Animations {
             self.drop_animation(id);
         }
         self.before_change.forget(released);
-        self.after_change.retain(|node, _| !released.contains(node));
+        if !self.after_change.is_empty() {
+            if released.len() < self.after_change.len() {
+                for node in released {
+                    self.after_change.remove(node);
+                }
+            } else {
+                self.after_change.retain(|node, _| !released.contains(node));
+            }
+        }
         if !self.completed.is_empty() {
             self.completed
                 .retain(|(node, _), _| !released.contains(node));
@@ -624,7 +669,9 @@ impl Animations {
             self.set_effect_target(effect, None);
         }
         for list in [&mut self.css, &mut self.transitions] {
-            list.retain(|(node, _), _| !released.contains(node));
+            if !list.is_empty() {
+                list.retain(|(node, _), _| !released.contains(node));
+            }
         }
         for animation in self.records.values_mut() {
             if animation
@@ -634,9 +681,13 @@ impl Animations {
                 animation.owner = None;
             }
         }
-        self.documents.retain(|node| !released.contains(node));
-        self.timelines
-            .retain(|key, _| NodeId::new(*key).is_none_or(|node| !released.contains(&node)));
+        if !self.documents.is_empty() {
+            self.documents.retain(|node| !released.contains(node));
+        }
+        if !self.timelines.is_empty() {
+            self.timelines
+                .retain(|key, _| NodeId::new(*key).is_none_or(|node| !released.contains(&node)));
+        }
     }
 
     fn style_owners(&self) -> Vec<NodeId> {
@@ -652,12 +703,49 @@ impl Animations {
     }
 
     pub fn has_style_state(&self) -> bool {
-        !self.before_change.0.is_empty() || !self.css.is_empty() || !self.transitions.is_empty()
+        !self.before_change.0.is_empty()
+            || !self.after_change.is_empty()
+            || !self.completed.is_empty()
+            || !self.css.is_empty()
+            || !self.transitions.is_empty()
+    }
+
+    pub fn has_node_state(&self, node: NodeId) -> bool {
+        self.before_change.0.contains_key(&node)
+            || self.after_change.contains_key(&node)
+            || [
+                None,
+                Some(PseudoElement::Before),
+                Some(PseudoElement::After),
+            ]
+            .into_iter()
+            .any(|pseudo| {
+                let key = (node, pseudo);
+                self.completed.contains_key(&key)
+                    || self.css.contains_key(&key)
+                    || self.transitions.contains_key(&key)
+            })
+    }
+
+    pub fn disconnect_slice(&mut self, nodes: &[NodeId]) {
+        if nodes.is_empty() {
+            return;
+        }
+        let set: HashSet<NodeId> = nodes.iter().copied().collect();
+        self.disconnect(&set);
     }
 
     pub fn disconnect(&mut self, nodes: &HashSet<NodeId>) {
         self.before_change.forget(nodes);
-        self.after_change.retain(|node, _| !nodes.contains(node));
+        if !self.after_change.is_empty() {
+            if nodes.len() < self.after_change.len() {
+                for node in nodes {
+                    self.after_change.remove(node);
+                }
+            } else {
+                self.after_change.retain(|node, _| !nodes.contains(node));
+            }
+        }
         if !self.completed.is_empty() {
             self.completed.retain(|(node, _), _| !nodes.contains(node));
         }

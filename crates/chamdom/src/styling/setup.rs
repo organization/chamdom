@@ -311,8 +311,8 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
 pub(crate) const DEFAULT_VIEWPORT: (f32, f32) = (1024.0, 768.0);
 
 impl Tree {
-    pub(super) fn refresh_color_schemes(&mut self, document: NodeId, tree: u32) {
-        let key = [tree, self.store.versions(document).meta.get()];
+    pub(super) fn refresh_color_schemes(&mut self, document: NodeId) {
+        let key = self.store.versions(document).meta.get();
         if self.document(document).schemes_key == Some(key) {
             return;
         }

@@ -90,7 +90,7 @@ impl Tree {
                     _,
                 )) => {
                     hidden.push(child);
-                    let rows = self.layout_children(child).into_iter().filter(|&row| {
+                    let rows = self.layout_children(child).filter(|&row| {
                         matches!(
                             self.table_part(row, styles),
                             Some((DisplayInside::TableRow, _))

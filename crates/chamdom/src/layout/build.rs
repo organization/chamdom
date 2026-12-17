@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering::Relaxed;
 use html5ever::{local_name, ns};
 use parley::{InlineBox, InlineBoxKind, Layout as TextLayout, StyleProperty, WhiteSpaceCollapse};
 use style::computed_values::position::T as Position;
-use style::dom::TElement;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
@@ -224,7 +223,10 @@ impl Builder<'_> {
                 Some(PseudoElement::Before | PseudoElement::After | PseudoElement::InterestButton)
             )
             && ElementRef::new(&self.tree.store, element).is_some_and(|record| {
-                record.state().intersects(
+                ElementState::from_bits_truncate(
+                    record.0.state.load(std::sync::atomic::Ordering::Relaxed),
+                )
+                .intersects(
                     ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN,
                 )
             }) {
@@ -908,11 +910,22 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
-            layout.containers = out_of_flow_containers(&layout.boxes);
-            layout.styles = std::mem::take(&mut styles);
-            let memory = std::mem::take(&mut self.anchor_memory);
-            self.anchor_memory = self.position_anchored(&mut layout, document, root_box, memory);
-            styles = std::mem::take(&mut layout.styles);
+            if layout
+                .boxes
+                .iter()
+                .any(|item| item.out_of_flow && uses_anchors(&item.style))
+            {
+                layout.containers = out_of_flow_containers(&layout.boxes);
+                layout.styles = std::mem::take(&mut styles);
+                let memory = std::mem::take(&mut self.anchor_memory);
+                self.anchor_memory =
+                    self.position_anchored(&mut layout, document, root_box, memory);
+                styles = std::mem::take(&mut layout.styles);
+            } else if !self.anchor_memory.is_empty() {
+                let mut memory = std::mem::take(&mut self.anchor_memory);
+                memory.retain(|&(element, _), _| self.owner_document(element) != document);
+                self.anchor_memory = memory;
+            }
             layout.extent = Size::ZERO;
             for item in &layout.boxes {
                 layout.extent.width = layout
@@ -1005,7 +1018,7 @@ impl Tree {
                             _ => {}
                         };
                         if flat {
-                            self.layout_children(node).into_iter().for_each(&mut add);
+                            self.layout_children(node).for_each(&mut add);
                         } else {
                             self.children(node).for_each(&mut add);
                         }
@@ -1398,20 +1411,43 @@ fn release(
     inert: &Arc<ComputedValues>,
 ) {
     let gone = |index: usize| dead.get(index).copied().unwrap_or(false);
-    layout.principal.retain(|_, index| !gone(*index));
-    layout.generated.retain(|_, index| !gone(*index));
-    layout.generated_text.retain(|index, _| !gone(*index));
-    let DocumentLayout {
-        inline_roots,
-        text_offsets,
-        ..
-    } = layout;
-    inline_roots.retain(|node, index| {
-        if gone(*index) {
-            text_offsets.remove(node);
+    let dead_count = dead.iter().fold(0_usize, |acc, &d| acc + usize::from(d));
+    if dead_count * 4 < layout.principal.len() {
+        for (index, &is_dead) in dead.iter().enumerate() {
+            if !is_dead {
+                continue;
+            }
+            let element = layout.boxes[index].element;
+            if layout.principal.get(&element) == Some(&index) {
+                layout.principal.remove(&element);
+            }
+            for which in 0..3 {
+                if layout.generated.get(&(element, which)) == Some(&index) {
+                    layout.generated.remove(&(element, which));
+                }
+            }
+            layout.generated_text.remove(&index);
+            if layout.inline_roots.get(&element) == Some(&index) {
+                layout.inline_roots.remove(&element);
+                layout.text_offsets.remove(&element);
+            }
         }
-        !gone(*index)
-    });
+    } else {
+        layout.principal.retain(|_, index| !gone(*index));
+        layout.generated.retain(|_, index| !gone(*index));
+        layout.generated_text.retain(|index, _| !gone(*index));
+        let DocumentLayout {
+            inline_roots,
+            text_offsets,
+            ..
+        } = layout;
+        inline_roots.retain(|node, index| {
+            if gone(*index) {
+                text_offsets.remove(node);
+            }
+            !gone(*index)
+        });
+    }
     for (index, _) in dead.iter().enumerate().filter(|&(_, &gone)| gone) {
         if !slots.contains(&index) {
             layout.boxes[index] = blank(layout.boxes[index].element, inert.clone());

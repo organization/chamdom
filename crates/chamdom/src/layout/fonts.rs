@@ -58,7 +58,9 @@ struct Face {
 pub(crate) struct TextContext {
     pub(crate) layout: LayoutContext<u32>,
     sets: Vec<Option<FontSet>>,
+    free_sets: Vec<u32>,
     faces: Vec<Option<Face>>,
+    free_faces: Vec<u32>,
 }
 
 pub(crate) struct PrimaryMetrics {
@@ -164,11 +166,13 @@ fn build<'a>(setup: &FontSetup, faces: impl Iterator<Item = &'a Face>) -> FontCo
     }
 }
 
-fn vacant<T>(slots: &mut Vec<Option<T>>, value: T) -> u32 {
-    let index = slots.iter().position(Option::is_none).unwrap_or_else(|| {
+fn vacant<T>(slots: &mut Vec<Option<T>>, free: &mut Vec<u32>, value: T) -> u32 {
+    let index = if let Some(index) = free.pop() {
+        index as usize
+    } else {
         slots.push(None);
         slots.len() - 1
-    });
+    };
     slots[index] = Some(value);
     u32::try_from(index).unwrap_or(0)
 }
@@ -182,7 +186,9 @@ impl TextContext {
         Self {
             layout: LayoutContext::new(),
             sets: vec![Some(FontSet::new(FontSetup::default(), false))],
+            free_sets: Vec::new(),
             faces: Vec::new(),
+            free_faces: Vec::new(),
         }
     }
 
@@ -193,7 +199,11 @@ impl TextContext {
         });
         match found {
             Some(index) => u32::try_from(index).unwrap_or(0),
-            None => vacant(&mut self.sets, FontSet::new(setup, false)),
+            None => vacant(
+                &mut self.sets,
+                &mut self.free_sets,
+                FontSet::new(setup, false),
+            ),
         }
     }
 
@@ -230,12 +240,15 @@ impl TextContext {
             shared: false,
             system_fonts: false,
         });
-        register_face(&mut check, &face).then(|| vacant(&mut self.faces, face))
+        register_face(&mut check, &face)
+            .then(|| vacant(&mut self.faces, &mut self.free_faces, face))
     }
 
     pub(crate) fn release_face(&mut self, face: u32) {
-        if let Some(slot) = slot(&mut self.faces, face) {
-            *slot = None;
+        if let Some(slot) = slot(&mut self.faces, face)
+            && slot.take().is_some()
+        {
+            self.free_faces.push(face);
         }
     }
 
@@ -245,7 +258,11 @@ impl TextContext {
             .and_then(|index| self.sets.get(index)?.as_ref())
             .map(|set| set.setup.clone())
             .unwrap_or_default();
-        vacant(&mut self.sets, FontSet::new(setup, true))
+        vacant(
+            &mut self.sets,
+            &mut self.free_sets,
+            FontSet::new(setup, true),
+        )
     }
 
     fn derived(&mut self, set: u32) -> Option<&mut Option<FontSet>> {
@@ -265,8 +282,10 @@ impl TextContext {
     }
 
     pub(crate) fn release_set(&mut self, set: u32) {
-        if let Some(slot) = self.derived(set) {
-            *slot = None;
+        if let Some(slot) = self.derived(set)
+            && slot.take().is_some()
+        {
+            self.free_sets.push(set);
         }
     }
 }
