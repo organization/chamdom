@@ -8,6 +8,20 @@ A DOM implementation for Node.js written in Rust.
 
 > _chamdom_ (참돔) is Korean for red sea bream, and also a pun on "true DOM" (_cham_ = true).
 
+## Why chamdom
+
+jsdom and happy-dom skip layout and several browser APIs, so tests often rely on mocks or pass against behavior that does not match a real browser. chamdom runs a CSS engine, box layout, and browser observers directly in Node.js:
+
+| Area                     | jsdom / happy-dom                                                 | chamdom                                                                                  |
+| ------------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| CSS & computed styles    | Partial CSS parsing and inheritance; modern selectors often fail  | Stylo cascade, specificity, custom properties, container queries, and `getComputedStyle` |
+| Layout & geometry        | No layout; `getBoundingClientRect` and `offset*` return zeros     | Incremental box layout (block, flex, grid, inline, `contain`, intrinsic sizing)          |
+| Scrolling                | `scrollTop` / `scrollLeft` accept arbitrary values without layout | Clamps scroll offsets to actual scrollable overflow and supports scroll snapping         |
+| Animations & transitions | No Web Animations API; exit transitions are skipped               | CSS animations/transitions and `Element.prototype.getAnimations()`                       |
+| Observers                | Missing or no-op; usually stubbed in test setup                   | Layout-backed `ResizeObserver`, `IntersectionObserver`, and `MutationObserver`           |
+
+Tests migrated from jsdom may surface failures where they previously relied on missing browser behavior (such as scrolling non-overflowing elements, expecting synchronous animated unmounts, or omitting required stylesheets).
+
 ## Status and benchmarks
 
 As of 2026-12-15, 235,573 of 237,311 web platform test subtests pass across 9,501 test files (806 non-WebSocket files have failures, compared to 6,975 in jsdom).
