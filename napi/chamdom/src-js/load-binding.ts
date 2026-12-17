@@ -96,10 +96,10 @@ export const loadBinding = (): { binding: NativeBinding; target: BindingTarget }
     const names = triples();
     return find(
       names.map((triple) => `chamdom.${triple}.node`),
-      names.map((triple) => `chamdom-${triple}`),
+      names.map((triple) => `@chamdom/binding-${triple}`),
     );
   };
-  const wasi = (): NativeBinding | undefined => find(['chamdom.wasi.cjs'], ['chamdom-wasm32-wasi']);
+  const wasi = (): NativeBinding | undefined => find(['chamdom.wasi.cjs'], ['@chamdom/binding-wasm32-wasi']);
   const order: [BindingTarget, () => NativeBinding | undefined][] =
     process.env.NAPI_RS_FORCE_WASI === 'error'
       ? [['wasm32-wasi', wasi]]
@@ -119,6 +119,6 @@ export const loadBinding = (): { binding: NativeBinding; target: BindingTarget }
     }
   }
   throw new Error(
-    `chamdom could not load its native addon for ${triples().join(' or ')}. Install the matching chamdom-<platform> package, put chamdom.<platform>.node next to the bundle, or set NAPI_RS_NATIVE_LIBRARY_PATH.${failures.length > 0 ? ` Tried: ${failures.join('; ')}` : ''}`,
+    `chamdom could not load its native addon for ${triples().join(' or ')}. Install the matching @chamdom/binding-<platform> package, put chamdom.<platform>.node next to the bundle, or set NAPI_RS_NATIVE_LIBRARY_PATH.${failures.length > 0 ? ` Tried: ${failures.join('; ')}` : ''}`,
   );
 };

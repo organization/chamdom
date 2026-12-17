@@ -44,7 +44,13 @@ linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingCl
 
 ## Usage
 
-chamdom is not published to npm yet. Building from source requires Node.js 22.14 or later and the Rust toolchain listed in [rust-toolchain.toml](rust-toolchain.toml):
+```bash
+npm install chamdom
+```
+
+### Building from source
+
+Building from source requires Node.js 22.14 or later and the Rust toolchain listed in [rust-toolchain.toml](rust-toolchain.toml):
 
 ```bash
 pnpm install
@@ -96,7 +102,7 @@ console.log(dom.serialize()); // <html><head></head><body><p>Hi</p></body></html
 
 ### Bundling
 
-chamdom can be bundled with an application without marking it external. At runtime it looks for the native addon in `chamdom-<platform>` (resolved from the bundle, the entry script, or the working directory), as `chamdom.<platform>.node` next to the bundle, or at `NAPI_RS_NATIVE_LIBRARY_PATH`. `@chamdom/fonts-liberation` locates its font files the same way, and the `fonts` option also accepts raw font bytes when shipping without `node_modules`. Synchronous `XMLHttpRequest` runs in a worker thread from inline code so it does not depend on external worker files.
+chamdom can be bundled with an application without marking it external. At runtime it looks for the native addon in `@chamdom/binding-<platform>` (resolved from the bundle, the entry script, or the working directory), as `chamdom.<platform>.node` next to the bundle, or at `NAPI_RS_NATIVE_LIBRARY_PATH`. `@chamdom/fonts-liberation` locates its font files the same way, and the `fonts` option also accepts raw font bytes when shipping without `node_modules`. Synchronous `XMLHttpRequest` runs in a worker thread from inline code so it does not depend on external worker files.
 
 ## What it covers
 

@@ -1,8 +1,20 @@
 {
   "name": "jest-environment-chamdom",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Jest environment backed by chamdom",
+  "homepage": "https://github.com/organization/chamdom#readme",
+  "bugs": {
+    "url": "https://github.com/organization/chamdom/issues"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/organization/chamdom.git",
+    "directory": "packages/jest-environment-chamdom"
+  },
+  "files": [
+    "index.js"
+  ],
   "type": "module",
   "exports": {
     ".": "./index.js"

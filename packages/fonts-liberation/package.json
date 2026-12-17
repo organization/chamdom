@@ -1,8 +1,17 @@
 {
   "name": "@chamdom/fonts-liberation",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Liberation fonts for chamdom, with the metrics of Arial, Times New Roman and Courier New",
+  "homepage": "https://github.com/organization/chamdom#readme",
+  "bugs": {
+    "url": "https://github.com/organization/chamdom/issues"
+  },
   "license": "OFL-1.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/organization/chamdom.git",
+    "directory": "packages/fonts-liberation"
+  },
   "files": [
     "index.js",
     "index.d.ts",
@@ -16,5 +25,8 @@
       "default": "./index.js"
     },
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
