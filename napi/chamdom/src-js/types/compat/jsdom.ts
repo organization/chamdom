@@ -1,6 +1,7 @@
 import type { Socket } from 'node:net';
 
 import type { CookieJar, VirtualConsole } from '../../compat/jsdom';
+import type { FileUrlAccess } from '../realm';
 
 export type ResponseHeaders = Record<string, string | string[]>;
 
@@ -71,6 +72,7 @@ export interface ConstructorOptions {
   storageQuota?: number;
   runScripts?: 'dangerously' | 'outside-only';
   resources?: 'usable' | ResourceOptions;
+  allowFileUrls?: FileUrlAccess;
   virtualConsole?: VirtualConsole;
   cookieJar?: CookieJar;
   pretendToBeVisual?: boolean;

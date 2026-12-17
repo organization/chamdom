@@ -3,7 +3,7 @@ import type { WindowImpl } from '../../objects';
 import type { SerializedWithTransfer, WindowState } from '../common';
 import type { CookieStore, NetworkFetcher, ResourceFetcher, SocketOpener } from '../network';
 import type { ResourceLoader } from './loader';
-import type { CSSError, FontOptions, Realm } from './realm';
+import type { CSSError, FileUrlAccess, FontOptions, Realm } from './realm';
 
 export interface WindowOptions {
   url?: string;
@@ -22,6 +22,7 @@ export interface WindowOptions {
   fetchNetwork?: NetworkFetcher;
   openSocket?: SocketOpener;
   loadSubresources?: boolean;
+  allowFileUrls?: FileUrlAccess;
   storageQuota?: number;
   visual?: boolean;
   contentType?: string;

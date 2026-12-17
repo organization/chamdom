@@ -1,7 +1,7 @@
 import type { LegacyFakeTimers, ModernFakeTimers } from '@jest/fake-timers';
 import type { installCommonGlobals } from 'jest-util';
 
-import type { FontOptions } from '../realm';
+import type { FileUrlAccess, FontOptions } from '../realm';
 
 export interface EnvironmentOptions {
   url?: string;
@@ -10,6 +10,7 @@ export interface EnvironmentOptions {
   width?: number;
   height?: number;
   fonts?: FontOptions;
+  allowFileUrls?: FileUrlAccess;
 }
 
 export type JestProjectConfig = ConstructorParameters<typeof ModernFakeTimers>[0]['config'];

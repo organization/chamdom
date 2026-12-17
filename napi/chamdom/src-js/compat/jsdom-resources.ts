@@ -3,9 +3,9 @@ import { createReadStream } from 'node:fs';
 import type { Socket } from 'node:net';
 import { Readable, type Transform } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { fileURLToPath } from 'node:url';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
+import { resolveAllowedFilePathSync } from '../file-url';
 import { decodeDataUrl } from '../impl/fetch';
 import { BAD_PORTS, requestCookies, storeCookies } from '../redirects';
 import { abortReason, getProperty, isCallable, isRecord } from '../schemas';
@@ -20,6 +20,7 @@ import type {
   ResponseHeaders,
 } from '../types/compat';
 import type { CookieStore, RequestBody, ResourceFetcher, SocketResponse, StreamedResource } from '../types/network';
+import type { FileUrlAccess } from '../types/realm';
 
 const DECODERS: Record<string, () => Transform> = {
   gzip: createGunzip,
@@ -337,6 +338,8 @@ export const createDispatch = (
   dispatcher: Dispatcher | undefined,
   userAgent: string,
   interceptors: Interceptor[],
+  allowFileUrls?: FileUrlAccess,
+  documentUrl?: (element: object | null) => string | undefined,
 ): Dispatch => {
   let base = dispatcher;
   const hop = [...interceptors, decompress].reduceRight<Dispatch>(
@@ -366,7 +369,12 @@ export const createDispatch = (
       }
       sendStream(handler, Readable.from([data.bytes]), 200, 'OK', { 'content-type': data.type });
     } else if (url.protocol === 'file:') {
-      sendStream(handler, createReadStream(fileURLToPath(url)), 200, 'OK', {});
+      const path = resolveAllowedFilePathSync(url, allowFileUrls, documentUrl?.(options.opaque?.element ?? null));
+      if (path === null) {
+        handler.onResponseError?.(null, new TypeError(`Blocked file: URL: ${url.href}`));
+        return false;
+      }
+      sendStream(handler, createReadStream(path), 200, 'OK', {});
     } else if (url.protocol === 'blob:') {
       const blob = resolveObjectURL(url.href);
       if (blob === undefined) {

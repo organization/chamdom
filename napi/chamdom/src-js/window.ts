@@ -374,6 +374,7 @@ const openWindow = (
   R.fetchNetwork = options.fetchNetwork;
   R.openSocket = options.openSocket;
   R.loadSubresources = options.loadSubresources !== false;
+  R.allowFileUrls = options.allowFileUrls;
   R.storageQuota = options.storageQuota ?? 5_000_000;
   R.visual = options.visual !== false;
   R.cookies = options.cookies ?? createCookieStore();
@@ -500,6 +501,7 @@ const INHERITED = [
   'fetchNetwork',
   'openSocket',
   'loadSubresources',
+  'allowFileUrls',
   'storageQuota',
   'onError',
   'onCSSError',

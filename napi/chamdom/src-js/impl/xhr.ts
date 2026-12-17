@@ -1,8 +1,8 @@
 import { Buffer, Blob as HostBlob } from 'node:buffer';
 import { readFile, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { domException } from '../errors';
+import { resolveAllowedFilePath, resolveAllowedFilePathSync } from '../file-url';
 import { IFACE } from '../generated/ids';
 import { documentOrigin } from '../loader';
 import { NodeField, NodeType, binding, isXMLDocument, read } from '../native';
@@ -10,7 +10,7 @@ import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects';
 import { Platform, bufferKind, create } from '../platform';
 import { decode } from '../encoding';
 import { nodeId } from '../wrap';
-import { baseURL, documentState } from './document';
+import { baseURL, documentState, originOf } from './document';
 import { contentTypeOf, decodeDataUrl, fetchNetwork } from './fetch';
 import { createBlob, hostBlobOf, resolveObjectURL } from './file';
 import { fire, objectOf } from './events';
@@ -102,7 +102,18 @@ const notFound = (url: string): RawResponse => {
   return { status: 404, statusText: 'Not Found', url, headers: [], chunks: [], length: 0 };
 };
 
-const readLocal = (R: Realm, url: URL, read: (path: string) => Uint8Array | null): RawResponse | null => {
+const fileDocumentUrl = (R: Realm): string | undefined => {
+  if (R.document === 0) {
+    return undefined;
+  }
+  const state = documentState(R.document);
+  if (state.sandbox !== undefined && !state.sandbox.includes('allow-same-origin')) {
+    return undefined;
+  }
+  return originOf(R.document);
+};
+
+const readLocal = (R: Realm, url: URL): RawResponse | null => {
   if (url.protocol === 'data:') {
     const decoded = decodeDataUrl(url.href);
     return decoded === null ? null : localResponse(url.href, [['content-type', decoded.type]], decoded.bytes);
@@ -112,10 +123,6 @@ const readLocal = (R: Realm, url: URL, read: (path: string) => Uint8Array | null
   if (R.loadBinary !== undefined) {
     const bytes = R.loadBinary(url.href);
     return bytes === null ? notFound(url.href) : localResponse(url.href, headers, bytes);
-  }
-  if (url.protocol === 'file:') {
-    const bytes = read(fileURLToPath(url));
-    return bytes === null ? null : localResponse(url.href, headers, bytes);
   }
   return null;
 };
@@ -151,15 +158,18 @@ const load = async (R: Realm, request: Request, signal: AbortSignal): Promise<Ra
     return localResponse(url.href, [['content-type', blob.type]], new Uint8Array(await blob.arrayBuffer()));
   }
   if (!isNetwork(R, url)) {
-    return new Promise((resolve) => {
-      if (url.protocol === 'file:' && R.loadBinary === undefined) {
-        readFile(fileURLToPath(url), (error, bytes) => {
-          resolve(error === null ? readLocal(R, url, () => bytes) : null);
-        });
-      } else {
-        resolve(readLocal(R, url, () => null));
+    if (url.protocol === 'file:' && R.loadBinary === undefined) {
+      const path = await resolveAllowedFilePath(url, R.allowFileUrls, fileDocumentUrl(R));
+      if (path === null) {
+        return null;
       }
-    });
+      return new Promise((resolve) => {
+        readFile(path, (error, bytes) => {
+          resolve(error === null ? localResponse(url.href, [], bytes) : null);
+        });
+      });
+    }
+    return readLocal(R, url);
   }
   const result = await fetchNetwork(R, url.href, networkRequest(request), signal);
   return result === null ? null : networkResponse(result, request);
@@ -263,13 +273,18 @@ const fetchHopSync = (R: Realm, url: string, hop: ResourceRequest): StreamedReso
 const loadSync = (R: Realm, request: Request): RawResponse | null => {
   const { url } = request;
   if (!isNetwork(R, url)) {
-    return readLocal(R, url, (path) => {
+    if (url.protocol === 'file:' && R.loadBinary === undefined) {
+      const path = resolveAllowedFilePathSync(url, R.allowFileUrls, fileDocumentUrl(R));
+      if (path === null) {
+        return null;
+      }
       try {
-        return readFileSync(path);
+        return localResponse(url.href, [], readFileSync(path));
       } catch {
         return null;
       }
-    });
+    }
+    return readLocal(R, url);
   }
   const steps = fetchSteps(url.href, networkRequest(request), documentOrigin(R.document));
   let step: IteratorResult<FetchStep, StreamedResource | null>;

@@ -132,6 +132,7 @@ export const createRealm = (isolated: boolean): Realm => {
     openSocket: undefined,
     requests: new AbortController(),
     loadSubresources: true,
+    allowFileUrls: undefined,
     storageQuota: 5_000_000,
     visual: true,
     cookies: undefined,
