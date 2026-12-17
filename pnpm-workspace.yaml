@@ -1,6 +1,5 @@
 packages:
   - napi/*
-  - napi/*/npm/*
   - packages/*
   - bench
   - wpt

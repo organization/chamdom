@@ -354,32 +354,6 @@ importers:
         specifier: 'catalog:'
         version: 24.5.0
 
-  napi/chamdom/npm/darwin-arm64: {}
-
-  napi/chamdom/npm/darwin-x64: {}
-
-  napi/chamdom/npm/linux-arm64-gnu: {}
-
-  napi/chamdom/npm/linux-arm64-musl: {}
-
-  napi/chamdom/npm/linux-x64-gnu: {}
-
-  napi/chamdom/npm/linux-x64-musl: {}
-
-  napi/chamdom/npm/wasm32-wasi:
-    dependencies:
-      '@emnapi/core':
-        specifier: 2.0.0-beta.2
-        version: 2.0.0-beta.2
-      '@emnapi/runtime':
-        specifier: 2.0.0-beta.2
-        version: 2.0.0-beta.2
-      '@napi-rs/wasm-runtime':
-        specifier: ~1.2.6
-        version: 1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)
-
-  napi/chamdom/npm/win32-x64-msvc: {}
-
   packages/fonts-liberation: {}
 
   packages/jest-environment-chamdom:
