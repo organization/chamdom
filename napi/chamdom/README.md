@@ -2,19 +2,11 @@
 
 # chamdom
 
-A DOM implementation for Node.js written in Rust, designed as a replacement for jsdom, happy-dom, and linkedom in Vitest and Jest test suites. The native addon also loads in Electron.
+[![npm](https://img.shields.io/npm/v/chamdom)](https://www.npmjs.com/package/chamdom)
+
+A DOM implementation for Node.js written in Rust.
 
 > _chamdom_ (참돔) is Korean for red sea bream, and also a pun on "true DOM" (_cham_ = true).
-
-chamdom connects to Node.js through Node-API (napi-rs). The node tree lives in Rust memory and is mapped into V8 as shared memory pages (`Uint32Array` views), so JavaScript reads tree links (`parentNode`, `firstChild`, `nextSibling`, `nodeType`) without calling into Rust. Writes and whole-tree operations call into Rust.
-
-| Subsystem                    | Engine / Crates                                           |
-| ---------------------------- | --------------------------------------------------------- |
-| HTML parsing                 | `html5ever`                                               |
-| Selectors and CSS cascade    | `Stylo`, `selectors` (from Servo and Firefox)             |
-| Layout and inline text       | `taffy` (block, flex, grid, emulated tables), `Parley`    |
-| Canvas 2D and image decoding | `vello_cpu`, `zune-png`, `zune-jpeg`, `gif`, `image-webp` |
-| WebSocket protocol           | `tungstenite` (over Node sockets)                         |
 
 ## Status and benchmarks
 
@@ -44,17 +36,10 @@ linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingCl
 
 ## Usage
 
+Requires Node.js 22.14 or later. Installing `chamdom` pulls in the matching prebuilt native addon via `@chamdom/binding-*` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`, glibc and musl), and Windows (`x64`). `@chamdom/binding-wasm32-wasi` is published separately as a WASI fallback.
+
 ```bash
 npm install chamdom
-```
-
-### Building from source
-
-Building from source requires Node.js 22.14 or later and the Rust toolchain listed in [rust-toolchain.toml](https://github.com/organization/chamdom/blob/main/rust-toolchain.toml):
-
-```bash
-pnpm install
-pnpm build
 ```
 
 ```js
@@ -75,7 +60,11 @@ closeWindow(window);
 
 ### Test environments
 
-With `vitest-environment-chamdom` installed:
+Install `vitest-environment-chamdom`:
+
+```bash
+npm install -D vitest-environment-chamdom
+```
 
 ```js
 // vitest.config.js
@@ -87,7 +76,7 @@ export default {
 };
 ```
 
-With `jest-environment-chamdom` installed, set `testEnvironment: 'chamdom'` and put options such as `url` directly in `testEnvironmentOptions`.
+For Jest, install `jest-environment-chamdom` (`npm install -D jest-environment-chamdom`), set `testEnvironment: 'chamdom'`, and put options such as `url` directly in `testEnvironmentOptions`.
 
 ### Compatibility modules
 
@@ -118,7 +107,7 @@ Design notes for each subsystem live in [docs/design](https://github.com/organiz
 Running scripts is not a security boundary. Page scripts run in a `node:vm` context and can reach Node.js (for instance through a function constructor). Only run pages you trust.
 
 - Text uses system fonts by default, so metrics differ across machines. `createWindow({ fonts })` accepts `system`, `faces`, and `generic` (and the Vitest and Jest environments take the same option). Using `@chamdom/fonts-liberation` with `fonts: { ...liberation, system: false }`, as the WPT runner does, keeps sizes identical across environments; characters missing from Liberation (such as CJK) draw as missing-glyph boxes.
-- Bun has not been tested. A `wasm32-wasi` fallback build exists and is described in [docs/design/wasm.md](https://github.com/organization/chamdom/blob/main/docs/design/wasm.md).
+- Bun has not been tested. A `wasm32-wasi` fallback package (`@chamdom/binding-wasm32-wasi`) is published separately and described in [docs/design/wasm.md](https://github.com/organization/chamdom/blob/main/docs/design/wasm.md).
 - Module scripts (`<script type=module>`) and dynamic `import()` require Node's `--experimental-vm-modules` flag; without it, module scripts do not run and `import()` rejects.
 - `:hover` and `:active` follow only trusted pointer input (sent by the WPT runner's WebDriver stand-in), not script-dispatched events such as those from `user-event`.
 - `WebSocket` offers no extensions (`permessage-deflate` compression is unavailable) and does not connect over HTTP/2.
@@ -126,6 +115,15 @@ Running scripts is not a security boundary. Page scripts run in a `node:vm` cont
 - Canvas filters referencing SVG filters with `url()` draw without a filter. Media elements produce no video frames or audio output; they read incoming bytes to fire `progress` and `stalled` and estimate `buffered` and `readyState` from the share of bytes received.
 - The window returned by `createWindow` only navigates within its own document; frames and windows opened by `window.open` navigate to other documents.
 - Anchor positioning does not handle multicolumn fragments, inline anchors, right-to-left or vertical viewport scrolling, or hiding boxes via `position-visibility`.
+
+## Building from source
+
+Building from source requires Node.js 22.14 or later and the Rust toolchain listed in [rust-toolchain.toml](https://github.com/organization/chamdom/blob/main/rust-toolchain.toml):
+
+```bash
+pnpm install
+pnpm build
+```
 
 ## License
 
