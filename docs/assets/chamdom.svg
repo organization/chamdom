@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-labelledby="chamdom-title">
+  <title id="chamdom-title">chamdom</title>
+  <defs>
+    <path
+      id="body-shape"
+      d="M 28 91
+         C 52 50, 114 34, 174 47
+         C 220 57, 245 92, 248 130
+         C 249 138, 247 145, 242 149
+         C 218 157, 176 164, 126 160
+         C 74 156, 46 138, 33 108
+         C 45 112, 57 109, 63 102
+         C 49 101, 37 97, 28 91 Z"
+    />
+    <clipPath id="body-clip">
+      <use href="#body-shape" />
+    </clipPath>
+    <path
+      id="scale"
+      d="M -7 -4.5 Q 0 -1 7.5 -4 C 7 3.5 3.5 7 -0.5 7 C -4.5 7 -7.5 3 -7 -4.5 Z"
+    />
+  </defs>
+
+  <!-- Dorsal fin: light peach webbing + coral spines -->
+  <path
+    fill="#FFA192"
+    d="M 105 45
+       C 113 30, 125 22, 132 20
+       Q 129 29, 134 32
+       C 142 24, 150 22, 156 21
+       Q 152 30, 157 34
+       C 165 28, 172 27, 178 27
+       Q 173 35, 178 39
+       C 187 34, 193 34, 199 35
+       Q 193 43, 197 47
+       C 206 44, 212 45, 217 47
+       Q 210 54, 213 58
+       C 221 56, 227 58, 232 61
+       Q 224 67, 226 71
+       C 233 71, 238 74, 242 77
+       Q 232 81, 233 85
+       C 240 87, 244 90, 247 94
+       L 225 97 L 105 45 Z"
+  />
+  <path
+    fill="#F85A4E"
+    d="M 102 46 C 112 32, 122 25, 132 20 C 124 29, 121 37, 121 46 Z
+       M 127 42 C 137 31, 147 24, 156 21 C 147 30, 143 38, 143 45 Z
+       M 149 43 C 160 34, 169 29, 178 27 C 169 35, 164 42, 163 49 Z
+       M 170 47 C 180 39, 190 36, 199 35 C 189 42, 184 48, 182 54 Z
+       M 189 54 C 199 48, 208 47, 217 47 C 207 53, 202 58, 199 64 Z
+       M 206 64 C 216 60, 224 60, 232 61 C 221 65, 216 70, 214 75 Z
+       M 220 77 C 229 75, 236 75, 242 77 C 232 79, 227 83, 225 88 Z
+       M 231 90 C 238 90, 243 91, 247 94 C 239 95, 235 97, 232 101 Z"
+  />
+
+  <!-- Pelvic & anal fins -->
+  <path
+    fill="#F24F44"
+    d="M 86 146
+       C 84 166, 92 182, 108 190
+       C 105 174, 106 162, 113 152 Z"
+  />
+  <path
+    fill="#F24F44"
+    d="M 162 155
+       C 166 165, 171 170, 176 171
+       Q 179 166, 183 163
+       C 188 170, 194 173, 199 173
+       Q 201 167, 204 164
+       C 209 169, 214 169, 219 168
+       C 218 161, 219 156, 221 151 Z"
+  />
+
+  <!-- Body -->
+  <use href="#body-shape" fill="#F85A4E" />
+
+  <!-- Gill and belly clipped cleanly to body (belly sweeps over gill base) -->
+  <g clip-path="url(#body-clip)">
+    <path
+      fill="#C93B3B"
+      d="M 105 58
+         C 113 92, 95 122, 60 135
+         L 78 144
+         C 109 126, 121 90, 109 58
+         C 108 56, 106 56, 105 58 Z"
+    />
+    <path
+      fill="#FFA192"
+      d="M 28 114
+         C 56 138, 104 150, 158 150
+         C 196 150, 226 144, 250 132
+         L 250 176 L 26 176 Z"
+    />
+  </g>
+
+  <!-- Forked tail fin flowing smoothly from the peduncle -->
+  <path
+    fill="#C93B3B"
+    d="M 245 126
+       C 264 121, 281 111, 294 102
+       C 285 121, 279 136, 275 147
+       C 281 160, 289 175, 298 192
+       C 272 182, 252 167, 236 148
+       C 242 142, 246 135, 245 126 Z"
+  />
+
+  <!-- Scales -->
+  <g fill="#FFA192">
+    <!-- Row 1 (upper) -->
+    <use href="#scale" transform="translate(136, 67) rotate(-26)" />
+    <use href="#scale" transform="translate(157, 64) rotate(-18)" />
+    <use href="#scale" transform="translate(178, 66) rotate(-8)" />
+    <use href="#scale" transform="translate(199, 73) rotate(6)" />
+    <!-- Row 2 (middle) -->
+    <use href="#scale" transform="translate(131, 84) rotate(-24)" />
+    <use href="#scale" transform="translate(152, 82) rotate(-16)" />
+    <use href="#scale" transform="translate(173, 83) rotate(-6)" />
+    <use href="#scale" transform="translate(194, 89) rotate(8)" />
+    <!-- Row 3 (lower) -->
+    <use href="#scale" transform="translate(146, 100) rotate(-18)" />
+    <use href="#scale" transform="translate(167, 101) rotate(-8)" />
+    <use href="#scale" transform="translate(188, 105) rotate(6)" />
+  </g>
+
+  <!-- Pectoral fin -->
+  <path
+    fill="#FFA192"
+    d="M 109 116
+       C 127 112, 145 117, 158 129
+       C 141 134, 123 130, 109 116 Z"
+  />
+
+  <!-- Eye -->
+  <circle cx="75" cy="83" r="10.5" fill="#FFFFFF" />
+  <circle cx="75" cy="83" r="6" fill="#1C1C1E" />
+</svg>

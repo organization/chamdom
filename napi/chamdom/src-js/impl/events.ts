@@ -1,65 +1,55 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
-import { domException, typeError } from '../errors.ts'
-import { DOCUMENT_NODE, ELEMENT_NODE, KIND, PARENT, elementLocalName, isHTMLElement, read } from '../native.ts'
-import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
-import { Platform, create, proxyOf, proxyRealms, realmsByPrototype } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
-import { bodyOf, documentState } from './document.ts'
-import { getAttributeValue } from './element.ts'
-import { hooks } from './hooks.ts'
-import { now } from './rendering.ts'
-import { isShadowIncludingInclusiveAncestor, isShadowRootId, retarget as retargetNode, rootOf } from './tree.ts'
+import { ATTRIBUTES, END, IFACE } from '../generated/ids';
+import { domException, typeError } from '../errors';
+import { NodeField, NodeType, elementLocalName, isHTMLElement, read } from '../native';
+import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
+import { Platform, create, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
+import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap';
+import { bodyOf, documentState } from './document';
+import { getAttributeValue } from './element';
+import { hooks } from './hooks';
+import { now } from './rendering';
+import { isShadowIncludingInclusiveAncestor, isShadowRootId, retarget as retargetNode, rootOf } from './tree';
+import { applyCallable, getPrototypeOf, isCallable } from '../schemas';
+import type { AnyConstructor, Listener } from '../types/common';
+import type {
+  AbortControllerState,
+  AbortState,
+  EventHandlerEntry as Handler,
+  EventState,
+  PathEntry,
+} from '../types/dom';
+import type { Realm } from '../types/realm';
 
-export const NONE = 0
-export const CAPTURING_PHASE = 1
-export const AT_TARGET = 2
-export const BUBBLING_PHASE = 3
+export const EventPhase = {
+  NONE: 0,
+  CAPTURING_PHASE: 1,
+  AT_TARGET: 2,
+  BUBBLING_PHASE: 3,
+} as const;
 
-const STOP = 1
-const STOP_IMMEDIATE = 2
-const CANCELED = 4
-const PASSIVE = 8
-export const INITIALIZED = 16
-const DISPATCH = 32
-
-interface PathEntry {
-  invocationTarget: object
-  inShadowTree: boolean
-  shadowAdjustedTarget: object | null
-  relatedTarget: object | null
-  rootOfClosedTree: boolean
-  slotInClosedTree: boolean
-}
-
-export interface EventState {
-  type: string
-  init: Record<string, unknown>
-  target: object | null
-  relatedTarget: object | null
-  currentTarget: object | null
-  phase: number
-  flags: number
-  trusted: boolean
-  timeStamp: number
-  path: PathEntry[]
-  realm: Realm
-}
+export const EventFlag = {
+  STOP: 1,
+  STOP_IMMEDIATE: 2,
+  CANCELED: 4,
+  PASSIVE: 8,
+  INITIALIZED: 16,
+  DISPATCH: 32,
+} as const;
 
 export class EventImpl extends StateImpl<EventState> {}
 
-export const eventState = (event: Platform): EventState => StateImpl.state(event as EventImpl)
+export const eventState = (event: Platform): EventState => StateImpl.state(event as EventImpl);
 
-export function createEvent(
+export const createEvent = (
   R: Realm,
   iface: number,
   type: string,
   init: Record<string, unknown>,
-  newTarget?: Function,
+  newTarget?: AnyConstructor,
   trusted = false,
-): object {
+): object => {
   const state: EventState = {
     type,
     init,
@@ -67,81 +57,81 @@ export function createEvent(
     relatedTarget:
       ((iface === IFACE.InterestEvent ? init.source : init.relatedTarget) as object | null | undefined) ?? null,
     currentTarget: null,
-    phase: NONE,
-    flags: INITIALIZED,
+    phase: EventPhase.NONE,
+    flags: EventFlag.INITIALIZED,
     trusted,
     timeStamp: now(R),
     path: [],
     realm: R,
-  }
-  return create(R, iface, EventImpl, [state], newTarget)
-}
+  };
+  return create(R, iface, EventImpl, [state], newTarget);
+};
 
 const eventConstructor =
   (iface: number) =>
-  (R: Realm, newTarget: Function, type: string, init: Record<string, unknown>): object =>
-    createEvent(R, iface, type, init, newTarget)
+  (R: Realm, newTarget: AnyConstructor, type: string, init: Record<string, unknown>): object =>
+    createEvent(R, iface, type, init, newTarget);
 
 const listenerFlags = (
   options: unknown,
 ): { capture: boolean; passive: boolean | null; once: boolean; signal: unknown } => {
   if (typeof options === 'boolean') {
-    return { capture: options, passive: null, once: false, signal: null }
+    return { capture: options, passive: null, once: false, signal: null };
   }
   if (options === undefined || options === null) {
-    return { capture: false, passive: null, once: false, signal: null }
+    return { capture: false, passive: null, once: false, signal: null };
   }
-  const dictionary = options as Record<string, unknown>
+  const dictionary = options as Record<string, unknown>;
   return {
     capture: dictionary.capture === true,
     passive: dictionary.passive === undefined ? null : dictionary.passive === true,
     once: dictionary.once === true,
     signal: dictionary.signal ?? null,
-  }
-}
+  };
+};
 
 const defaultPassive = (target: EventTargetImpl, type: string): boolean => {
   if (type !== 'touchstart' && type !== 'touchmove' && type !== 'wheel' && type !== 'mousewheel') {
-    return false
+    return false;
   }
   if (target instanceof WindowImpl) {
-    return true
+    return true;
   }
   if (!NodeImpl.isNode(target)) {
-    return false
+    return false;
   }
-  const id = NodeImpl.id(target)
-  const kind = read(id, KIND) & 0xf
-  if (kind === DOCUMENT_NODE) {
-    return true
+  const id = NodeImpl.id(target);
+  const kind = read(id, NodeField.KIND) & 0xf;
+  if (kind === NodeType.DOCUMENT) {
+    return true;
   }
-  return hooks.isRootOrBody(id)
-}
+  return hooks.isRootOrBody(id);
+};
 
-export function addEventListener(
+export const addEventListener = (
   R: Realm,
   target: EventTargetImpl,
   type: string,
   callback: object | null,
   options: unknown,
-): void {
-  ensureAttributeHandler(R, target, type)
-  const flags = listenerFlags(options)
-  const signal = flags.signal === null ? null : (Platform.unwrap(flags.signal as object) as AbortSignalImpl)
+): void => {
+  ensureAttributeHandler(R, target, type);
+  const flags = listenerFlags(options);
+  const signal = flags.signal === null ? null : (Platform.unwrap(flags.signal as object) as AbortSignalImpl);
   if (signal !== null && abortState(signal).aborted) {
-    return
+    return;
   }
   if (callback === null) {
-    return
+    return;
   }
-  const listeners = EventTargetImpl.listeners(target)
-  let list = listeners.get(type)
+  const listeners = EventTargetImpl.listeners(target);
+  let list = listeners.get(type);
   if (list === undefined) {
-    list = []
-    listeners.set(type, list)
+    list = [];
+    listeners.set(type, list);
   }
   if (list.some((listener) => listener.callback === callback && listener.capture === flags.capture)) {
-    return
+    return;
   }
   const listener: Listener = {
     type,
@@ -150,145 +140,145 @@ export function addEventListener(
     passive: flags.passive ?? defaultPassive(target, type),
     once: flags.once,
     removed: false,
-  }
-  list.push(listener)
+  };
+  list.push(listener);
   if (signal !== null) {
-    const algorithm = (): void => removeListener(target, listener)
-    listenerAborts.set(listener, [signal, algorithm])
-    addAbortAlgorithm(signal, algorithm)
+    const algorithm = (): void => removeListener(target, listener);
+    listenerAborts.set(listener, [signal, algorithm]);
+    addAbortAlgorithm(signal, algorithm);
   }
   if (type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
-    holdDependent(target as AbortSignalImpl)
+    holdDependent(target as AbortSignalImpl);
   }
-}
+};
 
-const listenerAborts = new WeakMap<Listener, [AbortSignalImpl, () => void]>()
+const listenerAborts = new WeakMap<Listener, [AbortSignalImpl, () => void]>();
 
-function forgetListener(listener: Listener): void {
-  listener.removed = true
-  const abort = listenerAborts.get(listener)
+const forgetListener = (listener: Listener): void => {
+  listener.removed = true;
+  const abort = listenerAborts.get(listener);
   if (abort !== undefined) {
-    listenerAborts.delete(listener)
-    removeAbortAlgorithm(abort[0], abort[1])
+    listenerAborts.delete(listener);
+    removeAbortAlgorithm(abort[0], abort[1]);
   }
-}
+};
 
-export function removeListener(target: EventTargetImpl, listener: Listener): void {
-  forgetListener(listener)
-  const list = EventTargetImpl.peekListeners(target)?.get(listener.type)
+export const removeListener = (target: EventTargetImpl, listener: Listener): void => {
+  forgetListener(listener);
+  const list = EventTargetImpl.peekListeners(target)?.get(listener.type);
   if (list !== undefined) {
-    const index = list.indexOf(listener)
+    const index = list.indexOf(listener);
     if (index !== -1) {
-      list.splice(index, 1)
+      list.splice(index, 1);
     }
   }
   if (listener.type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
-    holdDependent(target as AbortSignalImpl)
+    holdDependent(target as AbortSignalImpl);
   }
-}
+};
 
-export function removeEventListener(
+export const removeEventListener = (
   target: EventTargetImpl,
   type: string,
   callback: object | null,
   options: unknown,
-): void {
+): void => {
   const capture =
     typeof options === 'boolean'
       ? options
-      : options !== null && typeof options === 'object' && (options as { capture?: boolean }).capture === true
-  const list = EventTargetImpl.peekListeners(target)?.get(type)
+      : options !== null && typeof options === 'object' && (options as { capture?: boolean }).capture === true;
+  const list = EventTargetImpl.peekListeners(target)?.get(type);
   if (list === undefined || callback === null) {
-    return
+    return;
   }
-  const listener = list.find((item) => item.callback === callback && item.capture === capture)
+  const listener = list.find((item) => item.callback === callback && item.capture === capture);
   if (listener !== undefined) {
-    removeListener(target, listener)
+    removeListener(target, listener);
   }
-}
+};
 
 export const objectOf = (target: EventTargetImpl): object =>
   NodeImpl.isNode(target)
     ? (peekWrapper(NodeImpl.id(target)) ?? proxyOf(target))
     : target instanceof WindowImpl
       ? windowObject(target)
-      : proxyOf(target)
+      : proxyOf(target);
 
 export const windowObject = (window: WindowImpl): object =>
-  (EventTargetStateImpl.state(window).global as object | undefined) ?? window
+  (EventTargetStateImpl.state(window).global as object | undefined) ?? window;
 
 const targetOf = (value: object): EventTargetImpl | null => {
-  const target = Platform.unwrap(value)
-  return target !== null && EventTargetImpl.isEventTarget(target) ? target : null
-}
+  const target = Platform.unwrap(value);
+  return target !== null && EventTargetImpl.isEventTarget(target) ? target : null;
+};
 
 const isNodeObject = (value: object | null): boolean => {
   if (value === null) {
-    return false
+    return false;
   }
-  const target = Platform.unwrap(value)
-  return target !== null && NodeImpl.isNode(target)
-}
+  const target = Platform.unwrap(value);
+  return target !== null && NodeImpl.isNode(target);
+};
 
-function parentOf(target: object, event: EventState): object | null {
-  const impl = Platform.unwrap(target)
+const parentOf = (target: object, event: EventState): object | null => {
+  const impl = Platform.unwrap(target);
   if (impl === null) {
-    return null
+    return null;
   }
   if (impl instanceof WindowImpl) {
-    return null
+    return null;
   }
   if (!NodeImpl.isNode(impl)) {
-    return null
+    return null;
   }
-  const id = NodeImpl.id(impl)
+  const id = NodeImpl.id(impl);
   if (id === 0) {
-    return null
+    return null;
   }
-  const slot = hooks.assignedSlot(id)
+  const slot = hooks.assignedSlot(id);
   if (slot !== 0) {
-    return wrap(slot)
+    return wrap(slot);
   }
-  const kind = read(id, KIND) & 0xf
-  if (kind === DOCUMENT_NODE) {
+  const kind = read(id, NodeField.KIND) & 0xf;
+  if (kind === NodeType.DOCUMENT) {
     if (event.type === 'load') {
-      return null
+      return null;
     }
-    const realm = realmOfNode(id)
-    return realm.document === id && realm.window !== undefined ? windowObject(realm.window) : null
+    const realm = realmOfNode(id);
+    return realm.document === id && realm.window !== undefined ? windowObject(realm.window) : null;
   }
   if (isShadowRootId(id)) {
-    const first = event.path[0]
-    const host = hooks.shadowHost(id)
+    const first = event.path[0];
+    const host = hooks.shadowHost(id);
     if (
       !event.init.composed &&
       first !== undefined &&
       isNodeObject(first.invocationTarget) &&
       rootOf(nodeId(first.invocationTarget)) === id
     ) {
-      return null
+      return null;
     }
-    return wrap(host)
+    return wrap(host);
   }
-  return wrap(read(id, PARENT))
-}
+  return wrap(read(id, NodeField.PARENT));
+};
 
-export function retarget(a: object | null, b: object | null): object | null {
-  const id = a === null ? 0 : nodeId(a)
-  return id === 0 ? a : wrap(retargetNode(id, b === null ? 0 : nodeId(b)))
-}
+export const retarget = (a: object | null, b: object | null): object | null => {
+  const id = a === null ? 0 : nodeId(a);
+  return id === 0 ? a : wrap(retargetNode(id, b === null ? 0 : nodeId(b)));
+};
 
 const inShadowTree = (value: object): boolean =>
-  isNodeObject(value) && hooks.anyShadowRoots() && isShadowRootId(rootOf(nodeId(value)))
+  isNodeObject(value) && hooks.anyShadowRoots() && isShadowRootId(rootOf(nodeId(value)));
 
-function appendToPath(
+const appendToPath = (
   event: EventState,
   invocationTarget: object,
   shadowAdjustedTarget: object | null,
   relatedTarget: object | null,
   slotInClosedTree: boolean,
-): void {
-  const id = isNodeObject(invocationTarget) ? nodeId(invocationTarget) : 0
+): void => {
+  const id = isNodeObject(invocationTarget) ? nodeId(invocationTarget) : 0;
   event.path.push({
     invocationTarget,
     inShadowTree: id !== 0 && hooks.anyShadowRoots() && isShadowRootId(rootOf(id)),
@@ -296,55 +286,55 @@ function appendToPath(
     relatedTarget,
     rootOfClosedTree: id !== 0 && isShadowRootId(id) && hooks.shadowMode(id) === 'closed',
     slotInClosedTree,
-  })
-}
+  });
+};
 
 const hasActivationBehavior = (value: object): boolean =>
-  isNodeObject(value) && hooks.hasActivationBehavior(nodeId(value))
+  isNodeObject(value) && hooks.hasActivationBehavior(nodeId(value));
 
-const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick'])
+const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
 
 const isDisabledFormControl = (value: object): boolean =>
-  isNodeObject(value) && hooks.disabledFormControl(nodeId(value))
+  isNodeObject(value) && hooks.disabledFormControl(nodeId(value));
 
-export function dispatch(R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean {
-  const state = eventState(event)
-  state.flags |= DISPATCH
-  const targetOverride = legacyTargetOverride ? hooks.windowDocument(target) : target
-  let activationTarget: object | null = null
-  let relatedTarget = retarget(state.relatedTarget, target)
-  let clearTargets = false
-  const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event)
+export const dispatch = (R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean => {
+  const state = eventState(event);
+  state.flags |= EventFlag.DISPATCH;
+  const targetOverride = legacyTargetOverride ? hooks.windowDocument(target) : target;
+  let activationTarget: object | null = null;
+  let relatedTarget = retarget(state.relatedTarget, target);
+  let clearTargets = false;
+  const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event);
   if (
     (target !== relatedTarget || target === state.relatedTarget || Platform.iface(event) === IFACE.InterestEvent) &&
     !(stopAtDisabled && isDisabledFormControl(target))
   ) {
-    const isActivationEvent = state.type === 'click' && isMouseEvent(event)
+    const isActivationEvent = state.type === 'click' && isMouseEvent(event);
     if (isActivationEvent && hasActivationBehavior(target)) {
-      activationTarget = target
+      activationTarget = target;
     }
-    appendToPath(state, target, targetOverride, relatedTarget, false)
-    let slottable: object | null = isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null
-    let slotInClosedTree = false
-    let parent = parentOf(target, state)
-    let currentTarget = target
+    appendToPath(state, target, targetOverride, relatedTarget, false);
+    let slottable: object | null = isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null;
+    let slotInClosedTree = false;
+    let parent = parentOf(target, state);
+    let currentTarget = target;
     while (parent !== null) {
       if (stopAtDisabled && isDisabledFormControl(parent)) {
-        break
+        break;
       }
       if (slottable !== null) {
-        slottable = null
-        const parentId = isNodeObject(parent) ? nodeId(parent) : 0
-        const root = parentId === 0 ? 0 : rootOf(parentId)
+        slottable = null;
+        const parentId = isNodeObject(parent) ? nodeId(parent) : 0;
+        const root = parentId === 0 ? 0 : rootOf(parentId);
         if (root !== 0 && isShadowRootId(root) && hooks.shadowMode(root) === 'closed') {
-          slotInClosedTree = true
+          slotInClosedTree = true;
         }
       }
       if (isNodeObject(parent) && hooks.assignedSlot(nodeId(parent)) !== 0) {
-        slottable = parent
+        slottable = parent;
       }
-      relatedTarget = retarget(state.relatedTarget, parent)
-      const parentImpl = Platform.unwrap(parent)
+      relatedTarget = retarget(state.relatedTarget, parent);
+      const parentImpl = Platform.unwrap(parent);
       if (
         parentImpl instanceof WindowImpl ||
         (isNodeObject(parent) &&
@@ -353,355 +343,357 @@ export function dispatch(R: Realm, event: Platform, target: object, legacyTarget
             isShadowIncludingInclusiveAncestor(rootOf(nodeId(currentTarget)), nodeId(parent))))
       ) {
         if (isActivationEvent && state.init.bubbles && activationTarget === null && hasActivationBehavior(parent)) {
-          activationTarget = parent
+          activationTarget = parent;
         }
-        appendToPath(state, parent, null, relatedTarget, slotInClosedTree)
+        appendToPath(state, parent, null, relatedTarget, slotInClosedTree);
       } else if (parent === relatedTarget) {
-        parent = null
+        parent = null;
       } else {
-        currentTarget = parent
+        currentTarget = parent;
         if (isActivationEvent && activationTarget === null && hasActivationBehavior(currentTarget)) {
-          activationTarget = currentTarget
+          activationTarget = currentTarget;
         }
-        appendToPath(state, parent, currentTarget, relatedTarget, slotInClosedTree)
+        appendToPath(state, parent, currentTarget, relatedTarget, slotInClosedTree);
       }
       if (parent !== null) {
-        parent = parentOf(parent, state)
+        parent = parentOf(parent, state);
       }
-      slotInClosedTree = false
+      slotInClosedTree = false;
     }
-    let clearStruct: PathEntry | undefined
+    let clearStruct: PathEntry | undefined;
     for (let i = state.path.length - 1; i >= 0; i--) {
       if (state.path[i].shadowAdjustedTarget !== null) {
-        clearStruct = state.path[i]
-        break
+        clearStruct = state.path[i];
+        break;
       }
     }
     if (clearStruct !== undefined) {
       clearTargets =
         (clearStruct.shadowAdjustedTarget !== null && inShadowTree(clearStruct.shadowAdjustedTarget)) ||
-        (clearStruct.relatedTarget !== null && inShadowTree(clearStruct.relatedTarget))
+        (clearStruct.relatedTarget !== null && inShadowTree(clearStruct.relatedTarget));
     }
-    let preActivation: unknown
+    let preActivation: unknown;
     if (activationTarget !== null) {
-      preActivation = hooks.legacyPreActivation(R, nodeId(activationTarget), event)
+      preActivation = hooks.legacyPreActivation(R, nodeId(activationTarget), event);
     }
     const activationCandidates = isActivationEvent
       ? state.path
           .filter((entry) => state.init.bubbles || entry.shadowAdjustedTarget !== null)
           .map((entry) => entry.invocationTarget)
-      : []
+      : [];
     for (let i = state.path.length - 1; i >= 0; i--) {
-      const entry = state.path[i]
-      state.phase = entry.shadowAdjustedTarget !== null ? AT_TARGET : CAPTURING_PHASE
-      invoke(state, event, i, 'capturing')
+      const entry = state.path[i];
+      state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.CAPTURING_PHASE;
+      invoke(state, event, i, 'capturing');
     }
     for (let i = 0; i < state.path.length; i++) {
-      const entry = state.path[i]
+      const entry = state.path[i];
       if (entry.shadowAdjustedTarget !== null) {
-        state.phase = AT_TARGET
+        state.phase = EventPhase.AT_TARGET;
       } else {
         if (!state.init.bubbles) {
-          continue
+          continue;
         }
-        state.phase = BUBBLING_PHASE
+        state.phase = EventPhase.BUBBLING_PHASE;
       }
-      invoke(state, event, i, 'bubbling')
+      invoke(state, event, i, 'bubbling');
     }
-    state.phase = NONE
-    state.currentTarget = null
-    state.path = []
-    state.flags &= ~(DISPATCH | STOP | STOP_IMMEDIATE)
+    state.phase = EventPhase.NONE;
+    state.currentTarget = null;
+    state.path = [];
+    state.flags &= ~(EventFlag.DISPATCH | EventFlag.STOP | EventFlag.STOP_IMMEDIATE);
     if (clearTargets) {
-      state.target = null
-      state.relatedTarget = null
+      state.target = null;
+      state.relatedTarget = null;
     }
-    if ((state.flags & CANCELED) !== 0) {
+    if ((state.flags & EventFlag.CANCELED) !== 0) {
       if (activationTarget !== null) {
-        hooks.legacyCanceledActivation(R, nodeId(activationTarget), event, preActivation)
+        hooks.legacyCanceledActivation(R, nodeId(activationTarget), event, preActivation);
       }
     } else {
       for (const candidate of activationCandidates) {
         if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeId(candidate), event, target)) {
-          break
+          break;
         }
       }
     }
-    return (state.flags & CANCELED) === 0
+    return (state.flags & EventFlag.CANCELED) === 0;
   }
-  state.phase = NONE
-  state.currentTarget = null
-  state.path = []
-  state.flags &= ~(DISPATCH | STOP | STOP_IMMEDIATE)
-  return (state.flags & CANCELED) === 0
-}
+  state.phase = EventPhase.NONE;
+  state.currentTarget = null;
+  state.path = [];
+  state.flags &= ~(EventFlag.DISPATCH | EventFlag.STOP | EventFlag.STOP_IMMEDIATE);
+  return (state.flags & EventFlag.CANCELED) === 0;
+};
 
 const isMouseEvent = (event: Platform): boolean => {
-  const iface = Platform.iface(event)
-  return iface >= IFACE.MouseEvent && iface < END[IFACE.MouseEvent]
-}
+  const iface = Platform.iface(event);
+  return iface >= IFACE.MouseEvent && iface < END[IFACE.MouseEvent];
+};
 
-function invoke(state: EventState, event: Platform, index: number, phase: 'capturing' | 'bubbling'): void {
-  const entry = state.path[index]
+const invoke = (state: EventState, event: Platform, index: number, phase: 'capturing' | 'bubbling'): void => {
+  const entry = state.path[index];
   for (let i = index; i >= 0; i--) {
     if (state.path[i].shadowAdjustedTarget !== null) {
-      state.target = state.path[i].shadowAdjustedTarget
-      break
+      state.target = state.path[i].shadowAdjustedTarget;
+      break;
     }
   }
-  state.relatedTarget = entry.relatedTarget
-  if (state.flags & STOP) {
-    return
+  state.relatedTarget = entry.relatedTarget;
+  if (state.flags & EventFlag.STOP) {
+    return;
   }
-  state.currentTarget = entry.invocationTarget
-  const target = targetOf(entry.invocationTarget)
+  state.currentTarget = entry.invocationTarget;
+  const target = targetOf(entry.invocationTarget);
   if (target === null) {
-    return
+    return;
   }
   if (state.realm.runScripts) {
-    ensureAttributeHandler(state.realm, target, state.type)
+    ensureAttributeHandler(state.realm, target, state.type);
   }
-  const list = EventTargetImpl.peekListeners(target)?.get(state.type)
+  const list = EventTargetImpl.peekListeners(target)?.get(state.type);
   if (
     (list !== undefined &&
       list.length > 0 &&
       innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)) ||
     !state.trusted
   ) {
-    return
+    return;
   }
-  const legacy = LEGACY_TYPES[state.type]
+  const legacy = LEGACY_TYPES[state.type];
   if (legacy === undefined) {
-    return
+    return;
   }
   if (state.realm.runScripts) {
-    ensureAttributeHandler(state.realm, target, legacy)
+    ensureAttributeHandler(state.realm, target, legacy);
   }
-  const legacyList = EventTargetImpl.peekListeners(target)?.get(legacy)
+  const legacyList = EventTargetImpl.peekListeners(target)?.get(legacy);
   if (legacyList === undefined || legacyList.length === 0) {
-    return
+    return;
   }
-  const original = state.type
-  state.type = legacy
-  innerInvoke(state, event, target, [...legacyList], phase, entry.inShadowTree)
-  state.type = original
-}
+  const original = state.type;
+  state.type = legacy;
+  innerInvoke(state, event, target, [...legacyList], phase, entry.inShadowTree);
+  state.type = original;
+};
 
 const LEGACY_TYPES: Record<string, string> = {
   animationend: 'webkitAnimationEnd',
   animationiteration: 'webkitAnimationIteration',
   animationstart: 'webkitAnimationStart',
   transitionend: 'webkitTransitionEnd',
-}
+};
 
 const HANDLER_TYPES: Record<string, string> = {
   webkitanimationend: 'webkitAnimationEnd',
   webkitanimationiteration: 'webkitAnimationIteration',
   webkitanimationstart: 'webkitAnimationStart',
   webkittransitionend: 'webkitTransitionEnd',
-}
+};
 
-export function callbackRealm(callback: object): Realm | undefined {
-  const proxied = proxyRealms.get(callback)
+export const callbackRealm = (callback: object): Realm | undefined => {
+  const proxied = proxyRealms.get(callback);
   if (proxied !== undefined) {
-    return proxied
+    return proxied;
   }
   try {
-    for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
-      const realm = realmsByPrototype.get(proto as object)
+    for (let proto = getPrototypeOf(callback); proto !== null; proto = getPrototypeOf(proto)) {
+      const realm = realmsByPrototype.get(proto);
       if (realm !== undefined) {
-        return realm
+        return realm;
       }
     }
   } catch {
-    return undefined
+    return undefined;
   }
-  return undefined
-}
+  return undefined;
+};
 
-function inactiveWindow(realm: Realm | undefined): boolean {
+const inactiveWindow = (realm: Realm | undefined): boolean => {
   for (let current = realm; current?.window !== undefined; current = current.frame?.parent) {
     if (
       EventTargetStateImpl.state(current.window).closed ||
       (current.frame !== undefined && current.frame.parent.document !== ownerDocumentOf(current.frame.element))
     ) {
-      return true
+      return true;
     }
   }
-  return false
-}
+  return false;
+};
 
-export function fromInactiveWindow(callback: unknown): boolean {
+export const fromInactiveWindow = (callback: unknown): boolean => {
   if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
-    return false
+    return false;
   }
-  return inactiveWindow(callbackRealm(callback))
-}
+  return inactiveWindow(callbackRealm(callback));
+};
 
-function targetInInactiveWindow(target: object): boolean {
-  const impl = Platform.unwrap(target)
+const targetInInactiveWindow = (target: object): boolean => {
+  const impl = Platform.unwrap(target);
   if (impl === null || !NodeImpl.isNode(impl)) {
-    return inactiveWindow(callbackRealm(target))
+    return inactiveWindow(callbackRealm(target));
   }
-  const document = ownerDocumentOf(NodeImpl.id(impl))
-  const realm = realmOfNode(document)
-  return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm)
-}
+  const document = ownerDocumentOf(NodeImpl.id(impl));
+  const realm = realmOfNode(document);
+  return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm);
+};
 
-function listenerRealm(callback: object, fallback: Realm): Realm {
+const listenerRealm = (callback: object, fallback: Realm): Realm => {
   try {
-    return callbackRealm(callback) ?? fallback
+    return callbackRealm(callback) ?? fallback;
   } catch {
-    return fallback
+    return fallback;
   }
-}
+};
 
-function innerInvoke(
+const innerInvoke = (
   state: EventState,
   event: Platform,
   target: EventTargetImpl,
   listeners: Listener[],
   phase: 'capturing' | 'bubbling',
   invocationTargetInShadowTree: boolean,
-): boolean {
-  let found = false
-  const eventObject = proxyOf(event)
+): boolean => {
+  let found = false;
+  const eventObject = proxyOf(event);
   for (const listener of listeners) {
     if (listener.removed) {
-      continue
+      continue;
     }
-    found = true
+    found = true;
     if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
-      continue
+      continue;
     }
     if (listener.once) {
-      removeListener(target, listener)
+      removeListener(target, listener);
     }
     if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
-      continue
+      continue;
     }
-    const window = listenerRealm(listener.callback, state.realm).window
-    const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window)
-    const currentEvent = windowState?.currentEvent
+    const window = listenerRealm(listener.callback, state.realm).window;
+    const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window);
+    const currentEvent = windowState?.currentEvent;
     if (windowState !== undefined && !invocationTargetInShadowTree) {
-      windowState.currentEvent = eventObject
+      windowState.currentEvent = eventObject;
     }
     if (listener.passive) {
-      state.flags |= PASSIVE
+      state.flags |= EventFlag.PASSIVE;
     }
     try {
-      callUserObject(state.realm, listener.callback, 'handleEvent', state.currentTarget, [eventObject])
+      callUserObject(state.realm, listener.callback, 'handleEvent', state.currentTarget, [eventObject]);
     } catch (error) {
-      reportException(callbackRealm(listener.callback as object) ?? state.realm, error)
+      reportException(callbackRealm(listener.callback) ?? state.realm, error);
     }
-    state.flags &= ~PASSIVE
+    state.flags &= ~EventFlag.PASSIVE;
     if (windowState !== undefined) {
-      windowState.currentEvent = currentEvent
+      windowState.currentEvent = currentEvent;
     }
-    if (state.flags & STOP_IMMEDIATE) {
-      break
+    if (state.flags & EventFlag.STOP_IMMEDIATE) {
+      break;
     }
   }
-  return found
-}
+  return found;
+};
 
-const incumbents: Realm[] = []
-const incumbentJobs = new AsyncLocalStorage<Realm>()
+const incumbents: Realm[] = [];
+const incumbentJobs = new AsyncLocalStorage<Realm>();
 
-export function withIncumbent<T>(R: Realm | undefined, steps: () => T): T {
+export const withIncumbent = <T>(R: Realm | undefined, steps: () => T): T => {
   if (R === undefined) {
-    return steps()
+    return steps();
   }
-  incumbents.push(R)
+  incumbents.push(R);
   try {
-    return incumbentJobs.run(R, steps)
+    return incumbentJobs.run(R, steps);
   } finally {
-    incumbents.pop()
+    incumbents.pop();
   }
-}
+};
 
-export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? incumbentJobs.getStore() ?? fallback
+export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? incumbentJobs.getStore() ?? fallback;
 
-export function callUserObject(
+export const callUserObject = (
   R: Realm,
   callback: object,
   operation: string,
   thisArg: unknown,
   args: unknown[],
-): unknown {
-  const realm = callbackRealm(callback) ?? R
-  if (typeof callback === 'function') {
-    return withIncumbent(realm, () => realm.intrinsics.Reflect.apply(callback, thisArg, args))
+): unknown => {
+  const realm = callbackRealm(callback) ?? R;
+  if (isCallable(callback)) {
+    return withIncumbent(realm, (): unknown => realm.intrinsics.Reflect.apply(callback, thisArg, args));
   }
-  const method = realm.intrinsics.Reflect.get(callback, operation)
-  if (typeof method !== 'function') {
-    throw typeError(realm, `${operation} is not a function.`)
+  const method: unknown = realm.intrinsics.Reflect.get(callback, operation);
+  if (!isCallable(method)) {
+    throw typeError(realm, `${operation} is not a function.`);
   }
-  return withIncumbent(callbackRealm(method) ?? realm, () => realm.intrinsics.Reflect.apply(method, callback, args))
-}
+  return withIncumbent(callbackRealm(method) ?? realm, (): unknown =>
+    realm.intrinsics.Reflect.apply(method, callback, args),
+  );
+};
 
-export function reportException(R: Realm, error: unknown, muted = false): void {
-  hooks.reportException(R, error, muted)
-}
+export const reportException = (R: Realm, error: unknown, muted = false): void => {
+  hooks.reportException(R, error, muted);
+};
 
-const outstandingRejections = new WeakMap<Promise<unknown>, unknown>()
-let trackingRejections = false
+const outstandingRejections = new WeakMap<Promise<unknown>, unknown>();
+let trackingRejections = false;
 
-function rejectionRealm(promise: Promise<unknown>): Realm | undefined {
-  const R = callbackRealm(promise)
-  return R?.window !== undefined && !EventTargetStateImpl.state(R.window).closed ? R : undefined
-}
+const rejectionRealm = (promise: Promise<unknown>): Realm | undefined => {
+  const R = callbackRealm(promise);
+  return R?.window !== undefined && !EventTargetStateImpl.state(R.window).closed ? R : undefined;
+};
 
 const nodeThrowsOnUnhandled = (): boolean =>
   ![...process.execArgv, ...(process.env.NODE_OPTIONS ?? '').split(/\s+/)].some(
     (arg) => arg.startsWith('--unhandled-rejections') && arg !== '--unhandled-rejections=throw',
-  )
+  );
 
-export function trackRejections(): void {
+export const trackRejections = (): void => {
   if (trackingRejections) {
-    return
+    return;
   }
-  trackingRejections = true
+  trackingRejections = true;
   process.on('unhandledRejection', (reason, promise) => {
-    const R = rejectionRealm(promise)
+    const R = rejectionRealm(promise);
     if (R === undefined) {
       if (
         callbackRealm(promise)?.window === undefined &&
         process.listenerCount('unhandledRejection') === 1 &&
         nodeThrowsOnUnhandled()
       ) {
-        throw reason
+        throw reason;
       }
-      return
+      return;
     }
-    outstandingRejections.set(promise, reason)
-    const init = { cancelable: true, promise, reason }
+    outstandingRejections.set(promise, reason);
+    const init = { cancelable: true, promise, reason };
     if (fire(R, windowObject(R.window!), 'unhandledrejection', init, IFACE.PromiseRejectionEvent)) {
-      ;((R.global.console as Console | undefined) ?? console).error(reason)
+      ((R.global.console as Console | undefined) ?? console).error(reason);
     }
-  })
+  });
   process.on('rejectionHandled', (promise) => {
-    const R = rejectionRealm(promise)
+    const R = rejectionRealm(promise);
     if (R !== undefined && outstandingRejections.has(promise)) {
-      const reason = outstandingRejections.get(promise)
-      outstandingRejections.delete(promise)
+      const reason = outstandingRejections.get(promise);
+      outstandingRejections.delete(promise);
       hooks.setTimeout(
         R,
         () => fire(R, windowObject(R.window!), 'rejectionhandled', { promise, reason }, IFACE.PromiseRejectionEvent),
         0,
-      )
+      );
     }
-  })
-}
+  });
+};
 
-export function fire(
+export const fire = (
   R: Realm,
   target: object,
   type: string,
   init: Record<string, unknown> = {},
   iface: number = IFACE.Event,
   legacyTargetOverride = false,
-): boolean {
+): boolean => {
   const event = createEvent(
     R,
     iface,
@@ -709,14 +701,9 @@ export function fire(
     { bubbles: false, cancelable: false, composed: false, ...init },
     undefined,
     true,
-  )
-  return dispatch(R, Platform.unwrap(event)!, target, legacyTargetOverride)
-}
-
-interface Handler {
-  value: unknown
-  listener: Listener
-}
+  );
+  return dispatch(R, Platform.unwrap(event)!, target, legacyTargetOverride);
+};
 
 const WINDOW_REFLECTING = new Set([
   'afterprint',
@@ -743,192 +730,194 @@ const WINDOW_REFLECTING = new Set([
   'storage',
   'unhandledrejection',
   'unload',
-])
+]);
 
 class RawHandler {
-  readonly body: string
-  readonly element: number
-  readonly type: string
+  readonly body: string;
+  readonly element: number;
+  readonly type: string;
 
   constructor(body: string, element: number, type: string) {
-    this.body = body
-    this.element = element
-    this.type = type
+    this.body = body;
+    this.element = element;
+    this.type = type;
   }
 }
 
 const isBodyElement = (id: number): boolean =>
-  isHTMLElement(id) && (elementLocalName(id) === 'body' || elementLocalName(id) === 'frameset')
+  isHTMLElement(id) && (elementLocalName(id) === 'body' || elementLocalName(id) === 'frameset');
 
-function eventHandlerOwner(target: EventTargetImpl, type: string): EventTargetImpl {
+const eventHandlerOwner = (target: EventTargetImpl, type: string): EventTargetImpl => {
   if (!WINDOW_REFLECTING.has(type) || !NodeImpl.isNode(target)) {
-    return target
+    return target;
   }
-  const id = NodeImpl.id(target)
+  const id = NodeImpl.id(target);
   if (!isBodyElement(id)) {
-    return target
+    return target;
   }
-  const realm = realmOfNode(id)
-  return realm.window !== undefined && realm.document === ownerDocumentOf(id) ? realm.window : target
-}
+  const realm = realmOfNode(id);
+  return realm.window !== undefined && realm.document === ownerDocumentOf(id) ? realm.window : target;
+};
 
-function handlerElement(target: EventTargetImpl, type: string): number {
+const handlerElement = (target: EventTargetImpl, type: string): number => {
   if (target instanceof WindowImpl) {
-    const realm = EventTargetStateImpl.state(target).realm as Realm
-    return WINDOW_REFLECTING.has(type) && realm.document !== undefined ? bodyOf(realm.document) : 0
+    const realm = EventTargetStateImpl.state(target).realm;
+    return WINDOW_REFLECTING.has(type) && realm.document !== undefined ? bodyOf(realm.document) : 0;
   }
-  if (!NodeImpl.isNode(target) || (read(NodeImpl.id(target), KIND) & 0xf) !== ELEMENT_NODE) {
-    return 0
+  if (!NodeImpl.isNode(target) || (read(NodeImpl.id(target), NodeField.KIND) & 0xf) !== NodeType.ELEMENT) {
+    return 0;
   }
-  const id = NodeImpl.id(target)
-  return WINDOW_REFLECTING.has(type) && eventHandlerOwner(target, type) !== target ? 0 : id
-}
+  const id = NodeImpl.id(target);
+  return WINDOW_REFLECTING.has(type) && eventHandlerOwner(target, type) !== target ? 0 : id;
+};
 
-function scriptingEnabled(id: number): boolean {
-  const document = ownerDocumentOf(id)
-  return realmOfNode(id).runScripts && documentState(document).browsingContext
-}
+const scriptingEnabled = (id: number): boolean => {
+  const document = ownerDocumentOf(id);
+  return realmOfNode(id).runScripts && documentState(document).browsingContext;
+};
 
-function ensureAttributeHandler(R: Realm, target: EventTargetImpl, type: string): void {
+const ensureAttributeHandler = (R: Realm, target: EventTargetImpl, type: string): void => {
   if (EventTargetImpl.peekHandlers(target)?.has(type) === true) {
-    return
+    return;
   }
-  const element = handlerElement(target, type)
+  const element = handlerElement(target, type);
   if (element === 0 || !scriptingEnabled(element)) {
-    return
+    return;
   }
-  const body = getAttributeValue(element, `on${type.toLowerCase()}`)
+  const body = getAttributeValue(element, `on${type.toLowerCase()}`);
   if (body !== null) {
-    setHandlerValue(R, target, type, new RawHandler(body, element, type))
+    setHandlerValue(R, target, type, new RawHandler(body, element, type));
   }
-}
+};
 
-export function attributeHandlerChanged(R: Realm, id: number, type: string, value: string | null): void {
+export const attributeHandlerChanged = (R: Realm, id: number, type: string, value: string | null): void => {
   if (!scriptingEnabled(id)) {
-    return
+    return;
   }
-  const element = wrap(id) as Record<string, unknown>
+  const element = wrap(id) as Record<string, unknown>;
   if (!(`on${type}` in element)) {
-    return
+    return;
   }
   setEventHandler(
     R,
     Platform.unwrap(element) as EventTargetImpl,
     type,
     value === null ? null : new RawHandler(value, id, type),
-  )
-}
+  );
+};
 
-function compileHandler(R: Realm, raw: RawHandler, owner: EventTargetImpl): unknown {
-  const element = wrap(raw.element) as { form?: unknown }
-  const document = wrap(ownerDocumentOf(raw.element))
+const compileHandler = (R: Realm, raw: RawHandler, owner: EventTargetImpl): unknown => {
+  const element = wrap(raw.element) as { form?: unknown };
+  const document = wrap(ownerDocumentOf(raw.element));
   const parameters =
-    raw.type === 'error' && owner instanceof WindowImpl ? 'event, source, lineno, colno, error' : 'event'
+    raw.type === 'error' && owner instanceof WindowImpl ? 'event, source, lineno, colno, error' : 'event';
   try {
     const factory = realmOfNode(raw.element).evaluate(
       `(function (document, form, element) { with (document) with (form || {}) with (element) return function on${raw.type}(${parameters}) {\n${raw.body}\n} })`,
-    ) as (document: unknown, form: unknown, element: unknown) => unknown
-    return factory(document, element.form ?? null, element)
+    ) as (document: unknown, form: unknown, element: unknown) => unknown;
+    return factory(document, element.form ?? null, element);
   } catch (error) {
-    reportException(R, error)
-    return null
+    reportException(R, error);
+    return null;
   }
-}
+};
 
-export function eraseEventListeners(target: EventTargetImpl): void {
-  EventTargetImpl.peekHandlers(target)?.clear()
-  const listeners = EventTargetImpl.peekListeners(target)
+export const eraseEventListeners = (target: EventTargetImpl): void => {
+  EventTargetImpl.peekHandlers(target)?.clear();
+  const listeners = EventTargetImpl.peekListeners(target);
   for (const list of listeners?.values() ?? []) {
     for (const listener of list) {
-      forgetListener(listener)
+      forgetListener(listener);
     }
   }
-  listeners?.clear()
-}
+  listeners?.clear();
+};
 
-export function getEventHandler(R: Realm, target: EventTargetImpl, name: string): unknown {
-  const type = HANDLER_TYPES[name] ?? name
-  const owner = eventHandlerOwner(target, type)
-  ensureAttributeHandler(R, owner, type)
-  const handler = EventTargetImpl.peekHandlers(owner)?.get(type)
+export const getEventHandler = (R: Realm, target: EventTargetImpl, name: string): unknown => {
+  const type = HANDLER_TYPES[name] ?? name;
+  const owner = eventHandlerOwner(target, type);
+  ensureAttributeHandler(R, owner, type);
+  const handler = EventTargetImpl.peekHandlers(owner)?.get(type);
   if (handler?.value instanceof RawHandler) {
-    handler.value = compileHandler(R, handler.value, owner)
+    handler.value = compileHandler(R, handler.value, owner);
   }
-  return handler?.value ?? null
-}
+  return handler?.value ?? null;
+};
 
-export function setEventHandler(R: Realm, target: EventTargetImpl, name: string, value: unknown): void {
-  const type = HANDLER_TYPES[name] ?? name
-  const owner = eventHandlerOwner(target, type)
-  ensureAttributeHandler(R, owner, type)
-  setHandlerValue(R, owner, type, value)
-}
+export const setEventHandler = (R: Realm, target: EventTargetImpl, name: string, value: unknown): void => {
+  const type = HANDLER_TYPES[name] ?? name;
+  const owner = eventHandlerOwner(target, type);
+  ensureAttributeHandler(R, owner, type);
+  setHandlerValue(R, owner, type, value);
+};
 
-function setHandlerValue(R: Realm, owner: EventTargetImpl, type: string, value: unknown): void {
-  const handlers = EventTargetImpl.handlers(owner)
-  const callable = typeof value === 'object' || typeof value === 'function' ? value : null
-  const existing = handlers.get(type) as Handler | undefined
+const setHandlerValue = (R: Realm, owner: EventTargetImpl, type: string, value: unknown): void => {
+  const handlers = EventTargetImpl.handlers(owner);
+  const callable = typeof value === 'object' || typeof value === 'function' ? value : null;
+  const existing = handlers.get(type);
   if (existing !== undefined) {
-    existing.value = callable
+    existing.value = callable;
     if (callable === null) {
-      removeListener(owner, existing.listener)
-      return
+      if (existing.listener !== undefined) {
+        removeListener(owner, existing.listener);
+      }
+      return;
     }
-    if (!existing.listener.removed) {
-      return
+    if (existing.listener !== undefined && !existing.listener.removed) {
+      return;
     }
   } else if (callable === null) {
-    return
+    return;
   }
-  const handler: Handler = existing ?? { value: callable, listener: undefined as unknown as Listener }
-  handlers.set(type, handler)
+  const handler: Handler = existing ?? { value: callable };
+  handlers.set(type, handler);
   const callback = function (this: unknown, event: unknown): unknown {
     if (handler.value instanceof RawHandler) {
-      handler.value = compileHandler(R, handler.value, owner)
+      handler.value = compileHandler(R, handler.value, owner);
     }
-    return runEventHandler(R, handler, this, event)
-  }
-  addEventListener(R, owner, type, callback, false)
-  handler.listener = EventTargetImpl.listeners(owner).get(type)!.at(-1)!
-  hooks.eventHandlerSet(owner, type)
-}
+    return runEventHandler(R, handler, this, event);
+  };
+  addEventListener(R, owner, type, callback, false);
+  handler.listener = EventTargetImpl.listeners(owner).get(type)!.at(-1)!;
+  hooks.eventHandlerSet(owner, type);
+};
 
-function runEventHandler(R: Realm, handler: Handler, thisArg: unknown, event: unknown): unknown {
-  const callback = handler.value
-  if (typeof callback !== 'function' || fromInactiveWindow(callback)) {
-    return undefined
+const runEventHandler = (R: Realm, handler: Handler, thisArg: unknown, event: unknown): unknown => {
+  const callback = handler.value;
+  if (!isCallable(callback) || fromInactiveWindow(callback)) {
+    return undefined;
   }
-  const state = eventState(Platform.unwrap(event as object)!)
-  const isErrorEvent = state.type === 'error' && Platform.iface(Platform.unwrap(event as object)!) === IFACE.ErrorEvent
-  let result: unknown
+  const state = eventState(Platform.unwrap(event as object)!);
+  const isErrorEvent = state.type === 'error' && Platform.iface(Platform.unwrap(event as object)!) === IFACE.ErrorEvent;
+  let result: unknown;
   if (isErrorEvent && thisArg !== null && Platform.unwrap(thisArg as object) instanceof WindowImpl) {
-    const init = state.init
+    const init = state.init;
     result = withIncumbent(callbackRealm(callback), () =>
-      Reflect.apply(callback, thisArg, [init.message, init.filename, init.lineno, init.colno, init.error]),
-    )
+      applyCallable(callback, thisArg, [init.message, init.filename, init.lineno, init.colno, init.error]),
+    );
     if (result === true) {
-      state.flags |= CANCELED
+      state.flags |= EventFlag.CANCELED;
     }
-    return undefined
+    return undefined;
   }
-  result = withIncumbent(callbackRealm(callback), () => Reflect.apply(callback, thisArg, [event]))
+  result = withIncumbent(callbackRealm(callback), () => applyCallable(callback, thisArg, [event]));
   if (state.type === 'beforeunload') {
     if (result !== undefined && result !== null && state.init.cancelable) {
-      state.flags |= CANCELED
+      state.flags |= EventFlag.CANCELED;
     }
   } else if (result === false) {
-    if (state.init.cancelable && (state.flags & PASSIVE) === 0) {
-      state.flags |= CANCELED
+    if (state.init.cancelable && (state.flags & EventFlag.PASSIVE) === 0) {
+      state.flags |= EventFlag.CANCELED;
     }
   }
-  return undefined
-}
+  return undefined;
+};
 
 const eventGetter = (name: string) => (_: Realm, self: Platform) => {
-  const state = eventState(self)
-  const value = state.init[name]
-  return value === undefined && !(state.trusted && Object.hasOwn(state.init, name)) ? null : value
-}
+  const state = eventState(self);
+  const value = state.init[name];
+  return value === undefined && !(state.trusted && Object.hasOwn(state.init, name)) ? null : value;
+};
 
 const EVENT_INTERFACES = [
   'Event',
@@ -968,7 +957,7 @@ const EVENT_INTERFACES = [
   'AnimationPlaybackEvent',
   'ClipboardEvent',
   'CloseEvent',
-] as const
+] as const;
 
 const Event = {
   construct: eventConstructor(IFACE.Event),
@@ -977,145 +966,145 @@ const Event = {
   get_srcElement: (_: Realm, self: Platform) => eventState(self).target,
   get_currentTarget: (_: Realm, self: Platform) => eventState(self).currentTarget,
   composedPath(_: Realm, self: Platform): object[] {
-    const state = eventState(self)
-    const path = state.path
-    const composedPath: object[] = []
+    const state = eventState(self);
+    const path = state.path;
+    const composedPath: object[] = [];
     if (path.length === 0) {
-      return composedPath
+      return composedPath;
     }
-    composedPath.push(state.currentTarget!)
-    let currentTargetIndex = 0
-    let currentTargetHiddenSubtreeLevel = 0
+    composedPath.push(state.currentTarget!);
+    let currentTargetIndex = 0;
+    let currentTargetHiddenSubtreeLevel = 0;
     for (let index = path.length - 1; index >= 0; index--) {
       if (path[index].rootOfClosedTree) {
-        currentTargetHiddenSubtreeLevel++
+        currentTargetHiddenSubtreeLevel++;
       }
       if (path[index].invocationTarget === state.currentTarget) {
-        currentTargetIndex = index
-        break
+        currentTargetIndex = index;
+        break;
       }
       if (path[index].slotInClosedTree) {
-        currentTargetHiddenSubtreeLevel--
+        currentTargetHiddenSubtreeLevel--;
       }
     }
-    let currentHiddenLevel = currentTargetHiddenSubtreeLevel
-    let maxHiddenLevel = currentTargetHiddenSubtreeLevel
+    let currentHiddenLevel = currentTargetHiddenSubtreeLevel;
+    let maxHiddenLevel = currentTargetHiddenSubtreeLevel;
     for (let index = currentTargetIndex - 1; index >= 0; index--) {
       if (path[index].rootOfClosedTree) {
-        currentHiddenLevel++
+        currentHiddenLevel++;
       }
       if (currentHiddenLevel <= maxHiddenLevel) {
-        composedPath.unshift(path[index].invocationTarget)
+        composedPath.unshift(path[index].invocationTarget);
       }
       if (path[index].slotInClosedTree) {
-        currentHiddenLevel--
+        currentHiddenLevel--;
         if (currentHiddenLevel < maxHiddenLevel) {
-          maxHiddenLevel = currentHiddenLevel
+          maxHiddenLevel = currentHiddenLevel;
         }
       }
     }
-    currentHiddenLevel = currentTargetHiddenSubtreeLevel
-    maxHiddenLevel = currentTargetHiddenSubtreeLevel
+    currentHiddenLevel = currentTargetHiddenSubtreeLevel;
+    maxHiddenLevel = currentTargetHiddenSubtreeLevel;
     for (let index = currentTargetIndex + 1; index < path.length; index++) {
       if (path[index].slotInClosedTree) {
-        currentHiddenLevel++
+        currentHiddenLevel++;
       }
       if (currentHiddenLevel <= maxHiddenLevel) {
-        composedPath.push(path[index].invocationTarget)
+        composedPath.push(path[index].invocationTarget);
       }
       if (path[index].rootOfClosedTree) {
-        currentHiddenLevel--
+        currentHiddenLevel--;
         if (currentHiddenLevel < maxHiddenLevel) {
-          maxHiddenLevel = currentHiddenLevel
+          maxHiddenLevel = currentHiddenLevel;
         }
       }
     }
-    return composedPath
+    return composedPath;
   },
   get_eventPhase: (_: Realm, self: Platform) => eventState(self).phase,
   stopPropagation(_: Realm, self: Platform): void {
-    eventState(self).flags |= STOP
+    eventState(self).flags |= EventFlag.STOP;
   },
-  get_cancelBubble: (_: Realm, self: Platform) => (eventState(self).flags & STOP) !== 0,
+  get_cancelBubble: (_: Realm, self: Platform) => (eventState(self).flags & EventFlag.STOP) !== 0,
   set_cancelBubble(_: Realm, self: Platform, value: boolean): void {
     if (value) {
-      eventState(self).flags |= STOP
+      eventState(self).flags |= EventFlag.STOP;
     }
   },
   stopImmediatePropagation(_: Realm, self: Platform): void {
-    eventState(self).flags |= STOP | STOP_IMMEDIATE
+    eventState(self).flags |= EventFlag.STOP | EventFlag.STOP_IMMEDIATE;
   },
   get_bubbles: (_: Realm, self: Platform) => eventState(self).init.bubbles === true,
   get_cancelable: (_: Realm, self: Platform) => eventState(self).init.cancelable === true,
-  get_returnValue: (_: Realm, self: Platform) => (eventState(self).flags & CANCELED) === 0,
+  get_returnValue: (_: Realm, self: Platform) => (eventState(self).flags & EventFlag.CANCELED) === 0,
   set_returnValue(_: Realm, self: Platform, value: boolean): void {
     if (!value) {
-      setCanceled(eventState(self))
+      setCanceled(eventState(self));
     }
   },
   preventDefault(_: Realm, self: Platform): void {
-    setCanceled(eventState(self))
+    setCanceled(eventState(self));
   },
-  get_defaultPrevented: (_: Realm, self: Platform) => (eventState(self).flags & CANCELED) !== 0,
+  get_defaultPrevented: (_: Realm, self: Platform) => (eventState(self).flags & EventFlag.CANCELED) !== 0,
   get_composed: (_: Realm, self: Platform) => eventState(self).init.composed === true,
   get_isTrusted: (_: Realm, self: Platform) => eventState(self).trusted,
   get_timeStamp: (_: Realm, self: Platform) => eventState(self).timeStamp,
   initEvent(_: Realm, self: Platform, type: string, bubbles: boolean, cancelable: boolean): void {
-    const state = eventState(self)
-    if (state.flags & DISPATCH) {
-      return
+    const state = eventState(self);
+    if (state.flags & EventFlag.DISPATCH) {
+      return;
     }
-    initialize(state, type, bubbles, cancelable)
+    initialize(state, type, bubbles, cancelable);
   },
-}
+};
 
-function setCanceled(state: EventState): void {
-  if (state.init.cancelable && (state.flags & PASSIVE) === 0) {
-    state.flags |= CANCELED
+const setCanceled = (state: EventState): void => {
+  if (state.init.cancelable && (state.flags & EventFlag.PASSIVE) === 0) {
+    state.flags |= EventFlag.CANCELED;
   }
-}
+};
 
-function initialize(state: EventState, type: string, bubbles: boolean, cancelable: boolean): void {
-  state.flags = INITIALIZED
-  state.trusted = false
-  state.target = null
-  state.type = type
-  state.init.bubbles = bubbles
-  state.init.cancelable = cancelable
-}
+const initialize = (state: EventState, type: string, bubbles: boolean, cancelable: boolean): void => {
+  state.flags = EventFlag.INITIALIZED;
+  state.trusted = false;
+  state.target = null;
+  state.type = type;
+  state.init.bubbles = bubbles;
+  state.init.cancelable = cancelable;
+};
 
 const initializer =
   (...names: string[]) =>
   (_: Realm, self: Platform, type: string, ...values: unknown[]): void => {
-    const state = eventState(self)
-    if (state.flags & DISPATCH) {
-      return
+    const state = eventState(self);
+    if (state.flags & EventFlag.DISPATCH) {
+      return;
     }
-    initialize(state, type, values[0] === true, values[1] === true)
+    initialize(state, type, values[0] === true, values[1] === true);
     names.forEach((name, index) => {
-      state.init[name] = values[index + 2]
-    })
+      state.init[name] = values[index + 2];
+    });
     if ('relatedTarget' in state.init) {
-      state.relatedTarget = (state.init.relatedTarget as object | null) ?? null
+      state.relatedTarget = (state.init.relatedTarget as object | null) ?? null;
     }
-  }
+  };
 
-const ids = IFACE as Record<string, number>
+const ids = IFACE as Record<string, number>;
 
-function eventInterfaces(): Record<string, Record<string, unknown>> {
-  const result: Record<string, Record<string, unknown>> = { Event }
+const eventInterfaces = (): Record<string, Record<string, unknown>> => {
+  const result: Record<string, Record<string, unknown>> = { Event };
   for (const name of EVENT_INTERFACES) {
     if (name === 'Event' || ids[name] === undefined) {
-      continue
+      continue;
     }
-    const entry: Record<string, unknown> = { construct: eventConstructor(ids[name]) }
+    const entry: Record<string, unknown> = { construct: eventConstructor(ids[name]) };
     for (const attribute of ATTRIBUTES[name] ?? []) {
-      entry[`get_${attribute}`] = eventGetter(attribute)
+      entry[`get_${attribute}`] = eventGetter(attribute);
     }
-    result[name] = entry
+    result[name] = entry;
   }
-  result.UIEvent.initUIEvent = initializer('view', 'detail')
-  result.CustomEvent.initCustomEvent = initializer('detail')
+  result.UIEvent.initUIEvent = initializer('view', 'detail');
+  result.CustomEvent.initCustomEvent = initializer('detail');
   result.MouseEvent.initMouseEvent = initializer(
     'view',
     'detail',
@@ -1129,7 +1118,7 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
     'metaKey',
     'button',
     'relatedTarget',
-  )
+  );
   result.KeyboardEvent.initKeyboardEvent = initializer(
     'view',
     'key',
@@ -1138,88 +1127,88 @@ function eventInterfaces(): Record<string, Record<string, unknown>> {
     'altKey',
     'shiftKey',
     'metaKey',
-  )
-  result.CompositionEvent.initCompositionEvent = initializer('view', 'data')
-  result.MouseEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget
-  result.FocusEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget
+  );
+  result.CompositionEvent.initCompositionEvent = initializer('view', 'data');
+  result.MouseEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget;
+  result.FocusEvent.get_relatedTarget = (_: Realm, self: Platform) => eventState(self).relatedTarget;
   const source = (_: Realm, self: Platform): object | null => {
-    const state = eventState(self)
-    return retarget((state.init.source as object | null | undefined) ?? null, state.currentTarget)
-  }
-  result.ToggleEvent.get_source = source
-  result.CommandEvent.get_source = source
-  result.InterestEvent.get_source = source
+    const state = eventState(self);
+    return retarget((state.init.source as object | null | undefined) ?? null, state.currentTarget);
+  };
+  result.ToggleEvent.get_source = source;
+  result.CommandEvent.get_source = source;
+  result.InterestEvent.get_source = source;
   result.UIEvent.get_which = (_: Realm, self: Platform) => {
-    const init = eventState(self).init
+    const init = eventState(self).init;
     if ('keyCode' in init) {
-      return (init.keyCode as number) || (init.charCode as number) || 0
+      return (init.keyCode as number) || (init.charCode as number) || 0;
     }
     if ('button' in init) {
-      return (init.button as number) + 1
+      return (init.button as number) + 1;
     }
-    return 0
-  }
+    return 0;
+  };
   const modifier = (_: Realm, self: Platform, key: string): boolean => {
-    const init = eventState(self).init
+    const init = eventState(self).init;
     switch (key) {
       case 'Control':
-        return init.ctrlKey === true
+        return init.ctrlKey === true;
       case 'Shift':
-        return init.shiftKey === true
+        return init.shiftKey === true;
       case 'Alt':
-        return init.altKey === true
+        return init.altKey === true;
       case 'Meta':
-        return init.metaKey === true
+        return init.metaKey === true;
       default:
-        return init[`modifier${key}`] === true
+        return init[`modifier${key}`] === true;
     }
-  }
-  result.MouseEvent.getModifierState = modifier
-  result.KeyboardEvent.getModifierState = modifier
-  result.MouseEvent.get_pageX = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0
-  result.MouseEvent.get_pageY = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
-  result.MouseEvent.get_x = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0
-  result.MouseEvent.get_y = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0
-  result.MouseEvent.get_movementX = (_: Realm, self: Platform) => (eventState(self).init.movementX as number) ?? 0
-  result.MouseEvent.get_movementY = (_: Realm, self: Platform) => (eventState(self).init.movementY as number) ?? 0
-  result.KeyboardEvent.get_charCode = (_: Realm, self: Platform) => (eventState(self).init.charCode as number) ?? 0
-  result.KeyboardEvent.get_keyCode = (_: Realm, self: Platform) => (eventState(self).init.keyCode as number) ?? 0
-  result.InputEvent.getTargetRanges = () => []
-  result.PointerEvent.getCoalescedEvents = () => []
-  result.PointerEvent.getPredictedEvents = () => []
-  result.DragEvent.get_dataTransfer = eventGetter('dataTransfer')
+  };
+  result.MouseEvent.getModifierState = modifier;
+  result.KeyboardEvent.getModifierState = modifier;
+  result.MouseEvent.get_pageX = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0;
+  result.MouseEvent.get_pageY = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0;
+  result.MouseEvent.get_x = (_: Realm, self: Platform) => (eventState(self).init.clientX as number) ?? 0;
+  result.MouseEvent.get_y = (_: Realm, self: Platform) => (eventState(self).init.clientY as number) ?? 0;
+  result.MouseEvent.get_movementX = (_: Realm, self: Platform) => (eventState(self).init.movementX as number) ?? 0;
+  result.MouseEvent.get_movementY = (_: Realm, self: Platform) => (eventState(self).init.movementY as number) ?? 0;
+  result.KeyboardEvent.get_charCode = (_: Realm, self: Platform) => (eventState(self).init.charCode as number) ?? 0;
+  result.KeyboardEvent.get_keyCode = (_: Realm, self: Platform) => (eventState(self).init.keyCode as number) ?? 0;
+  result.InputEvent.getTargetRanges = () => [];
+  result.PointerEvent.getCoalescedEvents = () => [];
+  result.PointerEvent.getPredictedEvents = () => [];
+  result.DragEvent.get_dataTransfer = eventGetter('dataTransfer');
   for (const name of ['touches', 'targetTouches', 'changedTouches']) {
-    result.TouchEvent[`get_${name}`] = (R: Realm, self: Platform) => touchList(R, self, name)
+    result.TouchEvent[`get_${name}`] = (R: Realm, self: Platform) => touchList(R, self, name);
   }
-  return result
-}
+  return result;
+};
 
 class TouchImpl extends StateImpl<Record<string, unknown>> {}
 class TouchListImpl extends StateImpl<{ touches: object[] }> {}
 
-const touchLists = new WeakMap<Platform, Map<string, object>>()
-const touchEvents = new WeakMap<object, Platform>()
+const touchLists = new WeakMap<Platform, Map<string, object>>();
+const touchEvents = new WeakMap<object, Platform>();
 
-function touchList(R: Realm, event: Platform, name: string): object {
-  let lists = touchLists.get(event)
+const touchList = (R: Realm, event: Platform, name: string): object => {
+  let lists = touchLists.get(event);
   if (lists === undefined) {
-    lists = new Map()
-    touchLists.set(event, lists)
+    lists = new Map();
+    touchLists.set(event, lists);
   }
-  let list = lists.get(name)
+  let list = lists.get(name);
   if (list === undefined) {
-    const touches = [...((eventState(event).init[name] as object[] | undefined) ?? [])]
+    const touches = [...((eventState(event).init[name] as object[] | undefined) ?? [])];
     for (const touch of touches) {
-      touchEvents.set(Platform.unwrap(touch) ?? touch, event)
+      touchEvents.set(Platform.unwrap(touch) ?? touch, event);
     }
-    list = create(R, IFACE.TouchList, TouchListImpl, [{ touches }])
-    lists.set(name, list)
+    list = create(R, IFACE.TouchList, TouchListImpl, [{ touches }]);
+    lists.set(name, list);
   }
-  return list
-}
+  return list;
+};
 
-const touchState = (self: Platform): Record<string, unknown> => StateImpl.state(self as TouchImpl)
-const touchListState = (self: Platform) => StateImpl.state(self as TouchListImpl)
+const touchState = (self: Platform): Record<string, unknown> => StateImpl.state(self as TouchImpl);
+const touchListState = (self: Platform) => StateImpl.state(self as TouchListImpl);
 
 const TOUCH_ATTRIBUTES = [
   'identifier',
@@ -1236,62 +1225,50 @@ const TOUCH_ATTRIBUTES = [
   'altitudeAngle',
   'azimuthAngle',
   'touchType',
-]
+];
 
 const Touch: Record<string, unknown> = {
-  construct: (R: Realm, newTarget: Function, init: Record<string, unknown>) =>
+  construct: (R: Realm, newTarget: AnyConstructor, init: Record<string, unknown>) =>
     create(R, IFACE.Touch, TouchImpl, [{ ...init }], newTarget),
   get_target(_: Realm, self: Platform): object {
-    const target = touchState(self).target as object
-    const event = touchEvents.get(self)
-    const current = event === undefined ? null : (eventState(event).currentTarget as object | null)
-    return current === null ? target : (retarget(target, current) ?? target)
+    const target = touchState(self).target as object;
+    const event = touchEvents.get(self);
+    const current = event === undefined ? null : eventState(event).currentTarget;
+    return current === null ? target : (retarget(target, current) ?? target);
   },
   ...Object.fromEntries(
     TOUCH_ATTRIBUTES.map((name) => [`get_${name}`, (_: Realm, self: Platform) => touchState(self)[name]]),
   ),
-}
+};
 
 const TouchList = {
   get_length: (_: Realm, self: Platform) => touchListState(self).touches.length,
   item: (_: Realm, self: Platform, index: number) => touchListState(self).touches[index] ?? null,
   indexedGetter: (_: Realm, self: Platform, index: number) => touchListState(self).touches[index] ?? null,
-}
+};
 
-const NON_BLOCKING_TYPES = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel'])
+const NON_BLOCKING_TYPES = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel']);
 
-export function dropCancelableIfPassive(event: Platform, target: object): void {
-  const state = eventState(event)
+export const dropCancelableIfPassive = (event: Platform, target: object): void => {
+  const state = eventState(event);
   if (!NON_BLOCKING_TYPES.has(state.type) || !state.init.cancelable) {
-    return
+    return;
   }
   for (let current: object | null = target; current !== null; current = parentOf(current, state)) {
-    const impl = targetOf(current)
-    const listeners = impl === null ? undefined : EventTargetImpl.peekListeners(impl)?.get(state.type)
+    const impl = targetOf(current);
+    const listeners = impl === null ? undefined : EventTargetImpl.peekListeners(impl)?.get(state.type);
     if (listeners?.some((listener) => !listener.passive && !listener.removed)) {
-      return
+      return;
     }
   }
-  state.init.cancelable = false
-}
-
-export interface AbortState {
-  aborted: boolean
-  reason: unknown
-  algorithms: (() => void)[]
-  dependent: boolean
-  sourceSignals: AbortSignalImpl[]
-  dependentSignals: Set<WeakRef<AbortSignalImpl>>
-  held: Set<AbortSignalImpl>
-  self?: WeakRef<AbortSignalImpl>
-  realm: Realm
-}
+  state.init.cancelable = false;
+};
 
 export class AbortSignalImpl extends EventTargetStateImpl<AbortState> {}
 
-export const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl)
+export const abortState = (signal: Platform): AbortState => EventTargetStateImpl.state(signal as AbortSignalImpl);
 
-export function createAbortSignal(R: Realm): AbortSignalImpl {
+export const createAbortSignal = (R: Realm): AbortSignalImpl => {
   const signal = create(R, IFACE.AbortSignal, AbortSignalImpl, [
     {
       aborted: false,
@@ -1303,134 +1280,138 @@ export function createAbortSignal(R: Realm): AbortSignalImpl {
       held: new Set(),
       realm: R,
     },
-  ])
-  return Platform.unwrap(signal) as AbortSignalImpl
-}
+  ]);
+  return Platform.unwrap(signal) as AbortSignalImpl;
+};
 
-export function addAbortAlgorithm(signal: AbortSignalImpl, algorithm: () => void): void {
-  abortState(signal).algorithms.push(algorithm)
-  holdDependent(signal)
-}
+export const addAbortAlgorithm = (signal: AbortSignalImpl, algorithm: () => void): void => {
+  abortState(signal).algorithms.push(algorithm);
+  holdDependent(signal);
+};
 
-export function removeAbortAlgorithm(signal: AbortSignalImpl, algorithm: () => void): void {
-  const algorithms = abortState(signal).algorithms
-  const index = algorithms.indexOf(algorithm)
+export const removeAbortAlgorithm = (signal: AbortSignalImpl, algorithm: () => void): void => {
+  const algorithms = abortState(signal).algorithms;
+  const index = algorithms.indexOf(algorithm);
   if (index !== -1) {
-    algorithms.splice(index, 1)
-    holdDependent(signal)
+    algorithms.splice(index, 1);
+    holdDependent(signal);
   }
-}
+};
 
-function holdDependent(signal: AbortSignalImpl): void {
-  const state = abortState(signal)
+const holdDependent = (signal: AbortSignalImpl): void => {
+  const state = abortState(signal);
   if (!state.dependent) {
-    return
+    return;
   }
   const active =
     !state.aborted &&
-    (state.algorithms.length > 0 || (EventTargetImpl.peekListeners(signal)?.get('abort')?.length ?? 0) > 0)
+    (state.algorithms.length > 0 || (EventTargetImpl.peekListeners(signal)?.get('abort')?.length ?? 0) > 0);
   for (const source of state.sourceSignals) {
     if (active) {
-      abortState(source).held.add(signal)
+      abortState(source).held.add(signal);
     } else {
-      abortState(source).held.delete(signal)
+      abortState(source).held.delete(signal);
     }
   }
-}
+};
 
-function forgetDependent(signal: AbortSignalImpl): void {
-  const state = abortState(signal)
+const forgetDependent = (signal: AbortSignalImpl): void => {
+  const state = abortState(signal);
   for (const source of state.sourceSignals) {
-    const sourceState = abortState(source)
-    sourceState.held.delete(signal)
-    sourceState.dependentSignals.delete(state.self!)
+    const sourceState = abortState(source);
+    sourceState.held.delete(signal);
+    sourceState.dependentSignals.delete(state.self!);
   }
-}
+};
 
 const dependents = new FinalizationRegistry<{ ref: WeakRef<AbortSignalImpl>; sources: WeakRef<AbortSignalImpl>[] }>(
   ({ ref, sources }) => {
     for (const source of sources) {
-      const signal = source.deref()
+      const signal = source.deref();
       if (signal !== undefined) {
-        abortState(signal).dependentSignals.delete(ref)
+        abortState(signal).dependentSignals.delete(ref);
       }
     }
   },
-)
+);
 
-export function signalAbort(R: Realm, signal: AbortSignalImpl, reason: unknown): void {
-  const state = abortState(signal)
+export const signalAbort = (R: Realm, signal: AbortSignalImpl, reason: unknown): void => {
+  const state = abortState(signal);
   if (state.aborted) {
-    return
+    return;
   }
-  state.aborted = true
-  state.reason = reason === undefined ? domException(R, 'AbortError', 'signal is aborted without reason') : reason
-  const dependentsToAbort: AbortSignalImpl[] = []
+  state.aborted = true;
+  state.reason = reason === undefined ? domException(R, 'AbortError', 'signal is aborted without reason') : reason;
+  const dependentsToAbort: AbortSignalImpl[] = [];
   for (const ref of state.dependentSignals) {
-    const dependent = ref.deref()
-    const dependentState = dependent === undefined ? undefined : abortState(dependent)
+    const dependent = ref.deref();
+    const dependentState = dependent === undefined ? undefined : abortState(dependent);
     if (dependentState !== undefined && !dependentState.aborted) {
-      dependentState.aborted = true
-      dependentState.reason = state.reason
-      dependentsToAbort.push(dependent!)
+      dependentState.aborted = true;
+      dependentState.reason = state.reason;
+      dependentsToAbort.push(dependent!);
     }
   }
-  state.dependentSignals.clear()
-  state.held.clear()
+  state.dependentSignals.clear();
+  state.held.clear();
   for (const dependent of dependentsToAbort) {
-    forgetDependent(dependent)
+    forgetDependent(dependent);
   }
-  runAbortSteps(R, signal)
+  runAbortSteps(R, signal);
   for (const dependent of dependentsToAbort) {
-    runAbortSteps(R, dependent)
+    runAbortSteps(R, dependent);
   }
-}
+};
 
-export function createDependentAbortSignal(R: Realm, sources: AbortSignalImpl[]): AbortSignalImpl {
-  const result = createAbortSignal(R)
-  const state = abortState(result)
-  const aborted = sources.find((signal) => abortState(signal).aborted)
+export const createDependentAbortSignal = (R: Realm, sources: AbortSignalImpl[]): AbortSignalImpl => {
+  const result = createAbortSignal(R);
+  const state = abortState(result);
+  const aborted = sources.find((signal) => abortState(signal).aborted);
   if (aborted !== undefined) {
-    state.aborted = true
-    state.reason = abortState(aborted).reason
-    return result
+    state.aborted = true;
+    state.reason = abortState(aborted).reason;
+    return result;
   }
-  state.dependent = true
-  state.self = new WeakRef(result)
+  state.dependent = true;
+  state.self = new WeakRef(result);
   for (const signal of sources) {
-    const signalState = abortState(signal)
-    const roots = signalState.dependent ? signalState.sourceSignals : [signal]
+    const signalState = abortState(signal);
+    const roots = signalState.dependent ? signalState.sourceSignals : [signal];
     for (const root of roots) {
       if (!state.sourceSignals.includes(root)) {
-        state.sourceSignals.push(root)
-        abortState(root).dependentSignals.add(state.self)
+        state.sourceSignals.push(root);
+        abortState(root).dependentSignals.add(state.self);
       }
     }
   }
-  dependents.register(result, { ref: state.self, sources: state.sourceSignals.map((source) => new WeakRef(source)) })
-  return result
-}
+  dependents.register(result, { ref: state.self, sources: state.sourceSignals.map((source) => new WeakRef(source)) });
+  return result;
+};
 
-function runAbortSteps(R: Realm, signal: AbortSignalImpl): void {
-  const state = abortState(signal)
+const runAbortSteps = (R: Realm, signal: AbortSignalImpl): void => {
+  const state = abortState(signal);
   for (const algorithm of state.algorithms.splice(0)) {
-    algorithm()
+    algorithm();
   }
-  fire(R, signal, 'abort')
-}
+  fire(R, signal, 'abort');
+};
 
 const AbortSignal = {
   static_abort(R: Realm, reason: unknown): object {
-    const signal = createAbortSignal(R)
-    const state = abortState(signal)
-    state.aborted = true
-    state.reason = reason === undefined ? domException(R, 'AbortError', 'signal is aborted without reason') : reason
-    return signal
+    const signal = createAbortSignal(R);
+    const state = abortState(signal);
+    state.aborted = true;
+    state.reason = reason === undefined ? domException(R, 'AbortError', 'signal is aborted without reason') : reason;
+    return signal;
   },
   static_timeout(R: Realm, milliseconds: number): object {
-    const signal = createAbortSignal(R)
-    hooks.setTimeout(R, () => signalAbort(R, signal, domException(R, 'TimeoutError', 'signal timed out')), milliseconds)
-    return signal
+    const signal = createAbortSignal(R);
+    hooks.setTimeout(
+      R,
+      () => signalAbort(R, signal, domException(R, 'TimeoutError', 'signal timed out')),
+      milliseconds,
+    );
+    return signal;
   },
   static_any: (R: Realm, signals: object[]): object =>
     createDependentAbortSignal(
@@ -1440,51 +1421,47 @@ const AbortSignal = {
   get_aborted: (_: Realm, self: Platform) => abortState(self).aborted,
   get_reason: (_: Realm, self: Platform) => abortState(self).reason,
   throwIfAborted(_: Realm, self: Platform): void {
-    const state = abortState(self)
+    const state = abortState(self);
     if (state.aborted) {
-      throw state.reason
+      throw state.reason;
     }
   },
-}
-
-interface AbortControllerState {
-  signal: AbortSignalImpl
-}
+};
 
 class AbortControllerImpl extends StateImpl<AbortControllerState> {}
 
 const AbortController = {
-  construct(R: Realm, newTarget: Function): object {
-    return create(R, IFACE.AbortController, AbortControllerImpl, [{ signal: createAbortSignal(R) }], newTarget)
+  construct(R: Realm, newTarget: AnyConstructor): object {
+    return create(R, IFACE.AbortController, AbortControllerImpl, [{ signal: createAbortSignal(R) }], newTarget);
   },
   get_signal: (_: Realm, self: Platform) => StateImpl.state(self as AbortControllerImpl).signal,
   abort(R: Realm, self: Platform, reason: unknown): void {
-    signalAbort(R, StateImpl.state(self as AbortControllerImpl).signal, reason)
+    signalAbort(R, StateImpl.state(self as AbortControllerImpl).signal, reason);
   },
-}
+};
 
 const EventTarget = {
-  construct(R: Realm, newTarget: Function): object {
-    return create(R, IFACE.EventTarget, EventTargetImpl, [], newTarget)
+  construct(R: Realm, newTarget: AnyConstructor): object {
+    return create(R, IFACE.EventTarget, EventTargetImpl, [], newTarget);
   },
   addEventListener(R: Realm, self: EventTargetImpl, type: string, callback: object | null, options: unknown): void {
-    addEventListener(R, self, type, callback, options)
+    addEventListener(R, self, type, callback, options);
   },
   removeEventListener(_: Realm, self: EventTargetImpl, type: string, callback: object | null, options: unknown): void {
-    removeEventListener(self, type, callback, options)
+    removeEventListener(self, type, callback, options);
   },
   dispatchEvent(R: Realm, self: EventTargetImpl, event: object): boolean {
-    const impl = Platform.unwrap(event)!
-    const state = eventState(impl)
-    if (state.flags & DISPATCH || (state.flags & INITIALIZED) === 0) {
-      throw domException(R, 'InvalidStateError', 'The event is already being dispatched or was not initialized.')
+    const impl = Platform.unwrap(event)!;
+    const state = eventState(impl);
+    if (state.flags & EventFlag.DISPATCH || (state.flags & EventFlag.INITIALIZED) === 0) {
+      throw domException(R, 'InvalidStateError', 'The event is already being dispatched or was not initialized.');
     }
-    state.trusted = false
-    return dispatch(R, impl, objectOf(self))
+    state.trusted = false;
+    return dispatch(R, impl, objectOf(self));
   },
   getEventHandler,
   setEventHandler,
-}
+};
 
 export const eventImplementations = (): Record<string, Record<string, unknown>> => ({
   ...eventInterfaces(),
@@ -1493,4 +1470,4 @@ export const eventImplementations = (): Record<string, Record<string, unknown>> 
   EventTarget,
   AbortSignal,
   AbortController,
-})
+});

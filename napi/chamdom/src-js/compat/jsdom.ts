@@ -1,95 +1,73 @@
-import { EventEmitter } from 'node:events'
-import { readFile } from 'node:fs/promises'
-import { extname, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { inspect } from 'node:util'
-import vm from 'node:vm'
+import { EventEmitter } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
+import vm from 'node:vm';
 
-import * as toughCookie from 'tough-cookie'
+import * as toughCookie from 'tough-cookie';
 
-import { documentState, syncDocumentBase } from '../impl/document.ts'
-import { toBytes } from '../encoding.ts'
-import {
-  type CookieStore,
-  type NetworkFetcher,
-  type RequestBody,
-  type ResourceFetcher,
-  fetchWithModes,
-  readBody,
-  resourceHeader,
-} from '../redirects.ts'
-import { binding, isXMLDocument } from '../native.ts'
-import {
-  createDispatch,
-  type Dispatch,
-  type Dispatcher,
-  dispatchFetcher,
-  hasHeader,
-  headerPairs,
-  type Interceptor,
-  requestInterceptor,
-  send,
-  upgrade,
-} from './jsdom-resources.ts'
-import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId } from '../wrap.ts'
-import { createWindow, type WindowOptions } from '../window.ts'
+import { documentState, syncDocumentBase } from '../impl/document';
+import { toBytes } from '../encoding';
+import { fetchWithModes, readBody, resourceHeader } from '../redirects';
+import { binding, isXMLDocument } from '../native';
+import { createDispatch, dispatchFetcher, hasHeader, headerPairs, send, upgrade } from './jsdom-resources';
+import { documentRealms, nodeId } from '../wrap';
+import { createWindow } from '../window';
+import { applyCallable, isCallable, nullRecord } from '../schemas';
+import type { ConstructorOptions, Dispatch, JSDOMError } from '../types/compat';
+import type { CookieStore, NetworkFetcher, RequestBody, ResourceFetcher } from '../types/network';
+import type { Realm, WindowOptions } from '../types/realm';
 
 export class CookieJar extends toughCookie.CookieJar {
   constructor(store?: toughCookie.Store | null, options?: toughCookie.CreateCookieJarOptions) {
-    super(store ?? undefined, { looseMode: true, ...options })
+    super(store ?? undefined, { looseMode: true, ...options });
   }
 }
 
-interface JSDOMError extends Error {
-  type: string
-  cause?: unknown
-  url?: string
-}
+const jsdomError = (type: string, message: string, extra: Record<string, unknown> = {}): JSDOMError => {
+  return Object.assign(new Error(message), { type, ...extra }) as JSDOMError;
+};
 
-function jsdomError(type: string, message: string, extra: Record<string, unknown> = {}): JSDOMError {
-  return Object.assign(new Error(message), { type, ...extra }) as JSDOMError
-}
-
-function uncaught(error: unknown): JSDOMError {
-  const value = error as Error | null | undefined
+const uncaught = (error: unknown): JSDOMError => {
+  const value = error as Error | null | undefined;
   const text =
-    value?.name && value.message !== undefined && value.stack ? `[${value.name}: ${value.message}]` : inspect(error)
-  return jsdomError('unhandled-exception', `Uncaught ${text}`, { cause: error })
-}
+    value?.name && value.message !== undefined && value.stack ? `[${value.name}: ${value.message}]` : inspect(error);
+  return jsdomError('unhandled-exception', `Uncaught ${text}`, { cause: error });
+};
 
 export class VirtualConsole extends EventEmitter {
   constructor() {
-    super()
-    this.on('error', () => {})
+    super();
+    this.on('error', () => {});
   }
 
   forwardTo(anyConsole: Console, { jsdomErrors }: { jsdomErrors?: 'none' | string[] } = {}): this {
     for (const method of Object.keys(anyConsole) as (keyof Console)[]) {
-      const value = anyConsole[method]
-      if (typeof value === 'function') {
-        this.on(method, (...args: unknown[]) => Reflect.apply(value, anyConsole, args))
+      const value = anyConsole[method];
+      if (isCallable(value)) {
+        this.on(method, (...args: unknown[]): unknown => applyCallable(value, anyConsole, args));
       }
     }
     const forward = (error: JSDOMError): void => {
       if (error.type === 'unhandled-exception') {
-        anyConsole.error((error.cause as Error | undefined)?.stack)
+        anyConsole.error((error.cause as Error | undefined)?.stack);
       } else {
-        anyConsole.error(error.message)
+        anyConsole.error(error.message);
       }
-    }
+    };
     if (jsdomErrors === undefined) {
-      this.on('jsdomError', forward)
+      this.on('jsdomError', forward);
     } else if (Array.isArray(jsdomErrors)) {
       this.on('jsdomError', (error: JSDOMError) => {
         if (jsdomErrors.includes(error.type)) {
-          forward(error)
+          forward(error);
         }
-      })
+      });
     } else if (jsdomErrors !== 'none') {
-      throw new TypeError('Invalid jsdomErrors option')
+      throw new TypeError('Invalid jsdomErrors option');
     }
-    return this
+    return this;
   }
 }
 
@@ -113,80 +91,74 @@ const CONSOLE_METHODS = [
   'timeLog',
   'trace',
   'warn',
-] as const
+] as const;
 
-function consoleFor(virtualConsole: VirtualConsole): Console {
-  const target: Record<string, unknown> = {}
+const consoleFor = (virtualConsole: VirtualConsole): Console => {
+  const target: Record<string, unknown> = {};
   for (const method of CONSOLE_METHODS) {
-    target[method] = (...args: unknown[]) => virtualConsole.emit(method, ...args)
+    target[method] = (...args: unknown[]) => virtualConsole.emit(method, ...args);
   }
-  return target as unknown as Console
-}
+  return target as unknown as Console;
+};
 
 const jarStore = (jar: CookieJar): CookieStore => ({
   get: (url, http) => jar.getCookieStringSync(url, { http: http === true }),
   set: (url, value, http) => {
     try {
-      jar.setCookieSync(value, url, { http: http === true, ignoreError: true })
+      jar.setCookieSync(value, url, { http: http === true, ignoreError: true });
     } catch {}
   },
-})
+});
 
-interface ResourceOptions {
-  userAgent?: string
-  dispatcher?: Dispatcher
-  interceptors?: Interceptor[]
-}
+const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`;
 
-const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`
-
-function resourceDispatch(resources: ConstructorOptions['resources']): Dispatch {
-  const options = resources === undefined || resources === 'usable' ? {} : resources
+const resourceDispatch = (resources: ConstructorOptions['resources']): Dispatch => {
+  const options = resources === undefined || resources === 'usable' ? {} : resources;
   if (typeof options !== 'object' || options === null) {
-    throw new TypeError('resources must be undefined, "usable", or an object')
+    throw new TypeError('resources must be undefined, "usable", or an object');
   }
-  return createDispatch(options.dispatcher, options.userAgent ?? DEFAULT_USER_AGENT, options.interceptors ?? [])
-}
+  return createDispatch(options.dispatcher, options.userAgent ?? DEFAULT_USER_AGENT, options.interceptors ?? []);
+};
 
-function resourceFetcher(
+const resourceFetcher = (
   dispatch: Dispatch,
   cookies: CookieStore,
   virtualConsole: VirtualConsole,
   referrer: () => string,
-): ResourceFetcher {
-  const fetcher = dispatchFetcher(dispatch, cookies)
+): ResourceFetcher => {
+  const fetcher = dispatchFetcher(dispatch, cookies);
   return async (url, element, signal, request) => {
-    const frame = element !== null && /^i?frame$/.test((element as Element).localName)
+    const frame = element !== null && /^i?frame$/.test((element as Element).localName);
     try {
-      const headers = { ...request.headers }
+      const headers = { ...request.headers };
       if (!hasHeader(headers, 'referer') && referrer() !== '') {
-        headers.Referer = referrer()
+        headers.Referer = referrer();
       }
-      const result = await fetcher(url, element, signal, { ...request, headers })
-      const status = result.status ?? 200
+      const result = await fetcher(url, element, signal, { ...request, headers });
+      const status = result.status ?? 200;
       if (status >= 300 && status < 400 && resourceHeader(result, 'location') !== undefined) {
-        return result
+        return result;
       }
-      const body = await readBody(result.body)
+      const body = await readBody(result.body);
       if ((status < 200 || status > 299) && !frame) {
-        throw new Error(`Resource was not loaded. Status: ${status}`)
+        throw new Error(`Resource was not loaded. Status: ${status}`);
       }
-      return { ...result, body }
+      return { ...result, body };
     } catch (cause) {
       if (element !== null && !signal.aborted) {
-        const name = (element as Element).localName
+        const name = (element as Element).localName;
         virtualConsole.emit(
           'jsdomError',
           jsdomError('resource-loading', `Could not load ${name}: "${url}"`, { cause, url }),
-        )
+        );
       }
       if (frame) {
-        throw cause
+        throw cause;
       }
-      return null
+      return null;
     }
-  }
-}
+  };
+};
 
 const networkFetcher =
   (dispatch: Dispatch): NetworkFetcher =>
@@ -196,69 +168,55 @@ const networkFetcher =
       headers: Object.fromEntries(new Headers(init.headers)),
       body: init.body as RequestBody | undefined,
       signal: init.signal,
-    })
-    return { ...response, headers: headerPairs(response.headers) }
-  }
+    });
+    return { ...response, headers: headerPairs(response.headers) };
+  };
 
-export interface ConstructorOptions {
-  url?: string
-  referrer?: string
-  contentType?: string
-  includeNodeLocations?: boolean
-  storageQuota?: number
-  runScripts?: 'dangerously' | 'outside-only'
-  resources?: 'usable' | ResourceOptions
-  virtualConsole?: VirtualConsole
-  cookieJar?: CookieJar
-  pretendToBeVisual?: boolean
-  beforeParse?: (window: Window & typeof globalThis) => void
-}
+const HTML_TYPES = new Set(['text/html']);
+const XML_TYPE = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i;
 
-const HTML_TYPES = new Set(['text/html'])
-const XML_TYPE = /^(application|text)\/([a-z0-9.+-]*\+)?xml$|^image\/svg\+xml$/i
-
-function essence(contentType: string): string {
-  return contentType.split(';')[0].trim().toLowerCase()
-}
+const essence = (contentType: string): string => {
+  return contentType.split(';')[0].trim().toLowerCase();
+};
 
 const realmOfWindow = (window: object): Realm | undefined => {
-  const document = nodeId((window as { document: object }).document)
-  return documentRealms[document]
-}
+  const document = nodeId((window as { document: object }).document);
+  return documentRealms[document];
+};
 
-const kWindow = Symbol('window')
-const kOptions = Symbol('options')
-let sharedFragmentDocument: Document | undefined
+const kWindow = Symbol('window');
+const kOptions = Symbol('options');
+let sharedFragmentDocument: Document | undefined;
 
 export class JSDOM {
   [kWindow]: Window & typeof globalThis;
-  [kOptions]: { virtualConsole: VirtualConsole; cookieJar: CookieJar; includeNodeLocations: boolean }
+  [kOptions]: { virtualConsole: VirtualConsole; cookieJar: CookieJar; includeNodeLocations: boolean };
 
   constructor(input: unknown = '', options: ConstructorOptions = {}) {
-    const contentType = options.contentType === undefined ? 'text/html' : String(options.contentType)
-    const type = essence(contentType)
-    const xml = XML_TYPE.test(type)
+    const contentType = options.contentType === undefined ? 'text/html' : String(options.contentType);
+    const type = essence(contentType);
+    const xml = XML_TYPE.test(type);
     if (!HTML_TYPES.has(type) && !xml) {
-      throw new RangeError(`The given content type of "${contentType}" was not a HTML or XML content type`)
+      throw new RangeError(`The given content type of "${contentType}" was not a HTML or XML content type`);
     }
-    const url = options.url === undefined ? 'about:blank' : new URL(options.url).href
-    const referrer = options.referrer === undefined ? '' : new URL(options.referrer).href
-    const includeNodeLocations = Boolean(options.includeNodeLocations)
+    const url = options.url === undefined ? 'about:blank' : new URL(options.url).href;
+    const referrer = options.referrer === undefined ? '' : new URL(options.referrer).href;
+    const includeNodeLocations = Boolean(options.includeNodeLocations);
     if (includeNodeLocations && xml) {
-      throw new TypeError('Cannot set includeNodeLocations to true with an XML content type')
+      throw new TypeError('Cannot set includeNodeLocations to true with an XML content type');
     }
-    const cookieJar = options.cookieJar ?? new CookieJar()
-    const virtualConsole = options.virtualConsole ?? new VirtualConsole().forwardTo(console)
+    const cookieJar = options.cookieJar ?? new CookieJar();
+    const virtualConsole = options.virtualConsole ?? new VirtualConsole().forwardTo(console);
     if (!(virtualConsole instanceof VirtualConsole)) {
-      throw new TypeError('virtualConsole must be an instance of VirtualConsole')
+      throw new TypeError('virtualConsole must be an instance of VirtualConsole');
     }
-    const dispatch = resourceDispatch(options.resources)
-    const cookies = jarStore(cookieJar)
-    const runScripts = options.runScripts === undefined ? undefined : String(options.runScripts)
+    const dispatch = resourceDispatch(options.resources);
+    const cookies = jarStore(cookieJar);
+    const runScripts = options.runScripts === undefined ? undefined : String(options.runScripts);
     if (runScripts !== undefined && runScripts !== 'dangerously' && runScripts !== 'outside-only') {
-      throw new RangeError('runScripts must be undefined, "dangerously", or "outside-only"')
+      throw new RangeError('runScripts must be undefined, "dangerously", or "outside-only"');
     }
-    const pretendToBeVisual = Boolean(options.pretendToBeVisual)
+    const pretendToBeVisual = Boolean(options.pretendToBeVisual);
     const windowOptions: WindowOptions = {
       url,
       referrer,
@@ -297,138 +255,141 @@ export class JSDOM {
       visual: pretendToBeVisual,
       locations: includeNodeLocations,
       beforeLoad: (window) => options.beforeParse?.(window),
-    }
-    this[kOptions] = { virtualConsole, cookieJar, includeNodeLocations }
-    this[kWindow] = createWindow(windowOptions)
+    };
+    this[kOptions] = { virtualConsole, cookieJar, includeNodeLocations };
+    this[kWindow] = createWindow(windowOptions);
   }
 
   get window(): Window & typeof globalThis {
-    return this[kWindow]
+    return this[kWindow];
   }
 
   get virtualConsole(): VirtualConsole {
-    return this[kOptions].virtualConsole
+    return this[kOptions].virtualConsole;
   }
 
   get cookieJar(): CookieJar {
-    return this[kOptions].cookieJar
+    return this[kOptions].cookieJar;
   }
 
   serialize(): string {
-    const document = nodeId(this[kWindow].document)
+    const document = nodeId(this[kWindow].document);
     if (isXMLDocument(document)) {
-      const result = binding.serializeXmlChildren(document, false)
-      return typeof result === 'string' ? result : ''
+      const result = binding.serializeXmlChildren(document, false);
+      return typeof result === 'string' ? result : '';
     }
-    return binding.innerHtml(document)
+    return binding.innerHtml(document);
   }
 
   nodeLocation(node: Node): unknown {
     if (!this[kOptions].includeNodeLocations) {
-      throw new Error('Location information was not saved for this jsdom. Use includeNodeLocations during creation.')
+      throw new Error('Location information was not saved for this jsdom. Use includeNodeLocations during creation.');
     }
-    const location = binding.nodeLocation(nodeId(node))
+    const location = binding.nodeLocation(nodeId(node));
     if (location == null) {
-      return undefined
+      return undefined;
     }
-    const attrs =
-      location.attributes.length === 0
-        ? undefined
-        : Object.assign(Object.create(null), ...location.attributes.map(({ name, span }) => ({ [name]: span })))
+    let attrs: Record<string, unknown> | undefined;
+    if (location.attributes.length > 0) {
+      attrs = nullRecord();
+      for (const { name, span } of location.attributes) {
+        attrs[name] = span;
+      }
+    }
     return {
       ...location.span,
       ...(attrs && { attrs }),
       ...(location.startTag && { startTag: { ...location.startTag, ...(attrs && { attrs }) } }),
       ...(location.endTag && { endTag: location.endTag }),
-    }
+    };
   }
 
   getInternalVMContext(): vm.Context {
-    const window = this[kWindow]
+    const window = this[kWindow];
     if (!vm.isContext(window)) {
       throw new TypeError(
         'This jsdom was not configured to allow script running. Use the runScripts option during creation.',
-      )
+      );
     }
-    return window
+    return window;
   }
 
   reconfigure(settings: { windowTop?: unknown; url?: string }): void {
-    const R = realmOfWindow(this[kWindow])
+    const R = realmOfWindow(this[kWindow]);
     if ('windowTop' in settings && R !== undefined) {
-      R.top = { value: settings.windowTop }
+      R.top = { value: settings.windowTop };
     }
     if ('url' in settings) {
-      let url: URL
+      let url: URL;
       try {
-        url = new URL(String(settings.url))
+        url = new URL(String(settings.url));
       } catch {
-        throw new TypeError(`Could not parse "${settings.url}" as a URL`)
+        throw new TypeError(`Could not parse "${settings.url}" as a URL`);
       }
-      const document = nodeId(this[kWindow].document)
-      documentState(document).url = url.href
-      syncDocumentBase(document)
+      const document = nodeId(this[kWindow].document);
+      documentState(document).url = url.href;
+      syncDocumentBase(document);
     }
   }
 
   static fragment(html = ''): DocumentFragment {
-    sharedFragmentDocument ??= new JSDOM().window.document
-    const template = sharedFragmentDocument.createElement('template')
-    template.innerHTML = html
-    return template.content
+    sharedFragmentDocument ??= new JSDOM().window.document;
+    const template = sharedFragmentDocument.createElement('template');
+    template.innerHTML = html;
+    return template.content;
   }
 
   static async fromFile(filename: string, options: ConstructorOptions = {}): Promise<JSDOM> {
-    const normalized: ConstructorOptions = { ...options }
+    const normalized: ConstructorOptions = { ...options };
     if (normalized.contentType === undefined) {
-      const extension = extname(filename)
+      const extension = extname(filename);
       if (extension === '.xhtml' || extension === '.xht' || extension === '.xml') {
-        normalized.contentType = 'application/xhtml+xml'
+        normalized.contentType = 'application/xhtml+xml';
       }
     }
-    normalized.url ??= pathToFileURL(resolve(filename)).href
-    return new JSDOM(await readFile(filename), normalized)
+    normalized.url ??= pathToFileURL(resolve(filename)).href;
+    return new JSDOM(await readFile(filename), normalized);
   }
 
   static async fromURL(url: string, options: ConstructorOptions = {}): Promise<JSDOM> {
     if (options.url !== undefined) {
-      throw new TypeError('Cannot supply a url option when using fromURL')
+      throw new TypeError('Cannot supply a url option when using fromURL');
     }
     if (options.contentType !== undefined) {
-      throw new TypeError('Cannot supply a contentType option when using fromURL')
+      throw new TypeError('Cannot supply a contentType option when using fromURL');
     }
-    const requested = new URL(url)
-    const normalized: ConstructorOptions = { ...options }
+    const requested = new URL(url);
+    const normalized: ConstructorOptions = { ...options };
     if (options.referrer !== undefined) {
-      normalized.referrer = new URL(options.referrer).href
+      normalized.referrer = new URL(options.referrer).href;
     }
-    normalized.cookieJar ??= new CookieJar()
-    const fetcher = dispatchFetcher(resourceDispatch(options.resources ?? 'usable'), jarStore(normalized.cookieJar))
+    normalized.cookieJar ??= new CookieJar();
+    const fetcher = dispatchFetcher(resourceDispatch(options.resources ?? 'usable'), jarStore(normalized.cookieJar));
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    }
+    };
     if (normalized.referrer !== undefined) {
-      headers.Referer = normalized.referrer
+      headers.Referer = normalized.referrer;
     }
     const response = await fetchWithModes(fetcher, () => 'null')(requested.href, null, new AbortController().signal, {
       headers,
       mode: 'navigate',
       credentials: 'include',
-    })
+    });
     if (response === null) {
-      throw new Error(`Could not load ${requested.href}`)
+      throw new Error(`Could not load ${requested.href}`);
     }
-    const body = await readBody(response.body)
-    const status = response.status ?? 200
+    const body = await readBody(response.body);
+    const status = response.status ?? 200;
     if (status < 200 || status > 299) {
-      throw new Error(`Resource was not loaded. Status: ${status}`)
+      throw new Error(`Resource was not loaded. Status: ${status}`);
     }
     return new JSDOM(body, {
       ...normalized,
       url: response.urls?.at(-1) ?? requested.href,
       contentType: resourceHeader(response, 'content-type'),
-    })
+    });
   }
 }
 
-export { requestInterceptor, toughCookie }
+export type { ConstructorOptions } from '../types/compat';

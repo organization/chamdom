@@ -7,12 +7,14 @@
     "bench:check": "pnpm --filter @chamdom/bench check",
     "lint": "oxlint && cargo clippy --workspace --all-targets -- -D warnings",
     "fmt": "oxfmt && cargo fmt --all",
-    "typecheck": "tsc -p bench",
+    "typecheck": "tsc -p napi/chamdom --noEmit && tsc -p napi/chamdom/codegen && tsc -p bench && tsc -p wpt",
     "fmt:check": "oxfmt --check && cargo fmt --all -- --check"
   },
   "devDependencies": {
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "tsx": "catalog:",
     "typescript": "catalog:"
   },
   "engines": {

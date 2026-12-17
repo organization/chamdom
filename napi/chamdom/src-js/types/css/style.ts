@@ -1,0 +1,12 @@
+import type { ComputedValues } from '../../impl/style';
+
+export interface StyleState {
+  element: number;
+  readonly: boolean;
+  text: string;
+  names: { source: string; list: string[] } | null;
+  serialized?: { source: string; text: string };
+  computed: ComputedValues | null;
+  context: number;
+  rule: { sheet: number; key: number; fontFace?: true } | null;
+}

@@ -1,27 +1,26 @@
-import { type BlobPart, Blob as HostBlob } from 'node:buffer'
+import { type BlobPart, Blob as HostBlob } from 'node:buffer';
 
-import { encodingName } from '../encoding.ts'
-import { binding } from '../native.ts'
-import { blobNameOf, hostBlobOf } from './file.ts'
+import { encodingName } from '../encoding';
+import { binding } from '../native';
+import { blobNameOf, hostBlobOf } from './file';
+import type { FormEntry as Entry } from '../types/html';
 
-export type Entry = [string, string | object]
-
-const normalizeNewlines = (text: string): string => text.replace(/\r\n|\r|\n/g, '\r\n')
+const normalizeNewlines = (text: string): string => text.replace(/\r\n|\r|\n/g, '\r\n');
 
 const encodeText = (text: string, encoding: string): Uint8Array =>
-  encoding === 'UTF-8' ? new TextEncoder().encode(text) : binding.encodeText(text, encoding)
+  encoding === 'UTF-8' ? new TextEncoder().encode(text) : binding.encodeText(text, encoding);
 
 const pairs = (entries: Entry[]): [string, string][] =>
   entries.map(([name, value]) => [
     normalizeNewlines(name),
     normalizeNewlines(typeof value === 'string' ? value : blobNameOf(value)),
-  ])
+  ]);
 
-function percentEncode(text: string, encoding: string): string {
-  let result = ''
+const percentEncode = (text: string, encoding: string): string => {
+  let result = '';
   for (const byte of encodeText(text, encoding)) {
     if (byte === 0x20) {
-      result += '+'
+      result += '+';
     } else if (
       (byte >= 0x30 && byte <= 0x39) ||
       (byte >= 0x41 && byte <= 0x5a) ||
@@ -31,18 +30,18 @@ function percentEncode(text: string, encoding: string): string {
       byte === 0x2e ||
       byte === 0x5f
     ) {
-      result += String.fromCharCode(byte)
+      result += String.fromCharCode(byte);
     } else {
-      result += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+      result += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
     }
   }
-  return result
-}
+  return result;
+};
 
 export const urlencoded = (entries: Entry[], encoding: string): string =>
   pairs(entries)
     .map(([name, value]) => `${percentEncode(name, encoding)}=${percentEncode(value, encoding)}`)
-    .join('&')
+    .join('&');
 
 export const textPlain = (entries: Entry[], encoding: string): Uint8Array =>
   encodeText(
@@ -50,45 +49,45 @@ export const textPlain = (entries: Entry[], encoding: string): Uint8Array =>
       .map(([name, value]) => `${name}=${value}\r\n`)
       .join(''),
     encoding,
-  )
+  );
 
-const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
+const escapeQuoted = (text: string): string => text.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22');
 
 export const formBoundary = (): string =>
-  `----chamdomFormBoundary${process.getBuiltinModule('node:crypto').randomBytes(12).toString('hex')}`
+  `----chamdomFormBoundary${process.getBuiltinModule('node:crypto').randomBytes(12).toString('hex')}`;
 
-export function multipartBlob(entries: Entry[], encoding: string, boundary: string): HostBlob {
-  const parts: BlobPart[] = []
-  const text = (value: string): number => parts.push(encodeText(value, encoding) as Uint8Array<ArrayBuffer>)
+export const multipartBlob = (entries: Entry[], encoding: string, boundary: string): HostBlob => {
+  const parts: BlobPart[] = [];
+  const text = (value: string): number => parts.push(encodeText(value, encoding) as Uint8Array<ArrayBuffer>);
   for (const [name, value] of entries) {
-    text(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeQuoted(normalizeNewlines(name))}"`)
+    text(`--${boundary}\r\nContent-Disposition: form-data; name="${escapeQuoted(normalizeNewlines(name))}"`);
     if (typeof value === 'string') {
-      text(`\r\n\r\n${normalizeNewlines(value)}\r\n`)
-      continue
+      text(`\r\n\r\n${normalizeNewlines(value)}\r\n`);
+      continue;
     }
-    const blob = hostBlobOf(value)
+    const blob = hostBlobOf(value);
     text(
       `; filename="${escapeQuoted(blobNameOf(value))}"\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`,
-    )
-    parts.push(blob)
-    text('\r\n')
+    );
+    parts.push(blob);
+    text('\r\n');
   }
-  text(`--${boundary}--\r\n`)
-  return new HostBlob(parts)
-}
+  text(`--${boundary}--\r\n`);
+  return new HostBlob(parts);
+};
 
-export async function multipart(
+export const multipart = async (
   entries: Entry[],
   encoding: string,
   boundary = formBoundary(),
-): Promise<{ body: Uint8Array; boundary: string }> {
-  return { body: new Uint8Array(await multipartBlob(entries, encoding, boundary).arrayBuffer()), boundary }
-}
+): Promise<{ body: Uint8Array; boundary: string }> => {
+  return { body: new Uint8Array(await multipartBlob(entries, encoding, boundary).arrayBuffer()), boundary };
+};
 
-export function outputEncoding(label: string): string {
-  const encoding = encodingName(label)
+export const outputEncoding = (label: string): string => {
+  const encoding = encodingName(label);
   if (encoding === undefined) {
-    return ''
+    return '';
   }
-  return encoding === 'replacement' || encoding === 'UTF-16LE' || encoding === 'UTF-16BE' ? 'UTF-8' : encoding
-}
+  return encoding === 'replacement' || encoding === 'UTF-16LE' || encoding === 'UTF-16BE' ? 'UTF-8' : encoding;
+};

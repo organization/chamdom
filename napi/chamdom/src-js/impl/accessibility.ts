@@ -1,16 +1,17 @@
-import { ELEMENT_NODE, NS_HTML, TEXT_NODE, binding, elementLocalName, namespaceOf } from '../native.ts'
-import { nodeId } from '../wrap.ts'
-import { attrAssociatedElements } from './aria.ts'
-import { getAttributeValue, splitOnWhitespace } from './element.ts'
-import { internalsElements, internalsValue } from './element-internals.ts'
-import { isFocusable } from './focus.ts'
-import { inputType } from './input-types.ts'
-import { inputValue, labelsOf, textareaValue } from './forms.ts'
-import { isBeingRendered } from './html.ts'
-import { asciiLowercase } from './node.ts'
-import { popoverType } from './popover.ts'
-import { findSlottables, hasShadowRoots, isSlot, refreshSlots, resolveReferenceTarget } from './shadow.ts'
-import { childrenOf, kindOf, parentOrHost } from './tree.ts'
+import { NamespaceCode, NodeType, binding, elementLocalName, namespaceOf } from '../native';
+import { nodeId } from '../wrap';
+import { attrAssociatedElements } from './aria';
+import { getAttributeValue, splitOnWhitespace } from './element';
+import { internalsElements, internalsValue } from './element-internals';
+import { isFocusable } from './focus';
+import { inputType } from './input-types';
+import { inputValue, labelsOf, textareaValue } from './forms';
+import { isBeingRendered } from './html';
+import { asciiLowercase } from './node';
+import { popoverType } from './popover';
+import { findSlottables, hasShadowRoots, isSlot, refreshSlots, resolveReferenceTarget } from './shadow';
+import { childrenOf, kindOf, parentOrHost } from './tree';
+import type { AccessibilityTraversal as Traversal } from '../types/html';
 
 const ROLES = new Set([
   'alert',
@@ -104,9 +105,9 @@ const ROLES = new Set([
   'tree',
   'treegrid',
   'treeitem',
-])
+]);
 
-const SYNONYMS: Record<string, string> = { presentation: 'none', img: 'image', directory: 'list' }
+const SYNONYMS: Record<string, string> = { presentation: 'none', img: 'image', directory: 'list' };
 
 const GLOBAL_STATES = [
   'aria-atomic',
@@ -127,7 +128,7 @@ const GLOBAL_STATES = [
   'aria-owns',
   'aria-relevant',
   'aria-roledescription',
-]
+];
 
 const IMPLICIT: Record<string, string> = {
   address: 'group',
@@ -183,7 +184,7 @@ const IMPLICIT: Record<string, string> = {
   tr: 'row',
   ul: 'list',
   usermedia: 'button',
-}
+};
 
 const INPUT_ROLES: Record<string, string> = {
   button: 'button',
@@ -199,10 +200,10 @@ const INPUT_ROLES: Record<string, string> = {
   tel: 'textbox',
   text: 'textbox',
   url: 'textbox',
-}
+};
 
-const SECTIONING = ['article', 'aside', 'main', 'nav', 'section']
-const SECTIONING_ROLES = ['article', 'complementary', 'main', 'navigation', 'region']
+const SECTIONING = ['article', 'aside', 'main', 'nav', 'section'];
+const SECTIONING_ROLES = ['article', 'complementary', 'main', 'navigation', 'region'];
 
 const NAME_FROM_CONTENT = new Set([
   'button',
@@ -225,222 +226,216 @@ const NAME_FROM_CONTENT = new Set([
   'tab',
   'tooltip',
   'treeitem',
-])
+]);
 
 const isHTML = (id: number, ...names: string[]): boolean =>
-  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && names.includes(elementLocalName(id))
+  kindOf(id) === NodeType.ELEMENT && namespaceOf(id) === NamespaceCode.HTML && names.includes(elementLocalName(id));
 
-const hasAttribute = (id: number, name: string): boolean => getAttributeValue(id, name) !== null
+const hasAttribute = (id: number, name: string): boolean => getAttributeValue(id, name) !== null;
 
-function ancestorElements(id: number): number[] {
-  const result: number[] = []
-  for (let node = parentOrHost(id); node !== 0 && kindOf(node) === ELEMENT_NODE; node = parentOrHost(node)) {
-    result.push(node)
+const ancestorElements = (id: number): number[] => {
+  const result: number[] = [];
+  for (let node = parentOrHost(id); node !== 0 && kindOf(node) === NodeType.ELEMENT; node = parentOrHost(node)) {
+    result.push(node);
   }
-  return result
-}
+  return result;
+};
 
-function explicitRole(value: string | null): string | null {
+const explicitRole = (value: string | null): string | null => {
   for (const token of splitOnWhitespace(asciiLowercase(value ?? ''))) {
     if (ROLES.has(token)) {
-      return SYNONYMS[token] ?? token
+      return SYNONYMS[token] ?? token;
     }
   }
-  return null
-}
+  return null;
+};
 
 const hasExplicitName = (id: number): boolean =>
-  hasAttribute(id, 'aria-label') || hasAttribute(id, 'aria-labelledby') || hasAttribute(id, 'title')
+  hasAttribute(id, 'aria-label') || hasAttribute(id, 'aria-labelledby') || hasAttribute(id, 'title');
 
 const inSectioningContent = (id: number): boolean =>
   ancestorElements(id).some(
     (ancestor) =>
       isHTML(ancestor, ...SECTIONING) ||
       SECTIONING_ROLES.includes(explicitRole(getAttributeValue(ancestor, 'role')) ?? ''),
-  )
+  );
 
-function implicitRole(id: number): string {
-  if (namespaceOf(id) !== NS_HTML) {
-    return 'generic'
+const implicitRole = (id: number): string => {
+  if (namespaceOf(id) !== NamespaceCode.HTML) {
+    return 'generic';
   }
-  const name = elementLocalName(id)
+  const name = elementLocalName(id);
   switch (name) {
     case 'a':
     case 'area':
-      return hasAttribute(id, 'href') ? 'link' : 'generic'
+      return hasAttribute(id, 'href') ? 'link' : 'generic';
     case 'aside':
-      return inSectioningContent(id) && !hasExplicitName(id) ? 'generic' : 'complementary'
+      return inSectioningContent(id) && !hasExplicitName(id) ? 'generic' : 'complementary';
     case 'footer':
-      return inSectioningContent(id) ? 'sectionfooter' : 'contentinfo'
+      return inSectioningContent(id) ? 'sectionfooter' : 'contentinfo';
     case 'header':
-      return inSectioningContent(id) ? 'sectionheader' : 'banner'
+      return inSectioningContent(id) ? 'sectionheader' : 'banner';
     case 'img':
-      return getAttributeValue(id, 'alt') === '' && !hasExplicitName(id) ? 'none' : 'image'
+      return getAttributeValue(id, 'alt') === '' && !hasExplicitName(id) ? 'none' : 'image';
     case 'input': {
-      const type = inputType(id)
-      const role = INPUT_ROLES[type] ?? 'generic'
-      return (role === 'textbox' || role === 'searchbox') && hasAttribute(id, 'list') ? 'combobox' : role
+      const type = inputType(id);
+      const role = INPUT_ROLES[type] ?? 'generic';
+      return (role === 'textbox' || role === 'searchbox') && hasAttribute(id, 'list') ? 'combobox' : role;
     }
     case 'li':
-      return isHTML(parentOrHost(id), 'ol', 'ul', 'menu') ? 'listitem' : 'generic'
+      return isHTML(parentOrHost(id), 'ol', 'ul', 'menu') ? 'listitem' : 'generic';
     case 'section':
-      return hasExplicitName(id) ? 'region' : 'generic'
+      return hasExplicitName(id) ? 'region' : 'generic';
     case 'select': {
-      const size = Number.parseInt(getAttributeValue(id, 'size') ?? '', 10)
-      return hasAttribute(id, 'multiple') || size > 1 ? 'listbox' : 'combobox'
+      const size = Number.parseInt(getAttributeValue(id, 'size') ?? '', 10);
+      return hasAttribute(id, 'multiple') || size > 1 ? 'listbox' : 'combobox';
     }
     case 'td': {
-      const table = ancestorElements(id).find((ancestor) => isHTML(ancestor, 'table'))
-      const role = table === undefined ? null : explicitRole(getAttributeValue(table, 'role'))
-      return role === 'grid' || role === 'treegrid' ? 'gridcell' : 'cell'
+      const table = ancestorElements(id).find((ancestor) => isHTML(ancestor, 'table'));
+      const role = table === undefined ? null : explicitRole(getAttributeValue(table, 'role'));
+      return role === 'grid' || role === 'treegrid' ? 'gridcell' : 'cell';
     }
     case 'th': {
-      const scope = asciiLowercase(getAttributeValue(id, 'scope') ?? '')
-      return scope === 'row' || scope === 'rowgroup' ? 'rowheader' : 'columnheader'
+      const scope = asciiLowercase(getAttributeValue(id, 'scope') ?? '');
+      return scope === 'row' || scope === 'rowgroup' ? 'rowheader' : 'columnheader';
     }
     default:
-      return IMPLICIT[name] ?? 'generic'
+      return IMPLICIT[name] ?? 'generic';
   }
-}
+};
 
-function roleOf(id: number): string {
-  let role = explicitRole(getAttributeValue(id, 'role')) ?? explicitRole(internalsValue(id, 'role'))
+const roleOf = (id: number): string => {
+  let role = explicitRole(getAttributeValue(id, 'role')) ?? explicitRole(internalsValue(id, 'role'));
   if (role === 'none' && (isFocusable(id) || GLOBAL_STATES.some((name) => hasAttribute(id, name)))) {
-    role = null
+    role = null;
   }
-  role ??= implicitRole(id)
-  return role === 'generic' && popoverType(id) !== null ? 'group' : role
-}
+  role ??= implicitRole(id);
+  return role === 'generic' && popoverType(id) !== null ? 'group' : role;
+};
 
-function isHidden(id: number): boolean {
+const isHidden = (id: number): boolean => {
   if (!isBeingRendered(id) || binding.computedValue(id, 'visibility') !== 'visible') {
-    return true
+    return true;
   }
   return [id, ...ancestorElements(id)].some(
     (element) => asciiLowercase(getAttributeValue(element, 'aria-hidden') ?? '') === 'true',
-  )
-}
-
-interface Traversal {
-  stack: Set<number>
-  labelledBy: boolean
-  hidden: boolean
-}
+  );
+};
 
 const labelledBy = (id: number): number[] =>
   (attrAssociatedElements(id, 'aria-labelledby') ?? internalsElements(id, 'ariaLabelledByElements') ?? [])
     .map(resolveReferenceTarget)
-    .filter((target) => target !== 0)
+    .filter((target) => target !== 0);
 
-function ariaLabel(id: number): string | null {
-  const value = getAttributeValue(id, 'aria-label') ?? internalsValue(id, 'ariaLabel')
-  return value === null || value.trim() === '' ? null : value
-}
+const ariaLabel = (id: number): string | null => {
+  const value = getAttributeValue(id, 'aria-label') ?? internalsValue(id, 'ariaLabel');
+  return value === null || value.trim() === '' ? null : value;
+};
 
-function flatChildren(id: number): number[] {
-  const shadow = binding.shadowRoot(id)
+const flatChildren = (id: number): number[] => {
+  const shadow = binding.shadowRoot(id);
   if (shadow !== 0) {
-    return [...childrenOf(shadow)]
+    return [...childrenOf(shadow)];
   }
-  const assigned = isSlot(id) ? findSlottables(id) : []
-  return assigned.length > 0 ? assigned : [...childrenOf(id)]
-}
+  const assigned = isSlot(id) ? findSlottables(id) : [];
+  return assigned.length > 0 ? assigned : [...childrenOf(id)];
+};
 
-function isBlock(id: number): boolean {
-  if (kindOf(id) !== ELEMENT_NODE) {
-    return false
+const isBlock = (id: number): boolean => {
+  if (kindOf(id) !== NodeType.ELEMENT) {
+    return false;
   }
-  const display = binding.computedValue(id, 'display') ?? 'inline'
-  return !display.startsWith('inline') && display !== 'contents' && display !== 'none'
-}
+  const display = binding.computedValue(id, 'display') ?? 'inline';
+  return !display.startsWith('inline') && display !== 'contents' && display !== 'none';
+};
 
-function nameFromContent(id: number, traversal: Traversal): string {
-  let text = ''
+const nameFromContent = (id: number, traversal: Traversal): string => {
+  let text = '';
   for (const child of flatChildren(id)) {
-    const result = textAlternative(child, traversal, true)
-    text += isBlock(child) ? ` ${result} ` : result
+    const result = textAlternative(child, traversal, true);
+    text += isBlock(child) ? ` ${result} ` : result;
   }
-  return text
-}
+  return text;
+};
 
-const firstChild = (id: number, name: string): number => [...childrenOf(id)].find((child) => isHTML(child, name)) ?? 0
+const firstChild = (id: number, name: string): number => [...childrenOf(id)].find((child) => isHTML(child, name)) ?? 0;
 
-function embeddedValue(id: number, role: string): string | null {
+const embeddedValue = (id: number, role: string): string | null => {
   if (role === 'textbox' || role === 'searchbox') {
-    return isHTML(id, 'textarea') ? textareaValue(id) : isHTML(id, 'input') ? inputValue(id) : null
+    return isHTML(id, 'textarea') ? textareaValue(id) : isHTML(id, 'input') ? inputValue(id) : null;
   }
   if (['slider', 'spinbutton', 'progressbar', 'meter', 'scrollbar'].includes(role)) {
     return (
       getAttributeValue(id, 'aria-valuetext') ??
       getAttributeValue(id, 'aria-valuenow') ??
       (isHTML(id, 'input') ? inputValue(id) : null)
-    )
+    );
   }
-  return null
-}
+  return null;
+};
 
-function nativeName(id: number, traversal: Traversal): string {
-  if (namespaceOf(id) !== NS_HTML) {
-    return ''
+const nativeName = (id: number, traversal: Traversal): string => {
+  if (namespaceOf(id) !== NamespaceCode.HTML) {
+    return '';
   }
-  const labels = labelsOf(id)
+  const labels = labelsOf(id);
   if (labels.length > 0) {
     return labels
       .map((label) =>
         textAlternative(label, { stack: traversal.stack, labelledBy: false, hidden: isHidden(label) }, true),
       )
-      .join(' ')
+      .join(' ');
   }
   const child = (name: string): string => {
-    const found = firstChild(id, name)
-    return found === 0 ? '' : textAlternative(found, traversal, true)
-  }
+    const found = firstChild(id, name);
+    return found === 0 ? '' : textAlternative(found, traversal, true);
+  };
   switch (elementLocalName(id)) {
     case 'input': {
-      const type = inputType(id)
+      const type = inputType(id);
       if (type === 'image') {
-        return getAttributeValue(id, 'alt') ?? getAttributeValue(id, 'value') ?? ''
+        return getAttributeValue(id, 'alt') ?? getAttributeValue(id, 'value') ?? '';
       }
       if (type === 'button' || type === 'submit' || type === 'reset') {
-        return getAttributeValue(id, 'value') ?? (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '')
+        return getAttributeValue(id, 'value') ?? (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '');
       }
-      return ''
+      return '';
     }
     case 'img':
     case 'area':
-      return getAttributeValue(id, 'alt') ?? ''
+      return getAttributeValue(id, 'alt') ?? '';
     case 'fieldset':
-      return child('legend')
+      return child('legend');
     case 'table':
-      return child('caption')
+      return child('caption');
     case 'figure':
-      return child('figcaption')
+      return child('figcaption');
     case 'optgroup':
-      return getAttributeValue(id, 'label') ?? ''
+      return getAttributeValue(id, 'label') ?? '';
     default:
-      return ''
+      return '';
   }
-}
+};
 
-function tooltip(id: number): string {
-  const title = getAttributeValue(id, 'title')
+const tooltip = (id: number): string => {
+  const title = getAttributeValue(id, 'title');
   if (title !== null || !isHTML(id, 'input', 'textarea')) {
-    return title ?? ''
+    return title ?? '';
   }
-  return getAttributeValue(id, 'placeholder') ?? ''
-}
+  return getAttributeValue(id, 'placeholder') ?? '';
+};
 
-function textAlternative(id: number, traversal: Traversal, recursion: boolean): string {
-  if (kindOf(id) === TEXT_NODE) {
-    return binding.data(id)
+const textAlternative = (id: number, traversal: Traversal, recursion: boolean): string => {
+  if (kindOf(id) === NodeType.TEXT) {
+    return binding.data(id);
   }
-  if (kindOf(id) !== ELEMENT_NODE || traversal.stack.has(id) || (!traversal.hidden && isHidden(id))) {
-    return ''
+  if (kindOf(id) !== NodeType.ELEMENT || traversal.stack.has(id) || (!traversal.hidden && isHidden(id))) {
+    return '';
   }
-  traversal.stack.add(id)
+  traversal.stack.add(id);
   try {
     if (!traversal.labelledBy) {
-      const references = labelledBy(id)
+      const references = labelledBy(id);
       if (references.length > 0) {
         return references
           .map((reference) =>
@@ -450,48 +445,48 @@ function textAlternative(id: number, traversal: Traversal, recursion: boolean): 
               true,
             ),
           )
-          .join(' ')
+          .join(' ');
       }
     }
-    const role = roleOf(id)
+    const role = roleOf(id);
     if (recursion) {
-      const value = embeddedValue(id, role)
+      const value = embeddedValue(id, role);
       if (value !== null) {
-        return value
+        return value;
       }
     }
-    const label = ariaLabel(id)
+    const label = ariaLabel(id);
     if (label !== null) {
-      return label
+      return label;
     }
     if (role !== 'none') {
-      const native = nativeName(id, traversal)
+      const native = nativeName(id, traversal);
       if (native.trim() !== '') {
-        return native
+        return native;
       }
     }
     if (recursion || traversal.labelledBy || NAME_FROM_CONTENT.has(role)) {
-      const content = nameFromContent(id, traversal)
+      const content = nameFromContent(id, traversal);
       if (content.trim() !== '') {
-        return content
+        return content;
       }
     }
-    return tooltip(id)
+    return tooltip(id);
   } finally {
-    traversal.stack.delete(id)
+    traversal.stack.delete(id);
   }
-}
+};
 
-export function computedRole(element: object): string {
-  const id = nodeId(element)
-  return isBeingRendered(id) ? roleOf(id) : 'none'
-}
+export const computedRole = (element: object): string => {
+  const id = nodeId(element);
+  return isBeingRendered(id) ? roleOf(id) : 'none';
+};
 
-export function computedLabel(element: object): string {
+export const computedLabel = (element: object): string => {
   if (hasShadowRoots()) {
-    refreshSlots()
+    refreshSlots();
   }
   return textAlternative(nodeId(element), { stack: new Set(), labelledBy: false, hidden: false }, false)
     .replace(/[\t\n\f\r ]+/g, ' ')
-    .trim()
-}
+    .trim();
+};

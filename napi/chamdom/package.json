@@ -39,8 +39,8 @@
   "scripts": {
     "build": "napi build --platform --release --esm --js binding.js --dts binding.d.ts && pnpm build:js",
     "build:debug": "napi build --platform --esm --js binding.js --dts binding.d.ts && pnpm build:js",
-    "build:js": "node codegen/generate.ts && tsc -p .",
-    "codegen": "node codegen/generate.ts",
+    "build:js": "tsx codegen/generate.ts && tsdown",
+    "codegen": "tsx codegen/generate.ts",
     "prepublishOnly": "napi prepublish -t npm",
     "version": "napi version"
   },
@@ -58,6 +58,8 @@
     "jest-mock": "catalog:",
     "jest-util": "catalog:",
     "tough-cookie": "catalog:",
+    "tsdown": "catalog:",
+    "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "webidl2": "catalog:"

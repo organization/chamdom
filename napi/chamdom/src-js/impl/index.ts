@@ -1,23 +1,10 @@
-import { IFACE, NAMES } from '../generated/ids.ts'
-import { DOMExceptionImpl } from '../errors.ts'
-import {
-  CONNECTED,
-  DOCUMENT_NODE,
-  ELEMENT_NODE,
-  KIND,
-  NS_HTML,
-  NS_SVG,
-  binding,
-  elementLocalName,
-  namespaceOf,
-  read,
-  TEXT_NODE,
-} from '../native.ts'
-import { forgetInstructionAttributes, mutations } from './mutations.ts'
-import { enumeratedAttribute, reflect } from './reflect.ts'
-import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
+import { IFACE, NAMES } from '../generated/ids';
+import { DOMExceptionImpl } from '../errors';
+import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import { forgetInstructionAttributes, mutations } from './mutations';
+import { enumeratedAttribute, reflect } from './reflect';
+import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
+import { Platform, create } from '../platform';
 import {
   documentInterfaces,
   documentRealms,
@@ -30,9 +17,10 @@ import {
   retain,
   retainDocument,
   wrap,
-} from '../wrap.ts'
-import { Attr, createAttr } from './attr.ts'
-import { HTMLCollection, NodeList } from './collections.ts'
+  nodeId as nodeIdOf,
+} from '../wrap';
+import { Attr, createAttr } from './attr';
+import { HTMLCollection, NodeList } from './collections';
 import {
   DOMImplementation,
   Document,
@@ -45,7 +33,7 @@ import {
   documentStates,
   registerDocument,
   sameOriginDomain,
-} from './document.ts'
+} from './document';
 import {
   DOMTokenList,
   Element,
@@ -57,16 +45,16 @@ import {
   removeAttributeValue,
   setAttributeValue,
   tokenList,
-} from './element.ts'
+} from './element';
 import {
-  INITIALIZED,
+  EventFlag,
   attributeHandlerChanged,
   createEvent,
   dispatch,
   eventImplementations,
   eventState,
   windowObject,
-} from './events.ts'
+} from './events';
 import {
   activeElement,
   focus,
@@ -76,13 +64,15 @@ import {
   forgetAutofocus,
   inertFixup,
   isFocusable,
-} from './focus.ts'
-import { ObservableEventTarget, observableImplementations } from './observable.ts'
-import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range.ts'
-import { hooks } from './hooks.ts'
-import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html.ts'
-import { HTML_ELEMENT_INTERFACES } from './html-elements.ts'
+} from './focus';
+import { ObservableEventTarget, observableImplementations } from './observable';
+import { OpaqueRange, ValueRangeElement, forgetOpaqueRanges } from './opaque-range';
+import { hooks } from './hooks';
+import { DOMStringMap, HTMLElement, HyperlinkElementUtils } from './html';
+import { HTML_ELEMENT_INTERFACES } from './html-elements';
 import {
+  documentElementOf,
+  idOfSelf,
   CDATASection,
   CharacterData,
   Comment,
@@ -91,8 +81,7 @@ import {
   Node,
   ProcessingInstruction,
   Text,
-} from './node.ts'
-import { documentElementOf, idOfSelf } from './node.ts'
+} from './node';
 import {
   documentClose,
   documentOpen,
@@ -104,45 +93,44 @@ import {
   scriptSourceSet,
   setScriptAsync,
   syncResources,
-} from '../loader.ts'
-import { modulesSupported } from '../modules.ts'
-import { firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
-import { closeWindow, queueTask, windowImplementations } from './window.ts'
-import { Selection, forgetSelection, getSelection } from './selection.ts'
-import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath.ts'
-import { DOMParser, DocumentParsing, XMLSerializer, innerMarkup, outerMarkup } from './parsing.ts'
-import { ChildNodeHTMLInsertion, ElementHTMLInsertion, ShadowRootHTMLInsertion } from './insertion.ts'
-import { Sanitizer } from './sanitizer.ts'
-import { dataTransferImplementations } from './data-transfer.ts'
-import { fileImplementations } from './file.ts'
-import { webSocketImplementations } from './websocket.ts'
-import { xhrImplementations } from './xhr.ts'
-import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry.ts'
-import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from './canvas.ts'
-import { drawableImplementations, noteDrawableChange } from './drawable.ts'
-import { tableImplementations } from './tables.ts'
-import { elementInternalsImplementations } from './element-internals.ts'
-import { ariaImplementations, ariaReferenceChanged } from './aria.ts'
+} from '../loader';
+import { modulesSupported } from '../modules';
+import { closeWindow, queueTask, windowImplementations } from './window';
+import { Selection, forgetSelection, getSelection } from './selection';
+import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath';
+import { DOMParser, DocumentParsing, XMLSerializer, innerMarkup, outerMarkup } from './parsing';
+import { ChildNodeHTMLInsertion, ElementHTMLInsertion, ShadowRootHTMLInsertion } from './insertion';
+import { Sanitizer } from './sanitizer';
+import { dataTransferImplementations } from './data-transfer';
+import { fileImplementations } from './file';
+import { webSocketImplementations } from './websocket';
+import { xhrImplementations } from './xhr';
+import { clientBox, geometryImplementations, paddingOrigin, scrollToFragment } from './geometry';
+import { canvasAttributeChanged, canvasImplementations, createImageBitmap } from './canvas';
+import { drawableImplementations, noteDrawableChange } from './drawable';
+import { tableImplementations } from './tables';
+import { elementInternalsImplementations } from './element-internals';
+import { ariaImplementations, ariaReferenceChanged } from './aria';
 import {
   embeddedImplementations,
   mediaAttributeChanged,
   mediaChildInserted,
   mediaChildRemoved,
   mediaRemoved,
-} from './embedded.ts'
-import { matrixImplementations } from './matrix.ts'
+} from './embedded';
+import { matrixImplementations } from './matrix';
 import {
   HTMLImageElement,
   imageAttributeChanged,
   imagesAdopted,
   pictureChildInserted,
   pictureChildRemoved,
-} from './image.ts'
-import { fontImplementations } from './fonts.ts'
-import { typedOMImplementations } from './typed-om.ts'
-import { workletImplementations } from './worklet.ts'
-import { noteAttribute } from './states.ts'
-import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen.ts'
+} from './image';
+import { fontImplementations } from './fonts';
+import { typedOMImplementations } from './typed-om';
+import { workletImplementations } from './worklet';
+import { noteAttribute } from './states';
+import { forgetFullscreen, fullscreenImplementations, removeDisconnectedFullscreen } from './fullscreen';
 import {
   HTMLDialogElement,
   forgetModal,
@@ -150,21 +138,16 @@ import {
   noteInsertedNode,
   noteRemovedNode,
   runInsertionSteps,
-} from './dialog.ts'
-import { forgetPopovers, hideRemovedPopovers, popoverAttributeChanged, popoverImplementations } from './popover.ts'
-import { interestAttributeChanged, interestImplementations } from './interest.ts'
-import { invokerActivation, invokerImplementations } from './invokers.ts'
-import { inputImplementations, pointerRemoved } from './trusted-input.ts'
-import { forgetPickers } from './picker.ts'
-import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering.ts'
-import { animationImplementations, noteStyleAttribute } from './animations.ts'
-import { scrollTimelineImplementations } from './scroll-timelines.ts'
-import {
-  capabilityActivation,
-  capabilityImplementations,
-  forgetCapabilities,
-  isCapabilityElement,
-} from './capability.ts'
+} from './dialog';
+import { forgetPopovers, hideRemovedPopovers, popoverAttributeChanged, popoverImplementations } from './popover';
+import { interestAttributeChanged, interestImplementations } from './interest';
+import { invokerActivation, invokerImplementations } from './invokers';
+import { inputImplementations, pointerRemoved } from './trusted-input';
+import { forgetPickers } from './picker';
+import { renderingImplementations, renderingWanted, scheduleRendering } from './rendering';
+import { animationImplementations, noteStyleAttribute } from './animations';
+import { scrollTimelineImplementations } from './scroll-timelines';
+import { capabilityActivation, capabilityImplementations, forgetCapabilities, isCapabilityElement } from './capability';
 import {
   CSS,
   CSSFontFaceDescriptors,
@@ -174,8 +157,8 @@ import {
   CSSStyleProperties,
   computedStyle,
   inlineStyle,
-} from './style.ts'
-import { adoptedSheets, cssomImplementations, ownerSheet, setAdoptedSheets, styleSheets } from './cssom.ts'
+} from './style';
+import { adoptedSheets, cssomImplementations, ownerSheet, setAdoptedSheets, styleSheets } from './cssom';
 import {
   activationBehavior,
   cloneControlState,
@@ -189,20 +172,21 @@ import {
   forgetPastNames,
   setLabelClick,
   setWrapperLookup,
-} from './forms.ts'
+} from './forms';
+import { flushSelectedContent, selectedContentInserted, selectedContentMoved, selectedContentRemoved } from './select';
+import { forgetSubmissionValues } from './submission';
 import {
-  flushSelectedContent,
-  selectedContentInserted,
-  selectedContentMoved,
-  selectedContentRemoved,
-} from './select.ts'
-import { forgetSubmissionValues } from './submission.ts'
-import { following as followingNode, isInclusiveAncestor as isInclusiveAncestorOf } from './tree.ts'
-import { nodeId as nodeIdOf } from '../wrap.ts'
-import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers.ts'
-import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range.ts'
-import { NodeIterator, TreeWalker } from './traversal.ts'
-import { runDocumentsReleased, runNodesFreed, runRealmReleased } from './release.ts'
+  following as followingNode,
+  isInclusiveAncestor as isInclusiveAncestorOf,
+  firstChildOf,
+  kindOf,
+  nextSiblingOf,
+  parentOf,
+} from './tree';
+import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers';
+import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range';
+import { NodeIterator, TreeWalker } from './traversal';
+import { runDocumentsReleased, runNodesFreed, runRealmReleased } from './release';
 import {
   Element as ShadowElement,
   Text as ShadowText,
@@ -218,7 +202,7 @@ import {
   shadowHost,
   shadowImplementations,
   shadowInfo,
-} from './shadow.ts'
+} from './shadow';
 import {
   CustomElementRegistry,
   adopted,
@@ -231,18 +215,21 @@ import {
   registryFor,
   registryImplementations,
   syncFormAssociated,
-} from './custom-elements.ts'
+} from './custom-elements';
+import { applyCallable, constructObject, getProperty, isCallable } from '../schemas';
+import type { AnyConstructor, Callable } from '../types/common';
+import type { Realm } from '../types/realm';
 
 const DOMException = {
-  construct(R: Realm, newTarget: Function, message: string, name: string): object {
-    const exception = create(R, IFACE.DOMException, DOMExceptionImpl, [{ message, name }], newTarget)
-    Error.captureStackTrace(exception, DOMException.construct)
-    return exception
+  construct: (R: Realm, newTarget: AnyConstructor, message: string, name: string): object => {
+    const exception = create(R, IFACE.DOMException, DOMExceptionImpl, [{ message, name }], newTarget);
+    Error.captureStackTrace(exception, DOMException.construct);
+    return exception;
   },
   get_name: (_: Realm, self: Platform) => StateImpl.state(self as DOMExceptionImpl).name,
   get_message: (_: Realm, self: Platform) => StateImpl.state(self as DOMExceptionImpl).message,
   get_code: (_: Realm, self: Platform) => LEGACY_CODES[StateImpl.state(self as DOMExceptionImpl).name] ?? 0,
-}
+};
 
 const LEGACY_CODES: Record<string, number> = {
   IndexSizeError: 1,
@@ -267,23 +254,23 @@ const LEGACY_CODES: Record<string, number> = {
   TimeoutError: 23,
   InvalidNodeTypeError: 24,
   DataCloneError: 25,
-}
+};
 
 const HTMLTemplateElement = {
   ...enumeratedAttribute('shadowRootMode', 'shadowrootmode', ['open', 'closed'], '', ''),
   ...enumeratedAttribute('shadowRootSlotAssignment', 'shadowrootslotassignment', ['named', 'manual'], 'named', 'named'),
   get_content(R: Realm, self: Platform): object {
-    const id = NodeImpl.id(self as NodeImpl)
-    const contents = binding.templateContents(id)
-    hooks.adoptRealm(ownerDocumentOf(contents), R)
-    retainDocument(ownerDocumentOf(contents), retain(id))
-    const extra = NodeImpl.extra(self as NodeImpl)
+    const id = NodeImpl.id(self as NodeImpl);
+    const contents = binding.templateContents(id);
+    hooks.adoptRealm(ownerDocumentOf(contents), R);
+    retainDocument(ownerDocumentOf(contents), retain(id));
+    const extra = NodeImpl.extra(self as NodeImpl);
     if (extra.content === undefined || nodeIdOf(extra.content as object) !== contents) {
-      extra.content = wrap(contents)!
+      extra.content = wrap(contents)!;
     }
-    return extra.content as object
+    return extra.content as object;
   },
-}
+};
 
 export const implementations: Record<string, Record<string, unknown>> = {
   DOMException,
@@ -321,95 +308,95 @@ export const implementations: Record<string, Record<string, unknown>> = {
   StaticRange,
   CustomElementRegistry,
   ...shadowImplementations,
-}
+};
 
 for (const name of HTML_ELEMENT_INTERFACES) {
-  implementations[name] ??= {}
+  implementations[name] ??= {};
 }
 
 hooks.isRootOrBody = (id) => {
-  const document = ownerDocumentOf(id)
-  return id === documentElementOf(document) || id === bodyOf(document)
-}
-hooks.baseURL = (document) => baseURL(document)
-hooks.setAttributeValue = setAttributeValue
+  const document = ownerDocumentOf(id);
+  return id === documentElementOf(document) || id === bodyOf(document);
+};
+hooks.baseURL = (document) => baseURL(document);
+hooks.setAttributeValue = setAttributeValue;
 hooks.createAttr = (R, document, namespace, prefix, localName, value) =>
-  createAttr(R, document, namespace, prefix, localName, value)
+  createAttr(R, document, namespace, prefix, localName, value);
 hooks.createUninitializedEvent = (R, iface) => {
   const event =
     iface === IFACE.BeforeUnloadEvent || iface === IFACE.TextEvent
       ? createEvent(R, iface, '', { bubbles: false, cancelable: false, composed: false })
-      : Reflect.construct(R.classes[iface], [''])
-  eventState(Platform.unwrap(event)!).flags &= ~INITIALIZED
-  return event
-}
+      : constructObject(R.classes[iface], ['']);
+  eventState(Platform.unwrap(event)!).flags &= ~EventFlag.INITIALIZED;
+  return event;
+};
 hooks.defaultView = (document) => {
-  const R = realmOf(document)
-  return R.document === document && R.window !== undefined ? windowObject(R.window) : null
-}
+  const R = realmOf(document);
+  return R.document === document && R.window !== undefined ? windowObject(R.window) : null;
+};
 hooks.documentLocation = (document) => {
-  const R = realmOf(document)
+  const R = realmOf(document);
   if (R.document !== document || R.window === undefined) {
-    return null
+    return null;
   }
-  return Reflect.get(windowObject(R.window), 'location')
-}
-hooks.activeElement = (document) => activeElement(document)
-hooks.shadowActiveElement = (root) => activeElement(root)
-hooks.hasFocus = () => true
-hooks.designMode = (document) => documentStates[document]?.designMode === true
-hooks.setTimeout = queueTask
-hooks.anyShadowRoots = hasShadowRoots
-hooks.shadowHost = shadowHost
-hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open')
-hooks.delegatesFocus = (root) => shadowInfo(root).delegatesFocus
-hooks.assignedSlot = assignedSlot
-hooks.shadowRootOf = (id) => binding.shadowRoot(id)
-hooks.registerParsedShadowRoots = registerParsedShadowRoots
-hooks.trackShadowRoot = trackShadowRoot
-hooks.takeSignalSlots = takeSignalSlots
-hooks.slotChildrenChanged = slotChildrenChanged
-hooks.paddingOrigin = paddingOrigin
-hooks.scrollToFragment = scrollToFragment
+  return Reflect.get(windowObject(R.window), 'location');
+};
+hooks.activeElement = (document) => activeElement(document);
+hooks.shadowActiveElement = (root) => activeElement(root);
+hooks.hasFocus = () => true;
+hooks.designMode = (document) => documentStates[document]?.designMode === true;
+hooks.setTimeout = queueTask;
+hooks.anyShadowRoots = hasShadowRoots;
+hooks.shadowHost = shadowHost;
+hooks.shadowMode = (root) => (shadowInfo(root).closed ? 'closed' : 'open');
+hooks.delegatesFocus = (root) => shadowInfo(root).delegatesFocus;
+hooks.assignedSlot = assignedSlot;
+hooks.shadowRootOf = (id) => binding.shadowRoot(id);
+hooks.registerParsedShadowRoots = registerParsedShadowRoots;
+hooks.trackShadowRoot = trackShadowRoot;
+hooks.takeSignalSlots = takeSignalSlots;
+hooks.slotChildrenChanged = slotChildrenChanged;
+hooks.paddingOrigin = paddingOrigin;
+hooks.scrollToFragment = scrollToFragment;
 hooks.borderBox = (id) => {
-  const box = clientBox(id)
-  return box === null ? null : [box.x, box.y, box.width, box.height]
-}
-hooks.fireSlotChanges = fireSlotChanges
+  const box = clientBox(id);
+  return box === null ? null : [box.x, box.y, box.width, box.height];
+};
+hooks.fireSlotChanges = fireSlotChanges;
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
-  noteAttribute(localName)
+  noteAttribute(localName);
   if (namespace === null && localName === 'style') {
-    noteStyleAttribute(id, value)
+    noteStyleAttribute(id, value);
   }
-  if (R.window !== undefined && (read(id, KIND) & CONNECTED) !== 0 && renderingWanted(R)) {
-    scheduleRendering(R)
+  if (R.window !== undefined && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && renderingWanted(R)) {
+    scheduleRendering(R);
   }
   if (
     namespace === null &&
     (localName === 'open' || localName === 'name') &&
-    namespaceOf(id) === NS_HTML &&
+    namespaceOf(id) === NamespaceCode.HTML &&
     (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details')
   ) {
-    openElementAttributeChanged(id, localName, oldValue, value)
+    openElementAttributeChanged(id, localName, oldValue, value);
   }
   if (namespace === null && localName === 'autofocus' && value !== null) {
-    enableMutationLog()
+    enableMutationLog();
   }
   if (namespace === null && localName === 'popover') {
-    popoverAttributeChanged(R, id)
+    popoverAttributeChanged(R, id);
   } else if (namespace === null && localName === 'inert' && value !== null) {
-    inertFixup(id)
+    inertFixup(id);
   } else if (namespace === null) {
-    ariaReferenceChanged(id, localName)
+    ariaReferenceChanged(id, localName);
     if ((localName === 'interestfor' || localName === 'id') && oldValue !== value) {
-      interestAttributeChanged(id, localName)
+      interestAttributeChanged(id, localName);
     }
   }
   if (namespace === null && localName.startsWith('on')) {
-    attributeHandlerChanged(R, id, localName.slice(2), value)
+    attributeHandlerChanged(R, id, localName.slice(2), value);
   }
   if (hasShadowRoots() && (localName === 'slot' || localName === 'name')) {
-    refreshSlots()
+    refreshSlots();
   }
   if (
     namespace === null &&
@@ -424,18 +411,18 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
       localName === 'alpha' ||
       localName === 'colorspace')
   ) {
-    controlAttributeChanged(R, id, localName, value)
+    controlAttributeChanged(R, id, localName, value);
   }
   if (
     value !== null &&
     elementLocalName(id) === 'script' &&
-    (namespaceOf(id) === NS_SVG
+    (namespaceOf(id) === NamespaceCode.SVG
       ? localName === 'href' && (namespace === null || namespace === 'http://www.w3.org/1999/xlink')
       : localName === 'src' && namespace === null)
   ) {
-    scriptSourceSet(id)
+    scriptSourceSet(id);
   }
-  const embedding = namespaceOf(id) === NS_HTML ? elementLocalName(id) : ''
+  const embedding = namespaceOf(id) === NamespaceCode.HTML ? elementLocalName(id) : '';
   if (
     localName === 'src' ||
     localName === 'srcdoc' ||
@@ -443,130 +430,130 @@ hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
     (localName === 'type' &&
       (embedding === 'embed' || (embedding === 'object' && getAttributeValue(id, 'data') === null)))
   ) {
-    hooks.frameAttributeChanged(id)
+    hooks.frameAttributeChanged(id);
   } else if (localName === 'width' || localName === 'height' || localName === 'style') {
-    hooks.frameResized(id)
+    hooks.frameResized(id);
   }
   if (['href', 'rel', 'disabled', 'type'].includes(localName) && elementLocalName(id) === 'link') {
     if (localName === 'disabled' && value === null) {
-      linkDisabledRemoved(id)
+      linkDisabledRemoved(id);
     }
-    loadLink(id, true)
+    loadLink(id, true);
   }
-  canvasAttributeChanged(id, localName)
-  noteDrawableChange(R)
-  imageAttributeChanged(id, localName, oldValue, value)
+  canvasAttributeChanged(id, localName);
+  noteDrawableChange(R);
+  imageAttributeChanged(id, localName, oldValue, value);
   if (namespace === null) {
-    mediaAttributeChanged(R, id, localName, oldValue, value)
+    mediaAttributeChanged(R, id, localName, oldValue, value);
   }
-}
-Object.assign(implementations.Element, ShadowElement)
-Object.assign(implementations.Text, ShadowText)
+};
+Object.assign(implementations.Element, ShadowElement);
+Object.assign(implementations.Text, ShadowText);
 
-hooks.afterMutation = (R, connected = true) => {
-  syncFormAssociated()
-  runInsertionSteps()
-  removeDisconnectedFullscreen()
-  hideRemovedPopovers(R)
-  hooks.reconcileFrames()
-  syncResources()
-  flushSelectedContent(R)
+hooks.afterMutation = (R, connected) => {
+  syncFormAssociated();
+  runInsertionSteps();
+  removeDisconnectedFullscreen();
+  hideRemovedPopovers(R);
+  hooks.reconcileFrames();
+  syncResources();
+  flushSelectedContent(R);
   if (hasShadowRoots()) {
-    refreshSlots()
+    refreshSlots();
   }
   for (const document of focusedDocuments()) {
-    const focused = documentState(document).activeElement
-    if (focused !== 0 && (read(focused, KIND) & CONNECTED) === 0) {
-      focusFixup(document, focused)
+    const focused = documentState(document).activeElement;
+    if (focused !== 0 && (read(focused, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
+      focusFixup(document, focused);
     }
   }
-  if (R.window !== undefined && connected && renderingWanted(R)) {
-    scheduleRendering(R)
+  if (R.window !== undefined && connected !== false && renderingWanted(R)) {
+    scheduleRendering(R);
   }
-}
+};
 hooks.windowDocument = (target) => {
-  const impl = Platform.unwrap(target)
+  const impl = Platform.unwrap(target);
   if (impl instanceof WindowImpl) {
-    return wrap(EventTargetStateImpl.state(impl).document)!
+    return wrap(EventTargetStateImpl.state(impl).document)!;
   }
-  return target
-}
+  return target;
+};
 hooks.adoptRealm = (document, R) => {
-  hooks.registerRealm(document, R)
-}
+  hooks.registerRealm(document, R);
+};
 const isCookieAverse = (document: number): boolean => {
-  const { browsingContext, url } = documentState(document)
-  return !browsingContext || !/^https?:/i.test(url)
-}
+  const { browsingContext, url } = documentState(document);
+  return !browsingContext || !/^https?:/i.test(url);
+};
 hooks.getCookie = (document) =>
-  isCookieAverse(document) ? '' : (documentRealms[document]?.cookies?.get(documentState(document).url) ?? '')
+  isCookieAverse(document) ? '' : (documentRealms[document]?.cookies?.get(documentState(document).url) ?? '');
 const isCookieControl = (character: string): boolean => {
-  const code = character.charCodeAt(0)
-  return code === 0x7f || (code < 0x20 && code !== 0x09)
-}
+  const code = character.charCodeAt(0);
+  return code === 0x7f || (code < 0x20 && code !== 0x09);
+};
 hooks.setCookie = (document, value) => {
-  if (!isCookieAverse(document) && ![...value].some(isCookieControl)) {
-    documentRealms[document]?.cookies?.set(documentState(document).url, value)
+  if (!isCookieAverse(document) && !Array.from(value).some(isCookieControl)) {
+    documentRealms[document]?.cookies?.set(documentState(document).url, value);
   }
-}
-hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*')
-hooks.hasActivationBehavior = (id) => hasActivationBehavior(id) || isCapabilityElement(id)
-hooks.disabledFormControl = isDisabledFormControl
-hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id)
-hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved)
+};
+hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*');
+hooks.hasActivationBehavior = (id) => hasActivationBehavior(id) || isCapabilityElement(id);
+hooks.disabledFormControl = isDisabledFormControl;
+hooks.legacyPreActivation = (R, id) => legacyPreActivation(R, id);
+hooks.legacyCanceledActivation = (R, id, _event, saved) => legacyCanceledActivation(R, id, saved);
 hooks.activationBehavior = (R, id, event, target) => {
-  const handled = activationBehavior(R, id, event)
-  invokerActivation(R, id, nodeIdOf(target))
-  capabilityActivation(R, id, event)
-  return handled
-}
-setWrapperLookup(peekWrapper)
+  const handled = activationBehavior(R, id, event);
+  invokerActivation(R, id, nodeIdOf(target));
+  capabilityActivation(R, id, event);
+  return handled;
+};
+setWrapperLookup(peekWrapper);
 setLabelClick((R, control, event) => {
-  const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null
-  const targetId = target === null ? 0 : nodeIdOf(target)
+  const target = Reflect.get(Platform.unwrap(event)!, 'target') as object | null;
+  const targetId = target === null ? 0 : nodeIdOf(target);
   if (targetId !== 0 && isInclusiveAncestorOf(control, targetId)) {
-    return false
+    return false;
   }
-  const source = eventState(Platform.unwrap(event)!)
+  const source = eventState(Platform.unwrap(event)!);
   if (isFocusable(control)) {
-    focus(R, control, source.trusted ? { focusVisible: false } : {})
+    focus(R, control, source.trusted ? { focusVisible: false } : {});
   }
-  hooks.click(R, control, source.trusted ? source.init : undefined)
-  return true
-})
+  hooks.click(R, control, source.trusted ? source.init : undefined);
+  return true;
+});
 hooks.afterClone = (R, source, copy, deep, fallback) => {
-  if (kindOf(source) === DOCUMENT_NODE) {
-    const { url, origin, contentType, encoding, aboutBaseURL } = documentState(source)
+  if (kindOf(source) === NodeType.DOCUMENT) {
+    const { url, origin, contentType, encoding, aboutBaseURL } = documentState(source);
     registerDocument(
       realmOf(source),
       copy,
       { url, origin, contentType, encoding, aboutBaseURL, baseURLOverride: baseURL(source) },
       documentInterfaces[source],
-    )
+    );
   }
-  clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3])
+  clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3]);
   if (!deep) {
-    cloneControlState(source, copy)
-    return
+    cloneControlState(source, copy);
+    return;
   }
   for (let a = source, b = copy; a !== 0 && b !== 0; a = followingNode(a, source), b = followingNode(b, copy)) {
-    cloneControlState(a, b)
+    cloneControlState(a, b);
   }
-}
-const clicking = new Set<number>()
+};
+const clicking = new Set<number>();
 hooks.click = (R, id, source) => {
   if (isDisabledFormControl(id) || clicking.has(id)) {
-    return
+    return;
   }
-  clicking.add(id)
+  clicking.add(id);
   try {
-    clickElement(R, id, source)
+    clickElement(R, id, source);
   } finally {
-    clicking.delete(id)
+    clicking.delete(id);
   }
-}
+};
 const clickElement = (R: Realm, id: number, source?: Record<string, unknown>): void => {
-  const element = wrap(id)!
+  const element = wrap(id)!;
   const event = createEvent(
     R,
     IFACE.PointerEvent ?? IFACE.MouseEvent,
@@ -584,58 +571,59 @@ const clickElement = (R: Realm, id: number, source?: Record<string, unknown>): v
     },
     undefined,
     source !== undefined,
-  )
-  dispatch(R, Platform.unwrap(event)!, element)
-}
+  );
+  dispatch(R, Platform.unwrap(event)!, element);
+};
 
-implementations.CSSStyleDeclaration = CSSStyleDeclaration
-implementations.Selection = Selection
-implementations.CSS = CSS
+implementations.CSSStyleDeclaration = CSSStyleDeclaration;
+implementations.Selection = Selection;
+implementations.CSS = CSS;
 for (const name of ['HTMLAnchorElement', 'HTMLAreaElement']) {
-  implementations[name] = { ...implementations[name], ...HyperlinkElementUtils }
+  implementations[name] = { ...implementations[name], ...HyperlinkElementUtils };
 }
-implementations.HTMLAnchorElement.get_text = Node.get_textContent
-implementations.HTMLAnchorElement.set_text = Node.set_textContent
-implementations.XPathResult = XPathResult
-implementations.XPathExpression = XPathExpression
-implementations.XPathEvaluator = XPathEvaluator
-implementations.DOMParser = DOMParser
-implementations.XMLSerializer = XMLSerializer
-implementations.Sanitizer = Sanitizer
-Object.assign(implementations.Element, ElementHTMLInsertion, ChildNodeHTMLInsertion)
-Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion)
-Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion)
-Object.assign(implementations.Document, DocumentParsing)
-Object.assign(implementations, fileImplementations, dataTransferImplementations)
-Object.assign(implementations, xhrImplementations, webSocketImplementations, observableImplementations)
-Object.assign(implementations.EventTarget, ObservableEventTarget)
-Object.assign(implementations.Document, XPathEvaluatorBase)
-implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl))
-implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document)
+implementations.HTMLAnchorElement.get_text = Node.get_textContent;
+implementations.HTMLAnchorElement.set_text = Node.set_textContent;
+implementations.XPathResult = XPathResult;
+implementations.XPathExpression = XPathExpression;
+implementations.XPathEvaluator = XPathEvaluator;
+implementations.DOMParser = DOMParser;
+implementations.XMLSerializer = XMLSerializer;
+implementations.Sanitizer = Sanitizer;
+Object.assign(implementations.Element, ElementHTMLInsertion, ChildNodeHTMLInsertion);
+Object.assign(implementations.CharacterData, ChildNodeHTMLInsertion);
+Object.assign(implementations.ShadowRoot, ShadowRootHTMLInsertion);
+Object.assign(implementations.Document, DocumentParsing);
+Object.assign(implementations, fileImplementations, dataTransferImplementations);
+Object.assign(implementations, xhrImplementations, webSocketImplementations, observableImplementations);
+Object.assign(implementations.EventTarget, ObservableEventTarget);
+Object.assign(implementations.Document, XPathEvaluatorBase);
+implementations.Document.getSelection = (R: Realm, self: Platform) => getSelection(R, NodeImpl.id(self as NodeImpl));
+implementations.Window.getSelection = (R: Realm) => getSelection(R, R.document);
 implementations.Document.write = (R: Realm, self: Platform, ...text: string[]) =>
-  documentWrite(R, idOfSelf(self), text.join(''))
+  documentWrite(R, idOfSelf(self), text.join(''));
 implementations.Document.writeln = (R: Realm, self: Platform, ...text: string[]) =>
-  documentWrite(R, idOfSelf(self), `${text.join('')}\n`)
-implementations.Document.close = (R: Realm, self: Platform) => documentClose(R, idOfSelf(self))
+  documentWrite(R, idOfSelf(self), `${text.join('')}\n`);
+implementations.Document.close = (R: Realm, self: Platform) => documentClose(R, idOfSelf(self));
 implementations.Document.open = (R: Realm, self: Platform, ...args: string[]) => {
   if (args.length === 3) {
-    return Reflect.apply(Reflect.get(R.global, 'open') as Function, R.global, args)
+    const open = getProperty(R.global, 'open');
+    return isCallable(open) ? applyCallable(open, R.global, args) : null;
   }
-  documentOpen(R, idOfSelf(self))
-  return self
-}
-implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarkup(R, self)
-implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self)
-implementations.CSSStyleProperties = CSSStyleProperties
-implementations.CSSFontFaceDescriptors = CSSFontFaceDescriptors
-implementations.CSSPageDescriptors = CSSPageDescriptors
-implementations.CSSPositionTryDescriptors = CSSPositionTryDescriptors
-implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self)
+  documentOpen(R, idOfSelf(self));
+  return self;
+};
+implementations.Element.get_innerHTML = (R: Realm, self: Platform) => innerMarkup(R, self);
+implementations.Element.get_outerHTML = (R: Realm, self: Platform) => outerMarkup(R, self);
+implementations.CSSStyleProperties = CSSStyleProperties;
+implementations.CSSFontFaceDescriptors = CSSFontFaceDescriptors;
+implementations.CSSPageDescriptors = CSSPageDescriptors;
+implementations.CSSPositionTryDescriptors = CSSPositionTryDescriptors;
+implementations.HTMLElement.get_style = (R: Realm, self: Platform) => inlineStyle(R, self);
 const loadingAttribute = {
   get_loading: (_: Realm, self: Platform) =>
     getAttributeValue(idOfSelf(self), 'loading')?.toLowerCase() === 'lazy' ? 'lazy' : 'eager',
   set_loading: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'loading', value),
-}
+};
 const referrerPolicy = enumeratedAttribute(
   'referrerPolicy',
   'referrerpolicy',
@@ -652,7 +640,7 @@ const referrerPolicy = enumeratedAttribute(
   ],
   '',
   '',
-)
+);
 const crossOrigin = enumeratedAttribute(
   'crossOrigin',
   'crossorigin',
@@ -662,9 +650,9 @@ const crossOrigin = enumeratedAttribute(
   {
     '': 'anonymous',
   },
-)
-const fetchPriority = enumeratedAttribute('fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto', 'auto')
-const enumerations: Record<string, Record<string, Function>[]> = {
+);
+const fetchPriority = enumeratedAttribute('fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto', 'auto');
+const enumerations: Record<string, Record<string, Callable>[]> = {
   HTMLAnchorElement: [referrerPolicy],
   HTMLAreaElement: [referrerPolicy],
   HTMLIFrameElement: [referrerPolicy],
@@ -727,51 +715,53 @@ const enumerations: Record<string, Record<string, Function>[]> = {
   ],
   SVGElement: [nonceAttribute],
   MathMLElement: [nonceAttribute],
-}
+};
 for (const [name, entries] of Object.entries(enumerations)) {
-  const target = (implementations[name] ??= {})
-  for (const [key, value] of Object.entries(Object.assign({}, ...entries))) {
-    target[key] ??= value
+  const target = (implementations[name] ??= {});
+  for (const entry of entries) {
+    for (const [key, value] of Object.entries(entry)) {
+      target[key] ??= value;
+    }
   }
 }
-implementations.HTMLImageElement = { ...implementations.HTMLImageElement, ...loadingAttribute }
+implementations.HTMLImageElement = { ...implementations.HTMLImageElement, ...loadingAttribute };
 implementations.HTMLScriptElement = {
   ...implementations.HTMLScriptElement,
   get_src: (_: Realm, self: Platform) => reflect.url(self, 'src'),
   set_src: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'src', value),
   get_text(_: Realm, self: Platform): string {
-    let text = ''
+    let text = '';
     for (let child = firstChildOf(idOfSelf(self)); child !== 0; child = nextSiblingOf(child)) {
-      if (kindOf(child) === TEXT_NODE) {
-        text += binding.textContent(child) ?? ''
+      if (kindOf(child) === NodeType.TEXT) {
+        text += binding.textContent(child) ?? '';
       }
     }
-    return text
+    return text;
   },
   set_text: (R: Realm, self: Platform, value: string) => mutations.replaceAllWithText(R, idOfSelf(self), value),
   static_supports: (_: Realm, type: string) =>
     type === 'classic' || (modulesSupported && (type === 'module' || type === 'importmap')),
   get_async: (_: Realm, self: Platform) => scriptAsync(idOfSelf(self)),
   set_async(R: Realm, self: Platform, value: boolean): void {
-    const id = idOfSelf(self)
-    setScriptAsync(id)
+    const id = idOfSelf(self);
+    setScriptAsync(id);
     if (value) {
-      setAttributeValue(R, id, 'async', '')
+      setAttributeValue(R, id, 'async', '');
     } else {
-      removeAttributeValue(R, id, 'async')
+      removeAttributeValue(R, id, 'async');
     }
   },
-}
-function contentDocument(R: Realm, element: number): object | null {
-  const window = hooks.contentWindow(element)
-  const document = window === null ? null : (Reflect.get(window, 'document') as object)
-  return document !== null && sameOriginDomain(nodeIdOf(document), R.document) ? document : null
-}
+};
+const contentDocument = (R: Realm, element: number): object | null => {
+  const window = hooks.contentWindow(element);
+  const document = window === null ? null : (Reflect.get(window, 'document') as object);
+  return document !== null && sameOriginDomain(nodeIdOf(document), R.document) ? document : null;
+};
 
-function svgDocument(R: Realm, element: number): object | null {
-  const document = contentDocument(R, element)
-  return document !== null && documentState(nodeIdOf(document)).contentType === 'image/svg+xml' ? document : null
-}
+const svgDocument = (R: Realm, element: number): object | null => {
+  const document = contentDocument(R, element);
+  return document !== null && documentState(nodeIdOf(document)).contentType === 'image/svg+xml' ? document : null;
+};
 
 const frameElement = {
   ...loadingAttribute,
@@ -780,9 +770,9 @@ const frameElement = {
   get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
   get_contentDocument: (R: Realm, self: Platform) => contentDocument(R, idOfSelf(self)),
   getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
-}
-implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement }
-implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement }
+};
+implementations.HTMLIFrameElement = { ...implementations.HTMLIFrameElement, ...frameElement };
+implementations.HTMLFrameElement = { ...implementations.HTMLFrameElement, ...frameElement };
 implementations.MathMLElement = {
   ...implementations.MathMLElement,
   get_dataset: HTMLElement.get_dataset,
@@ -791,17 +781,17 @@ implementations.MathMLElement = {
   focus: HTMLElement.focus,
   blur: HTMLElement.blur,
   get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
-}
+};
 implementations.HTMLObjectElement = {
   ...implementations.HTMLObjectElement,
   get_contentWindow: (_: Realm, self: Platform) => hooks.contentWindow(idOfSelf(self)),
   get_contentDocument: (R: Realm, self: Platform) => contentDocument(R, idOfSelf(self)),
   getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
-}
+};
 implementations.HTMLEmbedElement = {
   ...implementations.HTMLEmbedElement,
   getSVGDocument: (R: Realm, self: Platform) => svgDocument(R, idOfSelf(self)),
-}
+};
 implementations.SVGElement = {
   get_dataset: HTMLElement.get_dataset,
   get_tabIndex: HTMLElement.get_tabIndex,
@@ -810,69 +800,69 @@ implementations.SVGElement = {
   blur: HTMLElement.blur,
   get_style: (R: Realm, self: Platform) => inlineStyle(R, self),
   get_ownerSVGElement(_: Realm, self: Platform): object | null {
-    for (let id = parentOf(idOfSelf(self)); id !== 0 && kindOf(id) === ELEMENT_NODE; id = parentOf(id)) {
-      if (namespaceOf(id) === NS_SVG && elementLocalName(id) === 'svg') {
-        return wrap(id)
+    for (let id = parentOf(idOfSelf(self)); id !== 0 && kindOf(id) === NodeType.ELEMENT; id = parentOf(id)) {
+      if (namespaceOf(id) === NamespaceCode.SVG && elementLocalName(id) === 'svg') {
+        return wrap(id);
       }
     }
-    return null
+    return null;
   },
-}
+};
 for (const name of NAMES) {
   if (name.startsWith('SVG') && name.endsWith('Element')) {
-    implementations[name] ??= {}
+    implementations[name] ??= {};
   }
 }
 implementations.Window.getComputedStyle = (R: Realm, _self: Platform, element: object, pseudo?: string | null) =>
-  computedStyle(R, element, pseudo)
+  computedStyle(R, element, pseudo);
 
 for (const [name, entry] of Object.entries(cssomImplementations)) {
-  implementations[name] = { ...implementations[name], ...entry }
+  implementations[name] = { ...implementations[name], ...entry };
 }
-implementations.Document.get_styleSheets = styleSheets
+implementations.Document.get_styleSheets = styleSheets;
 implementations.Document.get_rootElement = (_: Realm, self: Platform) => {
-  const root = documentElementOf(NodeImpl.id(self as NodeImpl))
-  return root !== 0 && namespaceOf(root) === NS_SVG && elementLocalName(root) === 'svg' ? wrap(root) : null
-}
-implementations.Document.get_adoptedStyleSheets = adoptedSheets
-implementations.Document.set_adoptedStyleSheets = setAdoptedSheets
+  const root = documentElementOf(NodeImpl.id(self as NodeImpl));
+  return root !== 0 && namespaceOf(root) === NamespaceCode.SVG && elementLocalName(root) === 'svg' ? wrap(root) : null;
+};
+implementations.Document.get_adoptedStyleSheets = adoptedSheets;
+implementations.Document.set_adoptedStyleSheets = setAdoptedSheets;
 implementations.ShadowRoot = {
   ...implementations.ShadowRoot,
   get_styleSheets: styleSheets,
   get_adoptedStyleSheets: adoptedSheets,
   set_adoptedStyleSheets: setAdoptedSheets,
-}
+};
 implementations.HTMLStyleElement = {
   ...implementations.HTMLStyleElement,
   get_sheet: ownerSheet,
   get_disabled(_: Realm, self: Platform): boolean {
-    const sheet = binding.sheetForOwner(idOfSelf(self))
-    return sheet !== 0 && binding.sheetDisabled(sheet)
+    const sheet = binding.sheetForOwner(idOfSelf(self));
+    return sheet !== 0 && binding.sheetDisabled(sheet);
   },
   set_disabled(_: Realm, self: Platform, value: boolean): void {
-    const sheet = binding.sheetForOwner(idOfSelf(self))
+    const sheet = binding.sheetForOwner(idOfSelf(self));
     if (sheet !== 0) {
-      binding.setSheetDisabled(sheet, value)
+      binding.setSheetDisabled(sheet, value);
     }
   },
-}
+};
 implementations.HTMLLinkElement = {
   ...implementations.HTMLLinkElement,
   get_sheet: ownerSheet,
   get_relList: (R: Realm, self: Platform) =>
     tokenList(R, self, 'rel', ['alternate', 'expect', 'modulepreload', 'stylesheet']),
-}
+};
 const linkRelList = {
   get_relList: (R: Realm, self: Platform) => tokenList(R, self, 'rel', ['noopener', 'noreferrer', 'opener']),
-}
+};
 for (const name of ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLFormElement']) {
-  implementations[name] = { ...implementations[name], ...linkRelList }
+  implementations[name] = { ...implementations[name], ...linkRelList };
 }
 
 for (const [name, entry] of Object.entries(formImplementations)) {
-  implementations[name] = { ...implementations[name], ...entry }
+  implementations[name] = { ...implementations[name], ...entry };
 }
-implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...HTMLDialogElement }
+implementations.HTMLDialogElement = { ...implementations.HTMLDialogElement, ...HTMLDialogElement };
 for (const group of [
   renderingImplementations,
   animationImplementations,
@@ -899,77 +889,73 @@ for (const group of [
   { OpaqueRange, HTMLInputElement: ValueRangeElement, HTMLTextAreaElement: ValueRangeElement },
 ] as Record<string, Record<string, unknown>>[]) {
   for (const [name, entry] of Object.entries(group)) {
-    implementations[name] = { ...implementations[name], ...entry }
+    implementations[name] = { ...implementations[name], ...entry };
   }
 }
 
-export { namespaceOf, NS_HTML, elementLocalName }
-
-hooks.htmlConstructor = htmlConstructor
+hooks.htmlConstructor = htmlConstructor;
 hooks.insertedFromLog = (node) => {
-  connected(node)
-  hideNonce(node)
-  selectedContentInserted(node)
-  radiosInserted(node)
-  noteInsertedNode(node)
-  pictureChildInserted(node)
-  mediaChildInserted(node)
-}
+  connected(node);
+  hideNonce(node);
+  selectedContentInserted(node);
+  radiosInserted(node);
+  noteInsertedNode(node);
+  pictureChildInserted(node);
+  mediaChildInserted(node);
+};
 hooks.removedFromLog = (node, parent, previous, next) => {
-  selectedContentRemoved(node, parent)
-  if ((read(parent, KIND) & CONNECTED) !== 0) {
-    disconnected(node)
-    noteRemovedNode(node)
-    focusRemoved(node, parent)
-    pointerRemoved(node, parent)
-    mediaRemoved(node)
+  selectedContentRemoved(node, parent);
+  if ((read(parent, NodeField.KIND) & NodeFlag.CONNECTED) !== 0) {
+    disconnected(node);
+    noteRemovedNode(node);
+    focusRemoved(node, parent);
+    pointerRemoved(node, parent);
+    mediaRemoved(node);
   }
-  pictureChildRemoved(node, parent, next)
-  mediaChildRemoved(node, parent, previous)
-}
+  pictureChildRemoved(node, parent, next);
+  mediaChildRemoved(node, parent, previous);
+};
 hooks.adoptedFromLog = (node, oldDocument) => {
-  adopted(node, oldDocument)
-  imagesAdopted(node)
-}
+  adopted(node, oldDocument);
+  imagesAdopted(node);
+};
 hooks.movedFromLog = (node) => {
-  moved(node)
-  mediaChildInserted(node)
-  selectedContentMoved(node)
-}
-implementations.Window.get_customElements = (R: Realm) => registryFor(R)
+  moved(node);
+  mediaChildInserted(node);
+  selectedContentMoved(node);
+};
+implementations.Window.get_customElements = (R: Realm) => registryFor(R);
 
-let reporting = false
+let reporting = false;
 
-function errorLocation(error: unknown): [string, number, number] {
-  let stack: unknown
+const errorLocation = (error: unknown): [string, number, number] => {
+  let stack: unknown;
   try {
-    stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined
+    stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined;
   } catch {
-    stack = undefined
+    stack = undefined;
   }
   const match =
     typeof stack === 'string'
       ? /^\s+at (?:.*? \()?((?:https?|blob|data|about):[^\s()]*?):(\d+):(\d+)\)?$/m.exec(stack)
-      : null
-  return match === null ? ['', 0, 0] : [match[1], Number(match[2]), Number(match[3])]
-}
+      : null;
+  return match === null ? ['', 0, 0] : [match[1], Number(match[2]), Number(match[3])];
+};
 
 hooks.reportException = (R, error, muted) => {
-  const output = (R.global.console as Console | undefined) ?? console
+  const output = (R.global.console as Console | undefined) ?? console;
   if (R.window === undefined || reporting) {
-    output.error(error)
-    return
+    output.error(error);
+    return;
   }
-  reporting = true
+  reporting = true;
   try {
     const message =
-      typeof error === 'object' && error !== null && 'message' in error
-        ? String((error as { message: unknown }).message)
-        : String(error)
-    const [filename, lineno, colno] = errorLocation(error)
+      typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error);
+    const [filename, lineno, colno] = errorLocation(error);
     const init = muted
       ? { message: 'Script error.', filename: '', lineno: 0, colno: 0, error: null }
-      : { message, filename, lineno, colno, error }
+      : { message, filename, lineno, colno, error };
     const event = createEvent(
       R,
       IFACE.ErrorEvent,
@@ -977,90 +963,90 @@ hooks.reportException = (R, error, muted) => {
       { bubbles: false, cancelable: true, composed: false, ...init },
       undefined,
       true,
-    )
+    );
     if (dispatch(R, Platform.unwrap(event)!, windowObject(R.window))) {
       if (R.onError === undefined) {
-        output.error(error)
+        output.error(error);
       } else {
-        R.onError(error)
+        R.onError(error);
       }
     }
   } finally {
-    reporting = false
+    reporting = false;
   }
-}
+};
 
-export function releaseRealm(R: Realm): void {
+export const releaseRealm = (R: Realm): void => {
   for (const child of R.children) {
-    closeWindow(EventTargetStateImpl.state(child.window!))
-    releaseRealm(child)
+    closeWindow(EventTargetStateImpl.state(child.window!));
+    releaseRealm(child);
   }
-  R.children = []
-  hooks.forgetFrames(R)
-  runRealmReleased(R)
-  const documents: number[] = []
+  R.children = [];
+  hooks.forgetFrames(R);
+  runRealmReleased(R);
+  const documents: number[] = [];
   documentRealms.forEach((realm, id) => {
     if (realm === R) {
-      documents.push(id)
+      documents.push(id);
     }
-  })
-  releaseDocuments(documents)
-}
+  });
+  releaseDocuments(documents);
+};
 
-function releaseDocuments(documents: number[]): void {
-  const released = binding.releaseDocuments(documents)
+const releaseDocuments = (documents: number[]): void => {
+  const released = binding.releaseDocuments(documents);
   for (const id of released) {
-    documentStates[id] = undefined
+    documentStates[id] = undefined;
   }
-  forgetReleased(released)
-  forgetModal(documents)
-  forgetAutofocus(documents)
-  forgetPopovers(documents)
+  forgetReleased(released);
+  forgetModal(documents);
+  forgetAutofocus(documents);
+  forgetPopovers(documents);
   for (const document of documents) {
-    focusedDocuments().delete(document)
-    forgetSelection(document)
+    focusedDocuments().delete(document);
+    forgetSelection(document);
   }
-  forgetNodes(released)
-  forgetNonces(released)
-  forgetSubmissionValues(released)
-  forgetPopovers(released)
-  forgetCapabilities(released)
-  forgetPickers(released)
-  forgetPastNames(released)
-  forgetFullscreen(documents)
-  forgetFullscreen(released)
-  forgetObservedNodes(released)
-  forgetShadowNodes(released)
-  forgetResources(released)
-  forgetCreatedState(released)
-  runDocumentsReleased(documents)
-  runNodesFreed(released)
-}
+  forgetNodes(released);
+  forgetNonces(released);
+  forgetSubmissionValues(released);
+  forgetPopovers(released);
+  forgetCapabilities(released);
+  forgetPickers(released);
+  forgetPastNames(released);
+  forgetFullscreen(documents);
+  forgetFullscreen(released);
+  forgetObservedNodes(released);
+  forgetShadowNodes(released);
+  forgetResources(released);
+  forgetCreatedState(released);
+  runDocumentsReleased(documents);
+  runNodesFreed(released);
+};
 
 onNodesReleased((ids) => {
-  forgetReleased(ids)
-  forgetNonces(ids)
-  forgetSubmissionValues(ids)
-  forgetNodes(ids)
-  forgetPopovers(ids)
-  forgetCapabilities(ids)
-  forgetPickers(ids)
-  forgetPastNames(ids)
-  forgetObservedNodes(ids)
-  forgetShadowNodes(ids)
-  forgetResources(ids)
-  forgetCreatedState(ids)
-  runNodesFreed(ids)
-}, hasShadowRoots)
+  forgetReleased(ids);
+  forgetNonces(ids);
+  forgetSubmissionValues(ids);
+  forgetNodes(ids);
+  forgetPopovers(ids);
+  forgetCapabilities(ids);
+  forgetPickers(ids);
+  forgetPastNames(ids);
+  forgetObservedNodes(ids);
+  forgetShadowNodes(ids);
+  forgetResources(ids);
+  forgetCreatedState(ids);
+  runNodesFreed(ids);
+}, hasShadowRoots);
 
-function forgetCreatedState(ids: Uint32Array): void {
-  forgetAttrBoundaries(ids)
-  forgetOpaqueRanges(ids)
-  forgetInstructionAttributes(ids)
-}
+const forgetCreatedState = (ids: Uint32Array): void => {
+  forgetAttrBoundaries(ids);
+  forgetOpaqueRanges(ids);
+  forgetInstructionAttributes(ids);
+};
 
 onCollected((document) => {
   if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {
-    releaseDocuments([document])
+    releaseDocuments([document]);
   }
-})
+});

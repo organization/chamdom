@@ -1,142 +1,142 @@
-;(() => {
-  const internal = window.test_driver_internal
-  internal.in_automation = true
+(() => {
+  const internal = window.test_driver_internal;
+  internal.in_automation = true;
 
-  const flatParent = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null
+  const flatParent = (node) => node.assignedSlot ?? node.parentNode ?? node.host ?? null;
 
   if (window.__chamdomComputedRole !== undefined) {
-    internal.get_computed_role = async (element) => window.__chamdomComputedRole(element)
-    internal.get_computed_label = async (element) => window.__chamdomComputedLabel(element)
+    internal.get_computed_role = (element) => Promise.resolve(window.__chamdomComputedRole(element));
+    internal.get_computed_label = (element) => Promise.resolve(window.__chamdomComputedLabel(element));
   }
 
-  const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event)
+  const send = (target, event) => window.__chamdomDispatchTrusted?.(target, event) ?? target.dispatchEvent(event);
 
-  const frameDocument = (frame) => frame?.contentDocument ?? frame?.contentWindow?.document ?? null
-  const isFrame = (node) => node?.localName === 'iframe' || node?.localName === 'frame'
+  const frameDocument = (frame) => frame?.contentDocument ?? frame?.contentWindow?.document ?? null;
+  const isFrame = (node) => node?.localName === 'iframe' || node?.localName === 'frame';
 
-  function deepActiveElement(doc) {
-    let active = doc.activeElement
+  const deepActiveElement = (doc) => {
+    let active = doc.activeElement;
     while (active?.shadowRoot?.activeElement) {
-      active = active.shadowRoot.activeElement
+      active = active.shadowRoot.activeElement;
     }
-    return active
-  }
+    return active;
+  };
 
-  function containsFocus(node) {
+  const containsFocus = (node) => {
     for (let current = deepActiveElement(node.ownerDocument); current !== null; current = flatParent(current)) {
       if (current === node) {
-        return true
+        return true;
       }
     }
-    return false
-  }
+    return false;
+  };
 
-  function focusFrom(target, click) {
-    const doc = target.ownerDocument
-    const before = deepActiveElement(doc)
+  const focusFrom = (target, click) => {
+    const doc = target.ownerDocument;
+    const before = deepActiveElement(doc);
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE || (click && window.__chamdomClickFocusable?.(node) === false)) {
-        continue
+        continue;
       }
-      node.focus({ preventScroll: true })
-      const after = deepActiveElement(doc)
+      node.focus({ preventScroll: true });
+      const after = deepActiveElement(doc);
       if (after === node || (containsFocus(node) && (!click || after !== before || node.shadowRoot?.delegatesFocus))) {
-        return
+        return;
       }
     }
-    ;(click ? deepActiveElement(doc) : doc.activeElement)?.blur()
-  }
+    (click ? deepActiveElement(doc) : doc.activeElement)?.blur();
+  };
 
-  function hitTest(doc, x, y) {
-    let target = doc.elementFromPoint(x, y)
+  const hitTest = (doc, x, y) => {
+    let target = doc.elementFromPoint(x, y);
     while (target?.shadowRoot) {
-      const inner = target.shadowRoot.elementFromPoint(x, y)
+      const inner = target.shadowRoot.elementFromPoint(x, y);
       if (inner === null || inner === target) {
-        break
+        break;
       }
-      target = inner
+      target = inner;
     }
-    return target
-  }
+    return target;
+  };
 
-  function frameOrigin(frame) {
-    const rect = frame.getBoundingClientRect()
-    const style = frame.ownerDocument.defaultView.getComputedStyle(frame)
+  const frameOrigin = (frame) => {
+    const rect = frame.getBoundingClientRect();
+    const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
     return [
       rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
       rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
-    ]
-  }
+    ];
+  };
 
-  function frameHitTest(x, y) {
-    let target = hitTest(document, x, y)
+  const frameHitTest = (x, y) => {
+    let target = hitTest(document, x, y);
     while (isFrame(target)) {
-      const inner = frameDocument(target)
+      const inner = frameDocument(target);
       if (inner === null || inner.documentElement === null) {
-        break
+        break;
       }
-      const [left, top] = frameOrigin(target)
-      const view = inner.defaultView
+      const [left, top] = frameOrigin(target);
+      const view = inner.defaultView;
       if (x < left || y < top || x - left >= view.innerWidth || y - top >= view.innerHeight) {
-        break
+        break;
       }
-      x -= left
-      y -= top
-      target = hitTest(inner, x, y) ?? inner.documentElement
+      x -= left;
+      y -= top;
+      target = hitTest(inner, x, y) ?? inner.documentElement;
     }
-    return [target ?? document.documentElement, x, y]
-  }
+    return [target ?? document.documentElement, x, y];
+  };
 
   const frameElementOf = (doc) => {
     try {
-      return doc.defaultView?.frameElement ?? null
+      return doc.defaultView?.frameElement ?? null;
     } catch {
-      return null
+      return null;
     }
-  }
+  };
 
-  function local(node, x, y) {
+  const local = (node, x, y) => {
     for (let doc = node.ownerDocument ?? node; doc !== document;) {
-      const frame = frameElementOf(doc)
+      const frame = frameElementOf(doc);
       if (frame === null) {
-        break
+        break;
       }
-      const [left, top] = frameOrigin(frame)
-      x -= left
-      y -= top
-      doc = frame.ownerDocument
+      const [left, top] = frameOrigin(frame);
+      x -= left;
+      y -= top;
+      doc = frame.ownerDocument;
     }
-    return [x, y]
-  }
+    return [x, y];
+  };
 
-  function originPoint(origin, x, y, state) {
+  const originPoint = (origin, x, y, state) => {
     if (origin === 'pointer') {
-      return [x + state.x, y + state.y]
+      return [x + state.x, y + state.y];
     }
     if (origin === undefined || origin === 'viewport') {
-      return [x, y]
+      return [x, y];
     }
-    const rect = origin.getClientRects()[0] ?? origin.getBoundingClientRect()
-    const view = origin.ownerDocument.defaultView
+    const rect = origin.getClientRects()[0] ?? origin.getBoundingClientRect();
+    const view = origin.ownerDocument.defaultView;
     const center = (start, size, limit) =>
-      Math.floor((Math.max(0, Math.min(start, start + size)) + Math.min(limit, Math.max(start, start + size))) / 2)
-    const [left, top] = local(origin, 0, 0)
+      Math.floor((Math.max(0, Math.min(start, start + size)) + Math.min(limit, Math.max(start, start + size))) / 2);
+    const [left, top] = local(origin, 0, 0);
     return [
       x + center(rect.x, rect.width, view.innerWidth) - left,
       y + center(rect.y, rect.height, view.innerHeight) - top,
-    ]
-  }
+    ];
+  };
 
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   internal.click = async (element, coords) => {
-    await Promise.resolve()
-    pointerAction(undefined, 'mouse', { type: 'pointerMove', x: coords.x, y: coords.y })
-    pointerAction(undefined, 'mouse', { type: 'pointerDown', button: 0 })
-    pointerAction(undefined, 'mouse', { type: 'pointerUp', button: 0 })
-    pointers.get('mouse').clicked = null
-    await settle()
-  }
+    await Promise.resolve();
+    pointerAction(undefined, 'mouse', { type: 'pointerMove', x: coords.x, y: coords.y });
+    pointerAction(undefined, 'mouse', { type: 'pointerDown', button: 0 });
+    pointerAction(undefined, 'mouse', { type: 'pointerUp', button: 0 });
+    pointers.get('mouse').clicked = null;
+    await settle();
+  };
 
   const KEYS = {
     '': 'Backspace',
@@ -154,194 +154,194 @@
     '': 'PageDown',
     '': 'End',
     '': 'Home',
-  }
+  };
 
   const editableControl = (target) =>
     (target.localName === 'input' || target.localName === 'textarea') &&
     target.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
     !target.readOnly &&
-    !target.disabled
+    !target.disabled;
 
-  function insert(target, text) {
-    const appends = target.type === 'email' || target.type === 'number'
+  const insert = (target, text) => {
+    const appends = target.type === 'email' || target.type === 'number';
     if (!editableControl(target) || (target.selectionStart === null && !appends)) {
-      return
+      return;
     }
-    const init = { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: text }
+    const init = { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: text };
     if (!send(target, new InputEvent('beforeinput', init))) {
-      return
+      return;
     }
     if (target.selectionStart === null) {
-      target.value += text
+      target.value += text;
     } else {
-      target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end')
+      target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end');
     }
-    send(target, new InputEvent('input', { ...init, cancelable: false }))
-  }
+    send(target, new InputEvent('input', { ...init, cancelable: false }));
+  };
 
-  function remove(target, backward) {
+  const remove = (target, backward) => {
     if (!editableControl(target)) {
-      return
+      return;
     }
-    const value = target.value
-    let start = target.selectionStart
-    let end = target.selectionEnd
+    const value = target.value;
+    let start = target.selectionStart;
+    let end = target.selectionEnd;
     if (start === null || end === null) {
-      return
+      return;
     }
     if (start === end) {
       if (backward) {
-        start = Math.max(0, start - (/[\uDC00-\uDFFF]/.test(value[start - 1] ?? '') && start > 1 ? 2 : 1))
+        start = Math.max(0, start - (/[\uDC00-\uDFFF]/.test(value[start - 1] ?? '') && start > 1 ? 2 : 1));
       } else {
-        end = Math.min(value.length, end + (/[\uD800-\uDBFF]/.test(value[end] ?? '') ? 2 : 1))
+        end = Math.min(value.length, end + (/[\uD800-\uDBFF]/.test(value[end] ?? '') ? 2 : 1));
       }
     }
     if (start === end) {
-      return
+      return;
     }
-    const inputType = backward ? 'deleteContentBackward' : 'deleteContentForward'
-    const init = { bubbles: true, cancelable: true, composed: true, inputType, data: null }
+    const inputType = backward ? 'deleteContentBackward' : 'deleteContentForward';
+    const init = { bubbles: true, cancelable: true, composed: true, inputType, data: null };
     if (!send(target, new InputEvent('beforeinput', init))) {
-      return
+      return;
     }
-    target.setRangeText('', start, end, 'end')
-    send(target, new InputEvent('input', { ...init, cancelable: false }))
-  }
+    target.setRangeText('', start, end, 'end');
+    send(target, new InputEvent('input', { ...init, cancelable: false }));
+  };
 
-  const MODIFIERS = { '\uE008': 'shiftKey', '\uE009': 'ctrlKey', '\uE00A': 'altKey', '\uE03D': 'metaKey' }
-  const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' }
-  const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
+  const MODIFIERS = { '\uE008': 'shiftKey', '\uE009': 'ctrlKey', '\uE00A': 'altKey', '\uE03D': 'metaKey' };
+  const MODIFIER_KEYS = { shiftKey: 'Shift', ctrlKey: 'Control', altKey: 'Alt', metaKey: 'Meta' };
+  const modifiers = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
 
-  function keyTarget() {
-    let target = document.activeElement ?? document.body
+  const keyTarget = () => {
+    let target = document.activeElement ?? document.body;
     for (let inner = frameDocument(target); inner !== null; inner = frameDocument(target)) {
-      target = inner.activeElement ?? inner.body
+      target = inner.activeElement ?? inner.body;
     }
-    return target
-  }
+    return target;
+  };
 
   const keyEvent = (target, type, init) => {
-    const view = target.ownerDocument.defaultView
-    return new view.KeyboardEvent(type, { ...init, view })
-  }
+    const view = target.ownerDocument.defaultView;
+    return new view.KeyboardEvent(type, { ...init, view });
+  };
 
-  function keyDown(char) {
-    const modifier = MODIFIERS[char]
+  const keyDown = (char) => {
+    const modifier = MODIFIERS[char];
     if (modifier !== undefined) {
-      modifiers[modifier] = true
+      modifiers[modifier] = true;
     }
-    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
-    const target = keyTarget()
-    const init = { key, bubbles: true, cancelable: true, composed: true, ...modifiers }
-    const proceed = send(target, keyEvent(target, 'keydown', init))
+    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier];
+    const target = keyTarget();
+    const init = { key, bubbles: true, cancelable: true, composed: true, ...modifiers };
+    const proceed = send(target, keyEvent(target, 'keydown', init));
     if (proceed && key.length === 1 && send(target, keyEvent(target, 'keypress', init))) {
-      insert(target, key)
+      insert(target, key);
     } else if (proceed && (key === 'Backspace' || key === 'Delete')) {
-      remove(target, key === 'Backspace')
+      remove(target, key === 'Backspace');
     }
-  }
+  };
 
-  function keyUp(char) {
-    const modifier = MODIFIERS[char]
+  const keyUp = (char) => {
+    const modifier = MODIFIERS[char];
     if (modifier !== undefined) {
-      modifiers[modifier] = false
+      modifiers[modifier] = false;
     }
-    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier]
-    const target = keyTarget()
-    send(target, keyEvent(target, 'keyup', { key, bubbles: true, cancelable: true, composed: true, ...modifiers }))
-  }
+    const key = modifier === undefined ? (KEYS[char] ?? char) : MODIFIER_KEYS[modifier];
+    const target = keyTarget();
+    send(target, keyEvent(target, 'keyup', { key, bubbles: true, cancelable: true, composed: true, ...modifiers }));
+  };
 
   internal.send_keys = async (element, keys) => {
-    await Promise.resolve()
+    await Promise.resolve();
     if (document.activeElement !== element) {
-      focusFrom(element)
+      focusFrom(element);
     }
     for (const char of keys) {
-      keyDown(char)
-      keyUp(char)
+      keyDown(char);
+      keyUp(char);
     }
-    await settle()
-  }
+    await settle();
+  };
 
-  const pointers = new Map()
+  const pointers = new Map();
 
-  const userScrollable = (overflow) => overflow === 'auto' || overflow === 'scroll'
+  const userScrollable = (overflow) => overflow === 'auto' || overflow === 'scroll';
 
-  function canScroll(element, overflowX, overflowY, deltaX, deltaY) {
+  const canScroll = (element, overflowX, overflowY, deltaX, deltaY) => {
     const room = (overflow, delta, offset, size, client) =>
-      delta !== 0 && userScrollable(overflow) && (delta > 0 ? offset < size - client : offset > 0)
+      delta !== 0 && userScrollable(overflow) && (delta > 0 ? offset < size - client : offset > 0);
     return (
       room(overflowX, deltaX, Math.abs(element.scrollLeft), element.scrollWidth, element.clientWidth) ||
       room(overflowY, deltaY, element.scrollTop, element.scrollHeight, element.clientHeight)
-    )
-  }
+    );
+  };
 
-  function userScroll(target, deltaX, deltaY, before = () => {}) {
-    const doc = target.ownerDocument ?? target
-    const view = doc.defaultView
-    const root = doc.documentElement
+  const userScroll = (target, deltaX, deltaY, before = () => {}) => {
+    const doc = target.ownerDocument ?? target;
+    const view = doc.defaultView;
+    const root = doc.documentElement;
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE || node === root || node === doc.body) {
-        continue
+        continue;
       }
-      const style = view.getComputedStyle(node)
+      const style = view.getComputedStyle(node);
       if (canScroll(node, style.overflowX, style.overflowY, deltaX, deltaY)) {
-        before()
-        node.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' })
-        return
+        before();
+        node.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' });
+        return;
       }
       const contained = (overflow, behavior, delta) =>
-        delta !== 0 && overflow !== 'visible' && overflow !== 'clip' && (behavior ?? 'auto') !== 'auto'
+        delta !== 0 && overflow !== 'visible' && overflow !== 'clip' && (behavior ?? 'auto') !== 'auto';
       if (
         contained(style.overflowX, style.overscrollBehaviorX, deltaX) ||
         contained(style.overflowY, style.overscrollBehaviorY, deltaY)
       ) {
-        return
+        return;
       }
     }
-    let style = view.getComputedStyle(root)
+    let style = view.getComputedStyle(root);
     if (style.overflowX === 'visible' && style.overflowY === 'visible' && doc.body !== null) {
-      style = view.getComputedStyle(doc.body)
+      style = view.getComputedStyle(doc.body);
     }
-    const viewport = (overflow) => (overflow === 'visible' ? 'auto' : overflow)
-    const scroller = doc.scrollingElement ?? root
+    const viewport = (overflow) => (overflow === 'visible' ? 'auto' : overflow);
+    const scroller = doc.scrollingElement ?? root;
     if (canScroll(scroller, viewport(style.overflowX), viewport(style.overflowY), deltaX, deltaY)) {
-      before()
-      view.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' })
+      before();
+      view.scrollBy({ left: deltaX, top: deltaY, behavior: 'instant' });
     } else if (view.frameElement !== null && view !== window) {
-      userScroll(view.frameElement, deltaX, deltaY, before)
+      userScroll(view.frameElement, deltaX, deltaY, before);
     }
-  }
+  };
 
-  function transactionEnded(transaction) {
-    const target = transaction.target
+  const transactionEnded = (transaction) => {
+    const target = transaction.target;
     if (!target.isConnected) {
-      return true
+      return true;
     }
     const removed = transaction.observer
       .takeRecords()
-      .some((record) => [...record.removedNodes].some((node) => node.contains(target)))
-    const display = target.ownerDocument.defaultView.getComputedStyle(target).display
-    return removed || display === 'none' || display === 'contents'
-  }
+      .some((record) => [...record.removedNodes].some((node) => node.contains(target)));
+    const display = target.ownerDocument.defaultView.getComputedStyle(target).display;
+    return removed || display === 'none' || display === 'contents';
+  };
 
-  function wheelAction(action, transaction) {
-    const [x, y] = originPoint(action.origin, action.x ?? 0, action.y ?? 0)
-    const [hit] = frameHitTest(x, y)
+  const wheelAction = (action, transaction) => {
+    const [x, y] = originPoint(action.origin, action.x ?? 0, action.y ?? 0);
+    const [hit] = frameHitTest(x, y);
     if (transaction.target !== null && transactionEnded(transaction)) {
-      transaction.observer.disconnect()
-      transaction.target = null
+      transaction.observer.disconnect();
+      transaction.target = null;
     }
     if (transaction.target === null) {
-      transaction.target = hit
-      transaction.observer = new MutationObserver(() => {})
-      transaction.observer.observe(transaction.target.ownerDocument, { childList: true, subtree: true })
+      transaction.target = hit;
+      transaction.observer = new MutationObserver(() => {});
+      transaction.observer.observe(transaction.target.ownerDocument, { childList: true, subtree: true });
     }
-    const target = transaction.target
-    const view = target.ownerDocument.defaultView
-    const [clientX, clientY] = local(target, x, y)
-    const deltaX = action.deltaX ?? 0
-    const deltaY = action.deltaY ?? 0
+    const target = transaction.target;
+    const view = target.ownerDocument.defaultView;
+    const [clientX, clientY] = local(target, x, y);
+    const deltaX = action.deltaX ?? 0;
+    const deltaY = action.deltaY ?? 0;
     const init = {
       bubbles: true,
       cancelable: true,
@@ -353,16 +353,16 @@
       deltaY,
       deltaMode: WheelEvent.DOM_DELTA_PIXEL,
       ...modifiers,
-    }
+    };
     if (send(target, new view.WheelEvent('wheel', init))) {
-      userScroll(target, deltaX, deltaY)
+      userScroll(target, deltaX, deltaY);
     }
-  }
+  };
 
-  function touchEvent(type, state, pressed) {
-    const target = state.touchTarget
-    const view = target.ownerDocument.defaultView
-    const [clientX, clientY] = local(target, state.x, state.y)
+  const touchEvent = (type, state, pressed) => {
+    const target = state.touchTarget;
+    const view = target.ownerDocument.defaultView;
+    const [clientX, clientY] = local(target, state.x, state.y);
     const touch = new view.Touch({
       identifier: state.touchId,
       target,
@@ -372,8 +372,8 @@
       pageY: clientY + view.scrollY,
       screenX: state.x,
       screenY: state.y,
-    })
-    const touches = pressed ? [touch] : []
+    });
+    const touches = pressed ? [touch] : [];
     return send(
       target,
       new view.TouchEvent(type, {
@@ -386,49 +386,49 @@
         changedTouches: [touch],
         ...modifiers,
       }),
-    )
-  }
+    );
+  };
 
-  function pans(target, deltaX, deltaY) {
+  const pans = (target, deltaX, deltaY) => {
     for (let node = target; node !== null; node = flatParent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) {
-        continue
+        continue;
       }
-      const value = node.ownerDocument.defaultView.getComputedStyle(node).touchAction || 'auto'
-      const allows = (axis) => value === 'auto' || value === 'manipulation' || value.includes(`pan-${axis}`)
-      const horizontal = deltaX !== 0 && (allows('x') || allows('left') || allows('right'))
-      const vertical = deltaY !== 0 && (allows('y') || allows('up') || allows('down'))
+      const value = node.ownerDocument.defaultView.getComputedStyle(node).touchAction || 'auto';
+      const allows = (axis) => value === 'auto' || value === 'manipulation' || value.includes(`pan-${axis}`);
+      const horizontal = deltaX !== 0 && (allows('x') || allows('left') || allows('right'));
+      const vertical = deltaY !== 0 && (allows('y') || allows('up') || allows('down'));
       if (!horizontal && !vertical) {
-        return false
+        return false;
       }
     }
-    return true
-  }
+    return true;
+  };
 
-  let nextTouchId = 0
+  let nextTouchId = 0;
 
-  function commonAncestor(a, b) {
+  const commonAncestor = (a, b) => {
     for (let node = a; node !== null; node = flatParent(node)) {
       for (let other = b; other !== null; other = flatParent(other)) {
         if (node === other) {
-          return node
+          return node;
         }
       }
     }
-    return b
-  }
+    return b;
+  };
 
-  function pointerAction(id, pointerType, action) {
-    const key = pointerType === 'mouse' ? pointerType : id
-    let state = pointers.get(key)
+  const pointerAction = (id, pointerType, action) => {
+    const key = pointerType === 'mouse' ? pointerType : id;
+    let state = pointers.get(key);
     if (state === undefined) {
-      state = { x: 0, y: 0, buttons: 0, down: null, clicked: null, clicks: 0, touchTarget: null, touchId: 0 }
-      pointers.set(key, state)
+      state = { x: 0, y: 0, buttons: 0, down: null, clicked: null, clicks: 0, touchTarget: null, touchId: 0 };
+      pointers.set(key, state);
     }
-    const touch = pointerType === 'touch'
-    const at = () => (touch && state.down !== null ? state.down : frameHitTest(state.x, state.y)[0])
+    const touch = pointerType === 'touch';
+    const at = () => (touch && state.down !== null ? state.down : frameHitTest(state.x, state.y)[0]);
     const init = (target, button) => {
-      const [clientX, clientY] = local(target, state.x, state.y)
+      const [clientX, clientY] = local(target, state.x, state.y);
       return {
         bubbles: true,
         cancelable: true,
@@ -441,8 +441,8 @@
         pointerId: pointerType === 'mouse' ? 1 : 2,
         pointerType,
         ...modifiers,
-      }
-    }
+      };
+    };
     const pointer = (type, target, button) =>
       send(
         target,
@@ -453,23 +453,23 @@
           height: 1,
           cancelable: type !== 'pointercancel',
         }),
-      )
+      );
     const mouse = (type, target, button, extra) =>
-      send(target, new target.ownerDocument.defaultView.MouseEvent(type, { ...init(target, button), ...extra }))
+      send(target, new target.ownerDocument.defaultView.MouseEvent(type, { ...init(target, button), ...extra }));
     if (action.type === 'pointerMove') {
-      const [fromX, fromY] = [state.x, state.y]
-      ;[state.x, state.y] = originPoint(action.origin, action.x ?? 0, action.y ?? 0, state)
+      const [fromX, fromY] = [state.x, state.y];
+      [state.x, state.y] = originPoint(action.origin, action.x ?? 0, action.y ?? 0, state);
       if (touch && state.touchTarget === null) {
-        return
+        return;
       }
       if (!state.canceled) {
-        const target = at()
-        pointer('pointermove', target, -1)
+        const target = at();
+        pointer('pointermove', target, -1);
         if (!touch) {
-          mouse('mousemove', target, 0)
+          mouse('mousemove', target, 0);
         }
       }
-      const [deltaX, deltaY] = [fromX - state.x, fromY - state.y]
+      const [deltaX, deltaY] = [fromX - state.x, fromY - state.y];
       if (
         touch &&
         state.touchTarget.isConnected &&
@@ -478,106 +478,106 @@
       ) {
         userScroll(state.touchTarget, deltaX, deltaY, () => {
           if (!state.canceled && state.down !== null) {
-            state.canceled = true
-            pointer('pointercancel', state.down, -1)
+            state.canceled = true;
+            pointer('pointercancel', state.down, -1);
           }
-        })
+        });
       }
     } else if (action.type === 'pointerDown') {
-      const target = at()
-      state.buttons |= 1 << (action.button ?? 0)
-      state.down = target
-      state.canceled = false
-      pointer('pointerdown', target, action.button ?? 0)
+      const target = at();
+      state.buttons |= 1 << (action.button ?? 0);
+      state.down = target;
+      state.canceled = false;
+      pointer('pointerdown', target, action.button ?? 0);
       if (touch) {
-        state.touchTarget = target
-        state.touchId = nextTouchId++
-        touchEvent('touchstart', state, true)
-        window.__chamdomScrollGesture?.(true)
+        state.touchTarget = target;
+        state.touchId = nextTouchId++;
+        touchEvent('touchstart', state, true);
+        window.__chamdomScrollGesture?.(true);
       }
       if (mouse('mousedown', target, action.button ?? 0, { detail: 1 })) {
-        focusFrom(target, true)
+        focusFrom(target, true);
       }
     } else if (action.type === 'pointerUp') {
-      const target = at()
-      const button = action.button ?? 0
-      const canceled = state.canceled
-      state.buttons &= ~(1 << button)
-      state.down = touch ? null : state.down
+      const target = at();
+      const button = action.button ?? 0;
+      const canceled = state.canceled;
+      state.buttons &= ~(1 << button);
+      state.down = touch ? null : state.down;
       if (!canceled) {
-        pointer('pointerup', target, button)
+        pointer('pointerup', target, button);
       }
       if (touch && state.touchTarget !== null) {
-        touchEvent('touchend', state, false)
-        state.touchTarget = null
-        window.__chamdomScrollGesture?.(false)
+        touchEvent('touchend', state, false);
+        state.touchTarget = null;
+        window.__chamdomScrollGesture?.(false);
       }
-      const up = touch ? frameHitTest(state.x, state.y)[0] : target
+      const up = touch ? frameHitTest(state.x, state.y)[0] : target;
       if (canceled) {
-        state.down = null
-        return
+        state.down = null;
+        return;
       }
-      mouse('mouseup', up, button, { detail: 1 })
-      const down = touch ? target : state.down
+      mouse('mouseup', up, button, { detail: 1 });
+      const down = touch ? target : state.down;
       if (down !== null) {
-        const clicked = commonAncestor(down, up)
-        state.clicks = button === 0 && clicked === state.clicked ? state.clicks + 1 : 1
-        state.clicked = button === 0 ? clicked : null
-        const view = clicked.ownerDocument.defaultView
+        const clicked = commonAncestor(down, up);
+        state.clicks = button === 0 && clicked === state.clicked ? state.clicks + 1 : 1;
+        state.clicked = button === 0 ? clicked : null;
+        const view = clicked.ownerDocument.defaultView;
         send(
           clicked,
           new view.PointerEvent(button === 0 ? 'click' : 'auxclick', {
             ...init(clicked, button),
             detail: state.clicks,
           }),
-        )
+        );
         if (state.clicks === 2) {
-          mouse('dblclick', clicked, button, { detail: 2 })
+          mouse('dblclick', clicked, button, { detail: 2 });
         }
       }
       if (button === 2) {
-        send(up, new up.ownerDocument.defaultView.PointerEvent('contextmenu', init(up, button)))
+        send(up, new up.ownerDocument.defaultView.PointerEvent('contextmenu', init(up, button)));
       }
-      state.down = null
+      state.down = null;
     }
-  }
+  };
 
   internal.action_sequence = async (sources) => {
-    await Promise.resolve()
+    await Promise.resolve();
     for (const state of pointers.values()) {
-      state.clicked = null
+      state.clicked = null;
     }
-    const ticks = Math.max(0, ...sources.map((source) => source.actions.length))
-    const wheel = sources.some((source) => source.type === 'wheel')
+    const ticks = Math.max(0, ...sources.map((source) => source.actions.length));
+    const wheel = sources.some((source) => source.type === 'wheel');
     if (wheel) {
-      window.__chamdomScrollGesture?.(true)
+      window.__chamdomScrollGesture?.(true);
     }
-    const transactions = new Map(sources.map((source) => [source, { target: null, observer: null }]))
+    const transactions = new Map(sources.map((source) => [source, { target: null, observer: null }]));
     for (let tick = 0; tick < ticks; tick++) {
       for (const source of sources) {
-        const action = source.actions[tick]
+        const action = source.actions[tick];
         if (action === undefined || action.type === 'pause') {
-          continue
+          continue;
         }
         if (source.type === 'key') {
           if (action.type === 'keyDown') {
-            keyDown(action.value)
+            keyDown(action.value);
           } else if (action.type === 'keyUp') {
-            keyUp(action.value)
+            keyUp(action.value);
           }
         } else if (source.type === 'pointer') {
-          pointerAction(source.id, source.parameters?.pointerType ?? 'mouse', action)
+          pointerAction(source.id, source.parameters?.pointerType ?? 'mouse', action);
         } else if (source.type === 'wheel' && action.type === 'scroll') {
-          wheelAction(action, transactions.get(source))
+          wheelAction(action, transactions.get(source));
         }
       }
     }
     for (const transaction of transactions.values()) {
-      transaction.observer?.disconnect()
+      transaction.observer?.disconnect();
     }
     if (wheel) {
-      window.__chamdomScrollGesture?.(false)
+      window.__chamdomScrollGesture?.(false);
     }
-    await settle()
-  }
-})()
+    await settle();
+  };
+})();

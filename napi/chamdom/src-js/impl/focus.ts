@@ -1,22 +1,21 @@
-import { IFACE } from '../generated/ids.ts'
-import { CONNECTED, ELEMENT_NODE, KIND, NS_HTML, binding, elementLocalName, namespaceOf, read } from '../native.ts'
-import type { Realm } from '../realm.ts'
-import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { hooks } from './hooks.ts'
-import { bodyOf, documentState } from './document.ts'
-import { getAttributeValue } from './element.ts'
-import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms.ts'
-import { rendersAsDropDown, selectOf } from './select.ts'
-import { isListBoxBase, isPickerOpen, isSelectButton, listBoxTabStop, selectPickerOf } from './picker.ts'
-import { fire } from './events.ts'
-import { firstSummary, isBeingRendered, isEditingHost } from './html.ts'
-import { documentElementOf } from './node.ts'
-import { blockingDialog } from './dialog.ts'
-import { isCapabilityElement } from './capability.ts'
-import { flatParent, popoverTrigger, showingPopovers } from './popover.ts'
-import { handleInterestChange } from './interest.ts'
-import { parseInteger } from './reflect.ts'
-import { targetElement } from './states.ts'
+import { IFACE } from '../generated/ids';
+import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { hooks } from './hooks';
+import { bodyOf, documentState } from './document';
+import { getAttributeValue } from './element';
+import { commitUserInput, isDisabled, isRadioNavigationTarget, labeledControl } from './forms';
+import { rendersAsDropDown, selectOf } from './select';
+import { isListBoxBase, isPickerOpen, isSelectButton, listBoxTabStop, selectPickerOf } from './picker';
+import { fire } from './events';
+import { firstSummary, isBeingRendered, isEditingHost } from './html';
+import { documentElementOf } from './node';
+import { blockingDialog } from './dialog';
+import { isCapabilityElement } from './capability';
+import { flatParent, popoverTrigger, showingPopovers } from './popover';
+import { handleInterestChange } from './interest';
+import { parseInteger } from './reflect';
+import { targetElement } from './states';
 import {
   childrenOf,
   following,
@@ -26,281 +25,292 @@ import {
   kindOf,
   parentOf,
   rootOf,
-} from './tree.ts'
-import { scheduleRendering } from './rendering.ts'
-import { enableMutationLog } from './observers.ts'
-import { isUserScrollable, scrollIntoView } from './geometry.ts'
-import { hasTransientActivation } from './window.ts'
-import { topLevelDocument } from './fullscreen.ts'
-import { inTopLayer } from './top-layer.ts'
+} from './tree';
+import { scheduleRendering } from './rendering';
+import { enableMutationLog } from './observers';
+import { isUserScrollable, scrollIntoView } from './geometry';
+import { hasTransientActivation } from './window';
+import { topLevelDocument } from './fullscreen';
+import { inTopLayer } from './top-layer';
+import type { Realm } from '../types/realm';
 
-const isSlot = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
+const isSlot = (id: number): boolean => namespaceOf(id) === NamespaceCode.HTML && elementLocalName(id) === 'slot';
 
-function canFocus(id: number): boolean {
+const canFocus = (id: number): boolean => {
   return (
-    kindOf(id) === ELEMENT_NODE &&
-    (read(id, KIND) & CONNECTED) !== 0 &&
+    kindOf(id) === NodeType.ELEMENT &&
+    (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 &&
     !isInert(id) &&
     isBeingRendered(id) &&
     !isDisabled(id) &&
     !(isSlot(id) && binding.computedValue(id, 'display') === 'contents')
-  )
-}
+  );
+};
 
-export const isFocusable = (id: number): boolean => canFocus(id) && (focusableArea(id) || isFocusableScroller(id))
+export const isFocusable = (id: number): boolean => canFocus(id) && (focusableArea(id) || isFocusableScroller(id));
 
-export const isFocusableWithoutScrolling = (id: number): boolean => canFocus(id) && focusableArea(id)
+export const isFocusableWithoutScrolling = (id: number): boolean => canFocus(id) && focusableArea(id);
 
-export function isClickFocusable(element: object): boolean {
-  const id = nodeId(element)
-  return !canFocus(id) || focusableArea(id) || !isFocusableScroller(id)
-}
+export const isClickFocusable = (element: object): boolean => {
+  const id = nodeId(element);
+  return !canFocus(id) || focusableArea(id) || !isFocusableScroller(id);
+};
 
-function focusableArea(id: number): boolean {
+const focusableArea = (id: number): boolean => {
   if (getAttributeValue(id, 'tabindex') !== null && /^[\t\n\f\r ]*[-+]?\d/.test(getAttributeValue(id, 'tabindex')!)) {
-    return true
+    return true;
   }
-  if (namespaceOf(id) === NS_HTML) {
+  if (namespaceOf(id) === NamespaceCode.HTML) {
     switch (elementLocalName(id)) {
       case 'a':
       case 'area':
-        return getAttributeValue(id, 'href') !== null
+        return getAttributeValue(id, 'href') !== null;
       case 'option': {
-        const select = selectOf(id)
+        const select = selectOf(id);
         return (
           selectPickerOf(select) !== 0 && !isDisabled(select) && (isPickerOpen(select) || !rendersAsDropDown(select))
-        )
+        );
       }
       case 'select':
-        return !isListBoxBase(id)
+        return !isListBoxBase(id);
       case 'button':
       case 'textarea':
       case 'iframe':
       case 'frame':
       case 'embed':
       case 'object':
-        return true
+        return true;
       case 'input':
-        return (getAttributeValue(id, 'type') ?? '').toLowerCase() !== 'hidden'
+        return (getAttributeValue(id, 'type') ?? '').toLowerCase() !== 'hidden';
       case 'summary': {
-        const parent = parentOf(id)
-        return parent !== 0 && namespaceOf(parent) === NS_HTML && elementLocalName(parent) === 'details'
+        const parent = parentOf(id);
+        return parent !== 0 && namespaceOf(parent) === NamespaceCode.HTML && elementLocalName(parent) === 'details';
       }
       case 'details':
-        return firstSummary(id) === 0
+        return firstSummary(id) === 0;
       case 'audio':
       case 'video':
-        return getAttributeValue(id, 'controls') !== null
+        return getAttributeValue(id, 'controls') !== null;
       case 'dialog':
       case 'camera':
       case 'geolocation':
       case 'install':
       case 'microphone':
       case 'usermedia':
-        return true
+        return true;
       default:
-        break
+        break;
     }
   }
-  return isEditingHost(id) && (parentOf(id) === 0 || !isEditingHost(parentOf(id)))
-}
+  return isEditingHost(id) && (parentOf(id) === 0 || !isEditingHost(parentOf(id)));
+};
 
-function flatChildren(id: number): number[] {
-  const element = kindOf(id) === ELEMENT_NODE
-  const shadow = element ? hooks.shadowRootOf(id) : 0
+const flatChildren = (id: number): number[] => {
+  const element = kindOf(id) === NodeType.ELEMENT;
+  const shadow = element ? hooks.shadowRootOf(id) : 0;
   if (shadow !== 0) {
-    return [...childrenOf(shadow)]
+    return [...childrenOf(shadow)];
   }
   if (element && isSlot(id) && isShadowRootId(rootOf(id))) {
-    const assigned = [...childrenOf(hooks.shadowHost(rootOf(id)))].filter((child) => hooks.assignedSlot(child) === id)
-    return assigned.length > 0 ? assigned : [...childrenOf(id)]
+    const assigned = [...childrenOf(hooks.shadowHost(rootOf(id)))].filter((child) => hooks.assignedSlot(child) === id);
+    return assigned.length > 0 ? assigned : [...childrenOf(id)];
   }
-  return [...childrenOf(id)]
-}
+  return [...childrenOf(id)];
+};
 
-function hasKeyboardFocusableDescendant(id: number): boolean {
+const hasKeyboardFocusableDescendant = (id: number): boolean => {
   return flatChildren(id).some((child) => {
-    if (kindOf(child) !== ELEMENT_NODE) {
-      return false
+    if (kindOf(child) !== NodeType.ELEMENT) {
+      return false;
     }
-    const focusable = canFocus(child) && tabIndexOf(child) >= 0
+    const focusable = canFocus(child) && tabIndexOf(child) >= 0;
     if (focusable && focusableArea(child)) {
-      return true
+      return true;
     }
-    return hasKeyboardFocusableDescendant(child) || (focusable && isUserScrollable(child))
-  })
-}
+    return hasKeyboardFocusableDescendant(child) || (focusable && isUserScrollable(child));
+  });
+};
 
 const isFocusableScroller = (id: number): boolean =>
-  isUserScrollable(id) && (focusedElement(ownerDocumentOf(id)) === id || !hasKeyboardFocusableDescendant(id))
+  isUserScrollable(id) && (focusedElement(ownerDocumentOf(id)) === id || !hasKeyboardFocusableDescendant(id));
 
-export const focusedElement = (document: number): number => documentState(document).activeElement
+export const focusedElement = (document: number): number => documentState(document).activeElement;
 
-function contentDocument(element: number): number {
-  const window = hooks.contentWindow(element)
-  return window === null ? 0 : nodeId(Reflect.get(window, 'document') as object)
-}
+const contentDocument = (element: number): number => {
+  const window = hooks.contentWindow(element);
+  return window === null ? 0 : nodeId(Reflect.get(window, 'document') as object);
+};
 
-export function topLevelFocusedElement(document: number): number {
-  let focused = focusedElement(topLevelDocument(document))
+export const topLevelFocusedElement = (document: number): number => {
+  let focused = focusedElement(topLevelDocument(document));
   for (let inner = focused === 0 ? 0 : contentDocument(focused); inner !== 0;) {
-    const nested = focusedElement(inner)
+    const nested = focusedElement(inner);
     if (nested === 0) {
-      break
+      break;
     }
-    focused = nested
-    inner = contentDocument(nested)
+    focused = nested;
+    inner = contentDocument(nested);
   }
-  return focused
-}
+  return focused;
+};
 
-const withFocus = new Set<number>()
+const withFocus = new Set<number>();
 
-export const focusedDocuments = (): Set<number> => withFocus
+export const focusedDocuments = (): Set<number> => withFocus;
 
 export const frameOf = (document: number): Realm['frame'] => {
-  const R = documentRealms[document]
-  return R !== undefined && R.document === document ? R.frame : undefined
-}
+  const R = documentRealms[document];
+  return R !== undefined && R.document === document ? R.frame : undefined;
+};
 
-function blurFrameContents(element: number): void {
-  const document = contentDocument(element)
+const blurFrameContents = (element: number): void => {
+  const document = contentDocument(element);
   if (document !== 0 && documentState(document).activeElement !== 0) {
-    setFocus(realmOfNode(document), document, 0)
+    setFocus(realmOfNode(document), document, 0);
   }
-}
+};
 
-function focusContainers(document: number): void {
+const focusContainers = (document: number): void => {
   for (let frame = frameOf(document); frame !== undefined; frame = frameOf(ownerDocumentOf(frame.element))) {
-    const parent = ownerDocumentOf(frame.element)
-    const state = documentState(parent)
-    const previous = state.activeElement
+    const parent = ownerDocumentOf(frame.element);
+    const state = documentState(parent);
+    const previous = state.activeElement;
     if (previous === frame.element) {
-      return
+      return;
     }
-    state.activeElement = frame.element
-    withFocus.add(parent)
+    state.activeElement = frame.element;
+    withFocus.add(parent);
     if (
       previous !== 0 &&
-      namespaceOf(previous) === NS_HTML &&
+      namespaceOf(previous) === NamespaceCode.HTML &&
       ['iframe', 'frame'].includes(elementLocalName(previous))
     ) {
-      blurFrameContents(previous)
+      blurFrameContents(previous);
     }
     if (previous !== 0) {
-      fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent)
-      handleInterestChange(frame.parent, previous, false, true)
+      fire(frame.parent, wrap(previous)!, 'blur', { composed: true, relatedTarget: null }, IFACE.FocusEvent);
+      handleInterestChange(frame.parent, previous, false, true);
       fire(
         frame.parent,
         wrap(previous)!,
         'focusout',
         { bubbles: true, composed: true, relatedTarget: null },
         IFACE.FocusEvent,
-      )
+      );
     }
-    handleInterestChange(frame.parent, frame.element, true, true)
+    handleInterestChange(frame.parent, frame.element, true, true);
   }
-}
+};
 
-let focusChanges = 0
+let focusChanges = 0;
 
-export const focusVersion = (): number => focusChanges
+export const focusVersion = (): number => focusChanges;
 
-let activated = 0
-let activatedRealm: Realm | undefined
-let keyboardActivated = false
+let activated = 0;
+let activatedRealm: Realm | undefined;
+let keyboardActivated = false;
 
-export function setActivated(id: number, keyboard: boolean): void {
+export const setActivated = (id: number, keyboard: boolean): void => {
   if (activated !== id || keyboardActivated !== keyboard) {
-    activated = id
-    activatedRealm = id === 0 ? undefined : realmOfNode(id)
-    keyboardActivated = keyboard
-    focusChanges++
+    activated = id;
+    activatedRealm = id === 0 ? undefined : realmOfNode(id);
+    keyboardActivated = keyboard;
+    focusChanges++;
   }
-}
+};
 
-export const isKeyboardActivated = (id: number): boolean => keyboardActivated && activated === id
+export const isKeyboardActivated = (id: number): boolean => keyboardActivated && activated === id;
 
-export function activeElements(): Set<number> {
-  const active = new Set<number>()
-  if (activated === 0 || (read(activated, KIND) & CONNECTED) === 0 || realmOfNode(activated) !== activatedRealm) {
-    return active
+export const activeElements = (): Set<number> => {
+  const active = new Set<number>();
+  if (
+    activated === 0 ||
+    (read(activated, NodeField.KIND) & NodeFlag.CONNECTED) === 0 ||
+    realmOfNode(activated) !== activatedRealm
+  ) {
+    return active;
   }
   if (keyboardActivated) {
-    return active.add(activated)
+    return active.add(activated);
   }
   for (let node = activated; node !== 0; node = flatParent(node)) {
-    if (kindOf(node) !== ELEMENT_NODE || (read(node, KIND) & CONNECTED) === 0) {
-      continue
+    if (kindOf(node) !== NodeType.ELEMENT || (read(node, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
+      continue;
     }
-    active.add(node)
-    if (namespaceOf(node) === NS_HTML && elementLocalName(node) === 'label') {
-      const control = labeledControl(node)
+    active.add(node);
+    if (namespaceOf(node) === NamespaceCode.HTML && elementLocalName(node) === 'label') {
+      const control = labeledControl(node);
       for (let ancestor = control; ancestor !== 0; ancestor = flatParent(ancestor)) {
-        if (kindOf(ancestor) === ELEMENT_NODE) {
-          active.add(ancestor)
+        if (kindOf(ancestor) === NodeType.ELEMENT) {
+          active.add(ancestor);
         }
         if (inTopLayer(ancestor)) {
-          break
+          break;
         }
       }
     }
     if (inTopLayer(node)) {
-      break
+      break;
     }
   }
-  return active
-}
+  return active;
+};
 
-function setFocus(R: Realm, document: number, target: number): void {
-  focusChanges++
-  const state = documentState(document)
-  const old = state.activeElement
+const setFocus = (R: Realm, document: number, target: number): void => {
+  focusChanges++;
+  const state = documentState(document);
+  const old = state.activeElement;
   if (target === 0) {
-    withFocus.delete(document)
+    withFocus.delete(document);
   } else {
-    withFocus.add(document)
+    withFocus.add(document);
   }
   if (old === target) {
     if (target !== 0) {
-      focusContainers(document)
+      focusContainers(document);
     }
-    return
+    return;
   }
   if (old !== 0) {
-    commitUserInput(R, old)
+    commitUserInput(R, old);
     if (activeElements().has(old)) {
-      setActivated(0, false)
+      setActivated(0, false);
     }
-    state.activeElement = 0
-    if (namespaceOf(old) === NS_HTML && ['iframe', 'frame'].includes(elementLocalName(old))) {
-      blurFrameContents(old)
+    state.activeElement = 0;
+    if (namespaceOf(old) === NamespaceCode.HTML && ['iframe', 'frame'].includes(elementLocalName(old))) {
+      blurFrameContents(old);
     }
-    fire(R, wrap(old)!, 'blur', { composed: true, relatedTarget: target === 0 ? null : wrap(target) }, IFACE.FocusEvent)
-    handleInterestChange(R, old, false, true)
+    fire(
+      R,
+      wrap(old)!,
+      'blur',
+      { composed: true, relatedTarget: target === 0 ? null : wrap(target) },
+      IFACE.FocusEvent,
+    );
+    handleInterestChange(R, old, false, true);
     fire(
       R,
       wrap(old)!,
       'focusout',
       { bubbles: true, composed: true, relatedTarget: target === 0 ? null : wrap(target) },
       IFACE.FocusEvent,
-    )
+    );
     if (state.activeElement !== 0) {
-      return
+      return;
     }
   }
-  if (target !== 0 && (read(target, KIND) & CONNECTED) === 0) {
-    withFocus.delete(document)
-    return
+  if (target !== 0 && (read(target, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
+    withFocus.delete(document);
+    return;
   }
   if (target !== 0) {
-    enableMutationLog()
-    state.activeElement = target
-    focusContainers(document)
-    fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent)
-    handleInterestChange(R, target, true, true)
+    enableMutationLog();
+    state.activeElement = target;
+    focusContainers(document);
+    fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent);
+    handleInterestChange(R, target, true, true);
     if (state.activeElement !== target) {
-      return
+      return;
     }
     fire(
       R,
@@ -308,279 +318,279 @@ function setFocus(R: Realm, document: number, target: number): void {
       'focusin',
       { bubbles: true, composed: true, relatedTarget: old === 0 ? null : wrap(old) },
       IFACE.FocusEvent,
-    )
+    );
   }
-}
+};
 
 const delegatesFocus = (id: number): boolean => {
-  const shadow = hooks.shadowRootOf(id)
-  return shadow !== 0 && hooks.delegatesFocus(shadow)
-}
+  const shadow = hooks.shadowRootOf(id);
+  return shadow !== 0 && hooks.delegatesFocus(shadow);
+};
 
-const isFocusableArea = (id: number): boolean => isFocusable(id) && !delegatesFocus(id)
+const isFocusableArea = (id: number): boolean => isFocusable(id) && !delegatesFocus(id);
 
-const isDialog = (id: number): boolean => namespaceOf(id) === NS_HTML && elementLocalName(id) === 'dialog'
+const isDialog = (id: number): boolean => namespaceOf(id) === NamespaceCode.HTML && elementLocalName(id) === 'dialog';
 
-function focusableAreaFor(id: number): number {
+const focusableAreaFor = (id: number): number => {
   if (!delegatesFocus(id)) {
-    return 0
+    return 0;
   }
-  const focused = focusedElement(ownerDocumentOf(id))
-  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused) ? focused : focusDelegate(id)
-}
+  const focused = focusedElement(ownerDocumentOf(id));
+  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused) ? focused : focusDelegate(id);
+};
 
-export function autofocusDelegate(target: number): number {
+export const autofocusDelegate = (target: number): number => {
   for (let node = following(target, target); node !== 0; node = following(node, target)) {
-    if (kindOf(node) !== ELEMENT_NODE || getAttributeValue(node, 'autofocus') === null) {
-      continue
+    if (kindOf(node) !== NodeType.ELEMENT || getAttributeValue(node, 'autofocus') === null) {
+      continue;
     }
-    const area = isFocusableArea(node) ? node : focusableAreaFor(node)
+    const area = isFocusableArea(node) ? node : focusableAreaFor(node);
     if (area !== 0) {
-      return area
+      return area;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-export function focusDelegate(target: number): number {
-  const shadow = kindOf(target) === ELEMENT_NODE ? hooks.shadowRootOf(target) : 0
+export const focusDelegate = (target: number): number => {
+  const shadow = kindOf(target) === NodeType.ELEMENT ? hooks.shadowRootOf(target) : 0;
   if (shadow !== 0 && !hooks.delegatesFocus(shadow)) {
-    return 0
+    return 0;
   }
-  const where = shadow === 0 ? target : shadow
-  const autofocus = autofocusDelegate(where)
+  const where = shadow === 0 ? target : shadow;
+  const autofocus = autofocusDelegate(where);
   if (autofocus !== 0) {
-    return autofocus
+    return autofocus;
   }
-  const dialog = isDialog(target)
+  const dialog = isDialog(target);
   for (let node = following(where, where); node !== 0; node = following(node, where)) {
-    if (kindOf(node) !== ELEMENT_NODE) {
-      continue
+    if (kindOf(node) !== NodeType.ELEMENT) {
+      continue;
     }
-    const candidate = isFocusableArea(node) && (!dialog || tabIndexOf(node) >= 0)
-    const area = candidate ? node : focusableAreaFor(node)
+    const candidate = isFocusableArea(node) && (!dialog || tabIndexOf(node) >= 0);
+    const area = candidate ? node : focusableAreaFor(node);
     if (area !== 0) {
-      return area
+      return area;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-let pointerFocus = false
+let pointerFocus = false;
 
-export function notePointerFocus(pending: boolean): void {
-  pointerFocus = pending
-}
+export const notePointerFocus = (pending: boolean): void => {
+  pointerFocus = pending;
+};
 
-export function noteKeyboardInput(document: number): void {
-  const state = documentState(document)
+export const noteKeyboardInput = (document: number): void => {
+  const state = documentState(document);
   if (!state.focusVisible) {
-    state.focusVisible = true
-    focusChanges++
+    state.focusVisible = true;
+    focusChanges++;
   }
-}
+};
 
-export function focus(R: Realm, id: number, options: unknown): void {
-  const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0
+export const focus = (R: Realm, id: number, options: unknown): void => {
+  const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0;
   if (target === 0 || (isCapabilityElement(target) && !hasTransientActivation(realmOfNode(target)))) {
-    return
+    return;
   }
-  const document = ownerDocumentOf(id)
-  const state = documentState(document)
-  const requested = (options as { focusVisible?: boolean } | null | undefined)?.focusVisible
-  state.focusVisible = requested ?? (!pointerFocus && state.focusVisible)
-  setFocus(R, document, target)
-  scheduleRendering(R)
-}
+  const document = ownerDocumentOf(id);
+  const state = documentState(document);
+  const requested = (options as { focusVisible?: boolean } | null | undefined)?.focusVisible;
+  state.focusVisible = requested ?? (!pointerFocus && state.focusVisible);
+  setFocus(R, document, target);
+  scheduleRendering(R);
+};
 
-export function blur(R: Realm, id: number): void {
-  const document = ownerDocumentOf(id)
-  const focused = focusedElement(document)
+export const blur = (R: Realm, id: number): void => {
+  const document = ownerDocumentOf(id);
+  const focused = focusedElement(document);
   if (
     focused === id ||
     (focused !== 0 && delegatesFocus(id) && isShadowIncludingInclusiveAncestor(hooks.shadowRootOf(id), focused))
   ) {
-    setFocus(R, document, 0)
+    setFocus(R, document, 0);
   }
-}
+};
 
-export function focusRemoved(node: number, parent: number): void {
-  const document = ownerDocumentOf(parent)
-  const state = documentState(document)
-  const focused = state.activeElement
+export const focusRemoved = (node: number, parent: number): void => {
+  const document = ownerDocumentOf(parent);
+  const state = documentState(document);
+  const focused = state.activeElement;
   if (focused !== 0 && isShadowIncludingInclusiveAncestor(node, focused)) {
-    focusFixup(document, focused)
-    state.navigationStart = parent
+    focusFixup(document, focused);
+    state.navigationStart = parent;
   } else if (state.navigationStart && isShadowIncludingInclusiveAncestor(node, state.navigationStart)) {
-    state.navigationStart = parent
+    state.navigationStart = parent;
   }
-}
+};
 
-export function keyboardFocus(R: Realm, id: number, options: object): void {
-  focus(R, id, options)
+export const keyboardFocus = (R: Realm, id: number, options: object): void => {
+  focus(R, id, options);
   if (containsFocus(id)) {
-    void scrollIntoView(R, id, { block: 'nearest', inline: 'nearest' })
+    scrollIntoView(R, id, { block: 'nearest', inline: 'nearest' });
   }
-}
+};
 
-export function containsFocus(id: number): boolean {
-  const focused = focusedElement(ownerDocumentOf(id))
-  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)
-}
+export const containsFocus = (id: number): boolean => {
+  const focused = focusedElement(ownerDocumentOf(id));
+  return focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused);
+};
 
-export function activeElement(root: number): object | null {
-  const document = ownerDocumentOf(root)
-  const focused = focusedElement(document)
+export const activeElement = (root: number): object | null => {
+  const document = ownerDocumentOf(root);
+  const focused = focusedElement(document);
   let candidate =
-    focused !== 0 && (read(focused, KIND) & CONNECTED) !== 0 && ownerDocumentOf(focused) === document
+    focused !== 0 && (read(focused, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && ownerDocumentOf(focused) === document
       ? focused
-      : document
+      : document;
   for (
     let top = rootOf(candidate);
     isShadowRootId(top) && !isShadowIncludingInclusiveAncestor(top, root);
     top = rootOf(candidate)
   ) {
-    candidate = hooks.shadowHost(top)
+    candidate = hooks.shadowHost(top);
   }
   if (rootOf(candidate) !== root) {
-    return null
+    return null;
   }
   if (candidate !== document) {
-    return wrap(candidate)
+    return wrap(candidate);
   }
-  const body = bodyOf(document)
+  const body = bodyOf(document);
   if (body !== 0) {
-    return wrap(body)
+    return wrap(body);
   }
-  return wrap(documentElementOf(document))
-}
+  return wrap(documentElementOf(document));
+};
 
-const autofocusCandidates = new Map<number, number[]>()
-const autofocusProcessed = new Set<number>()
+const autofocusCandidates = new Map<number, number[]>();
+const autofocusProcessed = new Set<number>();
 
-export function autofocusInserted(id: number): void {
-  const document = ownerDocumentOf(id)
+export const autofocusInserted = (id: number): void => {
+  const document = ownerDocumentOf(id);
   if (!documentState(document).browsingContext) {
-    return
+    return;
   }
-  const top = topLevelDocument(document)
+  const top = topLevelDocument(document);
   if (autofocusProcessed.has(top)) {
-    return
+    return;
   }
-  const candidates = (autofocusCandidates.get(top) ?? []).filter((candidate) => candidate !== id)
-  candidates.push(id)
-  autofocusCandidates.set(top, candidates)
-  scheduleRendering(realmOfNode(top))
-}
+  const candidates = (autofocusCandidates.get(top) ?? []).filter((candidate) => candidate !== id);
+  candidates.push(id);
+  autofocusCandidates.set(top, candidates);
+  scheduleRendering(realmOfNode(top));
+};
 
-export function autofocusDone(document: number): void {
-  const top = topLevelDocument(document)
-  autofocusCandidates.delete(top)
-  autofocusProcessed.add(top)
-}
+export const autofocusDone = (document: number): void => {
+  const top = topLevelDocument(document);
+  autofocusCandidates.delete(top);
+  autofocusProcessed.add(top);
+};
 
-export const hasAutofocusCandidates = (document: number): boolean => autofocusCandidates.has(document)
+export const hasAutofocusCandidates = (document: number): boolean => autofocusCandidates.has(document);
 
-const hasTargetElement = (document: number): boolean => targetElement(document, documentState(document).url) !== 0
+const hasTargetElement = (document: number): boolean => targetElement(document, documentState(document).url) !== 0;
 
-export function flushAutofocusCandidates(top: number): void {
-  const candidates = autofocusCandidates.get(top)
+export const flushAutofocusCandidates = (top: number): void => {
+  const candidates = autofocusCandidates.get(top);
   if (candidates === undefined || autofocusProcessed.has(top)) {
-    return
+    return;
   }
   if (focusedElement(top) !== 0 || hasTargetElement(top)) {
-    autofocusDone(top)
-    return
+    autofocusDone(top);
+    return;
   }
   while (candidates.length > 0) {
-    const element = candidates.shift()!
-    const document = ownerDocumentOf(element)
+    const element = candidates.shift()!;
+    const document = ownerDocumentOf(element);
     if (!documentState(document).browsingContext || topLevelDocument(document) !== top) {
-      continue
+      continue;
     }
-    let blocked = false
+    let blocked = false;
     for (let current = document; current !== 0;) {
-      blocked ||= hasTargetElement(current)
-      const frame = frameOf(current)
-      current = frame === undefined ? 0 : ownerDocumentOf(frame.element)
+      blocked ||= hasTargetElement(current);
+      const frame = frameOf(current);
+      current = frame === undefined ? 0 : ownerDocumentOf(frame.element);
     }
     if (blocked) {
-      continue
+      continue;
     }
-    const target = isFocusableArea(element) ? element : focusableAreaFor(element)
+    const target = isFocusableArea(element) ? element : focusableAreaFor(element);
     if (target !== 0) {
-      autofocusDone(top)
-      focus(realmOfNode(target), target, {})
-      return
+      autofocusDone(top);
+      focus(realmOfNode(target), target, {});
+      return;
     }
   }
-  autofocusCandidates.delete(top)
-}
+  autofocusCandidates.delete(top);
+};
 
-export function forgetAutofocus(documents: number[]): void {
+export const forgetAutofocus = (documents: number[]): void => {
   for (const document of documents) {
-    autofocusCandidates.delete(document)
-    autofocusProcessed.delete(document)
+    autofocusCandidates.delete(document);
+    autofocusProcessed.delete(document);
   }
-}
+};
 
-export function inertFixup(id: number): void {
-  const document = ownerDocumentOf(id)
-  const focused = focusedElement(document)
+export const inertFixup = (id: number): void => {
+  const document = ownerDocumentOf(id);
+  const focused = focusedElement(document);
   if (focused !== 0 && isInert(focused)) {
-    focusFixup(document, focused)
+    focusFixup(document, focused);
   }
-}
+};
 
-export function focusFixup(document: number, removed: number): void {
-  const state = documentState(document)
+export const focusFixup = (document: number, removed: number): void => {
+  const state = documentState(document);
   if (state.activeElement !== 0 && isInclusiveAncestor(removed, state.activeElement)) {
-    state.activeElement = 0
-    withFocus.delete(document)
+    state.activeElement = 0;
+    withFocus.delete(document);
   }
-}
+};
 
 const tabIndexOf = (id: number): number =>
-  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ?? (isDialog(id) && !isEditingHost(id) ? -1 : 0)
+  parseInteger(getAttributeValue(id, 'tabindex') ?? '') ?? (isDialog(id) && !isEditingHost(id) ? -1 : 0);
 
-export function isInert(id: number): boolean {
-  const blocker = blockingDialog(ownerDocumentOf(id))
+export const isInert = (id: number): boolean => {
+  const blocker = blockingDialog(ownerDocumentOf(id));
   if (blocker !== 0) {
-    let node = id
+    let node = id;
     while (node !== 0 && node !== blocker) {
-      node = flatParent(node)
+      node = flatParent(node);
     }
     if (node === 0) {
-      return true
+      return true;
     }
   }
   for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
     if (
-      kindOf(node) === ELEMENT_NODE &&
+      kindOf(node) === NodeType.ELEMENT &&
       (getAttributeValue(node, 'inert') !== null || (isSelectButton(node) && selectPickerOf(parentOf(node)) !== 0))
     ) {
-      return true
+      return true;
     }
     if (node === blocker) {
-      break
+      break;
     }
   }
-  return false
-}
+  return false;
+};
 
-function flatTreeElements(document: number): number[] {
-  const elements: number[] = []
+const flatTreeElements = (document: number): number[] => {
+  const elements: number[] = [];
   const visit = (node: number): void => {
     for (const child of flatChildren(node)) {
-      if (kindOf(child) === ELEMENT_NODE) {
-        elements.push(child)
-        visit(child)
+      if (kindOf(child) === NodeType.ELEMENT) {
+        elements.push(child);
+        visit(child);
       }
     }
-  }
-  visit(document)
-  return elements
-}
+  };
+  visit(document);
+  return elements;
+};
 
 const READING_FLOW_DISPLAYS: Record<string, string[]> = {
   flex: ['flex-visual', 'flex-flow', 'source-order'],
@@ -591,323 +601,326 @@ const READING_FLOW_DISPLAYS: Record<string, string[]> = {
   'inline-block': ['source-order'],
   'flow-root': ['source-order'],
   'list-item': ['source-order'],
-}
+};
 
-function readingFlowScopes(positions: Map<number, number>) {
-  const modes = new Map<number, string>()
-  const containers = new Map<number, number>()
-  const value = (id: number, property: string): string => binding.computedValue(id, property) ?? ''
+const readingFlowScopes = (positions: Map<number, number>) => {
+  const modes = new Map<number, string>();
+  const containers = new Map<number, number>();
+  const value = (id: number, property: string): string => binding.computedValue(id, property) ?? '';
   const modeOf = (id: number): string => {
-    let mode = modes.get(id)
+    let mode = modes.get(id);
     if (mode === undefined) {
-      const flow = kindOf(id) === ELEMENT_NODE ? value(id, 'reading-flow') : ''
-      mode = flow !== '' && flow !== 'normal' && READING_FLOW_DISPLAYS[value(id, 'display')]?.includes(flow) ? flow : ''
-      modes.set(id, mode)
+      const flow = kindOf(id) === NodeType.ELEMENT ? value(id, 'reading-flow') : '';
+      mode =
+        flow !== '' && flow !== 'normal' && READING_FLOW_DISPLAYS[value(id, 'display')]?.includes(flow) ? flow : '';
+      modes.set(id, mode);
     }
-    return mode
-  }
-  const isContents = (id: number): boolean => value(id, 'display') === 'contents'
+    return mode;
+  };
+  const isContents = (id: number): boolean => value(id, 'display') === 'contents';
   const containerOf = (id: number): number => {
-    let container = containers.get(id)
+    let container = containers.get(id);
     if (container === undefined) {
-      const parent = flatParent(id)
+      const parent = flatParent(id);
       container =
-        parent === 0 || kindOf(parent) !== ELEMENT_NODE
+        parent === 0 || kindOf(parent) !== NodeType.ELEMENT
           ? 0
           : modeOf(parent) !== ''
             ? parent
             : isContents(parent)
               ? containerOf(parent)
-              : 0
-      containers.set(id, container)
+              : 0;
+      containers.set(id, container);
     }
-    return container
-  }
-  const isFlowOwner = (id: number): boolean => modeOf(id) !== '' || containerOf(id) !== 0
-  const transparent = (id: number): boolean => isSlot(id) && isContents(id) && containerOf(id) !== 0
+    return container;
+  };
+  const isFlowOwner = (id: number): boolean => modeOf(id) !== '' || containerOf(id) !== 0;
+  const transparent = (id: number): boolean => isSlot(id) && isContents(id) && containerOf(id) !== 0;
   const ownerParent = (id: number): number => {
-    let parent = flatParent(id)
-    while (parent !== 0 && kindOf(parent) === ELEMENT_NODE && transparent(parent)) {
-      parent = flatParent(parent)
+    let parent = flatParent(id);
+    while (parent !== 0 && kindOf(parent) === NodeType.ELEMENT && transparent(parent)) {
+      parent = flatParent(parent);
     }
-    return parent
-  }
-  const ordersFlow = (id: number): boolean => modeOf(id) !== '' || (containerOf(id) !== 0 && isContents(id))
-  const keys = new Map<number, number[]>()
+    return parent;
+  };
+  const ordersFlow = (id: number): boolean => modeOf(id) !== '' || (containerOf(id) !== 0 && isContents(id));
+  const keys = new Map<number, number[]>();
   const compare = (a: number[], b: number[]): number => {
     for (let i = 0; i < Math.min(a.length, b.length); i++) {
       if (a[i] !== b[i]) {
-        return a[i] < b[i] ? -1 : 1
+        return a[i] < b[i] ? -1 : 1;
       }
     }
-    return a.length - b.length
-  }
+    return a.length - b.length;
+  };
   const keyOf = (id: number, members: (owner: number) => number[]): number[] => {
-    let key = keys.get(id)
+    let key = keys.get(id);
     if (key !== undefined) {
-      return key
+      return key;
     }
-    const index = positions.get(id) ?? 0
-    const container = containerOf(id)
+    const index = positions.get(id) ?? 0;
+    const container = containerOf(id);
     if (isContents(id)) {
       key = members(id)
         .map((member) => keyOf(member, members))
         .reduce<number[] | undefined>(
           (min, next) => (min === undefined || compare(next, min) < 0 ? next : min),
           undefined,
-        )
-      key ??= [2, 0, index]
+        );
+      key ??= [2, 0, index];
     } else if (value(id, 'position') === 'absolute' || value(id, 'position') === 'fixed') {
-      key = [1, Number(value(id, 'reading-order')) || 0, index]
+      key = [1, Number(value(id, 'reading-order')) || 0, index];
     } else {
-      const readingOrder = Number(value(id, 'reading-order')) || 0
-      const order = Number(value(id, 'order')) || 0
-      const mode = modeOf(container)
+      const readingOrder = Number(value(id, 'reading-order')) || 0;
+      const order = Number(value(id, 'order')) || 0;
+      const mode = modeOf(container);
       if (mode === 'grid-order') {
-        key = [0, readingOrder, order, index]
+        key = [0, readingOrder, order, index];
       } else if (mode === 'flex-flow') {
-        const reversed = value(container, 'flex-direction').endsWith('-reverse') ? -1 : 1
-        key = [0, readingOrder, order * reversed, index * reversed]
+        const reversed = value(container, 'flex-direction').endsWith('-reverse') ? -1 : 1;
+        key = [0, readingOrder, order * reversed, index * reversed];
       } else if (mode === 'source-order') {
-        key = [0, readingOrder, index]
+        key = [0, readingOrder, index];
       } else {
-        const box = hooks.borderBox(id) ?? [0, 0, 0, 0]
-        const writing = value(container, 'writing-mode')
-        const rtl = value(container, 'direction') === 'rtl'
-        const vertical = writing.startsWith('vertical') || writing.startsWith('sideways')
+        const box = hooks.borderBox(id) ?? [0, 0, 0, 0];
+        const writing = value(container, 'writing-mode');
+        const rtl = value(container, 'direction') === 'rtl';
+        const vertical = writing.startsWith('vertical') || writing.startsWith('sideways');
         const [blockStart, inlineStart, blockEnd, inlineEnd] = vertical
           ? [box[0], box[1], box[0] + box[2], box[1] + box[3]]
-          : [box[1], box[0], box[1] + box[3], box[0] + box[2]]
-        const block = writing.endsWith('-rl') ? -blockEnd : blockStart
-        const inline = rtl ? -inlineEnd : inlineStart
+          : [box[1], box[0], box[1] + box[3], box[0] + box[2]];
+        const block = writing.endsWith('-rl') ? -blockEnd : blockStart;
+        const inline = rtl ? -inlineEnd : inlineStart;
         key =
-          mode === 'grid-columns' ? [0, readingOrder, inline, block, index] : [0, readingOrder, block, inline, index]
+          mode === 'grid-columns' ? [0, readingOrder, inline, block, index] : [0, readingOrder, block, inline, index];
       }
     }
-    keys.set(id, key)
-    return key
-  }
+    keys.set(id, key);
+    return key;
+  };
   return {
     ownerParent,
     isFlowOwner: (id: number) => isFlowOwner(id) && !transparent(id),
     ordersFlow,
     sort: (ids: number[], members: (owner: number) => number[]) =>
       ids.sort((a, b) => compare(keyOf(a, members), keyOf(b, members))),
-  }
-}
+  };
+};
 
-function focusScopes(document: number, elements: number[]) {
-  const triggers = new Set(showingPopovers().map(popoverTrigger))
-  const positions = new Map(elements.map((id, index) => [id, index]))
-  const flow = readingFlowScopes(positions)
+const focusScopes = (document: number, elements: number[]) => {
+  const triggers = new Set(showingPopovers().map(popoverTrigger));
+  const positions = new Map(elements.map((id, index) => [id, index]));
+  const flow = readingFlowScopes(positions);
   const isOwner = (id: number): boolean =>
-    hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id) || flow.isFlowOwner(id)
-  const owners = new Map<number, number>()
-  const inPopover = new Set<number>()
+    hooks.shadowRootOf(id) !== 0 || triggers.has(id) || isSlot(id) || flow.isFlowOwner(id);
+  const owners = new Map<number, number>();
+  const inPopover = new Set<number>();
   const ownerOf = (id: number): number => {
-    let owner = owners.get(id)
+    let owner = owners.get(id);
     if (owner !== undefined) {
-      return owner
+      return owner;
     }
-    const parent = parentOf(id)
-    const flowParent = flow.ownerParent(id)
-    if (flowParent !== 0 && kindOf(flowParent) === ELEMENT_NODE && flow.isFlowOwner(flowParent)) {
-      owner = flowParent
+    const parent = parentOf(id);
+    const flowParent = flow.ownerParent(id);
+    if (flowParent !== 0 && kindOf(flowParent) === NodeType.ELEMENT && flow.isFlowOwner(flowParent)) {
+      owner = flowParent;
     } else if (parent === 0) {
-      owner = 0
-    } else if (kindOf(parent) === ELEMENT_NODE && hooks.shadowRootOf(parent) !== 0) {
-      owner = hooks.assignedSlot(id)
+      owner = 0;
+    } else if (kindOf(parent) === NodeType.ELEMENT && hooks.shadowRootOf(parent) !== 0) {
+      owner = hooks.assignedSlot(id);
     } else if (isShadowRootId(parent)) {
-      owner = hooks.shadowHost(parent)
+      owner = hooks.shadowHost(parent);
     } else if (isSlot(parent) && isShadowRootId(rootOf(parent))) {
       owner = [...childrenOf(hooks.shadowHost(rootOf(parent)))].some((child) => hooks.assignedSlot(child) === parent)
         ? 0
-        : parent
-    } else if (parent === documentElementOf(document) || kindOf(parent) !== ELEMENT_NODE) {
-      owner = document
+        : parent;
+    } else if (parent === documentElementOf(document) || kindOf(parent) !== NodeType.ELEMENT) {
+      owner = document;
     } else if (popoverTrigger(id) !== 0 && !isInclusiveAncestor(id, popoverTrigger(id))) {
-      owner = popoverTrigger(id)
-      inPopover.add(id)
+      owner = popoverTrigger(id);
+      inPopover.add(id);
     } else {
-      owner = ownerOf(parent)
+      owner = ownerOf(parent);
       if (inPopover.has(parent)) {
-        inPopover.add(id)
+        inPopover.add(id);
       }
     }
-    owners.set(id, owner)
-    return owner
-  }
-  const members = new Map<number, number[]>()
+    owners.set(id, owner);
+    return owner;
+  };
+  const members = new Map<number, number[]>();
   for (const id of elements) {
-    const owner = ownerOf(id)
-    const list = members.get(owner)
+    const owner = ownerOf(id);
+    const list = members.get(owner);
     if (list === undefined) {
-      members.set(owner, [id])
+      members.set(owner, [id]);
     } else {
-      list.push(id)
+      list.push(id);
     }
   }
-  const orders = new Map<number, number[]>()
-  const membersOf = (owner: number): number[] => members.get(owner) ?? []
+  const orders = new Map<number, number[]>();
+  const membersOf = (owner: number): number[] => members.get(owner) ?? [];
   const ordered = (owner: number): number[] => {
-    let order = orders.get(owner)
+    let order = orders.get(owner);
     if (order === undefined) {
-      const listed = membersOf(owner).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0)
+      const listed = membersOf(owner).filter((id) => (isOwner(id) || isFocusable(id)) && tabIndexOf(id) >= 0);
       if (flow.ordersFlow(owner)) {
-        order = flow.sort(listed, membersOf)
+        order = flow.sort(listed, membersOf);
       } else {
-        const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))]
-        const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
-        order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)]
+        const scope = [...listed.filter((id) => inPopover.has(id)), ...listed.filter((id) => !inPopover.has(id))];
+        const positive = scope.filter((id) => tabIndexOf(id) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b));
+        order = [...positive, ...scope.filter((id) => tabIndexOf(id) === 0)];
       }
-      orders.set(owner, order)
+      orders.set(owner, order);
     }
-    return order
-  }
-  return { isOwner, ownerOf: (id: number) => ownerOf(id) || document, ordered }
-}
+    return order;
+  };
+  return { isOwner, ownerOf: (id: number) => ownerOf(id) || document, ordered };
+};
 
-function sequentialCandidate(document: number, elements: number[], start: number, backward: boolean): number {
-  const { isOwner, ownerOf, ordered } = focusScopes(document, elements)
-  const position = new Map(elements.map((id, index) => [id, index]))
+const sequentialCandidate = (document: number, elements: number[], start: number, backward: boolean): number => {
+  const { isOwner, ownerOf, ordered } = focusScopes(document, elements);
+  const position = new Map(elements.map((id, index) => [id, index]));
   const tabStop = (id: number): boolean => {
-    const select = elementLocalName(id) === 'option' ? selectOf(id) : 0
-    return select === 0 || !isListBoxBase(select) || listBoxTabStop(select) === id
-  }
+    const select = elementLocalName(id) === 'option' ? selectOf(id) : 0;
+    return select === 0 || !isListBoxBase(select) || listBoxTabStop(select) === id;
+  };
   const suitable = (id: number): boolean =>
-    (id === start || (isRadioNavigationTarget(id) && tabStop(id))) && isFocusable(id) && !delegatesFocus(id)
-  const step = backward ? -1 : 1
-  const visiting = new Set<number>()
+    (id === start || (isRadioNavigationTarget(id) && tabStop(id))) && isFocusable(id) && !delegatesFocus(id);
+  const step = backward ? -1 : 1;
+  const visiting = new Set<number>();
   const search = (owner: number, from: number): number => {
     if (visiting.has(owner)) {
-      return 0
+      return 0;
     }
-    const items = ordered(owner)
-    let index = items.indexOf(from)
+    const items = ordered(owner);
+    let index = items.indexOf(from);
     if (from === 0) {
-      index = backward ? items.length : -1
+      index = backward ? items.length : -1;
     } else if (index === -1) {
-      const at = position.get(from) ?? -1
-      let nearest = -1
+      const at = position.get(from) ?? -1;
+      let nearest = -1;
       items.forEach((id, candidate) => {
-        const place = position.get(id)!
+        const place = position.get(id)!;
         if (
           (backward ? place < at : place > at) &&
           (nearest === -1 || place > position.get(items[nearest])! === backward)
         ) {
-          nearest = candidate
+          nearest = candidate;
         }
-      })
+      });
       if (nearest === -1) {
-        return 0
+        return 0;
       }
-      index = nearest - step
+      index = nearest - step;
     }
-    visiting.add(owner)
+    visiting.add(owner);
     try {
       for (let i = index + step; i >= 0 && i < items.length; i += step) {
-        const item = items[i]
+        const item = items[i];
         if (!backward && suitable(item)) {
-          return item
+          return item;
         }
-        const inner = isOwner(item) ? search(item, 0) : 0
+        const inner = isOwner(item) ? search(item, 0) : 0;
         if (inner !== 0) {
-          return inner
+          return inner;
         }
         if (backward && suitable(item)) {
-          return item
+          return item;
         }
       }
-      return 0
+      return 0;
     } finally {
-      visiting.delete(owner)
+      visiting.delete(owner);
     }
-  }
+  };
   if (start === 0) {
-    return search(document, 0)
+    return search(document, 0);
   }
   if (!backward && isOwner(start)) {
-    const inner = search(start, 0)
+    const inner = search(start, 0);
     if (inner !== 0) {
-      return inner
+      return inner;
     }
   }
-  let current = start
-  const climbed = new Set<number>()
+  let current = start;
+  const climbed = new Set<number>();
   for (let scope = ownerOf(start); ; scope = ownerOf(scope)) {
-    const found = search(scope, current)
+    const found = search(scope, current);
     if (found !== 0) {
-      return found
+      return found;
     }
     if (scope === document || climbed.has(scope)) {
-      return 0
+      return 0;
     }
-    climbed.add(scope)
+    climbed.add(scope);
     if (backward && suitable(scope) && ordered(ownerOf(scope)).includes(scope)) {
-      return scope
+      return scope;
     }
-    current = scope
+    current = scope;
   }
-}
+};
 
-export function setNavigationStart(node: number): void {
-  enableMutationLog()
-  documentState(ownerDocumentOf(node)).navigationStart = node
-}
+export const setNavigationStart = (node: number): void => {
+  enableMutationLog();
+  documentState(ownerDocumentOf(node)).navigationStart = node;
+};
 
-export function navigateSequentially(R: Realm, document: number, backward: boolean): void {
-  const elements = flatTreeElements(document)
-  const focused = focusedElement(document)
-  const marked = documentState(document).navigationStart ?? 0
+export const navigateSequentially = (R: Realm, document: number, backward: boolean): void => {
+  const elements = flatTreeElements(document);
+  const focused = focusedElement(document);
+  const marked = documentState(document).navigationStart ?? 0;
   const start =
-    marked !== 0 && (read(marked, KIND) & CONNECTED) !== 0 && (focused === 0 || isInclusiveAncestor(focused, marked))
+    marked !== 0 &&
+    (read(marked, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 &&
+    (focused === 0 || isInclusiveAncestor(focused, marked))
       ? marked
-      : focused
-  const next = navigableCandidate(document, elements, start, backward)
+      : focused;
+  const next = navigableCandidate(document, elements, start, backward);
   if (next !== 0) {
-    keyboardFocus(realmOfNode(next), next, {})
+    keyboardFocus(realmOfNode(next), next, {});
   } else if (focused !== 0) {
-    blur(R, focused)
+    blur(R, focused);
   }
-}
+};
 
-function navigableCandidate(document: number, elements: number[], start: number, backward: boolean): number {
-  let from = start
+const navigableCandidate = (document: number, elements: number[], start: number, backward: boolean): number => {
+  let from = start;
   for (;;) {
-    const candidate = sequentialCandidate(document, elements, from, backward)
+    const candidate = sequentialCandidate(document, elements, from, backward);
     if (candidate === 0) {
-      const frame = frameOf(document)
+      const frame = frameOf(document);
       if (frame === undefined) {
-        return 0
+        return 0;
       }
-      const parent = ownerDocumentOf(frame.element)
-      return navigableCandidate(parent, flatTreeElements(parent), frame.element, backward)
+      const parent = ownerDocumentOf(frame.element);
+      return navigableCandidate(parent, flatTreeElements(parent), frame.element, backward);
     }
-    const inner = contentDocument(candidate)
+    const inner = contentDocument(candidate);
     if (inner === 0 || documentElementOf(inner) === 0) {
-      return candidate
+      return candidate;
     }
-    const nested = innerCandidate(inner, backward)
+    const nested = innerCandidate(inner, backward);
     if (nested !== 0) {
-      return nested
+      return nested;
     }
-    from = candidate
+    from = candidate;
   }
-}
+};
 
-function innerCandidate(document: number, backward: boolean): number {
-  const elements = flatTreeElements(document)
-  let from = 0
+const innerCandidate = (document: number, backward: boolean): number => {
+  const elements = flatTreeElements(document);
+  let from = 0;
   for (;;) {
-    const candidate = sequentialCandidate(document, elements, from, backward)
-    const inner = candidate === 0 ? 0 : contentDocument(candidate)
+    const candidate = sequentialCandidate(document, elements, from, backward);
+    const inner = candidate === 0 ? 0 : contentDocument(candidate);
     if (candidate === 0 || inner === 0 || documentElementOf(inner) === 0) {
-      return candidate
+      return candidate;
     }
-    const nested = innerCandidate(inner, backward)
+    const nested = innerCandidate(inner, backward);
     if (nested !== 0) {
-      return nested
+      return nested;
     }
-    from = candidate
+    from = candidate;
   }
-}
+};

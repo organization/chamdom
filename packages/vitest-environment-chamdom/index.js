@@ -1,1 +1,1 @@
-export { default } from 'chamdom/vitest'
+export { default } from 'chamdom/vitest';

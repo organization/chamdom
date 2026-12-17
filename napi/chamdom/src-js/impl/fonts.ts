@@ -1,18 +1,20 @@
-import { IFACE } from '../generated/ids.ts'
-import { domException } from '../errors.ts'
-import { attributeVersion, binding, treeVersion } from '../native.ts'
-import { EventTargetStateImpl, StateImpl } from '../objects.ts'
-import { type Platform, create, proxyOf } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { documentRealms } from '../wrap.ts'
-import { delayLoad } from '../loader.ts'
-import { documentState, fontSet } from './document.ts'
-import { idOfSelf } from './node.ts'
-import { onNodesFreed } from './release.ts'
-import { loadSubresource } from './subresource.ts'
-import { queueTask } from './window.ts'
+import { IFACE } from '../generated/ids';
+import { domException } from '../errors';
+import { attributeVersion, binding, treeVersion } from '../native';
+import { EventTargetStateImpl, StateImpl } from '../objects';
+import { type Platform, create, proxyOf } from '../platform';
+import { documentRealms } from '../wrap';
+import { delayLoad } from '../loader';
+import { documentState, fontSet } from './document';
+import { idOfSelf } from './node';
+import { onNodesFreed } from './release';
+import { loadSubresource } from './subresource';
+import { queueTask } from './window';
+import type { AnyConstructor } from '../types/common';
+import type { FaceState, FontDescriptorKey as Descriptor, SetState } from '../types/css';
+import type { Realm } from '../types/realm';
 
-const DESCRIPTORS = [
+const DESCRIPTORS: readonly Descriptor[] = [
   'style',
   'weight',
   'stretch',
@@ -23,46 +25,13 @@ const DESCRIPTORS = [
   'ascentOverride',
   'descentOverride',
   'lineGapOverride',
-] as const
-
-type Descriptor = (typeof DESCRIPTORS)[number]
-
-interface FaceState {
-  realm: Realm
-  family: string
-  descriptors: Record<Descriptor, string>
-  status: 'unloaded' | 'loading' | 'loaded' | 'error'
-  source: string | Uint8Array
-  base: string
-  css: boolean
-  loaded: Promise<object>
-  resolve: (face: object) => void
-  reject: (error: unknown) => void
-  sets: Set<SetState>
-  handle: number | null
-  release: (() => void) | null
-}
-
-interface SetState {
-  realm: Realm
-  document: number
-  added: object[]
-  css: Map<string, object>
-  order: object[]
-  winners: Map<string, object>
-  pending: number
-  ready: Promise<object> | null
-  resolveReady: ((value: object) => void) | null
-  self: Platform | null
-  stamp: string
-  fonts: number
-}
+];
 
 class FontFaceImpl extends StateImpl<FaceState> {}
 class FontFaceSetImpl extends EventTargetStateImpl<SetState> {}
 
-const faceState = (self: Platform): FaceState => StateImpl.state(self as FontFaceImpl)
-const setState = (self: Platform): SetState => EventTargetStateImpl.state(self as FontFaceSetImpl)
+const faceState = (self: Platform): FaceState => StateImpl.state(self as FontFaceImpl);
+const setState = (self: Platform): SetState => EventTargetStateImpl.state(self as FontFaceSetImpl);
 
 const defaults: Record<Descriptor, string> = {
   style: 'normal',
@@ -75,7 +44,7 @@ const defaults: Record<Descriptor, string> = {
   ascentOverride: 'normal',
   descentOverride: 'normal',
   lineGapOverride: 'normal',
-}
+};
 
 const STRETCH: Record<string, number> = {
   'ultra-condensed': 50,
@@ -87,223 +56,223 @@ const STRETCH: Record<string, number> = {
   expanded: 125,
   'extra-expanded': 150,
   'ultra-expanded': 200,
-}
+};
 
-export function fontAttributes(weight: string, style: string, stretch: string): [number, number, number] {
-  const weightText = weight.trim().split(/\s+/)[0]
-  const styleText = style.trim()
-  const stretchText = stretch.trim().split(/\s+/)[0]
+export const fontAttributes = (weight: string, style: string, stretch: string): [number, number, number] => {
+  const weightText = weight.trim().split(/\s+/)[0];
+  const styleText = style.trim();
+  const stretchText = stretch.trim().split(/\s+/)[0];
   return [
     weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'lighter' ? 100 : Number(weightText) || 400,
     styleText === 'italic' ? 1 : styleText.startsWith('oblique') ? 2 : 0,
     STRETCH[stretchText] ?? (Number.parseFloat(stretchText) || 100),
-  ]
-}
+  ];
+};
 
 const numericDescriptors = ({ weight, style, stretch }: Record<Descriptor, string>): [number, number, number] =>
-  fontAttributes(weight, style, stretch)
+  fontAttributes(weight, style, stretch);
 
 const unquote = (value: string): string => {
-  const trimmed = value.trim()
-  return /^(['"]).*\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed
-}
+  const trimmed = value.trim();
+  return /^(['"]).*\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
+};
 
-function sourceUrls(source: string): string[] {
-  const urls: string[] = []
+const sourceUrls = (source: string): string[] => {
+  const urls: string[] = [];
   for (const match of source.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g)) {
-    urls.push(match[1] ?? match[2] ?? match[3] ?? '')
+    urls.push(match[1] ?? match[2] ?? match[3] ?? '');
   }
-  return urls
-}
+  return urls;
+};
 
-function finishLoading(set: SetState): void {
-  set.pending--
+const finishLoading = (set: SetState): void => {
+  set.pending--;
   if (set.pending === 0 && set.resolveReady !== null && set.self !== null) {
-    const resolveReady = set.resolveReady
-    set.resolveReady = null
-    resolveReady(proxyOf(set.self))
+    const resolveReady = set.resolveReady;
+    set.resolveReady = null;
+    resolveReady(proxyOf(set.self));
   }
-}
+};
 
-function settle(state: FaceState, face: object, ok: boolean): void {
-  state.status = ok ? 'loaded' : 'error'
-  state.release?.()
-  state.release = null
+const settle = (state: FaceState, face: object, ok: boolean): void => {
+  state.status = ok ? 'loaded' : 'error';
+  state.release?.();
+  state.release = null;
   if (ok) {
-    state.resolve(face)
+    state.resolve(face);
   } else {
-    state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`))
+    state.reject(domException(state.realm, 'NetworkError', `The font '${state.family}' could not be loaded.`));
   }
   for (const set of state.sets) {
-    applyFaces(set)
-    finishLoading(set)
+    applyFaces(set);
+    finishLoading(set);
   }
-}
+};
 
-function detach(set: SetState, face: object): void {
-  const state = faceState(face as Platform)
+const detach = (set: SetState, face: object): void => {
+  const state = faceState(face as Platform);
   if (state.sets.delete(set) && state.status === 'loading') {
-    finishLoading(set)
+    finishLoading(set);
   }
-}
+};
 
-function applyFaces(set: SetState): void {
-  const handles = [...set.order, ...set.added].flatMap((face) => faceState(face as Platform).handle ?? [])
+const applyFaces = (set: SetState): void => {
+  const handles = [...set.order, ...set.added].flatMap((face) => faceState(face as Platform).handle ?? []);
   if (set.fonts === 0) {
     if (handles.length === 0) {
-      return
+      return;
     }
-    set.fonts = binding.deriveFontSet(fontSet(documentRealms[set.document]?.fonts))
-    binding.setDocumentFonts(set.document, set.fonts)
+    set.fonts = binding.deriveFontSet(fontSet(documentRealms[set.document]?.fonts));
+    binding.setDocumentFonts(set.document, set.fonts);
   }
-  binding.setFontFaces(set.fonts, handles)
-}
+  binding.setFontFaces(set.fonts, handles);
+};
 
-const WOFF = 0x774f4646
+const WOFF = 0x774f4646;
 
-function sfntOf(bytes: Uint8Array): Uint8Array | null {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+const sfntOf = (bytes: Uint8Array): Uint8Array | null => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 44 || view.getUint32(0) !== WOFF) {
-    return bytes
+    return bytes;
   }
-  const count = view.getUint16(12)
+  const count = view.getUint16(12);
   if (count === 0 || bytes.length < 44 + count * 20) {
-    return null
+    return null;
   }
-  const tables: { tag: number; checksum: number; data: Uint8Array }[] = []
+  const tables: { tag: number; checksum: number; data: Uint8Array }[] = [];
   for (let index = 0; index < count; index++) {
-    const at = 44 + index * 20
-    const offset = view.getUint32(at + 4)
-    const compressed = view.getUint32(at + 8)
-    const length = view.getUint32(at + 12)
-    const raw = bytes.subarray(offset, offset + compressed)
-    let data: Uint8Array
+    const at = 44 + index * 20;
+    const offset = view.getUint32(at + 4);
+    const compressed = view.getUint32(at + 8);
+    const length = view.getUint32(at + 12);
+    const raw = bytes.subarray(offset, offset + compressed);
+    let data: Uint8Array;
     try {
-      data = compressed < length ? process.getBuiltinModule('node:zlib').inflateSync(raw) : raw
+      data = compressed < length ? process.getBuiltinModule('node:zlib').inflateSync(raw) : raw;
     } catch {
-      return null
+      return null;
     }
     if (data.length !== length) {
-      return null
+      return null;
     }
-    tables.push({ tag: view.getUint32(at), checksum: view.getUint32(at + 16), data })
+    tables.push({ tag: view.getUint32(at), checksum: view.getUint32(at + 16), data });
   }
-  const padded = (length: number): number => (length + 3) & ~3
-  let offset = 12 + count * 16
-  const sfnt = new Uint8Array(tables.reduce((size, table) => size + padded(table.data.length), offset))
-  const out = new DataView(sfnt.buffer)
-  const power = 2 ** Math.floor(Math.log2(count))
-  out.setUint32(0, view.getUint32(4))
-  out.setUint16(4, count)
-  out.setUint16(6, power * 16)
-  out.setUint16(8, Math.log2(power))
-  out.setUint16(10, (count - power) * 16)
+  const padded = (length: number): number => (length + 3) & ~3;
+  let offset = 12 + count * 16;
+  const sfnt = new Uint8Array(tables.reduce((size, table) => size + padded(table.data.length), offset));
+  const out = new DataView(sfnt.buffer);
+  const power = 2 ** Math.floor(Math.log2(count));
+  out.setUint32(0, view.getUint32(4));
+  out.setUint16(4, count);
+  out.setUint16(6, power * 16);
+  out.setUint16(8, Math.log2(power));
+  out.setUint16(10, (count - power) * 16);
   tables.forEach((table, index) => {
-    out.setUint32(12 + index * 16, table.tag)
-    out.setUint32(16 + index * 16, table.checksum)
-    out.setUint32(20 + index * 16, offset)
-    out.setUint32(24 + index * 16, table.data.length)
-    sfnt.set(table.data, offset)
-    offset += padded(table.data.length)
-  })
-  return sfnt
-}
+    out.setUint32(12 + index * 16, table.tag);
+    out.setUint32(16 + index * 16, table.checksum);
+    out.setUint32(20 + index * 16, offset);
+    out.setUint32(24 + index * 16, table.data.length);
+    sfnt.set(table.data, offset);
+    offset += padded(table.data.length);
+  });
+  return sfnt;
+};
 
-const faceKey = (state: FaceState): string => JSON.stringify([state.family, ...numericDescriptors(state.descriptors)])
+const faceKey = (state: FaceState): string => JSON.stringify([state.family, ...numericDescriptors(state.descriptors)]);
 
-const releasedFaces = new FinalizationRegistry<number>((handle) => binding.releaseFont(handle))
+const releasedFaces = new FinalizationRegistry<number>((handle) => binding.releaseFont(handle));
 
-function register(face: object, bytes: Uint8Array | null): boolean {
-  const font = bytes === null ? null : sfntOf(bytes)
+const register = (face: object, bytes: Uint8Array | null): boolean => {
+  const font = bytes === null ? null : sfntOf(bytes);
   if (font === null) {
-    return false
+    return false;
   }
-  const state = faceState(face as Platform)
-  const handle = binding.registerFont(state.family, font, ...numericDescriptors(state.descriptors))
+  const state = faceState(face as Platform);
+  const handle = binding.registerFont(state.family, font, ...numericDescriptors(state.descriptors));
   if (handle === null) {
-    return false
+    return false;
   }
-  state.handle = handle
-  releasedFaces.register(face, handle, state)
-  return true
-}
+  state.handle = handle;
+  releasedFaces.register(face, handle, state);
+  return true;
+};
 
-function freeFace(state: FaceState): void {
+const freeFace = (state: FaceState): void => {
   if (state.handle !== null) {
-    releasedFaces.unregister(state)
-    binding.releaseFont(state.handle)
-    state.handle = null
+    releasedFaces.unregister(state);
+    binding.releaseFont(state.handle);
+    state.handle = null;
   }
-}
+};
 
-function startLoad(face: object, document = 0): void {
-  const state = faceState(face as Platform)
+const startLoad = (face: object, document = 0): void => {
+  const state = faceState(face as Platform);
   if (state.status !== 'unloaded') {
-    return
+    return;
   }
-  state.status = 'loading'
+  state.status = 'loading';
   if (document !== 0) {
-    state.release = delayLoad(document)
+    state.release = delayLoad(document);
   }
   for (const set of state.sets) {
-    beginLoading(set)
+    beginLoading(set);
   }
-  const R = state.realm
+  const R = state.realm;
   const load = async (source: string): Promise<boolean> => {
     for (const candidate of sourceUrls(source)) {
-      let url: string
+      let url: string;
       try {
-        url = new URL(candidate, state.base).href
+        url = new URL(candidate, state.base).href;
       } catch {
-        continue
+        continue;
       }
       if (register(face, (await loadSubresource(R, url, 0))?.body ?? null)) {
-        return true
+        return true;
       }
     }
-    return false
-  }
+    return false;
+  };
   queueTask(
     R,
     () => {
       if (typeof state.source !== 'string') {
-        settle(state, face, register(face, state.source))
-        return
+        settle(state, face, register(face, state.source));
+        return;
       }
-      void load(state.source).then(
+      load(state.source).then(
         (ok) => settle(state, face, ok),
         () => settle(state, face, false),
-      )
+      );
     },
     0,
-  )
-}
+  );
+};
 
-function beginLoading(set: SetState): void {
-  set.pending++
+const beginLoading = (set: SetState): void => {
+  set.pending++;
   if (set.resolveReady === null) {
     set.ready = new set.realm.intrinsics.Promise<object>((resolve) => {
-      set.resolveReady = resolve
-    })
+      set.resolveReady = resolve;
+    });
   }
-}
+};
 
-function createFace(
+const createFace = (
   R: Realm,
   family: string,
   source: string | Uint8Array,
   descriptors: Partial<Record<Descriptor, string>>,
   base: string,
   css: boolean,
-  newTarget?: Function,
-): object {
-  let resolve!: (face: object) => void
-  let reject!: (error: unknown) => void
+  newTarget?: AnyConstructor,
+): object => {
+  let resolve!: (face: object) => void;
+  let reject!: (error: unknown) => void;
   const loaded = new R.intrinsics.Promise<object>((accept, refuse) => {
-    resolve = accept
-    reject = refuse
-  })
-  loaded.catch(() => {})
+    resolve = accept;
+    reject = refuse;
+  });
+  loaded.catch(() => {});
   const state: FaceState = {
     realm: R,
     family: unquote(family),
@@ -318,20 +287,20 @@ function createFace(
     sets: new Set(),
     handle: null,
     release: null,
-  }
-  return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget)
-}
+  };
+  return create(R, IFACE.FontFace, FontFaceImpl, [state], newTarget);
+};
 
-function parseRule(
+const parseRule = (
   text: string,
-): { family: string; src: string; descriptors: Partial<Record<Descriptor, string>> } | null {
-  const body = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}'))
-  const values: Record<string, string> = {}
+): { family: string; src: string; descriptors: Partial<Record<Descriptor, string>> } | null => {
+  const body = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}'));
+  const values: Record<string, string> = {};
   for (const match of body.matchAll(/([a-z-]+)\s*:\s*((?:[^;"']|"[^"]*"|'[^']*')*)/gi)) {
-    values[match[1].toLowerCase()] = match[2].trim()
+    values[match[1].toLowerCase()] = match[2].trim();
   }
   if (values['font-family'] === undefined || values.src === undefined) {
-    return null
+    return null;
   }
   return {
     family: values['font-family'],
@@ -341,92 +310,92 @@ function parseRule(
       weight: values['font-weight'] ?? 'normal',
       stretch: values['font-width'] ?? values['font-stretch'] ?? 'normal',
     },
-  }
-}
+  };
+};
 
-const sets = new Map<number, object>()
+const sets = new Map<number, object>();
 
-function sheetBase(document: number): string {
-  return documentState(document).url
-}
+const sheetBase = (document: number): string => {
+  return documentState(document).url;
+};
 
-export function syncFontFaces(document: number): void {
-  const set = sets.get(document)
-  const stamp = `${treeVersion()}:${attributeVersion()}`
+export const syncFontFaces = (document: number): void => {
+  const set = sets.get(document);
+  const stamp = `${treeVersion()}:${attributeVersion()}`;
   if (set !== undefined && setState(set as Platform).stamp === stamp) {
-    return
+    return;
   }
-  const R = documentRealms[document]
+  const R = documentRealms[document];
   if (R === undefined) {
-    return
+    return;
   }
-  const state = setState((set ?? fontsOf(R, document)) as Platform)
-  state.stamp = stamp
-  state.order = []
-  state.winners = new Map()
-  const css = new Map<string, object>()
+  const state = setState((set ?? fontsOf(R, document)) as Platform);
+  state.stamp = stamp;
+  state.order = [];
+  state.winners = new Map();
+  const css = new Map<string, object>();
   for (const rule of binding.fontFaces(document)) {
-    const key = `${rule.sheet}\u0000${rule.text}`
-    let face = css.get(key) ?? state.css.get(key)
+    const key = `${rule.sheet}\u0000${rule.text}`;
+    let face = css.get(key) ?? state.css.get(key);
     if (face === undefined) {
-      const parsed = parseRule(rule.text)
+      const parsed = parseRule(rule.text);
       if (parsed === null) {
-        continue
+        continue;
       }
-      face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true)
-      faceState(face as Platform).sets.add(state)
+      face = createFace(R, parsed.family, parsed.src, parsed.descriptors, sheetBase(document), true);
+      faceState(face as Platform).sets.add(state);
     }
-    css.set(key, face)
-    state.order.push(face)
-    state.winners.delete(faceKey(faceState(face as Platform)))
-    state.winners.set(faceKey(faceState(face as Platform)), face)
+    css.set(key, face);
+    state.order.push(face);
+    state.winners.delete(faceKey(faceState(face as Platform)));
+    state.winners.set(faceKey(faceState(face as Platform)), face);
   }
   for (const [key, face] of state.css) {
     if (!css.has(key)) {
-      detach(state, face)
+      detach(state, face);
     }
   }
-  state.css = css
+  state.css = css;
   for (const face of state.winners.values()) {
-    startLoad(face, document)
+    startLoad(face, document);
   }
-  applyFaces(state)
-}
+  applyFaces(state);
+};
 
-const syncing = new Set<number>()
+const syncing = new Set<number>();
 
-export function scheduleFontSync(document: number): void {
-  const R = documentRealms[document]
+export const scheduleFontSync = (document: number): void => {
+  const R = documentRealms[document];
   if (R === undefined || R.document !== document || syncing.has(document)) {
-    return
+    return;
   }
-  syncing.add(document)
-  const release = delayLoad(document)
+  syncing.add(document);
+  const release = delayLoad(document);
   queueTask(
     R,
     () => {
-      syncing.delete(document)
+      syncing.delete(document);
       try {
-        syncFontFaces(document)
+        syncFontFaces(document);
       } finally {
-        release()
+        release();
       }
     },
     0,
-  )
-}
+  );
+};
 
-export function fontSetOf(R: Realm, document: number): number {
+export const fontSetOf = (R: Realm, document: number): number => {
   if (document !== 0) {
-    syncFontFaces(document)
+    syncFontFaces(document);
   }
-  const set = sets.get(document)
-  const fonts = set === undefined ? 0 : setState(set as Platform).fonts
-  return fonts === 0 ? fontSet(R.fonts) : fonts
-}
+  const set = sets.get(document);
+  const fonts = set === undefined ? 0 : setState(set as Platform).fonts;
+  return fonts === 0 ? fontSet(R.fonts) : fonts;
+};
 
-export function fontsOf(R: Realm, document: number): object {
-  let set = sets.get(document)
+export const fontsOf = (R: Realm, document: number): object => {
+  let set = sets.get(document);
   if (set === undefined) {
     const state: SetState = {
       realm: R,
@@ -441,39 +410,39 @@ export function fontsOf(R: Realm, document: number): object {
       self: null,
       stamp: '',
       fonts: 0,
-    }
-    set = create(R, IFACE.FontFaceSet, FontFaceSetImpl, [state])
-    state.self = set as Platform
-    sets.set(document, set)
+    };
+    set = create(R, IFACE.FontFaceSet, FontFaceSetImpl, [state]);
+    state.self = set as Platform;
+    sets.set(document, set);
   }
-  return set
-}
+  return set;
+};
 
 onNodesFreed((ids) => {
   if (sets.size === 0 && syncing.size === 0) {
-    return
+    return;
   }
   for (let index = 0; index < ids.length; index++) {
-    syncing.delete(ids[index])
-    const set = sets.get(ids[index])
+    syncing.delete(ids[index]);
+    const set = sets.get(ids[index]);
     if (set === undefined) {
-      continue
+      continue;
     }
-    sets.delete(ids[index])
-    const state = setState(set as Platform)
+    sets.delete(ids[index]);
+    const state = setState(set as Platform);
     if (state.fonts !== 0) {
-      binding.releaseFontSet(state.fonts)
-      state.fonts = 0
+      binding.releaseFontSet(state.fonts);
+      state.fonts = 0;
     }
     for (const face of state.added) {
-      detach(state, face)
+      detach(state, face);
     }
     for (const face of state.css.values()) {
-      detach(state, face)
-      freeFace(faceState(face as Platform))
+      detach(state, face);
+      freeFace(faceState(face as Platform));
     }
   }
-})
+});
 
 const descriptorAccessors = Object.fromEntries(
   DESCRIPTORS.flatMap((name) => [
@@ -481,16 +450,16 @@ const descriptorAccessors = Object.fromEntries(
     [
       `set_${name}`,
       (_: Realm, self: Platform, value: string) => {
-        faceState(self).descriptors[name] = value
+        faceState(self).descriptors[name] = value;
       },
     ],
   ]),
-)
+);
 
 const FontFace = {
   construct(
     R: Realm,
-    newTarget: Function,
+    newTarget: AnyConstructor,
     family: string,
     source: unknown,
     descriptors: Partial<Record<Descriptor, string>> = {},
@@ -500,131 +469,131 @@ const FontFace = {
         ? source
         : ArrayBuffer.isView(source)
           ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
-          : new Uint8Array(source as ArrayBuffer).slice()
-    const base = R.document === 0 ? 'about:blank' : documentState(R.document).url
-    const face = createFace(R, family, bytes, descriptors, base, false, newTarget)
+          : new Uint8Array(source as ArrayBuffer).slice();
+    const base = R.document === 0 ? 'about:blank' : documentState(R.document).url;
+    const face = createFace(R, family, bytes, descriptors, base, false, newTarget);
     if (typeof bytes !== 'string') {
-      startLoad(face)
+      startLoad(face);
     }
-    return face
+    return face;
   },
   get_family: (_: Realm, self: Platform) => faceState(self).family,
   set_family: (_: Realm, self: Platform, value: string) => {
-    faceState(self).family = value
+    faceState(self).family = value;
   },
   ...descriptorAccessors,
   get_status: (_: Realm, self: Platform) => faceState(self).status,
   get_loaded: (_: Realm, self: Platform) => faceState(self).loaded,
   load(_: Realm, self: Platform): Promise<object> {
-    startLoad(proxyOf(self))
-    return faceState(self).loaded
+    startLoad(proxyOf(self));
+    return faceState(self).loaded;
   },
-}
+};
 
-function familiesOf(R: Realm, font: string): string[] | null {
-  const document = R.document
+const familiesOf = (R: Realm, font: string): string[] | null => {
+  const document = R.document;
   if (document === 0) {
-    return null
+    return null;
   }
-  const block = binding.styleSet(document, 0, '', 'font', font, false)
+  const block = binding.styleSet(document, 0, '', 'font', font, false);
   if (block === null) {
-    return null
+    return null;
   }
   return binding
     .styleValue(document, block, 'font-family')
     .split(',')
-    .map((name) => unquote(name))
-}
+    .map((name) => unquote(name));
+};
 
-function members(self: Platform): object[] {
-  const state = setState(self)
-  syncFontFaces(state.document)
-  return [...state.order, ...state.added]
-}
+const members = (self: Platform): object[] => {
+  const state = setState(self);
+  syncFontFaces(state.document);
+  return [...state.order, ...state.added];
+};
 
-function matchingFaces(self: Platform, families: string[]): object[] {
-  const winners = new Map<string, object>()
+const matchingFaces = (self: Platform, families: string[]): object[] => {
+  const winners = new Map<string, object>();
   for (const face of members(self)) {
-    const state = faceState(face as Platform)
+    const state = faceState(face as Platform);
     if (families.includes(state.family)) {
-      winners.delete(faceKey(state))
-      winners.set(faceKey(state), face)
+      winners.delete(faceKey(state));
+      winners.set(faceKey(state), face);
     }
   }
-  return [...winners.values()]
-}
+  return [...winners.values()];
+};
 
 const FontFaceSet = {
   values: (_: Realm, self: Platform) => members(self),
   add(R: Realm, self: Platform, face: object): object {
-    const state = setState(self)
-    const added = faceState(face as Platform)
+    const state = setState(self);
+    const added = faceState(face as Platform);
     if (added.css) {
-      throw domException(R, 'InvalidModificationError', 'CSS-connected font faces cannot be added.')
+      throw domException(R, 'InvalidModificationError', 'CSS-connected font faces cannot be added.');
     }
     if (!state.added.includes(face)) {
-      state.added.push(face)
-      added.sets.add(state)
+      state.added.push(face);
+      added.sets.add(state);
       if (added.status === 'loading') {
-        beginLoading(state)
+        beginLoading(state);
       }
-      applyFaces(state)
+      applyFaces(state);
     }
-    return proxyOf(self)
+    return proxyOf(self);
   },
   delete(_: Realm, self: Platform, face: object): boolean {
-    const state = setState(self)
-    const index = state.added.indexOf(face)
+    const state = setState(self);
+    const index = state.added.indexOf(face);
     if (index === -1 || faceState(face as Platform).css) {
-      return false
+      return false;
     }
-    state.added.splice(index, 1)
-    detach(state, face)
-    applyFaces(state)
-    return true
+    state.added.splice(index, 1);
+    detach(state, face);
+    applyFaces(state);
+    return true;
   },
   clear(_: Realm, self: Platform): void {
-    const state = setState(self)
+    const state = setState(self);
     for (const face of state.added.splice(0)) {
-      detach(state, face)
+      detach(state, face);
     }
-    applyFaces(state)
+    applyFaces(state);
   },
   get_ready(R: Realm, self: Platform): Promise<object> {
-    const state = setState(self)
-    syncFontFaces(state.document)
-    state.ready ??= R.intrinsics.Promise.resolve(proxyOf(self))
-    return state.ready
+    const state = setState(self);
+    syncFontFaces(state.document);
+    state.ready ??= R.intrinsics.Promise.resolve(proxyOf(self));
+    return state.ready;
   },
   get_status(_: Realm, self: Platform): string {
-    const state = setState(self)
-    syncFontFaces(state.document)
-    return state.pending > 0 ? 'loading' : 'loaded'
+    const state = setState(self);
+    syncFontFaces(state.document);
+    return state.pending > 0 ? 'loading' : 'loaded';
   },
   load(R: Realm, self: Platform, font: string): Promise<object[]> {
-    const families = familiesOf(R, font)
+    const families = familiesOf(R, font);
     if (families === null) {
-      return R.intrinsics.Promise.reject(domException(R, 'SyntaxError', `'${font}' is not a valid font.`))
+      return R.intrinsics.Promise.reject(domException(R, 'SyntaxError', `'${font}' is not a valid font.`));
     }
-    const matching = matchingFaces(self, families)
+    const matching = matchingFaces(self, families);
     for (const face of matching) {
-      startLoad(face)
+      startLoad(face);
     }
     return R.intrinsics.Promise.all(matching.map((face) => faceState(face as Platform).loaded)).then((faces) =>
       R.intrinsics.Array.from(faces),
-    )
+    );
   },
   check(R: Realm, self: Platform, font: string): boolean {
-    const families = familiesOf(R, font)
+    const families = familiesOf(R, font);
     if (families === null) {
-      throw domException(R, 'SyntaxError', `'${font}' is not a valid font.`)
+      throw domException(R, 'SyntaxError', `'${font}' is not a valid font.`);
     }
-    return matchingFaces(self, families).every((face) => faceState(face as Platform).status === 'loaded')
+    return matchingFaces(self, families).every((face) => faceState(face as Platform).status === 'loaded');
   },
-}
+};
 
 export const fontImplementations = (): Record<string, Record<string, unknown>> => ({
   FontFace,
   FontFaceSet,
   Document: { get_fonts: (R: Realm, self: Platform) => fontsOf(R, idOfSelf(self)) },
-})
+});

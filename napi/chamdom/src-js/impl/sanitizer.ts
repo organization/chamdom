@@ -1,60 +1,23 @@
-import { ATTRIBUTES, END, IFACE, NAMES } from '../generated/ids.ts'
-import { typeError } from '../errors.ts'
-import { binding } from '../native.ts'
-import { StateImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-
-const HTML = 'http://www.w3.org/1999/xhtml'
-const MATHML = 'http://www.w3.org/1998/Math/MathML'
-const SVG = 'http://www.w3.org/2000/svg'
-
-interface Name {
-  name: string
-  namespace: string | null
-}
-
-interface ElementName extends Name {
-  attributes?: Name[]
-  removeAttributes?: Name[]
-}
-
-interface Target {
-  target: string
-}
-
-export interface SanitizerConfig {
-  elements?: ElementName[]
-  removeElements?: Name[]
-  replaceWithChildrenElements?: Name[]
-  processingInstructions?: Target[]
-  removeProcessingInstructions?: Target[]
-  attributes?: Name[]
-  removeAttributes?: Name[]
-  comments?: boolean
-  dataAttributes?: boolean
-  javascriptURLs?: boolean
-}
-
-type Input = string | { name: string; namespace: string | null; attributes?: Input[]; removeAttributes?: Input[] }
-type TargetInput = string | Target
-
-interface ConfigInput {
-  elements?: Input[]
-  removeElements?: Input[]
-  replaceWithChildrenElements?: Input[]
-  processingInstructions?: TargetInput[]
-  removeProcessingInstructions?: TargetInput[]
-  attributes?: Input[]
-  removeAttributes?: Input[]
-  comments?: boolean
-  dataAttributes?: boolean
-  javascriptURLs?: boolean
-}
+import { ATTRIBUTES, END, IFACE, NAMES } from '../generated/ids';
+import { typeError } from '../errors';
+import { Namespace, binding } from '../native';
+import { StateImpl } from '../objects';
+import { Platform, create } from '../platform';
+import type { AnyConstructor } from '../types/common';
+import type {
+  SanitizerConfig,
+  SanitizerConfigInput as ConfigInput,
+  SanitizerElementName as ElementName,
+  SanitizerInput as Input,
+  SanitizerName as Name,
+  SanitizerTarget as Target,
+  SanitizerTargetInput as TargetInput,
+} from '../types/dom';
+import type { Realm } from '../types/realm';
 
 const DEFAULT_ELEMENTS: [string, string][] = [
   [
-    HTML,
+    Namespace.HTML,
     'html head title body article section nav aside h1 h2 h3 h4 h5 h6 hgroup header footer address p hr pre ' +
       'blockquote:cite ol:reversed,start,type ul menu li:value dl dt dd figure figcaption main search div ' +
       'a:href,hreflang,type em strong small s cite q dfn abbr ruby rt rp data:value time:datetime code var samp ' +
@@ -62,7 +25,7 @@ const DEFAULT_ELEMENTS: [string, string][] = [
       'colgroup:span col:span tbody thead tfoot tr td:colspan,headers,rowspan th:abbr,colspan,headers,rowspan,scope',
   ],
   [
-    MATHML,
+    Namespace.MATHML,
     'a:href,hreflang,type math merror mfrac mi mmultiscripts mn ' +
       'mo:fence,form,largeop,lspace,maxsize,minsize,movablelimits,rspace,separator,stretchy,symmetric ' +
       'mover:accent mpadded:depth,height,lspace,voffset,width mphantom mprescripts mroot mrow ms ' +
@@ -70,7 +33,7 @@ const DEFAULT_ELEMENTS: [string, string][] = [
       'munder:accentunder munderover:accent,accentunder semantics',
   ],
   [
-    SVG,
+    Namespace.SVG,
     'a:href,hreflang,type circle:cx,cy,pathLength,r defs desc ellipse:cx,cy,pathLength,rx,ry ' +
       'foreignObject:height,width,x,y g line:pathLength,x1,x2,y1,y2 ' +
       'marker:markerHeight,markerUnits,markerWidth,orient,preserveAspectRatio,refX,refY,viewBox metadata ' +
@@ -80,7 +43,7 @@ const DEFAULT_ELEMENTS: [string, string][] = [
       'textPath:lengthAdjust,method,path,side,spacing,startOffset,textLength title ' +
       'tspan:dx,dy,lengthAdjust,rotate,textLength,x,y',
   ],
-]
+];
 
 const DEFAULT_ATTRIBUTES =
   'dir lang title alignment-baseline baseline-shift clip-path clip-rule color color-interpolation cursor direction ' +
@@ -89,19 +52,19 @@ const DEFAULT_ATTRIBUTES =
   'mathbackground mathcolor mathsize opacity paint-order pointer-events scriptlevel shape-rendering stop-color ' +
   'stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit ' +
   'stroke-opacity stroke-width text-anchor text-decoration text-overflow text-rendering transform ' +
-  'transform-origin unicode-bidi vector-effect visibility white-space word-spacing writing-mode'
+  'transform-origin unicode-bidi vector-effect visibility white-space word-spacing writing-mode';
 
 const BASELINE_REMOVE_ELEMENTS: Name[] = [
-  ...'base embed frame iframe object script'.split(' ').map((name) => ({ name, namespace: HTML })),
-  { name: 'script', namespace: SVG },
-  { name: 'use', namespace: SVG },
-]
+  ...'base embed frame iframe object script'.split(' ').map((name) => ({ name, namespace: Namespace.HTML })),
+  { name: 'script', namespace: Namespace.SVG },
+  { name: 'use', namespace: Namespace.SVG },
+];
 
 const NON_REPLACEABLE: Name[] = [
-  { name: 'html', namespace: HTML },
-  { name: 'svg', namespace: SVG },
-  { name: 'math', namespace: MATHML },
-]
+  { name: 'html', namespace: Namespace.HTML },
+  { name: 'svg', namespace: Namespace.SVG },
+  { name: 'math', namespace: Namespace.MATHML },
+];
 
 const EVENT_HANDLER_ATTRIBUTES: Name[] = [
   ...new Set(
@@ -109,14 +72,14 @@ const EVENT_HANDLER_ATTRIBUTES: Name[] = [
       (ATTRIBUTES[iface] ?? []).filter((name) => name.startsWith('on')),
     ),
   ),
-].map((name) => ({ name, namespace: null }))
+].map((name) => ({ name, namespace: null }));
 
-function builtinDefault(): ConfigInput {
-  const elements: Input[] = []
+const builtinDefault = (): ConfigInput => {
+  const elements: Input[] = [];
   for (const [namespace, list] of DEFAULT_ELEMENTS) {
     for (const entry of list.split(' ')) {
-      const [name, attributes] = entry.split(':')
-      elements.push({ name, namespace, attributes: attributes?.split(',') ?? [] })
+      const [name, attributes] = entry.split(':');
+      elements.push({ name, namespace, attributes: attributes?.split(',') ?? [] });
     }
   }
   return {
@@ -126,121 +89,121 @@ function builtinDefault(): ConfigInput {
     comments: false,
     dataAttributes: false,
     javascriptURLs: false,
-  }
-}
+  };
+};
 
-const key = (item: Name): string => JSON.stringify([item.namespace, item.name])
-const same = (a: Name, b: Name): boolean => a.name === b.name && a.namespace === b.namespace
-const includes = (list: Name[] | undefined, item: Name): boolean => list?.some((entry) => same(entry, item)) ?? false
-const hasDuplicates = (list: Name[]): boolean => new Set(list.map(key)).size !== list.length
-const intersects = (a: Name[], b: Name[] | undefined): boolean => a.some((item) => includes(b, item))
-const isCustomData = (item: Name): boolean => item.namespace === null && /^data-[^A-Z]+$/.test(item.name)
+const key = (item: Name): string => JSON.stringify([item.namespace, item.name]);
+const same = (a: Name, b: Name): boolean => a.name === b.name && a.namespace === b.namespace;
+const includes = (list: Name[] | undefined, item: Name): boolean => list?.some((entry) => same(entry, item)) ?? false;
+const hasDuplicates = (list: Name[]): boolean => new Set(list.map(key)).size !== list.length;
+const intersects = (a: Name[], b: Name[] | undefined): boolean => a.some((item) => includes(b, item));
+const isCustomData = (item: Name): boolean => item.namespace === null && /^data-[^A-Z]+$/.test(item.name);
 
-function remove(list: Name[] | undefined, item: Name): boolean {
-  const index = list?.findIndex((entry) => same(entry, item)) ?? -1
+const remove = (list: Name[] | undefined, item: Name): boolean => {
+  const index = list?.findIndex((entry) => same(entry, item)) ?? -1;
   if (index < 0) {
-    return false
+    return false;
   }
-  list!.splice(index, 1)
-  return true
-}
+  list!.splice(index, 1);
+  return true;
+};
 
-function canonicalName(item: Input, defaultNamespace: string | null): Name {
+const canonicalName = (item: Input, defaultNamespace: string | null): Name => {
   if (typeof item === 'string') {
-    return { name: item, namespace: defaultNamespace }
+    return { name: item, namespace: defaultNamespace };
   }
-  return { name: item.name, namespace: item.namespace === '' ? null : item.namespace }
-}
+  return { name: item.name, namespace: item.namespace === '' ? null : item.namespace };
+};
 
-const canonicalElement = (item: Input): Name => canonicalName(item, HTML)
-const canonicalAttribute = (item: Input): Name => canonicalName(item, null)
-const canonicalTarget = (item: TargetInput): Target => ({ target: typeof item === 'string' ? item : item.target })
+const canonicalElement = (item: Input): Name => canonicalName(item, Namespace.HTML);
+const canonicalAttribute = (item: Input): Name => canonicalName(item, null);
+const canonicalTarget = (item: TargetInput): Target => ({ target: typeof item === 'string' ? item : item.target });
 
-function canonicalElementWithAttributes(item: Input): ElementName {
-  const result: ElementName = canonicalElement(item)
+const canonicalElementWithAttributes = (item: Input): ElementName => {
+  const result: ElementName = canonicalElement(item);
   if (typeof item !== 'string') {
     if (item.attributes !== undefined) {
-      result.attributes = item.attributes.map(canonicalAttribute)
+      result.attributes = item.attributes.map(canonicalAttribute);
     }
     if (item.removeAttributes !== undefined) {
-      result.removeAttributes = item.removeAttributes.map(canonicalAttribute)
+      result.removeAttributes = item.removeAttributes.map(canonicalAttribute);
     }
   }
   if (result.attributes === undefined && result.removeAttributes === undefined) {
-    result.removeAttributes = []
+    result.removeAttributes = [];
   }
-  return result
-}
+  return result;
+};
 
-function canonicalize(input: ConfigInput, permissive: boolean): SanitizerConfig {
-  const config: SanitizerConfig = {}
+const canonicalize = (input: ConfigInput, permissive: boolean): SanitizerConfig => {
+  const config: SanitizerConfig = {};
   if (input.elements !== undefined) {
-    config.elements = input.elements.map(canonicalElementWithAttributes)
+    config.elements = input.elements.map(canonicalElementWithAttributes);
   }
   if (input.removeElements !== undefined) {
-    config.removeElements = input.removeElements.map(canonicalElement)
+    config.removeElements = input.removeElements.map(canonicalElement);
   }
   if (config.elements === undefined && config.removeElements === undefined) {
-    config.removeElements = []
+    config.removeElements = [];
   }
   if (input.replaceWithChildrenElements !== undefined) {
-    config.replaceWithChildrenElements = input.replaceWithChildrenElements.map(canonicalElement)
+    config.replaceWithChildrenElements = input.replaceWithChildrenElements.map(canonicalElement);
   }
   if (input.processingInstructions !== undefined) {
-    config.processingInstructions = input.processingInstructions.map(canonicalTarget)
+    config.processingInstructions = input.processingInstructions.map(canonicalTarget);
   }
   if (input.removeProcessingInstructions !== undefined) {
-    config.removeProcessingInstructions = input.removeProcessingInstructions.map(canonicalTarget)
+    config.removeProcessingInstructions = input.removeProcessingInstructions.map(canonicalTarget);
   }
   if (config.processingInstructions === undefined && config.removeProcessingInstructions === undefined) {
     if (permissive) {
-      config.removeProcessingInstructions = []
+      config.removeProcessingInstructions = [];
     } else {
-      config.processingInstructions = []
+      config.processingInstructions = [];
     }
   }
   if (input.attributes !== undefined) {
-    config.attributes = input.attributes.map(canonicalAttribute)
+    config.attributes = input.attributes.map(canonicalAttribute);
   }
   if (input.removeAttributes !== undefined) {
-    config.removeAttributes = input.removeAttributes.map(canonicalAttribute)
+    config.removeAttributes = input.removeAttributes.map(canonicalAttribute);
   }
   if (config.attributes === undefined && config.removeAttributes === undefined) {
-    config.removeAttributes = []
+    config.removeAttributes = [];
   }
-  config.comments = input.comments ?? permissive
+  config.comments = input.comments ?? permissive;
   if (input.dataAttributes !== undefined || config.attributes !== undefined) {
-    config.dataAttributes = input.dataAttributes ?? permissive
+    config.dataAttributes = input.dataAttributes ?? permissive;
   }
-  config.javascriptURLs = input.javascriptURLs ?? permissive
-  return config
-}
+  config.javascriptURLs = input.javascriptURLs ?? permissive;
+  return config;
+};
 
-function isValid(config: SanitizerConfig): boolean {
+const isValid = (config: SanitizerConfig): boolean => {
   if (config.elements !== undefined && config.removeElements !== undefined) {
-    return false
+    return false;
   }
   if (config.processingInstructions !== undefined && config.removeProcessingInstructions !== undefined) {
-    return false
+    return false;
   }
   if (config.attributes !== undefined && config.removeAttributes !== undefined) {
-    return false
+    return false;
   }
-  const targets = (config.processingInstructions ?? config.removeProcessingInstructions)!.map((pi) => pi.target)
+  const targets = (config.processingInstructions ?? config.removeProcessingInstructions)!.map((pi) => pi.target);
   if (
     hasDuplicates(config.elements ?? config.removeElements!) ||
     hasDuplicates(config.replaceWithChildrenElements ?? []) ||
     new Set(targets).size !== targets.length ||
     hasDuplicates(config.attributes ?? config.removeAttributes!)
   ) {
-    return false
+    return false;
   }
-  const replaced = config.replaceWithChildrenElements ?? []
+  const replaced = config.replaceWithChildrenElements ?? [];
   if (replaced.some((element) => includes(NON_REPLACEABLE, element))) {
-    return false
+    return false;
   }
   if (intersects(config.elements ?? config.removeElements!, replaced)) {
-    return false
+    return false;
   }
   if (config.attributes !== undefined) {
     for (const element of config.elements ?? []) {
@@ -251,10 +214,10 @@ function isValid(config: SanitizerConfig): boolean {
         !(element.removeAttributes ?? []).every((item) => includes(config.attributes, item)) ||
         (config.dataAttributes === true && (element.attributes ?? []).some(isCustomData))
       ) {
-        return false
+        return false;
       }
     }
-    return !(config.dataAttributes === true && config.attributes.some(isCustomData))
+    return !(config.dataAttributes === true && config.attributes.some(isCustomData));
   }
   for (const element of config.elements ?? []) {
     if (
@@ -264,108 +227,104 @@ function isValid(config: SanitizerConfig): boolean {
       intersects(config.removeAttributes!, element.attributes) ||
       intersects(config.removeAttributes!, element.removeAttributes)
     ) {
-      return false
+      return false;
     }
   }
-  return config.dataAttributes === undefined
-}
+  return config.dataAttributes === undefined;
+};
 
-function removeElement(config: SanitizerConfig, element: Name): boolean {
-  const modified = remove(config.replaceWithChildrenElements, element)
+const removeElement = (config: SanitizerConfig, element: Name): boolean => {
+  const modified = remove(config.replaceWithChildrenElements, element);
   if (config.elements !== undefined) {
-    return remove(config.elements, element) || modified
+    return remove(config.elements, element) || modified;
   }
   if (includes(config.removeElements, element)) {
-    return modified
+    return modified;
   }
-  config.removeElements!.push(element)
-  return true
-}
+  config.removeElements!.push(element);
+  return true;
+};
 
-function removeAttribute(config: SanitizerConfig, attribute: Name): boolean {
+const removeAttribute = (config: SanitizerConfig, attribute: Name): boolean => {
   if (config.attributes !== undefined) {
-    let modified = remove(config.attributes, attribute)
+    let modified = remove(config.attributes, attribute);
     for (const element of config.elements ?? []) {
       if (remove(element.attributes, attribute)) {
-        modified = true
+        modified = true;
       }
-      remove(element.removeAttributes, attribute)
+      remove(element.removeAttributes, attribute);
     }
-    return modified
+    return modified;
   }
   if (includes(config.removeAttributes, attribute)) {
-    return false
+    return false;
   }
   for (const element of config.elements ?? []) {
-    remove(element.attributes, attribute)
-    remove(element.removeAttributes, attribute)
+    remove(element.attributes, attribute);
+    remove(element.removeAttributes, attribute);
   }
-  config.removeAttributes!.push(attribute)
-  return true
-}
+  config.removeAttributes!.push(attribute);
+  return true;
+};
 
-function removeUnsafe(config: SanitizerConfig): boolean {
-  let result = false
+const removeUnsafe = (config: SanitizerConfig): boolean => {
+  let result = false;
   for (const element of BASELINE_REMOVE_ELEMENTS) {
-    result = removeElement(config, element) || result
+    result = removeElement(config, element) || result;
   }
   for (const attribute of EVENT_HANDLER_ATTRIBUTES) {
-    result = removeAttribute(config, attribute) || result
+    result = removeAttribute(config, attribute) || result;
   }
   if (config.javascriptURLs === true) {
-    config.javascriptURLs = false
-    result = true
+    config.javascriptURLs = false;
+    result = true;
   }
-  return result
-}
+  return result;
+};
 
-function configure(R: Realm, input: ConfigInput, permissive: boolean): SanitizerConfig {
-  const config = canonicalize(input, permissive)
+const configure = (R: Realm, input: ConfigInput, permissive: boolean): SanitizerConfig => {
+  const config = canonicalize(input, permissive);
   if (!isValid(config)) {
-    throw typeError(R, 'The sanitizer configuration is not valid.')
+    throw typeError(R, 'The sanitizer configuration is not valid.');
   }
-  return config
-}
+  return config;
+};
 
 class SanitizerImpl extends StateImpl<SanitizerConfig> {}
 
-const configOf = (self: Platform): SanitizerConfig => StateImpl.state(self as SanitizerImpl)
+const configOf = (self: Platform): SanitizerConfig => StateImpl.state(self as SanitizerImpl);
 
 export const Sanitizer = {
-  construct(R: Realm, newTarget: Function, configuration: ConfigInput | string = 'default'): object {
-    const input = typeof configuration === 'string' ? builtinDefault() : configuration
-    return create(R, IFACE.Sanitizer, SanitizerImpl, [configure(R, input, true)], newTarget)
+  construct(R: Realm, newTarget: AnyConstructor, configuration: ConfigInput | string = 'default'): object {
+    const input = typeof configuration === 'string' ? builtinDefault() : configuration;
+    return create(R, IFACE.Sanitizer, SanitizerImpl, [configure(R, input, true)], newTarget);
   },
   removeElement: (_: Realm, self: Platform, element: Input) => removeElement(configOf(self), canonicalElement(element)),
   removeAttribute: (_: Realm, self: Platform, attribute: Input) =>
     removeAttribute(configOf(self), canonicalAttribute(attribute)),
   removeUnsafe: (_: Realm, self: Platform) => removeUnsafe(configOf(self)),
-}
+};
 
-const SAFE_DEFAULT = canonicalize(builtinDefault(), false)
-removeUnsafe(SAFE_DEFAULT)
-binding.setSafeSanitizer(SAFE_DEFAULT)
+const SAFE_DEFAULT = canonicalize(builtinDefault(), false);
+removeUnsafe(SAFE_DEFAULT);
+binding.setSafeSanitizer(SAFE_DEFAULT);
 
-export function sanitizerConfig(R: Realm, options: { sanitizer?: unknown }, safe: boolean): SanitizerConfig | null {
-  const input = options.sanitizer ?? (safe ? 'default' : undefined)
+export const sanitizerConfig = (R: Realm, options: { sanitizer?: unknown }, safe: boolean): SanitizerConfig | null => {
+  const input = options.sanitizer ?? (safe ? 'default' : undefined);
   if (input === undefined) {
-    return null
+    return null;
   }
   if (input === 'default' && safe) {
-    return SAFE_DEFAULT
+    return SAFE_DEFAULT;
   }
-  const sanitizer = typeof input === 'object' && input !== null ? Platform.unwrap(input) : null
+  const sanitizer = typeof input === 'object' && input !== null ? Platform.unwrap(input) : null;
   const config = configure(
     R,
-    typeof input === 'string'
-      ? builtinDefault()
-      : sanitizer instanceof SanitizerImpl
-        ? configOf(sanitizer)
-        : (input as ConfigInput),
+    typeof input === 'string' ? builtinDefault() : sanitizer instanceof SanitizerImpl ? configOf(sanitizer) : input,
     !safe,
-  )
+  );
   if (safe) {
-    removeUnsafe(config)
+    removeUnsafe(config);
   }
-  return config
-}
+  return config;
+};

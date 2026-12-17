@@ -4,7 +4,7 @@
 
 A DOM implementation for Node.js written in Rust, designed as a replacement for jsdom, happy-dom, and linkedom in Vitest and Jest test suites. The native addon also loads in Electron.
 
-_chamdom_ (참돔) is Korean for red sea bream, and also a pun on "true DOM" (_cham_ = true).
+> _chamdom_ (참돔) is Korean for red sea bream, and also a pun on "true DOM" (_cham_ = true).
 
 chamdom connects to Node.js through Node-API (napi-rs). The node tree lives in Rust memory and is mapped into V8 as shared memory pages (`Uint32Array` views), so JavaScript reads tree links (`parentNode`, `firstChild`, `nextSibling`, `nodeType`) without calling into Rust. Writes and whole-tree operations call into Rust.
 
@@ -52,17 +52,17 @@ pnpm build
 ```
 
 ```js
-import { closeWindow, createWindow } from 'chamdom'
+import { closeWindow, createWindow } from 'chamdom';
 
 const window = createWindow({
   url: 'https://example.com/',
   html: '<style>p { width: 120px }</style><p class="greeting">Hello</p>',
-})
+});
 
-const greeting = window.document.querySelector('.greeting')
-console.log(greeting.textContent, greeting.getBoundingClientRect().width) // Hello 120
+const greeting = window.document.querySelector('.greeting');
+console.log(greeting.textContent, greeting.getBoundingClientRect().width); // Hello 120
 
-closeWindow(window)
+closeWindow(window);
 ```
 
 `createWindow` also accepts options for running scripts, loading subresources, cookies, storage, and fonts. See [docs/design/compat.md](docs/design/compat.md#resource-loading-options) for the full list.
@@ -78,7 +78,7 @@ export default {
     environment: 'chamdom',
     environmentOptions: { chamdom: { url: 'http://localhost:3000' } },
   },
-}
+};
 ```
 
 With `jest-environment-chamdom` installed, set `testEnvironment: 'chamdom'` and put options such as `url` directly in `testEnvironmentOptions`.
@@ -86,10 +86,10 @@ With `jest-environment-chamdom` installed, set `testEnvironment: 'chamdom'` and 
 ### Compatibility modules
 
 ```js
-import { JSDOM } from 'chamdom/compat/jsdom'
+import { JSDOM } from 'chamdom/compat/jsdom';
 
-const dom = new JSDOM('<p>Hi</p>', { url: 'https://example.com/' })
-console.log(dom.serialize()) // <html><head></head><body><p>Hi</p></body></html>
+const dom = new JSDOM('<p>Hi</p>', { url: 'https://example.com/' });
+console.log(dom.serialize()); // <html><head></head><body><p>Hi</p></body></html>
 ```
 
 `chamdom/compat/linkedom` provides `parseHTML` and `DOMParser`, and `chamdom/compat/happy-dom` provides `Window` and `GlobalRegistrator`. Details and results against each library's own test suite are in [docs/design/compat.md](docs/design/compat.md).

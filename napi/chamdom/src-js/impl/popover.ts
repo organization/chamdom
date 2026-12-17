@@ -1,27 +1,26 @@
-import { IFACE } from '../generated/ids.ts'
-import { domException } from '../errors.ts'
-import { binding, CONNECTED, ELEMENT_NODE, elementLocalName, KIND, namespaceOf, NS_HTML, read } from '../native.ts'
-import { create, Platform } from '../platform.ts'
-import { StateImpl } from '../objects.ts'
-import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { documentState } from './document.ts'
-import { dialogFocusingSteps, isModal } from './dialog.ts'
-import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element.ts'
-import { fire } from './events.ts'
-import { autofocusDelegate, autofocusDone, focus, focusedElement } from './focus.ts'
-import { attrAssociatedElement, setExplicit } from './aria.ts'
-import { formOwner, isDisabled } from './forms.ts'
-import { inputType } from './input-types.ts'
-import { isSubmitButton } from './submission.ts'
-import { hooks } from './hooks.ts'
-import { asciiLowercase, idOfSelf } from './node.ts'
-import { resolveReferenceTarget } from './shadow.ts'
-import { activationTimestamp, hasTransientActivation, notifyActivation } from './window.ts'
-import { noteStateChange } from './states.ts'
-import { isFullscreen } from './fullscreen.ts'
-import { isShadowIncludingInclusiveAncestor, isShadowRootId, kindOf, parentOf } from './tree.ts'
-import { isSelectPicker, selectPickerHidden, selectPickerOf } from './picker.ts'
+import { IFACE } from '../generated/ids';
+import { domException } from '../errors';
+import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import { create, type Platform } from '../platform';
+import { StateImpl } from '../objects';
+import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { documentState } from './document';
+import { dialogFocusingSteps, isModal } from './dialog';
+import { getAttributeValue, removeAttributeValue, setAttributeValue } from './element';
+import { fire } from './events';
+import { autofocusDelegate, autofocusDone, focus, focusedElement } from './focus';
+import { attrAssociatedElement, setExplicit } from './aria';
+import { formOwner, isDisabled } from './forms';
+import { inputType } from './input-types';
+import { isSubmitButton } from './submission';
+import { hooks } from './hooks';
+import { asciiLowercase, idOfSelf } from './node';
+import { resolveReferenceTarget } from './shadow';
+import { activationTimestamp, hasTransientActivation, notifyActivation } from './window';
+import { noteStateChange } from './states';
+import { isFullscreen } from './fullscreen';
+import { isShadowIncludingInclusiveAncestor, isShadowRootId, kindOf, parentOf } from './tree';
+import { isSelectPicker, selectPickerHidden, selectPickerOf } from './picker';
 import {
   interestOf,
   interestReady,
@@ -29,64 +28,30 @@ import {
   interestTarget,
   loseInterest,
   resetInterestState,
-} from './interest.ts'
-import { commandState, hasButtonState, POPOVER_COMMANDS } from './invokers.ts'
-import { addToTopLayer, removeFromTopLayer, topLayerOf, topLayers } from './top-layer.ts'
+} from './interest';
+import { InvokerCommand, commandState, hasButtonState } from './invokers';
+import { addToTopLayer, removeFromTopLayer, topLayerOf, topLayers } from './top-layer';
+import type {
+  CloseWatcher,
+  DocumentPopovers,
+  PopoverManager as Manager,
+  PopoverState,
+  PopoverType,
+  PopoverValidity as Validity,
+  ToggleTracker,
+} from '../types/html';
+import type { Realm } from '../types/realm';
 
-type PopoverType = 'auto' | 'hint' | 'manual'
+export const popovers = new Map<number, PopoverState>();
 
-type Validity = boolean | 'NotSupportedError' | 'InvalidStateError'
+const documents = new Map<number, DocumentPopovers>();
 
-export interface ToggleTracker {
-  oldState: string
-  cancelled: boolean
-}
+const managers = new WeakMap<Realm, Manager>();
 
-export interface CloseWatcher {
-  window: Realm
-  cancelAction: (canPreventClose: boolean) => boolean
-  closeAction: () => void
-  enabled: () => boolean
-  running: boolean
-}
+const changingTypes = new Map<number, PopoverType | null>();
 
-interface Manager {
-  groups: CloseWatcher[][]
-  allowed: number
-  nextAllowsGroup: boolean
-  historyActivation: number
-}
-
-interface PopoverState {
-  document: number
-  showing: boolean
-  hiding: boolean
-  mode: 'auto' | 'hint' | null
-  type: PopoverType | null
-  trigger: number
-  previous: number
-  toggle: ToggleTracker | null
-  watcher: CloseWatcher | null
-  shownViaInterest: boolean
-}
-
-interface DocumentPopovers {
-  showing: boolean
-  hiding: number
-  hintParent: number
-  pointerdown: number
-}
-
-export const popovers = new Map<number, PopoverState>()
-
-const documents = new Map<number, DocumentPopovers>()
-
-const managers = new WeakMap<Realm, Manager>()
-
-const changingTypes = new Map<number, PopoverType | null>()
-
-export function popoverState(id: number): PopoverState {
-  let state = popovers.get(id)
+export const popoverState = (id: number): PopoverState => {
+  let state = popovers.get(id);
   if (state === undefined) {
     state = {
       document: 0,
@@ -99,363 +64,364 @@ export function popoverState(id: number): PopoverState {
       toggle: null,
       watcher: null,
       shownViaInterest: false,
-    }
-    popovers.set(id, state)
+    };
+    popovers.set(id, state);
   }
-  return state
-}
+  return state;
+};
 
-function documentPopovers(document: number): DocumentPopovers {
-  let state = documents.get(document)
+const documentPopovers = (document: number): DocumentPopovers => {
+  let state = documents.get(document);
   if (state === undefined) {
-    state = { showing: false, hiding: 0, hintParent: 0, pointerdown: 0 }
-    documents.set(document, state)
+    state = { showing: false, hiding: 0, hintParent: 0, pointerdown: 0 };
+    documents.set(document, state);
   }
-  return state
-}
+  return state;
+};
 
-export function forgetPopovers(ids: Iterable<number>): void {
+export const forgetPopovers = (ids: Iterable<number>): void => {
   if (popovers.size === 0 && documents.size === 0) {
-    return
+    return;
   }
   for (const id of ids) {
-    popovers.delete(id)
-    documents.delete(id)
+    popovers.delete(id);
+    documents.delete(id);
   }
-}
+};
 
-export const isHTMLElement = (id: number): boolean => kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML
+export const isHTMLElement = (id: number): boolean =>
+  kindOf(id) === NodeType.ELEMENT && namespaceOf(id) === NamespaceCode.HTML;
 
-export function popoverType(id: number): PopoverType | null {
-  return changingTypes.has(id) ? changingTypes.get(id)! : attributeType(id)
-}
+export const popoverType = (id: number): PopoverType | null => {
+  return changingTypes.has(id) ? changingTypes.get(id)! : attributeType(id);
+};
 
-function attributeType(id: number): PopoverType | null {
+const attributeType = (id: number): PopoverType | null => {
   if (!isHTMLElement(id)) {
-    return null
+    return null;
   }
   if (isSelectPicker(id)) {
-    return 'auto'
+    return 'auto';
   }
-  const value = getAttributeValue(id, 'popover')
+  const value = getAttributeValue(id, 'popover');
   if (value === null) {
-    return null
+    return null;
   }
-  const lowered = asciiLowercase(value)
-  return lowered === '' || lowered === 'auto' ? 'auto' : lowered === 'hint' ? 'hint' : 'manual'
-}
+  const lowered = asciiLowercase(value);
+  return lowered === '' || lowered === 'auto' ? 'auto' : lowered === 'hint' ? 'hint' : 'manual';
+};
 
-export const isShowing = (id: number): boolean => popovers.get(id)?.showing === true
+export const isShowing = (id: number): boolean => popovers.get(id)?.showing === true;
 
-export const isPopoverOpen = (id: number): boolean => isShowing(id) && popoverType(id) !== null
+export const isPopoverOpen = (id: number): boolean => isShowing(id) && popoverType(id) !== null;
 
-export const popoverTrigger = (id: number): number => (isShowing(id) ? popovers.get(id)!.trigger : 0)
+export const popoverTrigger = (id: number): number => (isShowing(id) ? popovers.get(id)!.trigger : 0);
 
 export const showingPopovers = (): number[] =>
-  topLayers().flatMap(([, list]) => list.filter((id) => popovers.get(id)?.showing === true))
+  topLayers().flatMap(([, list]) => list.filter((id) => popovers.get(id)?.showing === true));
 
-export const connected = (id: number): boolean => (read(id, KIND) & CONNECTED) !== 0
+export const connected = (id: number): boolean => (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0;
 
-export const fullyActive = (document: number): boolean => documentState(document).browsingContext
+export const fullyActive = (document: number): boolean => documentState(document).browsingContext;
 
 const showingList = (document: number, mode: 'auto' | 'hint'): number[] =>
-  topLayerOf(document).filter((id) => popovers.get(id)?.mode === mode)
+  topLayerOf(document).filter((id) => popovers.get(id)?.mode === mode);
 
-export function validity(id: number, expectedToBeShowing: boolean, expectedDocument: number): Validity {
+export const validity = (id: number, expectedToBeShowing: boolean, expectedDocument: number): Validity => {
   if (popoverType(id) === null) {
-    return 'NotSupportedError'
+    return 'NotSupportedError';
   }
   if (isShowing(id) !== expectedToBeShowing) {
-    return false
+    return false;
   }
-  const document = ownerDocumentOf(id)
+  const document = ownerDocumentOf(id);
   if (
     (!expectedToBeShowing && (!connected(id) || !fullyActive(document))) ||
     (expectedDocument !== 0 && document !== expectedDocument) ||
     (elementLocalName(id) === 'dialog' && isModal(id)) ||
     isFullscreen(id)
   ) {
-    return 'InvalidStateError'
+    return 'InvalidStateError';
   }
-  return true
-}
+  return true;
+};
 
 const MESSAGES: Record<string, string> = {
   NotSupportedError: 'The element does not have a popover attribute.',
   InvalidStateError: 'The popover is not in a state where it can be shown or hidden.',
-}
+};
 
-function invalid(R: Realm, result: Validity, throwExceptions: boolean): boolean {
+const invalid = (R: Realm, result: Validity, throwExceptions: boolean): boolean => {
   if (result === true) {
-    return false
+    return false;
   }
   if (throwExceptions && result !== false) {
-    throw domException(R, result, MESSAGES[result])
+    throw domException(R, result, MESSAGES[result]);
   }
-  return true
-}
+  return true;
+};
 
-export function flatParent(id: number): number {
-  const slot = hooks.assignedSlot(id)
+export const flatParent = (id: number): number => {
+  const slot = hooks.assignedSlot(id);
   if (slot !== 0) {
-    return slot
+    return slot;
   }
-  const parent = parentOf(id)
-  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent
-}
+  const parent = parentOf(id);
+  return parent !== 0 && isShadowRootId(parent) ? hooks.shadowHost(parent) : parent;
+};
 
-function isFlatDescendant(node: number, ancestor: number): boolean {
+const isFlatDescendant = (node: number, ancestor: number): boolean => {
   for (let current = flatParent(node); current !== 0; current = flatParent(current)) {
     if (current === ancestor) {
-      return true
+      return true;
     }
   }
-  return false
-}
+  return false;
+};
 
-function topmostPopoverAncestor(node: number, source: number): number {
-  const document = ownerDocumentOf(node)
-  const combined = [...showingList(document, 'auto'), ...showingList(document, 'hint')]
+const topmostPopoverAncestor = (node: number, source: number): number => {
+  const document = ownerDocumentOf(node);
+  const combined = [...showingList(document, 'auto'), ...showingList(document, 'hint')];
   const lastAncestor = (descendant: number, inclusive: boolean): number => {
     for (let index = combined.length - 1; index >= 0; index--) {
       if ((inclusive && descendant === combined[index]) || isFlatDescendant(descendant, combined[index])) {
-        return index
+        return index;
       }
     }
-    return -1
-  }
-  const index = Math.max(lastAncestor(node, false), source === 0 ? -1 : lastAncestor(source, true))
-  return index === -1 ? 0 : combined[index]
-}
+    return -1;
+  };
+  const index = Math.max(lastAncestor(node, false), source === 0 ? -1 : lastAncestor(source, true));
+  return index === -1 ? 0 : combined[index];
+};
 
-function nearestInclusiveOpenPopover(node: number): number {
+const nearestInclusiveOpenPopover = (node: number): number => {
   for (let current = node; current !== 0; current = flatParent(current)) {
-    const state = popovers.get(current)
+    const state = popovers.get(current);
     if (state !== undefined && state.mode !== null && state.showing) {
-      return current
+      return current;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-function topmostAutoOrHint(document: number): number {
-  const hints = showingList(document, 'hint')
+const topmostAutoOrHint = (document: number): number => {
+  const hints = showingList(document, 'hint');
   if (hints.length > 0) {
-    return hints[hints.length - 1]
+    return hints[hints.length - 1];
   }
-  const autos = showingList(document, 'auto')
-  return autos.length > 0 ? autos[autos.length - 1] : 0
-}
+  const autos = showingList(document, 'auto');
+  return autos.length > 0 ? autos[autos.length - 1] : 0;
+};
 
-export function queueToggleEvent(
+export const queueToggleEvent = (
   id: number,
   pending: ToggleTracker | null | undefined,
   oldState: string,
   newState: string,
   source: number,
   settle: () => void,
-): ToggleTracker {
+): ToggleTracker => {
   if (pending) {
-    oldState = pending.oldState
-    pending.cancelled = true
+    oldState = pending.oldState;
+    pending.cancelled = true;
   }
-  const tracker: ToggleTracker = { oldState, cancelled: false }
-  const R = realmOfNode(id)
-  const target = wrap(id)!
-  const sourceObject = wrapOrNull(source)
+  const tracker: ToggleTracker = { oldState, cancelled: false };
+  const R = realmOfNode(id);
+  const target = wrap(id)!;
+  const sourceObject = wrapOrNull(source);
   hooks.setTimeout(
     R,
     () => {
       if (!tracker.cancelled) {
-        settle()
-        fire(R, target, 'toggle', { oldState, newState, source: sourceObject }, IFACE.ToggleEvent)
+        settle();
+        fire(R, target, 'toggle', { oldState, newState, source: sourceObject }, IFACE.ToggleEvent);
       }
     },
     0,
-  )
-  return tracker
-}
+  );
+  return tracker;
+};
 
-function queueToggle(id: number, oldState: string, newState: string, source: number): void {
-  const state = popoverState(id)
+const queueToggle = (id: number, oldState: string, newState: string, source: number): void => {
+  const state = popoverState(id);
   state.toggle = queueToggleEvent(id, state.toggle, oldState, newState, source, () => {
-    state.toggle = null
-  })
-}
+    state.toggle = null;
+  });
+};
 
-export const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id))
+export const wrapOrNull = (id: number): object | null => (id === 0 ? null : wrap(id));
 
-function closeWatcherManager(R: Realm): Manager {
-  let manager = managers.get(R)
+const closeWatcherManager = (R: Realm): Manager => {
+  let manager = managers.get(R);
   if (manager === undefined) {
-    manager = { groups: [], allowed: 1, nextAllowsGroup: true, historyActivation: Infinity }
-    managers.set(R, manager)
+    manager = { groups: [], allowed: 1, nextAllowsGroup: true, historyActivation: Infinity };
+    managers.set(R, manager);
   }
-  return manager
-}
+  return manager;
+};
 
-const topWindow = (R: Realm): Realm => (R.frame === undefined ? R : topWindow(R.frame.parent))
+const topWindow = (R: Realm): Realm => (R.frame === undefined ? R : topWindow(R.frame.parent));
 
-function inclusiveDescendantWindows(R: Realm, windows: Realm[] = []): Realm[] {
-  windows.push(R)
+const inclusiveDescendantWindows = (R: Realm, windows: Realm[] = []): Realm[] => {
+  windows.push(R);
   for (const child of R.children) {
-    inclusiveDescendantWindows(child, windows)
+    inclusiveDescendantWindows(child, windows);
   }
-  return windows
-}
+  return windows;
+};
 
 const hasHistoryActionActivation = (R: Realm): boolean =>
-  closeWatcherManager(R).historyActivation !== activationTimestamp(R)
+  closeWatcherManager(R).historyActivation !== activationTimestamp(R);
 
 class UserActivationImpl extends StateImpl<{ window: Realm }> {}
 
-const userActivations = new WeakMap<Realm, object>()
+const userActivations = new WeakMap<Realm, object>();
 
-export function userActivationOf(R: Realm): object {
-  let object = userActivations.get(R)
+export const userActivationOf = (R: Realm): object => {
+  let object = userActivations.get(R);
   if (object === undefined) {
-    object = create(R, IFACE.UserActivation, UserActivationImpl, [{ window: R }])
-    userActivations.set(R, object)
+    object = create(R, IFACE.UserActivation, UserActivationImpl, [{ window: R }]);
+    userActivations.set(R, object);
   }
-  return object
-}
+  return object;
+};
 
-const activationWindow = (self: Platform): Realm => StateImpl.state(self as UserActivationImpl).window
+const activationWindow = (self: Platform): Realm => StateImpl.state(self as UserActivationImpl).window;
 
 const USER_ACTIVATION = {
   get_hasBeenActive: (_: Realm, self: Platform) => activationTimestamp(activationWindow(self)) <= performance.now(),
   get_isActive: (_: Realm, self: Platform) => hasTransientActivation(activationWindow(self)),
-}
+};
 
-function consumeHistoryActionActivation(R: Realm): void {
+const consumeHistoryActionActivation = (R: Realm): void => {
   for (const window of inclusiveDescendantWindows(topWindow(R))) {
-    const manager = closeWatcherManager(window)
-    manager.historyActivation = activationTimestamp(window)
+    const manager = closeWatcherManager(window);
+    manager.historyActivation = activationTimestamp(window);
   }
-}
+};
 
-export const windowFullyActive = (R: Realm): boolean => R.document !== 0 && fullyActive(R.document)
+export const windowFullyActive = (R: Realm): boolean => R.document !== 0 && fullyActive(R.document);
 
-export function establishCloseWatcher(
+export const establishCloseWatcher = (
   R: Realm,
   cancelAction: (canPreventClose: boolean) => boolean,
   closeAction: () => void,
   enabled: () => boolean,
-): CloseWatcher {
-  const manager = closeWatcherManager(R)
-  const watcher: CloseWatcher = { window: R, cancelAction, closeAction, enabled, running: false }
+): CloseWatcher => {
+  const manager = closeWatcherManager(R);
+  const watcher: CloseWatcher = { window: R, cancelAction, closeAction, enabled, running: false };
   if (manager.groups.length < manager.allowed) {
-    manager.groups.push([watcher])
+    manager.groups.push([watcher]);
   } else {
-    manager.groups[manager.groups.length - 1].push(watcher)
+    manager.groups[manager.groups.length - 1].push(watcher);
   }
-  manager.nextAllowsGroup = true
-  return watcher
-}
+  manager.nextAllowsGroup = true;
+  return watcher;
+};
 
 const isActiveWatcher = (watcher: CloseWatcher): boolean =>
-  closeWatcherManager(watcher.window).groups.some((group) => group.includes(watcher))
+  closeWatcherManager(watcher.window).groups.some((group) => group.includes(watcher));
 
-export function destroyCloseWatcher(watcher: CloseWatcher): void {
-  const manager = closeWatcherManager(watcher.window)
+export const destroyCloseWatcher = (watcher: CloseWatcher): void => {
+  const manager = closeWatcherManager(watcher.window);
   manager.groups = manager.groups
     .map((group) => group.filter((item) => item !== watcher))
-    .filter((group) => group.length > 0)
-}
+    .filter((group) => group.length > 0);
+};
 
-export function requestCloseWatcher(watcher: CloseWatcher, requireHistoryActionActivation: boolean): boolean {
+export const requestCloseWatcher = (watcher: CloseWatcher, requireHistoryActionActivation: boolean): boolean => {
   if (!isActiveWatcher(watcher) || !watcher.enabled() || watcher.running) {
-    return true
+    return true;
   }
-  const R = watcher.window
+  const R = watcher.window;
   if (!windowFullyActive(R)) {
-    return true
+    return true;
   }
-  const manager = closeWatcherManager(R)
+  const manager = closeWatcherManager(R);
   const canPreventClose =
-    !requireHistoryActionActivation || (manager.groups.length < manager.allowed && hasHistoryActionActivation(R))
-  watcher.running = true
-  let shouldContinue: boolean
+    !requireHistoryActionActivation || (manager.groups.length < manager.allowed && hasHistoryActionActivation(R));
+  watcher.running = true;
+  let shouldContinue: boolean;
   try {
-    shouldContinue = watcher.cancelAction(canPreventClose)
+    shouldContinue = watcher.cancelAction(canPreventClose);
   } finally {
-    watcher.running = false
+    watcher.running = false;
   }
   if (!shouldContinue) {
-    consumeHistoryActionActivation(R)
-    return false
+    consumeHistoryActionActivation(R);
+    return false;
   }
-  closeCloseWatcher(watcher)
-  return true
-}
+  closeCloseWatcher(watcher);
+  return true;
+};
 
-function closeCloseWatcher(watcher: CloseWatcher): void {
+const closeCloseWatcher = (watcher: CloseWatcher): void => {
   if (!isActiveWatcher(watcher) || !watcher.enabled() || !windowFullyActive(watcher.window)) {
-    return
+    return;
   }
-  destroyCloseWatcher(watcher)
-  watcher.closeAction()
-}
+  destroyCloseWatcher(watcher);
+  watcher.closeAction();
+};
 
-export function processCloseWatchers(R: Realm): boolean {
-  const manager = closeWatcherManager(R)
-  let processed = false
+export const processCloseWatchers = (R: Realm): boolean => {
+  const manager = closeWatcherManager(R);
+  let processed = false;
   for (const watcher of [...(manager.groups.at(-1) ?? [])].reverse()) {
     if (watcher.enabled()) {
-      processed = true
+      processed = true;
     }
     if (!requestCloseWatcher(watcher, true)) {
-      break
+      break;
     }
   }
   if (manager.allowed > 1) {
-    manager.allowed--
+    manager.allowed--;
   }
-  return processed
-}
+  return processed;
+};
 
-export function notifyUserActivation(R: Realm): void {
-  notifyActivation(R)
-  const windows: Realm[] = []
+export const notifyUserActivation = (R: Realm): void => {
+  notifyActivation(R);
+  const windows: Realm[] = [];
   for (let window: Realm | undefined = R; window !== undefined; window = window.frame?.parent) {
-    windows.push(window)
+    windows.push(window);
   }
-  windows.push(...inclusiveDescendantWindows(R).slice(1))
-  const now = activationTimestamp(R)
+  windows.push(...inclusiveDescendantWindows(R).slice(1));
+  const now = activationTimestamp(R);
   for (const window of windows.filter((candidate) => activationTimestamp(candidate) === now)) {
-    const manager = closeWatcherManager(window)
+    const manager = closeWatcherManager(window);
     if (manager.nextAllowsGroup) {
-      manager.allowed++
+      manager.allowed++;
     }
-    manager.nextAllowsGroup = false
+    manager.nextAllowsGroup = false;
   }
-}
+};
 
-function popoverFocusingSteps(R: Realm, id: number): void {
+const popoverFocusingSteps = (R: Realm, id: number): void => {
   if (elementLocalName(id) === 'dialog') {
-    dialogFocusingSteps(R, id)
-    return
+    dialogFocusingSteps(R, id);
+    return;
   }
-  const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id)
+  const control = getAttributeValue(id, 'autofocus') !== null ? id : autofocusDelegate(id);
   if (control !== 0) {
-    focus(R, control, {})
-    autofocusDone(ownerDocumentOf(control))
+    focus(R, control, {});
+    autofocusDone(ownerDocumentOf(control));
   }
-}
+};
 
-export function showPopover(R: Realm, id: number, throwExceptions: boolean, source: number): void {
-  const document = ownerDocumentOf(id)
-  const shared = documentPopovers(document)
+export const showPopover = (R: Realm, id: number, throwExceptions: boolean, source: number): void => {
+  const document = ownerDocumentOf(id);
+  const shared = documentPopovers(document);
   if (shared.showing || shared.hiding !== 0) {
     if (throwExceptions) {
-      throw domException(R, 'InvalidStateError', 'Another popover is being shown or hidden.')
+      throw domException(R, 'InvalidStateError', 'Another popover is being shown or hidden.');
     }
-    return
+    return;
   }
   if (invalid(R, validity(id, false, 0), throwExceptions)) {
-    return
+    return;
   }
-  shared.showing = true
+  shared.showing = true;
   try {
     if (
       !fire(
@@ -466,104 +432,104 @@ export function showPopover(R: Realm, id: number, throwExceptions: boolean, sour
         IFACE.ToggleEvent,
       )
     ) {
-      return
+      return;
     }
     if (invalid(R, validity(id, false, document), throwExceptions)) {
-      return
+      return;
     }
-    const state = popoverState(id)
-    let shouldRestoreFocus = false
-    const originalType = popoverType(id)
-    let effectiveType = originalType
-    let ancestor = 0
+    const state = popoverState(id);
+    let shouldRestoreFocus = false;
+    const originalType = popoverType(id);
+    let effectiveType = originalType;
+    let ancestor = 0;
     if (originalType === 'auto' || originalType === 'hint') {
-      ancestor = topmostPopoverAncestor(id, source)
+      ancestor = topmostPopoverAncestor(id, source);
       if (ancestor !== 0 && popovers.get(ancestor)?.mode === 'hint' && effectiveType === 'auto') {
-        effectiveType = 'hint'
+        effectiveType = 'hint';
       }
-      hideStackUntil(R, document, ancestor, 'hint', shouldRestoreFocus, true)
+      hideStackUntil(R, document, ancestor, 'hint', shouldRestoreFocus, true);
       if (effectiveType === 'auto') {
-        hideStackUntil(R, document, ancestor, 'auto', shouldRestoreFocus, true)
+        hideStackUntil(R, document, ancestor, 'auto', shouldRestoreFocus, true);
       }
       if (originalType !== popoverType(id)) {
         if (throwExceptions) {
-          throw domException(R, 'InvalidStateError', 'The popover type changed while showing the popover.')
+          throw domException(R, 'InvalidStateError', 'The popover type changed while showing the popover.');
         }
-        return
+        return;
       }
       if (invalid(R, validity(id, false, document), throwExceptions)) {
-        return
+        return;
       }
       if (topmostAutoOrHint(document) === 0) {
-        shouldRestoreFocus = true
+        shouldRestoreFocus = true;
       }
-      state.mode = effectiveType === 'auto' ? 'auto' : 'hint'
+      state.mode = effectiveType === 'auto' ? 'auto' : 'hint';
       state.watcher = establishCloseWatcher(
         realmOfNode(id),
         () => true,
         () => hidePopover(R, id, true, true, false, 0),
         () => true,
-      )
+      );
     }
-    state.previous = 0
-    const originallyFocused = focusedElement(document)
-    addToTopLayer(id)
+    state.previous = 0;
+    const originallyFocused = focusedElement(document);
+    addToTopLayer(id);
     if (effectiveType === 'hint' && ancestor !== 0 && popovers.get(ancestor)?.mode === 'auto') {
-      shared.hintParent = ancestor
+      shared.hintParent = ancestor;
     }
-    state.document = document
-    state.showing = true
-    state.type = originalType
-    state.trigger = source
-    state.shownViaInterest = false
-    binding.setImplicitAnchor(id, source)
-    noteStateChange()
-    popoverFocusingSteps(R, id)
+    state.document = document;
+    state.showing = true;
+    state.type = originalType;
+    state.trigger = source;
+    state.shownViaInterest = false;
+    binding.setImplicitAnchor(id, source);
+    noteStateChange();
+    popoverFocusingSteps(R, id);
     if (shouldRestoreFocus && popoverType(id) !== null) {
-      state.previous = originallyFocused
+      state.previous = originallyFocused;
     }
   } finally {
-    shared.showing = false
+    shared.showing = false;
   }
-  queueToggle(id, 'closed', 'open', source)
-}
+  queueToggle(id, 'closed', 'open', source);
+};
 
-export function hidePopover(
+export const hidePopover = (
   R: Realm,
   id: number,
   focusPreviousElement: boolean,
   fireEvents: boolean,
   throwExceptions: boolean,
   source: number,
-): void {
+): void => {
   if (invalid(R, validity(id, true, 0), throwExceptions)) {
-    return
+    return;
   }
-  const state = popoverState(id)
-  const document = state.document
-  const nodeDocument = ownerDocumentOf(id)
-  const shared = documentPopovers(document)
-  const nested = state.hiding
-  state.hiding = true
+  const state = popoverState(id);
+  const document = state.document;
+  const nodeDocument = ownerDocumentOf(id);
+  const shared = documentPopovers(document);
+  const nested = state.hiding;
+  state.hiding = true;
   if (nested) {
-    fireEvents = false
+    fireEvents = false;
   }
-  shared.hiding++
+  shared.hiding++;
   try {
-    const inAutoList = showingList(document, 'auto').includes(id)
-    const inHintList = showingList(document, 'hint').includes(id)
+    const inAutoList = showingList(document, 'auto').includes(id);
+    const inHintList = showingList(document, 'hint').includes(id);
     if (state.mode !== null) {
       if (inHintList) {
-        hideStackUntil(R, document, id, 'hint', focusPreviousElement, fireEvents)
+        hideStackUntil(R, document, id, 'hint', focusPreviousElement, fireEvents);
       }
       if (id === shared.hintParent) {
-        hideStackUntil(R, document, 0, 'hint', focusPreviousElement, fireEvents)
+        hideStackUntil(R, document, 0, 'hint', focusPreviousElement, fireEvents);
       }
       if (inAutoList) {
-        hideStackUntil(R, document, id, 'auto', focusPreviousElement, fireEvents)
+        hideStackUntil(R, document, id, 'auto', focusPreviousElement, fireEvents);
       }
       if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
-        return
+        return;
       }
     }
     if (fireEvents) {
@@ -573,151 +539,151 @@ export function hidePopover(
         'beforetoggle',
         { oldState: 'open', newState: 'closed', source: wrapOrNull(source) },
         IFACE.ToggleEvent,
-      )
+      );
       if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
-        return
+        return;
       }
-      const interested = interestSources.get(id)
+      const interested = interestSources.get(id);
       if (interested !== undefined && interestReady(interested, id)) {
-        loseInterest(R, interested, id, true, false)
+        loseInterest(R, interested, id, true, false);
         if (invalid(R, validity(id, true, nodeDocument), throwExceptions)) {
-          return
+          return;
         }
       }
     }
-    removeFromTopLayer(id)
-    const interested = interestSources.get(id)
+    removeFromTopLayer(id);
+    const interested = interestSources.get(id);
     if (interested !== undefined && (!fireEvents || !interestReady(interested, id))) {
-      resetInterestState(interested)
+      resetInterestState(interested);
     }
-    state.trigger = 0
-    binding.setImplicitAnchor(id, interestSources.get(id) ?? 0)
-    state.shownViaInterest = false
-    state.mode = null
-    state.type = null
-    state.showing = false
-    noteStateChange()
+    state.trigger = 0;
+    binding.setImplicitAnchor(id, interestSources.get(id) ?? 0);
+    state.shownViaInterest = false;
+    state.mode = null;
+    state.type = null;
+    state.showing = false;
+    noteStateChange();
     if (id === shared.hintParent || showingList(document, 'hint').length === 0) {
-      shared.hintParent = 0
+      shared.hintParent = 0;
     }
     if (fireEvents) {
-      queueToggle(id, 'open', 'closed', source)
+      queueToggle(id, 'open', 'closed', source);
     }
     if (isSelectPicker(id)) {
-      selectPickerHidden(R, id, focusPreviousElement)
+      selectPickerHidden(R, id, focusPreviousElement);
     }
-    const previous = state.previous
+    const previous = state.previous;
     if (previous !== 0) {
-      state.previous = 0
-      const focused = focusedElement(document)
+      state.previous = 0;
+      const focused = focusedElement(document);
       if (focusPreviousElement && focused !== 0 && isShadowIncludingInclusiveAncestor(id, focused)) {
         if (interestTarget(previous) === id) {
-          interestOf(previous).suppressFocus = true
+          interestOf(previous).suppressFocus = true;
         }
-        focus(R, previous, {})
+        focus(R, previous, {});
       }
     }
     if (state.watcher !== null) {
-      destroyCloseWatcher(state.watcher)
-      state.watcher = null
+      destroyCloseWatcher(state.watcher);
+      state.watcher = null;
     }
   } finally {
     if (!nested) {
-      state.hiding = false
+      state.hiding = false;
     }
-    shared.hiding--
+    shared.hiding--;
   }
-}
+};
 
-function hideStackUntil(
+const hideStackUntil = (
   R: Realm,
   document: number,
   endpoint: number,
   stackType: 'auto' | 'hint',
   focusPreviousElement: boolean,
   fireEvents: boolean,
-): void {
-  const list = showingList(document, stackType)
-  const lastHideIndex = list.indexOf(endpoint) + 1
-  const toRemain = list.slice(0, lastHideIndex)
+): void => {
+  const list = showingList(document, stackType);
+  const lastHideIndex = list.indexOf(endpoint) + 1;
+  const toRemain = list.slice(0, lastHideIndex);
   for (const popover of list.slice(lastHideIndex).reverse()) {
-    hidePopover(R, popover, focusPreviousElement, fireEvents, false, 0)
+    hidePopover(R, popover, focusPreviousElement, fireEvents, false, 0);
   }
   for (const popover of showingList(document, stackType).reverse()) {
     if (!toRemain.includes(popover)) {
-      hidePopover(R, popover, focusPreviousElement, false, false, 0)
+      hidePopover(R, popover, focusPreviousElement, false, false, 0);
     }
   }
-}
+};
 
-export function hidePopoversUntil(
+export const hidePopoversUntil = (
   R: Realm,
   document: number,
   endpoint: number,
   focusPreviousElement: boolean,
   fireEvents: boolean,
-): void {
-  const endpointIsHint = showingList(document, 'hint').includes(endpoint)
-  hideStackUntil(R, document, endpoint, 'hint', focusPreviousElement, fireEvents)
-  const autoEndpoint = endpointIsHint ? documentPopovers(document).hintParent : endpoint
-  hideStackUntil(R, document, autoEndpoint, 'auto', focusPreviousElement, fireEvents)
-}
+): void => {
+  const endpointIsHint = showingList(document, 'hint').includes(endpoint);
+  hideStackUntil(R, document, endpoint, 'hint', focusPreviousElement, fireEvents);
+  const autoEndpoint = endpointIsHint ? documentPopovers(document).hintParent : endpoint;
+  hideStackUntil(R, document, autoEndpoint, 'auto', focusPreviousElement, fireEvents);
+};
 
-export function hidePopoversForTopLayer(R: Realm, id: number): void {
-  hidePopoversUntil(R, ownerDocumentOf(id), topmostPopoverAncestor(id, 0), false, true)
-}
+export const hidePopoversForTopLayer = (R: Realm, id: number): void => {
+  hidePopoversUntil(R, ownerDocumentOf(id), topmostPopoverAncestor(id, 0), false, true);
+};
 
-export function popoverAttributeChanged(R: Realm, id: number): void {
-  const state = popovers.get(id)
+export const popoverAttributeChanged = (R: Realm, id: number): void => {
+  const state = popovers.get(id);
   if (state === undefined || !state.showing) {
-    return
+    return;
   }
   if (state.type === attributeType(id)) {
-    return
+    return;
   }
-  changingTypes.set(id, state.type)
+  changingTypes.set(id, state.type);
   try {
-    hidePopover(R, id, true, true, false, 0)
+    hidePopover(R, id, true, true, false, 0);
   } finally {
-    changingTypes.delete(id)
+    changingTypes.delete(id);
   }
   if (attributeType(id) === null) {
-    state.toggle = null
+    state.toggle = null;
   }
-}
+};
 
-export function hideRemovedPopovers(R: Realm): void {
+export const hideRemovedPopovers = (R: Realm): void => {
   for (const [document, list] of topLayers()) {
     for (const id of list) {
       if (popovers.get(id)?.showing === true && (!connected(id) || ownerDocumentOf(id) !== document)) {
-        hidePopover(R, id, false, false, false, 0)
+        hidePopover(R, id, false, false, false, 0);
       }
     }
   }
-}
+};
 
 export const isButton = (id: number): boolean =>
   isHTMLElement(id) &&
   (elementLocalName(id) === 'button' ||
-    (elementLocalName(id) === 'input' && ['submit', 'image', 'reset', 'button'].includes(inputType(id))))
+    (elementLocalName(id) === 'input' && ['submit', 'image', 'reset', 'button'].includes(inputType(id))));
 
-function popoverTargetElement(id: number): number {
+const popoverTargetElement = (id: number): number => {
   if (!isButton(id) || isDisabled(id) || (formOwner(id) !== 0 && isSubmitButton(id))) {
-    return 0
+    return 0;
   }
-  const popover = resolveReferenceTarget(attrAssociatedElement(id, 'popovertarget'))
-  return popover !== 0 && popoverType(popover) !== null ? popover : 0
-}
+  const popover = resolveReferenceTarget(attrAssociatedElement(id, 'popovertarget'));
+  return popover !== 0 && popoverType(popover) !== null ? popover : 0;
+};
 
-function targetAction(id: number): string {
-  const value = asciiLowercase(getAttributeValue(id, 'popovertargetaction') ?? '')
-  return value === 'show' || value === 'hide' ? value : 'toggle'
-}
+const targetAction = (id: number): string => {
+  const value = asciiLowercase(getAttributeValue(id, 'popovertargetaction') ?? '');
+  return value === 'show' || value === 'hide' ? value : 'toggle';
+};
 
-export function popoverTargetActivation(R: Realm, id: number, eventTarget: number): void {
-  const popover = popoverTargetElement(id)
+export const popoverTargetActivation = (R: Realm, id: number, eventTarget: number): void => {
+  const popover = popoverTargetElement(id);
   if (popover === 0) {
-    return
+    return;
   }
   if (
     eventTarget !== 0 &&
@@ -725,117 +691,118 @@ export function popoverTargetActivation(R: Realm, id: number, eventTarget: numbe
     popover !== id &&
     isShadowIncludingInclusiveAncestor(id, popover)
   ) {
-    return
+    return;
   }
-  const action = targetAction(id)
-  const showing = isShowing(popover)
+  const action = targetAction(id);
+  const showing = isShowing(popover);
   if ((action === 'show' && showing) || (action === 'hide' && !showing)) {
-    return
+    return;
   }
   if (showing) {
-    hidePopover(R, popover, true, true, false, id)
+    hidePopover(R, popover, true, true, false, id);
   } else if (validity(popover, false, 0) === true) {
-    showPopover(R, popover, false, id)
+    showPopover(R, popover, false, id);
   }
-}
+};
 
-function targetPopover(id: number): number {
+const targetPopover = (id: number): number => {
   if (isHTMLElement(id) && elementLocalName(id) === 'select') {
-    return selectPickerOf(id)
+    return selectPickerOf(id);
   }
   if (!isHTMLElement(id) || elementLocalName(id) !== 'button') {
-    return popoverTargetElement(id)
+    return popoverTargetElement(id);
   }
   if (isDisabled(id)) {
-    return 0
+    return 0;
   }
-  const target = resolveReferenceTarget(attrAssociatedElement(id, 'commandfor'))
+  const target = resolveReferenceTarget(attrAssociatedElement(id, 'commandfor'));
   if (target === 0) {
-    return popoverTargetElement(id)
+    return popoverTargetElement(id);
   }
   if (
     (formOwner(id) !== 0 && !hasButtonState(id)) ||
-    !POPOVER_COMMANDS.includes(commandState(id)) ||
+    !InvokerCommand.POPOVER.some((value) => value === commandState(id)) ||
     popoverType(target) === null
   ) {
-    return 0
+    return 0;
   }
-  return target
-}
+  return target;
+};
 
-function stackPosition(id: number): number {
-  const document = ownerDocumentOf(id)
-  const hints = showingList(document, 'hint')
-  const autos = showingList(document, 'auto')
+const stackPosition = (id: number): number => {
+  const document = ownerDocumentOf(id);
+  const hints = showingList(document, 'hint');
+  const autos = showingList(document, 'auto');
   if (hints.includes(id)) {
-    return hints.indexOf(id) + autos.length + 1
+    return hints.indexOf(id) + autos.length + 1;
   }
-  return autos.includes(id) ? autos.indexOf(id) + 1 : 0
-}
+  return autos.includes(id) ? autos.indexOf(id) + 1 : 0;
+};
 
-function topmostClickedPopover(node: number): number {
-  const clicked = nearestInclusiveOpenPopover(node)
-  let target = 0
+const topmostClickedPopover = (node: number): number => {
+  const clicked = nearestInclusiveOpenPopover(node);
+  let target = 0;
   for (let current = node; current !== 0 && target === 0; current = flatParent(current)) {
-    const candidate = targetPopover(current)
-    const type = candidate === 0 ? null : popoverType(candidate)
+    const candidate = targetPopover(current);
+    const type = candidate === 0 ? null : popoverType(candidate);
     if ((type === 'auto' || type === 'hint') && isShowing(candidate)) {
-      target = candidate
+      target = candidate;
     }
   }
-  return clicked !== 0 && stackPosition(clicked) > stackPosition(target) ? clicked : target
-}
+  return clicked !== 0 && stackPosition(clicked) > stackPosition(target) ? clicked : target;
+};
 
-export function lightDismiss(R: Realm, target: number, type: string): void {
-  const document = ownerDocumentOf(target)
+export const lightDismiss = (R: Realm, target: number, type: string): void => {
+  const document = ownerDocumentOf(target);
   if (topmostAutoOrHint(document) === 0) {
-    return
+    return;
   }
-  const shared = documentPopovers(document)
-  const ancestor = topmostClickedPopover(target)
+  const shared = documentPopovers(document);
+  const ancestor = topmostClickedPopover(target);
   if (type === 'pointerdown') {
-    shared.pointerdown = ancestor
-    return
+    shared.pointerdown = ancestor;
+    return;
   }
-  const sameTarget = ancestor === shared.pointerdown
-  shared.pointerdown = 0
+  const sameTarget = ancestor === shared.pointerdown;
+  shared.pointerdown = 0;
   if (sameTarget) {
-    hidePopoversUntil(R, document, ancestor, false, true)
+    hidePopoversUntil(R, document, ancestor, false, true);
   }
-}
+};
 
 const sourceOf = (options: unknown): number => {
-  const source = (options as { source?: object } | undefined)?.source
-  return source === undefined ? 0 : nodeId(source)
-}
+  const source = (options as { source?: object } | undefined)?.source;
+  return source === undefined ? 0 : nodeId(source);
+};
 
 const POPOVER_ELEMENT = {
   get_popover: (_: Realm, self: Platform) => attributeType(idOfSelf(self)),
   set_popover(R: Realm, self: Platform, value: string | null): void {
     if (value === null) {
-      removeAttributeValue(R, idOfSelf(self), 'popover')
+      removeAttributeValue(R, idOfSelf(self), 'popover');
     } else {
-      setAttributeValue(R, idOfSelf(self), 'popover', value)
+      setAttributeValue(R, idOfSelf(self), 'popover', value);
     }
   },
   showPopover: (R: Realm, self: Platform, options: unknown) => showPopover(R, idOfSelf(self), true, sourceOf(options)),
   hidePopover: (R: Realm, self: Platform) => hidePopover(R, idOfSelf(self), true, true, true, 0),
   togglePopover(R: Realm, self: Platform, options: unknown): boolean {
-    const id = idOfSelf(self)
-    const force = typeof options === 'boolean' ? options : ((options as { force?: boolean } | undefined)?.force ?? null)
+    const id = idOfSelf(self);
+    const force =
+      typeof options === 'boolean' ? options : ((options as { force?: boolean } | undefined)?.force ?? null);
     if (isShowing(id) && force !== true) {
-      hidePopover(R, id, true, true, true, 0)
+      hidePopover(R, id, true, true, true, 0);
     } else if (force !== false) {
-      showPopover(R, id, true, sourceOf(options))
+      showPopover(R, id, true, sourceOf(options));
     } else {
-      invalid(R, validity(id, isShowing(id), 0), true)
+      invalid(R, validity(id, isShowing(id), 0), true);
     }
-    return isShowing(id)
+    return isShowing(id);
   },
-}
+};
 
 export const setAssociatedElement = (R: Realm, id: number, name: string, value: object | null): void =>
-  setExplicit(R, id, name, value === null ? null : [value])
+  setExplicit(R, id, name, value === null ? null : [value]);
 
 const POPOVER_TARGET = {
   get_popoverTargetElement: (_: Realm, self: Platform) =>
@@ -845,11 +812,11 @@ const POPOVER_TARGET = {
   get_popoverTargetAction: (_: Realm, self: Platform) => targetAction(idOfSelf(self)),
   set_popoverTargetAction: (R: Realm, self: Platform, value: string) =>
     setAttributeValue(R, idOfSelf(self), 'popovertargetaction', value),
-}
+};
 
 export const popoverImplementations = {
   UserActivation: USER_ACTIVATION,
   HTMLElement: POPOVER_ELEMENT,
   HTMLButtonElement: POPOVER_TARGET,
   HTMLInputElement: POPOVER_TARGET,
-}
+};

@@ -1,97 +1,56 @@
-import { Buffer, Blob as HostBlob } from 'node:buffer'
-import { readFile, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { Buffer, Blob as HostBlob } from 'node:buffer';
+import { readFile, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-import { domException } from '../errors.ts'
-import { IFACE } from '../generated/ids.ts'
-import { documentOrigin } from '../loader.ts'
-import { DOCUMENT_NODE, KIND, binding, isXMLDocument, read } from '../native.ts'
-import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects.ts'
-import { Platform, bufferKind, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { decode } from '../encoding.ts'
-import { nodeId } from '../wrap.ts'
-import { baseURL, documentState } from './document.ts'
-import { contentTypeOf, decodeDataUrl, fetchNetwork } from './fetch.ts'
-import { createBlob, hostBlobOf, resolveObjectURL } from './file.ts'
-import { fire, objectOf } from './events.ts'
-import { formBoundary, multipartBlob } from './form-encoding.ts'
-import { formDataEntries } from './submission.ts'
-import { onWindowClosed } from './release.ts'
-import { queueTask } from './window.ts'
-import {
-  type FetchRequest,
-  type FetchStep,
-  type RequestBody,
-  type ResourceBody,
-  type ResourceRequest,
-  type StreamedResource,
-  cancelBody,
-  fetchSteps,
-  requestCookies,
-  responseHeaders,
-  storeCookies,
-} from '../redirects.ts'
+import { domException } from '../errors';
+import { IFACE } from '../generated/ids';
+import { documentOrigin } from '../loader';
+import { NodeField, NodeType, binding, isXMLDocument, read } from '../native';
+import { EventTargetImpl, EventTargetStateImpl, NodeImpl } from '../objects';
+import { Platform, bufferKind, create } from '../platform';
+import { decode } from '../encoding';
+import { nodeId } from '../wrap';
+import { baseURL, documentState } from './document';
+import { contentTypeOf, decodeDataUrl, fetchNetwork } from './fetch';
+import { createBlob, hostBlobOf, resolveObjectURL } from './file';
+import { fire, objectOf } from './events';
+import { formBoundary, multipartBlob } from './form-encoding';
+import { formDataEntries } from './submission';
+import { onWindowClosed } from './release';
+import { queueTask } from './window';
+import { cancelBody, fetchSteps, requestCookies, responseHeaders, storeCookies } from '../redirects';
+import { coerceString } from '../schemas';
+import type { AnyConstructor } from '../types/common';
+import type {
+  FetchRequest,
+  FetchStep,
+  RawResponse,
+  RequestBody,
+  ResourceRequest,
+  StreamedResource,
+  XHRRequest as Request,
+  XHRState,
+} from '../types/network';
+import type { Realm } from '../types/realm';
 
-const UNSENT = 0
-const OPENED = 1
-const HEADERS_RECEIVED = 2
-const LOADING = 3
-const DONE = 4
+const ReadyState = {
+  UNSENT: 0,
+  OPENED: 1,
+  HEADERS_RECEIVED: 2,
+  LOADING: 3,
+  DONE: 4,
+} as const;
 
-const SYNC_LIMIT = 60_000
-
-interface RawResponse {
-  status: number
-  statusText: string
-  url: string
-  headers: [string, string][]
-  chunks: Uint8Array[]
-  length: number
-  stream?: ResourceBody
-}
-
-interface Request {
-  method: string
-  url: URL
-  blob: HostBlob | undefined
-  headers: [string, string][]
-  body: RequestBody | null
-  withCredentials: boolean
-}
-
-interface XHRState {
-  realm: Realm
-  readyState: number
-  method: string
-  url: URL | null
-  blob: HostBlob | undefined
-  async: boolean
-  headers: [string, string][]
-  timeout: number
-  withCredentials: boolean
-  upload: object | undefined
-  send: boolean
-  uploadComplete: boolean
-  uploadListener: boolean
-  responseType: string
-  overrideMime: string | null
-  response: RawResponse | null
-  cached: { value: unknown } | undefined
-  text: { response: RawResponse; length: number; value: string } | undefined
-  generation: number
-  timer: ReturnType<typeof setTimeout> | undefined
-  controller?: AbortController
-}
+const SYNC_LIMIT = 60_000;
 
 class XHRImpl extends EventTargetStateImpl<XHRState> {}
 class XHRUploadImpl extends EventTargetStateImpl<object> {}
 
-const stateOf = (self: Platform): XHRState => EventTargetStateImpl.state(self as XHRImpl)
+const stateOf = (self: Platform): XHRState => EventTargetStateImpl.state(self as XHRImpl);
 
-const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
-const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK'])
-const NORMALIZED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'])
+const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK']);
+const NORMALIZED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT']);
 const FORBIDDEN_HEADERS = new Set([
   'accept-charset',
   'accept-encoding',
@@ -114,21 +73,21 @@ const FORBIDDEN_HEADERS = new Set([
   'transfer-encoding',
   'upgrade',
   'via',
-])
+]);
 
 const isForbiddenHeader = (name: string): boolean => {
-  const lower = name.toLowerCase()
-  return FORBIDDEN_HEADERS.has(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-')
-}
+  const lower = name.toLowerCase();
+  return FORBIDDEN_HEADERS.has(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-');
+};
 
-const live = new WeakMap<Realm, Set<XHRState>>()
+const live = new WeakMap<Realm, Set<XHRState>>();
 
 onWindowClosed((R) => {
   for (const state of live.get(R) ?? []) {
-    terminate(state)
-    state.send = false
+    terminate(state);
+    state.send = false;
   }
-})
+});
 
 const localResponse = (url: string, headers: [string, string][], body: Uint8Array): RawResponse => ({
   status: 200,
@@ -137,32 +96,32 @@ const localResponse = (url: string, headers: [string, string][], body: Uint8Arra
   headers,
   chunks: [body],
   length: body.length,
-})
+});
 
-function notFound(url: string): RawResponse {
-  return { status: 404, statusText: 'Not Found', url, headers: [], chunks: [], length: 0 }
-}
+const notFound = (url: string): RawResponse => {
+  return { status: 404, statusText: 'Not Found', url, headers: [], chunks: [], length: 0 };
+};
 
-function readLocal(R: Realm, url: URL, read: (path: string) => Uint8Array | null): RawResponse | null {
+const readLocal = (R: Realm, url: URL, read: (path: string) => Uint8Array | null): RawResponse | null => {
   if (url.protocol === 'data:') {
-    const decoded = decodeDataUrl(url.href)
-    return decoded === null ? null : localResponse(url.href, [['content-type', decoded.type]], decoded.bytes)
+    const decoded = decodeDataUrl(url.href);
+    return decoded === null ? null : localResponse(url.href, [['content-type', decoded.type]], decoded.bytes);
   }
-  const type = url.protocol === 'file:' ? undefined : contentTypeOf(url)
-  const headers: [string, string][] = type === undefined ? [] : [['content-type', type]]
+  const type = url.protocol === 'file:' ? undefined : contentTypeOf(url);
+  const headers: [string, string][] = type === undefined ? [] : [['content-type', type]];
   if (R.loadBinary !== undefined) {
-    const bytes = R.loadBinary(url.href)
-    return bytes === null ? notFound(url.href) : localResponse(url.href, headers, bytes)
+    const bytes = R.loadBinary(url.href);
+    return bytes === null ? notFound(url.href) : localResponse(url.href, headers, bytes);
   }
   if (url.protocol === 'file:') {
-    const bytes = read(fileURLToPath(url))
-    return bytes === null ? null : localResponse(url.href, headers, bytes)
+    const bytes = read(fileURLToPath(url));
+    return bytes === null ? null : localResponse(url.href, headers, bytes);
   }
-  return null
-}
+  return null;
+};
 
 const isNetwork = (R: Realm, url: URL): boolean =>
-  R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:')
+  R.loadBinary === undefined && (url.protocol === 'http:' || url.protocol === 'https:');
 
 const networkRequest = (request: Request): FetchRequest => ({
   headers: Object.fromEntries(request.headers),
@@ -170,7 +129,7 @@ const networkRequest = (request: Request): FetchRequest => ({
   body: request.body ?? undefined,
   mode: 'cors',
   credentials: request.withCredentials ? 'include' : 'same-origin',
-})
+});
 
 const networkResponse = (result: StreamedResource, request: Request): RawResponse => ({
   status: result.status ?? 200,
@@ -180,31 +139,31 @@ const networkResponse = (result: StreamedResource, request: Request): RawRespons
   chunks: [],
   length: 0,
   stream: result.body,
-})
+});
 
-async function load(R: Realm, request: Request, signal: AbortSignal): Promise<RawResponse | null> {
-  const { url } = request
+const load = async (R: Realm, request: Request, signal: AbortSignal): Promise<RawResponse | null> => {
+  const { url } = request;
   if (url.protocol === 'blob:') {
-    const blob = request.blob
+    const blob = request.blob;
     if (blob === undefined || request.method !== 'GET') {
-      return null
+      return null;
     }
-    return localResponse(url.href, [['content-type', blob.type]], new Uint8Array(await blob.arrayBuffer()))
+    return localResponse(url.href, [['content-type', blob.type]], new Uint8Array(await blob.arrayBuffer()));
   }
   if (!isNetwork(R, url)) {
     return new Promise((resolve) => {
       if (url.protocol === 'file:' && R.loadBinary === undefined) {
         readFile(fileURLToPath(url), (error, bytes) => {
-          resolve(error === null ? readLocal(R, url, () => bytes) : null)
-        })
+          resolve(error === null ? readLocal(R, url, () => bytes) : null);
+        });
       } else {
-        resolve(readLocal(R, url, () => null))
+        resolve(readLocal(R, url, () => null));
       }
-    })
+    });
   }
-  const result = await fetchNetwork(R, url.href, networkRequest(request), signal)
-  return result === null ? null : networkResponse(result, request)
-}
+  const result = await fetchNetwork(R, url.href, networkRequest(request), signal);
+  return result === null ? null : networkResponse(result, request);
+};
 
 const SYNC_FETCH = `
 const { workerData } = require('node:worker_threads')
@@ -273,244 +232,245 @@ run().then(
   (result) => port.postMessage(result, [result.body.buffer]),
   () => port.postMessage({ error: true }),
 ).finally(wake)
-`
+`;
 
-function fetchHopSync(R: Realm, url: string, hop: ResourceRequest): StreamedResource | null {
-  const cookies = hop.credentials === 'include' ? R.cookies : undefined
-  const headers = { ...hop.headers }
-  requestCookies(cookies, url, headers)
-  const flag = new Int32Array(new SharedArrayBuffer(4))
-  const { MessageChannel, Worker, receiveMessageOnPort } = process.getBuiltinModule('node:worker_threads')
-  const { port1, port2 } = new MessageChannel()
+const fetchHopSync = (R: Realm, url: string, hop: ResourceRequest): StreamedResource | null => {
+  const cookies = hop.credentials === 'include' ? R.cookies : undefined;
+  const headers = { ...hop.headers };
+  requestCookies(cookies, url, headers);
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  const { MessageChannel, Worker, receiveMessageOnPort } = process.getBuiltinModule('node:worker_threads');
+  const { port1, port2 } = new MessageChannel();
   const worker = new Worker(SYNC_FETCH, {
     eval: true,
     workerData: { request: { url, method: hop.method, headers, body: hop.body }, port: port2, flag },
     transferList: [port2],
-  })
-  Atomics.wait(flag, 0, 0, SYNC_LIMIT)
+  });
+  Atomics.wait(flag, 0, 0, SYNC_LIMIT);
   const message = receiveMessageOnPort(port1)?.message as
     | { status: number; statusText: string; headers: [string, string][]; body: Uint8Array }
     | { error: true }
-    | undefined
-  port1.close()
-  void worker.terminate()
+    | undefined;
+  port1.close();
+  worker.terminate();
   if (message === undefined || 'error' in message) {
-    return null
+    return null;
   }
-  storeCookies(cookies, url, message.headers)
-  return { ...message, urls: [url] }
-}
+  storeCookies(cookies, url, message.headers);
+  return { ...message, urls: [url] };
+};
 
-function loadSync(R: Realm, request: Request): RawResponse | null {
-  const { url } = request
+const loadSync = (R: Realm, request: Request): RawResponse | null => {
+  const { url } = request;
   if (!isNetwork(R, url)) {
     return readLocal(R, url, (path) => {
       try {
-        return readFileSync(path)
+        return readFileSync(path);
       } catch {
-        return null
+        return null;
       }
-    })
+    });
   }
-  const steps = fetchSteps(url.href, networkRequest(request), documentOrigin(R.document))
-  let step: IteratorResult<FetchStep, StreamedResource | null>
+  const steps = fetchSteps(url.href, networkRequest(request), documentOrigin(R.document));
+  let step: IteratorResult<FetchStep, StreamedResource | null>;
   try {
-    step = steps.next()
+    step = steps.next();
     while (step.done !== true) {
-      step = steps.next(fetchHopSync(R, ...step.value))
+      step = steps.next(fetchHopSync(R, ...step.value));
     }
   } catch {
-    return null
+    return null;
   }
   if (step.value === null) {
-    return null
+    return null;
   }
-  const response = networkResponse(step.value, request)
-  const body = response.stream as Uint8Array
-  return { ...response, stream: undefined, chunks: [body], length: body.length }
-}
+  const response = networkResponse(step.value, request);
+  const body = response.stream as Uint8Array;
+  return { ...response, stream: undefined, chunks: [body], length: body.length };
+};
 
-function progress(R: Realm, target: object, type: string, loaded: number, total: number): void {
-  fire(R, target, type, { lengthComputable: total !== 0, loaded, total }, IFACE.ProgressEvent)
-}
+const progress = (R: Realm, target: object, type: string, loaded: number, total: number): void => {
+  fire(R, target, type, { lengthComputable: total !== 0, loaded, total }, IFACE.ProgressEvent);
+};
 
-const target = (self: Platform): object => objectOf(self as XHRImpl)
-const uploadTarget = (state: XHRState): object => state.upload!
+const target = (self: Platform): object => objectOf(self as XHRImpl);
+const uploadTarget = (state: XHRState): object => state.upload!;
 
-function requestError(R: Realm, self: Platform, event: 'error' | 'abort' | 'timeout'): void {
-  const state = stateOf(self)
-  state.readyState = DONE
-  state.send = false
-  state.response = null
-  state.cached = undefined
-  settle(state)
+const requestError = (R: Realm, self: Platform, event: 'error' | 'abort' | 'timeout'): void => {
+  const state = stateOf(self);
+  state.readyState = ReadyState.DONE;
+  state.send = false;
+  state.response = null;
+  state.cached = undefined;
+  settle(state);
   if (!state.async) {
     throw domException(
       R,
       event === 'timeout' ? 'TimeoutError' : event === 'abort' ? 'AbortError' : 'NetworkError',
       `XMLHttpRequest ${event}`,
-    )
+    );
   }
-  fire(R, target(self), 'readystatechange')
+  fire(R, target(self), 'readystatechange');
   if (!state.uploadComplete) {
-    state.uploadComplete = true
+    state.uploadComplete = true;
     if (state.uploadListener) {
-      progress(R, uploadTarget(state), event, 0, 0)
-      progress(R, uploadTarget(state), 'loadend', 0, 0)
+      progress(R, uploadTarget(state), event, 0, 0);
+      progress(R, uploadTarget(state), 'loadend', 0, 0);
     }
   }
-  progress(R, target(self), event, 0, 0)
-  progress(R, target(self), 'loadend', 0, 0)
-}
+  progress(R, target(self), event, 0, 0);
+  progress(R, target(self), 'loadend', 0, 0);
+};
 
-function contentLength(response: RawResponse): number {
-  const value = header(response.headers, 'content-length')
-  const length = value === null ? Number.NaN : Number(value)
-  return Number.isFinite(length) ? length : response.length
-}
+const contentLength = (response: RawResponse): number => {
+  const value = header(response.headers, 'content-length');
+  const length = value === null ? Number.NaN : Number(value);
+  return Number.isFinite(length) ? length : response.length;
+};
 
-function bodyOf(response: RawResponse): Uint8Array {
+const bodyOf = (response: RawResponse): Uint8Array => {
   if (response.chunks.length !== 1) {
-    response.chunks = [Buffer.concat(response.chunks, response.length)]
+    response.chunks = [Buffer.concat(response.chunks, response.length)];
   }
-  return response.chunks[0]
-}
+  return response.chunks[0];
+};
 
-const stale = (self: Platform, generation: number): boolean => stateOf(self).generation !== generation
+const stale = (self: Platform, generation: number): boolean => stateOf(self).generation !== generation;
 
-function receiveHeaders(R: Realm, self: Platform, response: RawResponse): void {
-  const state = stateOf(self)
+const receiveHeaders = (R: Realm, self: Platform, response: RawResponse): void => {
+  const state = stateOf(self);
   if (state.async && !state.uploadComplete) {
-    state.uploadComplete = true
+    state.uploadComplete = true;
     if (state.uploadListener) {
       for (const type of ['progress', 'load', 'loadend']) {
-        progress(R, uploadTarget(state), type, 0, 0)
+        progress(R, uploadTarget(state), type, 0, 0);
       }
     }
   }
-  state.response = response
-  state.cached = undefined
+  state.response = response;
+  state.cached = undefined;
   if (state.async) {
-    state.readyState = HEADERS_RECEIVED
-    fire(R, target(self), 'readystatechange')
+    state.readyState = ReadyState.HEADERS_RECEIVED;
+    fire(R, target(self), 'readystatechange');
   }
-}
+};
 
-function receiveBody(R: Realm, self: Platform, chunk: Uint8Array): void {
-  const state = stateOf(self)
-  const response = state.response!
-  response.chunks.push(chunk)
-  response.length += chunk.length
-  state.cached = undefined
+const receiveBody = (R: Realm, self: Platform, chunk: Uint8Array): void => {
+  const state = stateOf(self);
+  const response = state.response!;
+  response.chunks.push(chunk);
+  response.length += chunk.length;
+  state.cached = undefined;
   if (!state.async) {
-    return
+    return;
   }
-  if (state.readyState === HEADERS_RECEIVED) {
-    state.readyState = LOADING
-    fire(R, target(self), 'readystatechange')
-    if (state.readyState !== LOADING) {
-      return
+  if (state.readyState === ReadyState.HEADERS_RECEIVED) {
+    state.readyState = ReadyState.LOADING;
+    fire(R, target(self), 'readystatechange');
+    if (state.readyState !== ReadyState.LOADING) {
+      return;
     }
   }
-  progress(R, target(self), 'progress', response.length, contentLength(response))
-}
+  progress(R, target(self), 'progress', response.length, contentLength(response));
+};
 
-function finishResponse(R: Realm, self: Platform): void {
-  const state = stateOf(self)
-  settle(state)
-  const response = state.response!
-  const length = response.length
-  const total = contentLength(response)
-  state.readyState = DONE
-  state.send = false
-  fire(R, target(self), 'readystatechange')
-  progress(R, target(self), 'load', length, total)
-  progress(R, target(self), 'loadend', length, total)
-}
+const finishResponse = (R: Realm, self: Platform): void => {
+  const state = stateOf(self);
+  settle(state);
+  const response = state.response!;
+  const length = response.length;
+  const total = contentLength(response);
+  state.readyState = ReadyState.DONE;
+  state.send = false;
+  fire(R, target(self), 'readystatechange');
+  progress(R, target(self), 'load', length, total);
+  progress(R, target(self), 'loadend', length, total);
+};
 
-function receive(R: Realm, self: Platform, response: RawResponse): void {
-  const generation = stateOf(self).generation
-  receiveHeaders(R, self, { ...response, chunks: [], length: 0 })
-  if (stale(self, generation) || stateOf(self).readyState === UNSENT) {
-    return
+const receive = (R: Realm, self: Platform, response: RawResponse): void => {
+  const generation = stateOf(self).generation;
+  receiveHeaders(R, self, { ...response, chunks: [], length: 0 });
+  if (stale(self, generation) || stateOf(self).readyState === ReadyState.UNSENT) {
+    return;
   }
   for (const chunk of response.chunks.filter((part) => part.length > 0)) {
-    receiveBody(R, self, chunk)
+    receiveBody(R, self, chunk);
     if (stale(self, generation)) {
-      return
+      return;
     }
   }
-  finishResponse(R, self)
-}
+  finishResponse(R, self);
+};
 
-async function pump(
+const pump = async (
   self: Platform,
   generation: number,
   body: AsyncIterable<Uint8Array>,
   failed: () => void,
-): Promise<void> {
-  const R = stateOf(self).realm
-  const iterator = body[Symbol.asyncIterator]()
+): Promise<void> => {
+  const R = stateOf(self).realm;
+  const iterator = body[Symbol.asyncIterator]();
   try {
     for (;;) {
-      const { done, value } = await iterator.next()
+      const step: IteratorResult<Uint8Array, unknown> = await iterator.next();
       if (stale(self, generation)) {
-        await iterator.return?.()?.catch(() => {})
-        return
+        await iterator.return?.()?.catch(() => {});
+        return;
       }
-      if (done) {
-        break
+      if (step.done) {
+        break;
       }
-      queueTask(R, () => stale(self, generation) || receiveBody(R, self, value), 0)
+      const chunk = step.value;
+      queueTask(R, () => stale(self, generation) || receiveBody(R, self, chunk), 0);
     }
-    queueTask(R, () => stale(self, generation) || finishResponse(R, self), 0)
+    queueTask(R, () => stale(self, generation) || finishResponse(R, self), 0);
   } catch {
-    failed()
+    failed();
   }
-}
+};
 
-function header(headers: [string, string][], name: string): string | null {
-  const lower = name.toLowerCase()
-  const values = headers.filter(([key]) => key.toLowerCase() === lower).map(([, value]) => value)
-  return values.length === 0 ? null : values.join(', ')
-}
+const header = (headers: [string, string][], name: string): string | null => {
+  const lower = name.toLowerCase();
+  const values = headers.filter(([key]) => key.toLowerCase() === lower).map(([, value]) => value);
+  return values.length === 0 ? null : values.join(', ');
+};
 
-function mimeOf(state: XHRState): { essence: string; charset: string | undefined } {
-  const type = state.overrideMime ?? (state.response === null ? null : header(state.response.headers, 'content-type'))
-  const value = type ?? 'text/xml'
+const mimeOf = (state: XHRState): { essence: string; charset: string | undefined } => {
+  const type = state.overrideMime ?? (state.response === null ? null : header(state.response.headers, 'content-type'));
+  const value = type ?? 'text/xml';
   return {
     essence: value.split(';')[0].trim().toLowerCase(),
     charset: /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(value)?.[1],
-  }
-}
+  };
+};
 
-function textOf(state: XHRState): string {
-  const response = state.response
+const textOf = (state: XHRState): string => {
+  const response = state.response;
   if (response === null) {
-    return ''
+    return '';
   }
   if (state.text?.response !== response || state.text.length !== response.length) {
-    const body = bodyOf(response)
-    let value: string
+    const body = bodyOf(response);
+    let value: string;
     try {
-      value = new TextDecoder(mimeOf(state).charset ?? 'utf-8').decode(body)
+      value = new TextDecoder(mimeOf(state).charset ?? 'utf-8').decode(body);
     } catch {
-      value = new TextDecoder().decode(body)
+      value = new TextDecoder().decode(body);
     }
-    state.text = { response, length: response.length, value }
+    state.text = { response, length: response.length, value };
   }
-  return state.text.value
-}
+  return state.text.value;
+};
 
-const isXMLType = (essence: string): boolean => /^(application|text)\/([a-z0-9.+-]*\+)?xml$/.test(essence)
+const isXMLType = (essence: string): boolean => /^(application|text)\/([a-z0-9.+-]*\+)?xml$/.test(essence);
 
-function documentOf(R: Realm, state: XHRState): unknown {
-  const { essence, charset } = mimeOf(state)
-  const html = essence === 'text/html'
+const documentOf = (R: Realm, state: XHRState): unknown => {
+  const { essence, charset } = mimeOf(state);
+  const html = essence === 'text/html';
   if ((!html || state.responseType !== 'document') && !isXMLType(essence)) {
-    return null
+    return null;
   }
-  const parser = new (R.global.DOMParser as new () => DOMParser)()
+  const parser = new (R.global.DOMParser as new () => DOMParser)();
   const decoded = html
     ? decode(
         state.response === null ? new Uint8Array() : bodyOf(state.response),
@@ -518,144 +478,151 @@ function documentOf(R: Realm, state: XHRState): unknown {
         false,
         'UTF-8',
       )
-    : undefined
-  const document = parser.parseFromString(decoded?.text ?? textOf(state), html ? 'text/html' : 'application/xml')
+    : undefined;
+  const document = parser.parseFromString(decoded?.text ?? textOf(state), html ? 'text/html' : 'application/xml');
   if (
     !html &&
     document.getElementsByTagNameNS('http://www.mozilla.org/newlayout/xml/parsererror.xml', 'parsererror').length > 0
   ) {
-    return null
+    return null;
   }
   if (decoded !== undefined) {
-    documentState(nodeId(document)).encoding = decoded.encoding
+    documentState(nodeId(document)).encoding = decoded.encoding;
   }
-  return document
-}
+  return document;
+};
 
-function extractBody(R: Realm, body: unknown): { bytes: RequestBody; type: string | null } | null {
+const extractBody = (R: Realm, body: unknown): { bytes: RequestBody; type: string | null } | null => {
   if (body === null || body === undefined) {
-    return null
+    return null;
   }
   if (typeof body === 'string') {
-    return { bytes: Buffer.from(body, 'utf8'), type: 'text/plain;charset=UTF-8' }
+    return { bytes: Buffer.from(body, 'utf8'), type: 'text/plain;charset=UTF-8' };
   }
   if (bufferKind(body) !== undefined) {
-    const view = ArrayBuffer.isView(body) ? body : new Uint8Array(body as ArrayBuffer)
-    return { bytes: new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)), type: null }
+    const view = ArrayBuffer.isView(body) ? body : new Uint8Array(body as ArrayBuffer);
+    return { bytes: new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)), type: null };
   }
   if (body instanceof URLSearchParams) {
-    return { bytes: Buffer.from(body.toString(), 'utf8'), type: 'application/x-www-form-urlencoded;charset=UTF-8' }
+    return { bytes: Buffer.from(body.toString(), 'utf8'), type: 'application/x-www-form-urlencoded;charset=UTF-8' };
   }
-  const unwrapped = typeof body === 'object' ? Platform.unwrap(body) : null
+  const unwrapped = typeof body === 'object' ? Platform.unwrap(body) : null;
   if (unwrapped !== null) {
-    const entries = formDataEntries(unwrapped)
+    const entries = formDataEntries(unwrapped);
     if (entries !== null) {
-      const boundary = formBoundary()
-      return { bytes: multipartBlob(entries, 'UTF-8', boundary), type: `multipart/form-data; boundary=${boundary}` }
+      const boundary = formBoundary();
+      return { bytes: multipartBlob(entries, 'UTF-8', boundary), type: `multipart/form-data; boundary=${boundary}` };
     }
-    const iface = Platform.iface(unwrapped)
+    const iface = Platform.iface(unwrapped);
     if (iface >= IFACE.Blob && iface <= IFACE.File) {
-      const blob = hostBlobOf(body as object)
-      return { bytes: blob, type: blob.type === '' ? null : blob.type }
+      const blob = hostBlobOf(body);
+      return { bytes: blob, type: blob.type === '' ? null : blob.type };
     }
-    if (NodeImpl.isNode(unwrapped) && (read(NodeImpl.id(unwrapped), KIND) & 0xf) === DOCUMENT_NODE) {
-      const document = NodeImpl.id(unwrapped)
+    if (NodeImpl.isNode(unwrapped) && (read(NodeImpl.id(unwrapped), NodeField.KIND) & 0xf) === NodeType.DOCUMENT) {
+      const document = NodeImpl.id(unwrapped);
       if (isXMLDocument(document)) {
-        const serializer = new (R.global.XMLSerializer as new () => XMLSerializer)()
-        return { bytes: Buffer.from(serializer.serializeToString(body as Node)), type: 'application/xml;charset=UTF-8' }
+        const serializer = new (R.global.XMLSerializer as new () => XMLSerializer)();
+        return {
+          bytes: Buffer.from(serializer.serializeToString(body as Node)),
+          type: 'application/xml;charset=UTF-8',
+        };
       }
-      return { bytes: Buffer.from(binding.innerHtml(document)), type: 'text/html;charset=UTF-8' }
+      return { bytes: Buffer.from(binding.innerHtml(document)), type: 'text/html;charset=UTF-8' };
     }
   }
-  return { bytes: Buffer.from(String(body), 'utf8'), type: 'text/plain;charset=UTF-8' }
-}
+  return { bytes: Buffer.from(coerceString(body), 'utf8'), type: 'text/plain;charset=UTF-8' };
+};
 
-function addContentType(request: Request, extracted: { type: string | null } | null): void {
+const addContentType = (request: Request, extracted: { type: string | null } | null): void => {
   if (extracted !== null && extracted.type !== null && header(request.headers, 'content-type') === null) {
-    request.headers.push(['Content-Type', extracted.type])
+    request.headers.push(['Content-Type', extracted.type]);
   }
-}
+};
 
-function settle(state: XHRState): void {
-  clearTimeout(state.timer)
-  live.get(state.realm)?.delete(state)
-}
+const settle = (state: XHRState): void => {
+  clearTimeout(state.timer);
+  live.get(state.realm)?.delete(state);
+};
 
-function terminate(state: XHRState): void {
-  state.generation++
-  settle(state)
-  state.controller?.abort()
-  state.controller = undefined
-}
+const terminate = (state: XHRState): void => {
+  state.generation++;
+  settle(state);
+  state.controller?.abort();
+  state.controller = undefined;
+};
 
-function startTimer(R: Realm, self: Platform, controller: AbortController): void {
-  const state = stateOf(self)
+const startTimer = (R: Realm, self: Platform, controller: AbortController): void => {
+  const state = stateOf(self);
   if (state.timeout === 0) {
-    return
+    return;
   }
-  const generation = state.generation
+  const generation = state.generation;
   state.timer = setTimeout(() => {
     if (state.generation === generation && state.send) {
-      controller.abort()
-      terminate(state)
-      requestError(R, self, 'timeout')
+      controller.abort();
+      terminate(state);
+      requestError(R, self, 'timeout');
     }
-  }, state.timeout)
-}
+  }, state.timeout);
+};
 
-function sendAsync(R: Realm, self: Platform, request: Request): void {
-  const state = stateOf(self)
-  const generation = state.generation
-  const controller = new AbortController()
-  state.controller = controller
-  live.set(R, (live.get(R) ?? new Set()).add(state))
-  startTimer(R, self, controller)
-  const stopped = R.requests.signal
-  const signal = AbortSignal.any([controller.signal, stopped])
+const sendAsync = (R: Realm, self: Platform, request: Request): void => {
+  const state = stateOf(self);
+  const generation = state.generation;
+  const controller = new AbortController();
+  state.controller = controller;
+  live.set(R, (live.get(R) ?? new Set()).add(state));
+  startTimer(R, self, controller);
+  const stopped = R.requests.signal;
+  const signal = AbortSignal.any([controller.signal, stopped]);
   const failed = (): void => {
     if (stopped.aborted) {
       if (!stale(self, generation)) {
-        terminate(state)
-        state.send = false
+        terminate(state);
+        state.send = false;
       }
     } else {
-      queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0)
+      queueTask(R, () => stale(self, generation) || requestError(R, self, 'error'), 0);
     }
-  }
+  };
   load(R, request, signal).then(
     (response) =>
       queueTask(
         R,
         () => {
-          const stream = response?.stream
+          const stream = response?.stream;
           if (stale(self, generation)) {
             if (stream !== undefined) {
-              cancelBody(stream)
+              cancelBody(stream);
             }
           } else if (response === null) {
-            requestError(R, self, 'error')
+            requestError(R, self, 'error');
           } else if (stream === undefined || stream instanceof Uint8Array) {
-            receive(R, self, stream === undefined ? response : { ...response, chunks: [stream], length: stream.length })
+            receive(
+              R,
+              self,
+              stream === undefined ? response : { ...response, chunks: [stream], length: stream.length },
+            );
           } else {
-            receiveHeaders(R, self, response)
+            receiveHeaders(R, self, response);
             if (stale(self, generation)) {
-              cancelBody(stream)
+              cancelBody(stream);
             } else {
-              void pump(self, generation, stream, failed)
+              pump(self, generation, stream, failed);
             }
           }
         },
         0,
       ),
     failed,
-  )
-}
+  );
+};
 
 const XMLHttpRequest = {
-  construct(R: Realm, newTarget: Function): object {
+  construct(R: Realm, newTarget: AnyConstructor): object {
     const state: XHRState = {
       realm: R,
-      readyState: UNSENT,
+      readyState: ReadyState.UNSENT,
       method: 'GET',
       url: null,
       blob: undefined,
@@ -674,13 +641,13 @@ const XMLHttpRequest = {
       text: undefined,
       generation: 0,
       timer: undefined,
-    }
-    return create(R, IFACE.XMLHttpRequest, XHRImpl, [state], newTarget)
+    };
+    return create(R, IFACE.XMLHttpRequest, XHRImpl, [state], newTarget);
   },
   get_readyState: (_: Realm, self: Platform) => stateOf(self).readyState,
   get_upload(R: Realm, self: Platform): object {
-    const state = stateOf(self)
-    return (state.upload ??= create(R, IFACE.XMLHttpRequestUpload, XHRUploadImpl, [{}]))
+    const state = stateOf(self);
+    return (state.upload ??= create(R, IFACE.XMLHttpRequestUpload, XHRUploadImpl, [{}]));
   },
   open(
     R: Realm,
@@ -692,91 +659,91 @@ const XMLHttpRequest = {
     password?: string | null,
   ): void {
     if (!TOKEN.test(method)) {
-      throw domException(R, 'SyntaxError', `"${method}" is not a valid HTTP method.`)
+      throw domException(R, 'SyntaxError', `"${method}" is not a valid HTTP method.`);
     }
-    const upper = method.toUpperCase()
+    const upper = method.toUpperCase();
     if (FORBIDDEN_METHODS.has(upper)) {
-      throw domException(R, 'SecurityError', `"${method}" HTTP method is unsupported.`)
+      throw domException(R, 'SecurityError', `"${method}" HTTP method is unsupported.`);
     }
-    let parsed: URL
+    let parsed: URL;
     try {
-      parsed = new URL(url, R.document === 0 ? undefined : baseURL(R.document))
+      parsed = new URL(url, R.document === 0 ? undefined : baseURL(R.document));
     } catch {
-      throw domException(R, 'SyntaxError', `Invalid URL: ${url}`)
+      throw domException(R, 'SyntaxError', `Invalid URL: ${url}`);
     }
-    const isAsync = async ?? true
+    const isAsync = async ?? true;
     if (username !== undefined && username !== null && parsed.host !== '') {
-      parsed.username = username
+      parsed.username = username;
     }
     if (password !== undefined && password !== null && parsed.host !== '') {
-      parsed.password = password
+      parsed.password = password;
     }
-    const state = stateOf(self)
+    const state = stateOf(self);
     if (!isAsync && (state.timeout !== 0 || state.responseType !== '')) {
       throw domException(
         R,
         'InvalidAccessError',
         'Synchronous requests cannot have a timeout or a response type in a window.',
-      )
+      );
     }
-    terminate(state)
-    state.send = false
-    state.uploadListener = false
-    state.method = NORMALIZED_METHODS.has(upper) ? upper : method
-    state.url = parsed
-    state.blob = parsed.protocol === 'blob:' ? resolveObjectURL(parsed.href) : undefined
-    state.async = isAsync
-    state.headers = []
-    state.response = null
-    state.cached = undefined
-    state.overrideMime = null
-    if (state.readyState !== OPENED) {
-      state.readyState = OPENED
-      fire(R, target(self), 'readystatechange')
+    terminate(state);
+    state.send = false;
+    state.uploadListener = false;
+    state.method = NORMALIZED_METHODS.has(upper) ? upper : method;
+    state.url = parsed;
+    state.blob = parsed.protocol === 'blob:' ? resolveObjectURL(parsed.href) : undefined;
+    state.async = isAsync;
+    state.headers = [];
+    state.response = null;
+    state.cached = undefined;
+    state.overrideMime = null;
+    if (state.readyState !== ReadyState.OPENED) {
+      state.readyState = ReadyState.OPENED;
+      fire(R, target(self), 'readystatechange');
     }
   },
   setRequestHeader(R: Realm, self: Platform, name: string, value: string): void {
-    const state = stateOf(self)
-    if (state.readyState !== OPENED || state.send) {
-      throw domException(R, 'InvalidStateError', 'The object state must be OPENED.')
+    const state = stateOf(self);
+    if (state.readyState !== ReadyState.OPENED || state.send) {
+      throw domException(R, 'InvalidStateError', 'The object state must be OPENED.');
     }
-    const normalized = value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+    const normalized = value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
     if (!TOKEN.test(name) || /[\0\r\n]/.test(normalized)) {
-      throw domException(R, 'SyntaxError', `Invalid header ${name}.`)
+      throw domException(R, 'SyntaxError', `Invalid header ${name}.`);
     }
     if (isForbiddenHeader(name)) {
-      return
+      return;
     }
-    const existing = state.headers.find(([key]) => key.toLowerCase() === name.toLowerCase())
+    const existing = state.headers.find(([key]) => key.toLowerCase() === name.toLowerCase());
     if (existing === undefined) {
-      state.headers.push([name, normalized])
+      state.headers.push([name, normalized]);
     } else {
-      existing[1] = `${existing[1]}, ${normalized}`
+      existing[1] = `${existing[1]}, ${normalized}`;
     }
   },
   get_timeout: (_: Realm, self: Platform) => stateOf(self).timeout,
   set_timeout(R: Realm, self: Platform, value: number): void {
-    const state = stateOf(self)
-    if (!state.async && state.readyState !== UNSENT) {
-      throw domException(R, 'InvalidAccessError', 'Synchronous requests cannot have a timeout.')
+    const state = stateOf(self);
+    if (!state.async && state.readyState !== ReadyState.UNSENT) {
+      throw domException(R, 'InvalidAccessError', 'Synchronous requests cannot have a timeout.');
     }
-    state.timeout = value
+    state.timeout = value;
   },
   get_withCredentials: (_: Realm, self: Platform) => stateOf(self).withCredentials,
   set_withCredentials(R: Realm, self: Platform, value: boolean): void {
-    const state = stateOf(self)
-    if ((state.readyState !== UNSENT && state.readyState !== OPENED) || state.send) {
-      throw domException(R, 'InvalidStateError', 'withCredentials can only be set before send().')
+    const state = stateOf(self);
+    if ((state.readyState !== ReadyState.UNSENT && state.readyState !== ReadyState.OPENED) || state.send) {
+      throw domException(R, 'InvalidStateError', 'withCredentials can only be set before send().');
     }
-    state.withCredentials = value
+    state.withCredentials = value;
   },
   send(R: Realm, self: Platform, body?: unknown): void {
-    const state = stateOf(self)
-    if (state.readyState !== OPENED || state.send) {
-      throw domException(R, 'InvalidStateError', 'The object state must be OPENED.')
+    const state = stateOf(self);
+    if (state.readyState !== ReadyState.OPENED || state.send) {
+      throw domException(R, 'InvalidStateError', 'The object state must be OPENED.');
     }
-    const payload = state.method === 'GET' || state.method === 'HEAD' ? null : (body ?? null)
-    const extracted = extractBody(R, payload)
+    const payload = state.method === 'GET' || state.method === 'HEAD' ? null : (body ?? null);
+    const extracted = extractBody(R, payload);
     const request: Request = {
       method: state.method,
       url: state.url!,
@@ -784,145 +751,145 @@ const XMLHttpRequest = {
       headers: [...state.headers],
       body: extracted?.bytes ?? null,
       withCredentials: state.withCredentials,
-    }
-    addContentType(request, extracted)
-    state.uploadComplete = payload === null
-    state.send = true
-    state.response = null
-    state.cached = undefined
-    const upload = state.upload === undefined ? undefined : Platform.unwrap(state.upload)
+    };
+    addContentType(request, extracted);
+    state.uploadComplete = payload === null;
+    state.send = true;
+    state.response = null;
+    state.cached = undefined;
+    const upload = state.upload === undefined ? undefined : Platform.unwrap(state.upload);
     state.uploadListener =
       upload !== null &&
       upload !== undefined &&
-      (EventTargetImpl.peekListeners(upload as EventTargetImpl)?.size ?? 0) > 0
+      (EventTargetImpl.peekListeners(upload as EventTargetImpl)?.size ?? 0) > 0;
     if (state.async) {
-      progress(R, target(self), 'loadstart', 0, 0)
+      progress(R, target(self), 'loadstart', 0, 0);
       if (!state.uploadComplete && state.uploadListener) {
-        progress(R, uploadTarget(state), 'loadstart', 0, 0)
+        progress(R, uploadTarget(state), 'loadstart', 0, 0);
       }
-      if (state.readyState !== OPENED || !state.send) {
-        return
+      if (state.readyState !== ReadyState.OPENED || !state.send) {
+        return;
       }
-      sendAsync(R, self, request)
-      return
+      sendAsync(R, self, request);
+      return;
     }
-    const response = loadSync(R, request)
+    const response = loadSync(R, request);
     if (response === null) {
-      requestError(R, self, 'error')
-      return
+      requestError(R, self, 'error');
+      return;
     }
-    receive(R, self, response)
+    receive(R, self, response);
   },
   abort(R: Realm, self: Platform): void {
-    const state = stateOf(self)
-    terminate(state)
+    const state = stateOf(self);
+    terminate(state);
     if (
-      (state.readyState === OPENED && state.send) ||
-      state.readyState === HEADERS_RECEIVED ||
-      state.readyState === LOADING
+      (state.readyState === ReadyState.OPENED && state.send) ||
+      state.readyState === ReadyState.HEADERS_RECEIVED ||
+      state.readyState === ReadyState.LOADING
     ) {
-      const async = state.async
-      state.async = true
-      requestError(R, self, 'abort')
-      state.async = async
+      const async = state.async;
+      state.async = true;
+      requestError(R, self, 'abort');
+      state.async = async;
     }
-    if (state.readyState === DONE) {
-      state.readyState = UNSENT
-      state.response = null
-      state.cached = undefined
+    if (state.readyState === ReadyState.DONE) {
+      state.readyState = ReadyState.UNSENT;
+      state.response = null;
+      state.cached = undefined;
     }
   },
   get_responseURL: (_: Realm, self: Platform) => {
-    const url = stateOf(self).response?.url ?? ''
-    return url.replace(/#.*$/, '')
+    const url = stateOf(self).response?.url ?? '';
+    return url.replace(/#.*$/, '');
   },
   get_status: (_: Realm, self: Platform) => stateOf(self).response?.status ?? 0,
   get_statusText: (_: Realm, self: Platform) => stateOf(self).response?.statusText ?? '',
   getResponseHeader(_: Realm, self: Platform, name: string): string | null {
-    const response = stateOf(self).response
-    return response === null ? null : header(response.headers, name)
+    const response = stateOf(self).response;
+    return response === null ? null : header(response.headers, name);
   },
   getAllResponseHeaders(_: Realm, self: Platform): string {
-    const response = stateOf(self).response
+    const response = stateOf(self).response;
     if (response === null) {
-      return ''
+      return '';
     }
-    const names = [...new Set(response.headers.map(([name]) => name.toLowerCase()))].sort()
-    return names.map((name) => `${name}: ${header(response.headers, name)}\r\n`).join('')
+    const names = [...new Set(response.headers.map(([name]) => name.toLowerCase()))].sort();
+    return names.map((name) => `${name}: ${header(response.headers, name)}\r\n`).join('');
   },
   overrideMimeType(R: Realm, self: Platform, mime: string): void {
-    const state = stateOf(self)
-    if (state.readyState === LOADING || state.readyState === DONE) {
-      throw domException(R, 'InvalidStateError', 'The response is already loading.')
+    const state = stateOf(self);
+    if (state.readyState === ReadyState.LOADING || state.readyState === ReadyState.DONE) {
+      throw domException(R, 'InvalidStateError', 'The response is already loading.');
     }
-    state.overrideMime = /^[^/\s;]+\/[^/\s;]+/.test(mime.trim()) ? mime.trim() : 'application/octet-stream'
+    state.overrideMime = /^[^/\s;]+\/[^/\s;]+/.test(mime.trim()) ? mime.trim() : 'application/octet-stream';
   },
   get_responseType: (_: Realm, self: Platform) => stateOf(self).responseType,
   set_responseType(R: Realm, self: Platform, value: string): void {
-    const state = stateOf(self)
-    if (state.readyState === LOADING || state.readyState === DONE) {
-      throw domException(R, 'InvalidStateError', 'The response is already loading.')
+    const state = stateOf(self);
+    if (state.readyState === ReadyState.LOADING || state.readyState === ReadyState.DONE) {
+      throw domException(R, 'InvalidStateError', 'The response is already loading.');
     }
-    if (!state.async && state.readyState === OPENED) {
-      throw domException(R, 'InvalidAccessError', 'Synchronous requests cannot have a response type.')
+    if (!state.async && state.readyState === ReadyState.OPENED) {
+      throw domException(R, 'InvalidAccessError', 'Synchronous requests cannot have a response type.');
     }
-    state.responseType = value
+    state.responseType = value;
   },
   get_response(R: Realm, self: Platform): unknown {
-    const state = stateOf(self)
+    const state = stateOf(self);
     if (state.responseType === '' || state.responseType === 'text') {
-      return state.readyState === LOADING || state.readyState === DONE ? textOf(state) : ''
+      return state.readyState === ReadyState.LOADING || state.readyState === ReadyState.DONE ? textOf(state) : '';
     }
-    if (state.readyState !== DONE || state.response === null) {
-      return null
+    if (state.readyState !== ReadyState.DONE || state.response === null) {
+      return null;
     }
     if (state.cached !== undefined) {
-      return state.cached.value
+      return state.cached.value;
     }
-    const body = bodyOf(state.response)
-    let value: unknown = null
+    const body = bodyOf(state.response);
+    let value: unknown = null;
     switch (state.responseType) {
       case 'arraybuffer': {
-        const bytes = new (R.evaluate('Uint8Array') as Uint8ArrayConstructor)(body.length)
-        bytes.set(body)
-        value = bytes.buffer
-        break
+        const bytes = new (R.evaluate('Uint8Array') as Uint8ArrayConstructor)(body.length);
+        bytes.set(body);
+        value = bytes.buffer;
+        break;
       }
       case 'blob':
-        value = createBlob(R, new HostBlob([Buffer.from(body)], { type: mimeOf(state).essence }))
-        break
+        value = createBlob(R, new HostBlob([Buffer.from(body)], { type: mimeOf(state).essence }));
+        break;
       case 'document':
-        value = documentOf(R, state)
-        break
+        value = documentOf(R, state);
+        break;
       case 'json':
         try {
-          value = (R.evaluate('JSON') as JSON).parse(new TextDecoder().decode(body))
+          value = (R.evaluate('JSON') as JSON).parse(new TextDecoder().decode(body));
         } catch {
-          value = null
+          value = null;
         }
-        break
+        break;
     }
-    state.cached = { value }
-    return value
+    state.cached = { value };
+    return value;
   },
   get_responseText(R: Realm, self: Platform): string {
-    const state = stateOf(self)
+    const state = stateOf(self);
     if (state.responseType !== '' && state.responseType !== 'text') {
-      throw domException(R, 'InvalidStateError', 'responseText is only available for text responses.')
+      throw domException(R, 'InvalidStateError', 'responseText is only available for text responses.');
     }
-    return state.readyState === LOADING || state.readyState === DONE ? textOf(state) : ''
+    return state.readyState === ReadyState.LOADING || state.readyState === ReadyState.DONE ? textOf(state) : '';
   },
   get_responseXML(R: Realm, self: Platform): unknown {
-    const state = stateOf(self)
+    const state = stateOf(self);
     if (state.responseType !== '' && state.responseType !== 'document') {
-      throw domException(R, 'InvalidStateError', 'responseXML is only available for document responses.')
+      throw domException(R, 'InvalidStateError', 'responseXML is only available for document responses.');
     }
-    if (state.readyState !== DONE || state.response === null) {
-      return null
+    if (state.readyState !== ReadyState.DONE || state.response === null) {
+      return null;
     }
-    state.cached ??= { value: documentOf(R, state) }
-    return state.cached.value
+    state.cached ??= { value: documentOf(R, state) };
+    return state.cached.value;
   },
-}
+};
 
-export const xhrImplementations = { XMLHttpRequestEventTarget: {}, XMLHttpRequestUpload: {}, XMLHttpRequest }
+export const xhrImplementations = { XMLHttpRequestEventTarget: {}, XMLHttpRequestUpload: {}, XMLHttpRequest };
