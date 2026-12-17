@@ -1,14 +1,11 @@
-import type { Platform } from '../platform.ts'
-import type { Realm } from '../realm.ts'
+import type { Platform } from '../platform';
+import type { AnyConstructor } from '../types/common';
+import type { FormRequest } from '../types/html';
+import type { Realm } from '../types/realm';
 
 const unset = (name: string) => (): never => {
-  throw new Error(`chamdom: hook ${name} is not installed`)
-}
-
-export interface FormRequest {
-  body: Uint8Array
-  contentType: string
-}
+  throw new Error(`chamdom: hook ${name} is not installed`);
+};
 
 export const hooks = {
   isRootOrBody: (_id: number): boolean => false,
@@ -24,10 +21,10 @@ export const hooks = {
   legacyCanceledActivation: (_R: Realm, _id: number, _event: Platform, _state: unknown): void => {},
   windowDocument: (target: object): object => target,
   reportException: (_R: Realm, error: unknown, _muted?: boolean): void => {
-    console.error(error)
+    console.error(error);
   },
   setTimeout: (_R: Realm, callback: () => void, milliseconds: number): void => {
-    setTimeout(callback, milliseconds)
+    setTimeout(callback, milliseconds);
   },
   baseURL: unset('baseURL') as (document: number) => string,
   createAttr: unset('createAttr') as (
@@ -71,11 +68,11 @@ export const hooks = {
     _value: string | null,
   ): void => {},
   wantsOldValue: (_id: number): boolean => false,
-  htmlConstructor: unset('htmlConstructor') as (R: Realm, newTarget: Function, iface: number) => object,
+  htmlConstructor: unset('htmlConstructor') as (R: Realm, newTarget: AnyConstructor, iface: number) => object,
   click: (_R: Realm, _id: number, _source?: Record<string, unknown>): void => {},
   adoptRealm: (_document: number, _R: Realm): void => {},
   removedFromLog: (_node: number, _parent: number, _previous: number, _next: number): void => {},
-  afterMutation: (_R: Realm, _connected = true): void => {},
+  afterMutation: (_R: Realm, _connected?: boolean): void => {},
   childrenChanged: (_R: Realm, _parent: number): void => {},
   insertedFromLog: (_node: number): void => {},
   adoptedFromLog: (_node: number, _oldDocument: number): void => {},
@@ -115,4 +112,4 @@ export const hooks = {
   declarativeRefresh: (_document: number, _input: string, _meta: boolean): void => {},
   forgetFrames: (_R: Realm): void => {},
   eventHandlerSet: (_target: object, _type: string): void => {},
-}
+};

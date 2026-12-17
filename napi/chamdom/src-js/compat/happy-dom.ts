@@ -1,35 +1,19 @@
-import { documentState } from '../impl/document.ts'
-import { clearTimers, pendingTimers, setDocumentURL } from '../impl/window.ts'
-import { EventTargetStateImpl, type WindowImpl, type WindowState } from '../objects.ts'
-import { Platform } from '../platform.ts'
-import { closeChamdomWindow, createWindow } from '../window.ts'
-
-type ChamdomWindow = Window & typeof globalThis
-
-export interface WindowOptions {
-  url?: string
-  width?: number
-  height?: number
-  innerWidth?: number
-  innerHeight?: number
-  console?: Console
-  settings?: { navigator?: { userAgent?: string } }
-}
-
-export interface DetachedWindowAPI {
-  close(): Promise<void>
-  abort(): Promise<void>
-  waitUntilComplete(): Promise<void>
-  setURL(url: string): void
-}
+import { documentState } from '../impl/document';
+import { clearTimers, pendingTimers, setDocumentURL } from '../impl/window';
+import { EventTargetStateImpl, type WindowImpl } from '../objects';
+import { Platform } from '../platform';
+import { closeChamdomWindow, createWindow } from '../window';
+import { applyCallable, getOwnDescriptor, getPrototypeOf, isCallable, protoMethod } from '../schemas';
+import type { OwnDescriptor, WindowState } from '../types/common';
+import type { ChamdomWindow, DetachedWindowAPI, HappyDOMWindowOptions as WindowOptions } from '../types/compat';
 
 const settled = (state: WindowState): boolean =>
   state.closed ||
   (pendingTimers(state) === 0 &&
     documentState(state.document).readyState === 'complete' &&
-    documentState(state.document).loadDelay === 0)
+    documentState(state.document).loadDelay === 0);
 
-function openWindow(options: WindowOptions): ChamdomWindow {
+const openWindow = (options: WindowOptions): ChamdomWindow => {
   const window = createWindow({
     url: options.url,
     width: options.width ?? options.innerWidth,
@@ -37,114 +21,123 @@ function openWindow(options: WindowOptions): ChamdomWindow {
     console: options.console,
     userAgent: options.settings?.navigator?.userAgent,
     urlOnlyNavigation: true,
-  })
-  const state = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl)
+  });
+  const state = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl);
   const happyDOM: DetachedWindowAPI = {
-    close: async () => closeChamdomWindow(window),
-    abort: async () => {
-      state.realm.requests.abort()
-      state.realm.requests = new AbortController()
-      clearTimers(state)
+    close: () => Promise.resolve(closeChamdomWindow(window)),
+    abort: () => {
+      state.realm.requests.abort();
+      state.realm.requests = new AbortController();
+      clearTimers(state);
+      return Promise.resolve();
     },
     waitUntilComplete: () =>
       new Promise((resolve) => {
         const check = (): void => {
           if (settled(state)) {
-            resolve()
+            resolve();
           } else {
-            setTimeout(check, 1)
+            setTimeout(check, 1);
           }
-        }
-        setTimeout(check)
+        };
+        setTimeout(check);
       }),
     setURL: (url) => setDocumentURL(state, new URL(url)),
+  };
+  Object.defineProperty(window, 'happyDOM', { value: happyDOM, configurable: true });
+  return window;
+};
+
+export const Window = class Window {
+  constructor(options: WindowOptions = {}) {
+    return openWindow(options);
   }
-  Object.defineProperty(window, 'happyDOM', { value: happyDOM, configurable: true })
-  return window
-}
+} as unknown as new (options?: WindowOptions) => ChamdomWindow & { happyDOM: DetachedWindowAPI };
 
-export const Window = function Window(options: WindowOptions = {}) {
-  return openWindow(options)
-} as unknown as new (options?: WindowOptions) => ChamdomWindow & { happyDOM: DetachedWindowAPI }
+const IGNORE = new Set(['constructor', 'undefined', 'NaN', 'Infinity', 'global', 'globalThis']);
 
-export { Window as GlobalWindow }
+const bindMethod = protoMethod(Function.prototype, 'bind');
 
-const IGNORE = new Set(['constructor', 'undefined', 'NaN', 'Infinity', 'global', 'globalThis'])
-
-function windowDescriptors(window: object): Map<string | symbol, PropertyDescriptor> {
-  const descriptors = new Map<string | symbol, PropertyDescriptor>()
+const windowDescriptors = (window: object): Map<string | symbol, OwnDescriptor> => {
+  const descriptors = new Map<string | symbol, OwnDescriptor>();
   for (let object: object | null = window; object !== null && object !== Object.prototype;) {
     for (const key of Reflect.ownKeys(object)) {
       if (!descriptors.has(key) && !(typeof key === 'string' && IGNORE.has(key))) {
-        descriptors.set(key, Object.getOwnPropertyDescriptor(object, key)!)
+        const descriptor = getOwnDescriptor(object, key);
+        if (descriptor !== undefined) {
+          descriptors.set(key, descriptor);
+        }
       }
     }
-    object = Object.getPrototypeOf(object)
+    object = getPrototypeOf(object);
   }
-  return descriptors
-}
+  return descriptors;
+};
 
-function bound(window: object, key: string | symbol, descriptor: PropertyDescriptor): PropertyDescriptor {
-  const self = (value: unknown) => (value === window ? globalThis : value)
+const bound = (window: object, key: string | symbol, descriptor: OwnDescriptor): PropertyDescriptor => {
+  const self = (value: unknown): unknown => (value === window ? globalThis : value);
   if (descriptor.get !== undefined || descriptor.set !== undefined) {
-    const { get, set } = descriptor
+    const { get, set } = descriptor;
     return {
-      get: get && (() => self(get.call(window))),
-      set: set && ((value: unknown) => set.call(window, value)),
+      get: get === undefined ? undefined : () => self(applyCallable(get, window)),
+      set: set === undefined ? undefined : (value: unknown) => applyCallable(set, window, [value]),
       enumerable: descriptor.enumerable,
       configurable: true,
-    }
+    };
   }
-  const value = descriptor.value
-  const method = typeof value === 'function' && !(typeof key === 'string' && /^[A-Z]/.test(key))
+  const value = descriptor.value;
+  const method = isCallable(value) && !(typeof key === 'string' && /^[A-Z]/.test(key));
   return {
-    value: method ? value.bind(window) : self(value),
+    value: method ? applyCallable(bindMethod, value, [window]) : self(value),
     writable: true,
     enumerable: descriptor.enumerable,
     configurable: true,
-  }
-}
+  };
+};
 
 export class GlobalRegistrator {
-  static #registered: Map<string | symbol, PropertyDescriptor | undefined> | null = null
-  static #window: ChamdomWindow | null = null
+  static #registered: Map<string | symbol, OwnDescriptor | undefined> | null = null;
+  static #window: ChamdomWindow | null = null;
 
   static get isRegistered(): boolean {
-    return this.#registered !== null
+    return this.#registered !== null;
   }
 
   static register(options: WindowOptions = {}): void {
     if (this.#registered !== null) {
-      throw new Error('Failed to register. Happy DOM has already been globally registered.')
+      throw new Error('Failed to register. Happy DOM has already been globally registered.');
     }
-    const window = openWindow({ ...options, console: globalThis.console })
-    const registered = new Map<string | symbol, PropertyDescriptor | undefined>()
+    const window = openWindow({ ...options, console: globalThis.console });
+    const registered = new Map<string | symbol, OwnDescriptor | undefined>();
     for (const [key, descriptor] of windowDescriptors(window)) {
-      const original = Object.getOwnPropertyDescriptor(globalThis, key)
+      const original = getOwnDescriptor(globalThis, key);
       if (original !== undefined && 'value' in original && original.value === descriptor.value) {
-        continue
+        continue;
       }
-      registered.set(key, original)
-      Object.defineProperty(globalThis, key, bound(window, key, descriptor))
+      registered.set(key, original);
+      Object.defineProperty(globalThis, key, bound(window, key, descriptor));
     }
-    this.#registered = registered
-    this.#window = window
+    this.#registered = registered;
+    this.#window = window;
   }
 
-  static async unregister(): Promise<void> {
+  static unregister(): Promise<void> {
     if (this.#registered === null) {
-      throw new Error('Failed to unregister. Happy DOM has not previously been globally registered.')
+      return Promise.reject(new Error('Failed to unregister. Happy DOM has not previously been globally registered.'));
     }
     for (const [key, original] of this.#registered) {
       if (original === undefined) {
-        Reflect.deleteProperty(globalThis, key)
+        Reflect.deleteProperty(globalThis, key);
       } else {
-        Object.defineProperty(globalThis, key, original)
+        Object.defineProperty(globalThis, key, original);
       }
     }
-    const window = this.#window!
-    this.#registered = null
-    this.#window = null
-    closeChamdomWindow(window)
+    const window = this.#window!;
+    this.#registered = null;
+    this.#window = null;
+    closeChamdomWindow(window);
+    return Promise.resolve();
   }
 }
+
+export type { HappyDOMWindowOptions as WindowOptions, DetachedWindowAPI } from '../types/compat';

@@ -1,241 +1,233 @@
-import { IFACE } from '../generated/ids.ts'
-import { check, domException } from '../errors.ts'
-import {
-  CDATA_SECTION_NODE,
-  COMMENT_NODE,
-  DOCUMENT_FRAGMENT_NODE,
-  DOCUMENT_NODE,
-  DOCUMENT_TYPE_NODE,
-  PROCESSING_INSTRUCTION_NODE,
-  TEXT_NODE,
-  binding,
-  elementLocalName,
-  isXMLDocument,
-} from '../native.ts'
-import { StateImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap.ts'
-import { parseMarkupFragment, stripDocumentElements } from './parsing.ts'
-import { scriptingEnabled } from './image.ts'
-import { mutations } from './mutations.ts'
-import { isCharacterData, nodeDocument } from './node.ts'
-import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range.ts'
-import { type LiveRange, rangeMoved, registerRange } from './observers.ts'
-import {
-  firstChildOf,
-  following,
-  indexOf,
-  isInclusiveAncestor,
-  kindOf,
-  nextSiblingOf,
-  parentOf,
-  rootOf,
-} from './tree.ts'
+import { IFACE } from '../generated/ids';
+import { check, domException } from '../errors';
+import { NodeType, binding, elementLocalName, isXMLDocument } from '../native';
+import { StateImpl } from '../objects';
+import { Platform, create } from '../platform';
+import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap';
+import { parseMarkupFragment, stripDocumentElements } from './parsing';
+import { scriptingEnabled } from './image';
+import { mutations } from './mutations';
+import { isCharacterData, nodeDocument } from './node';
+import { isOpaqueRange, opaqueRangeAccessors } from './opaque-range';
+import { rangeMoved, registerRange } from './observers';
+import { firstChildOf, following, indexOf, isInclusiveAncestor, kindOf, nextSiblingOf, parentOf, rootOf } from './tree';
+import type { AnyConstructor } from '../types/common';
+import type { Level, LiveRange } from '../types/dom';
+import type { Realm } from '../types/realm';
 
-const BEFORE = -1
-const EQUAL = 0
-const AFTER = 1
+const PointOrder = {
+  BEFORE: -1,
+  EQUAL: 0,
+  AFTER: 1,
+} as const;
 
 const isText = (id: number): boolean => {
-  const kind = kindOf(id)
-  return kind === TEXT_NODE || kind === CDATA_SECTION_NODE
-}
+  const kind = kindOf(id);
+  return kind === NodeType.TEXT || kind === NodeType.CDATA_SECTION;
+};
 
-export function nodeLength(id: number): number {
-  const kind = kindOf(id)
-  if (kind === DOCUMENT_TYPE_NODE) {
-    return 0
+export const nodeLength = (id: number): number => {
+  const kind = kindOf(id);
+  if (kind === NodeType.DOCUMENT_TYPE) {
+    return 0;
   }
   if (isCharacterData(kind)) {
-    return binding.data(id).length
+    return binding.data(id).length;
   }
-  let count = 0
+  let count = 0;
   for (let child = firstChildOf(id); child !== 0; child = nextSiblingOf(child)) {
-    count++
+    count++;
   }
-  return count
-}
+  return count;
+};
 
-function childAt(parent: number, index: number): number {
-  let child = firstChildOf(parent)
+const childAt = (parent: number, index: number): number => {
+  let child = firstChildOf(parent);
   for (let i = 0; i < index && child !== 0; i++) {
-    child = nextSiblingOf(child)
+    child = nextSiblingOf(child);
   }
-  return child
-}
+  return child;
+};
 
-export function comparePoints(nodeA: number, offsetA: number, nodeB: number, offsetB: number): number {
+export const comparePoints = (nodeA: number, offsetA: number, nodeB: number, offsetB: number): number => {
   if (nodeA === nodeB) {
-    return offsetA === offsetB ? EQUAL : offsetA < offsetB ? BEFORE : AFTER
+    return offsetA === offsetB ? PointOrder.EQUAL : offsetA < offsetB ? PointOrder.BEFORE : PointOrder.AFTER;
   }
   if (isFollowing(nodeA, nodeB)) {
-    const position = comparePoints(nodeB, offsetB, nodeA, offsetA)
-    return position === BEFORE ? AFTER : position === AFTER ? BEFORE : EQUAL
+    const position = comparePoints(nodeB, offsetB, nodeA, offsetA);
+    return position === PointOrder.BEFORE
+      ? PointOrder.AFTER
+      : position === PointOrder.AFTER
+        ? PointOrder.BEFORE
+        : PointOrder.EQUAL;
   }
   if (isInclusiveAncestor(nodeA, nodeB)) {
-    let child = nodeB
+    let child = nodeB;
     while (parentOf(child) !== nodeA) {
-      child = parentOf(child)
+      child = parentOf(child);
     }
     if (indexOf(child) < offsetA) {
-      return AFTER
+      return PointOrder.AFTER;
     }
   }
-  return BEFORE
-}
+  return PointOrder.BEFORE;
+};
 
-function isFollowing(a: number, b: number): boolean {
+const isFollowing = (a: number, b: number): boolean => {
   if (isInclusiveAncestor(a, b)) {
-    return false
+    return false;
   }
   if (isInclusiveAncestor(b, a)) {
-    return true
+    return true;
   }
-  const chainA: number[] = []
+  const chainA: number[] = [];
   for (let current = a; current !== 0; current = parentOf(current)) {
-    chainA.unshift(current)
+    chainA.unshift(current);
   }
-  const chainB: number[] = []
+  const chainB: number[] = [];
   for (let current = b; current !== 0; current = parentOf(current)) {
-    chainB.unshift(current)
+    chainB.unshift(current);
   }
-  let i = 0
+  let i = 0;
   while (i < chainA.length && i < chainB.length && chainA[i] === chainB[i]) {
-    i++
+    i++;
   }
-  const childA = chainA[i]
-  const childB = chainB[i]
+  const childA = chainA[i];
+  const childB = chainB[i];
   for (let sibling = nextSiblingOf(childB); sibling !== 0; sibling = nextSiblingOf(sibling)) {
     if (sibling === childA) {
-      return true
+      return true;
     }
   }
-  return false
-}
+  return false;
+};
 
 export class RangeImpl extends StateImpl<LiveRange> {}
 class StaticRangeImpl extends StateImpl<LiveRange> {}
 
-const rangeState = (self: Platform): LiveRange => StateImpl.state(self as RangeImpl)
+const rangeState = (self: Platform): LiveRange => StateImpl.state(self as RangeImpl);
 
-export function createRange(R: Realm, document: number, newTarget?: Function): object {
-  const state: LiveRange = { start: document, startOffset: 0, end: document, endOffset: 0, keep: retain(document) }
-  const range = create(R, IFACE.Range, RangeImpl, [state], newTarget)
-  registerRange(state)
-  return range
-}
+export const createRange = (R: Realm, document: number, newTarget?: AnyConstructor): object => {
+  const state: LiveRange = { start: document, startOffset: 0, end: document, endOffset: 0, keep: retain(document) };
+  const range = create(R, IFACE.Range, RangeImpl, [state], newTarget);
+  registerRange(state);
+  return range;
+};
 
-export function collapsedRange(R: Realm, node: number, offset: number): object {
-  const range = createRange(R, ownerDocumentOf(node))
-  setBoundary(R, rangeState(Platform.unwrap(range)!), node, offset, true)
-  return range
-}
+export const collapsedRange = (R: Realm, node: number, offset: number): object => {
+  const range = createRange(R, ownerDocumentOf(node));
+  setBoundary(R, rangeState(Platform.unwrap(range)!), node, offset, true);
+  return range;
+};
 
-const rootOfRange = (state: LiveRange): number => rootOf(state.start)
+const rootOfRange = (state: LiveRange): number => rootOf(state.start);
 
-function setBoundary(R: Realm, state: LiveRange, node: number, offset: number, start: boolean): void {
+const setBoundary = (R: Realm, state: LiveRange, node: number, offset: number, start: boolean): void => {
   if (node === 0) {
-    throw domException(R, 'InvalidNodeTypeError', 'Attr nodes cannot be range boundaries.')
+    throw domException(R, 'InvalidNodeTypeError', 'Attr nodes cannot be range boundaries.');
   }
-  if (kindOf(node) === DOCUMENT_TYPE_NODE) {
-    throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.')
+  if (kindOf(node) === NodeType.DOCUMENT_TYPE) {
+    throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.');
   }
   if (offset > nodeLength(node)) {
-    throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
+    throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`);
   }
   if (start) {
-    if (rootOfRange(state) !== rootOf(node) || comparePoints(node, offset, state.end, state.endOffset) === AFTER) {
-      state.end = node
-      state.endOffset = offset
+    if (
+      rootOfRange(state) !== rootOf(node) ||
+      comparePoints(node, offset, state.end, state.endOffset) === PointOrder.AFTER
+    ) {
+      state.end = node;
+      state.endOffset = offset;
     }
-    state.start = node
-    state.startOffset = offset
+    state.start = node;
+    state.startOffset = offset;
   } else {
-    if (rootOfRange(state) !== rootOf(node) || comparePoints(node, offset, state.start, state.startOffset) === BEFORE) {
-      state.start = node
-      state.startOffset = offset
+    if (
+      rootOfRange(state) !== rootOf(node) ||
+      comparePoints(node, offset, state.start, state.startOffset) === PointOrder.BEFORE
+    ) {
+      state.start = node;
+      state.startOffset = offset;
     }
-    state.end = node
-    state.endOffset = offset
+    state.end = node;
+    state.endOffset = offset;
   }
-  rangeMoved(state)
-}
+  rangeMoved(state);
+};
 
-const isCollapsed = (state: LiveRange): boolean => state.start === state.end && state.startOffset === state.endOffset
+const isCollapsed = (state: LiveRange): boolean => state.start === state.end && state.startOffset === state.endOffset;
 
-function isContained(state: LiveRange, node: number): boolean {
+const isContained = (state: LiveRange, node: number): boolean => {
   return (
     rootOf(node) === rootOfRange(state) &&
-    comparePoints(node, 0, state.start, state.startOffset) === AFTER &&
-    comparePoints(node, nodeLength(node), state.end, state.endOffset) === BEFORE
-  )
-}
+    comparePoints(node, 0, state.start, state.startOffset) === PointOrder.AFTER &&
+    comparePoints(node, nodeLength(node), state.end, state.endOffset) === PointOrder.BEFORE
+  );
+};
 
 const isPartiallyContained = (state: LiveRange, node: number): boolean =>
-  isInclusiveAncestor(node, state.start) !== isInclusiveAncestor(node, state.end)
+  isInclusiveAncestor(node, state.start) !== isInclusiveAncestor(node, state.end);
 
-function commonAncestor(a: number, b: number): number {
-  const ancestors = new Set<number>()
+const commonAncestor = (a: number, b: number): number => {
+  const ancestors = new Set<number>();
   for (let ancestor = b; ancestor !== 0; ancestor = parentOf(ancestor)) {
-    ancestors.add(ancestor)
+    ancestors.add(ancestor);
   }
   for (let ancestor = a; ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (ancestors.has(ancestor)) {
-      return ancestor
+      return ancestor;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-function childrenBetween(first: number, stop: number, into: number[] = []): number[] {
+const childrenBetween = (first: number, stop: number, into: number[] = []): number[] => {
   for (let child = first; child !== 0 && child !== stop; child = nextSiblingOf(child)) {
-    into.push(child)
+    into.push(child);
   }
-  return into
-}
+  return into;
+};
 
-function pathBelow(ancestor: number, node: number): number[] {
-  const path: number[] = []
+const pathBelow = (ancestor: number, node: number): number[] => {
+  const path: number[] = [];
   for (let current = node; current !== ancestor; current = parentOf(current)) {
-    path.push(current)
+    path.push(current);
   }
-  return path.reverse()
-}
+  return path.reverse();
+};
 
-function replaceDataOf(R: Realm, id: number, offset: number, count: number, data: string): void {
-  mutations.replaceData(R, id, offset, count, data)
-}
+const replaceDataOf = (R: Realm, id: number, offset: number, count: number, data: string): void => {
+  mutations.replaceData(R, id, offset, count, data);
+};
 
-function cloneCharacterData(R: Realm, id: number, start: number, end: number): number {
-  const clone = mutations.clone(R, id, false)
-  binding.setData(clone, binding.data(id).substring(start, end))
-  return clone
-}
+const cloneCharacterData = (R: Realm, id: number, start: number, end: number): number => {
+  const clone = mutations.clone(R, id, false);
+  binding.setData(clone, binding.data(id).substring(start, end));
+  return clone;
+};
 
-interface Level extends Generator<Level, number, number> {}
-
-function processContents(R: Realm, state: LiveRange, mode: 'clone' | 'extract'): number {
-  const common = commonAncestor(state.start, state.end)
-  const startPath = pathBelow(common, state.start)
-  const endPath = pathBelow(common, state.end)
-  const levels = [contents(R, state, mode, common, startPath, endPath, 0)]
-  let fragment = 0
+const processContents = (R: Realm, state: LiveRange, mode: 'clone' | 'extract'): number => {
+  const common = commonAncestor(state.start, state.end);
+  const startPath = pathBelow(common, state.start);
+  const endPath = pathBelow(common, state.end);
+  const levels = [contents(R, state, mode, common, startPath, endPath, 0)];
+  let fragment = 0;
   for (;;) {
-    const step = levels[levels.length - 1].next(fragment)
+    const step = levels[levels.length - 1].next(fragment);
     if (!step.done) {
-      levels.push(step.value)
-      continue
+      levels.push(step.value);
+      continue;
     }
-    levels.pop()
-    fragment = step.value
+    levels.pop();
+    fragment = step.value;
     if (levels.length === 0) {
-      return fragment
+      return fragment;
     }
   }
-}
+};
 
-function* contents(
+const contents = function* (
   R: Realm,
   state: LiveRange,
   mode: 'clone' | 'extract',
@@ -244,242 +236,242 @@ function* contents(
   endPath: number[],
   depth: number,
 ): Level {
-  const document = ownerDocumentOf(state.start)
-  const fragment = binding.createDocumentFragment(document)
+  const document = ownerDocumentOf(state.start);
+  const fragment = binding.createDocumentFragment(document);
   if (isCollapsed(state)) {
-    return fragment
+    return fragment;
   }
-  const { start, startOffset, end, endOffset } = state
+  const { start, startOffset, end, endOffset } = state;
   if (start === end && isCharacterData(kindOf(start))) {
-    const clone = cloneCharacterData(R, start, startOffset, endOffset)
-    mutations.append(R, clone, fragment)
+    const clone = cloneCharacterData(R, start, startOffset, endOffset);
+    mutations.append(R, clone, fragment);
     if (mode === 'extract') {
-      replaceDataOf(R, start, startOffset, endOffset - startOffset, '')
+      replaceDataOf(R, start, startOffset, endOffset - startOffset, '');
     }
-    return fragment
+    return fragment;
   }
-  const firstPartiallyContained = start === common ? 0 : startPath[depth]
-  const lastPartiallyContained = end === common ? 0 : endPath[depth]
+  const firstPartiallyContained = start === common ? 0 : startPath[depth];
+  const lastPartiallyContained = end === common ? 0 : endPath[depth];
   const contained = childrenBetween(
     firstPartiallyContained !== 0 ? nextSiblingOf(firstPartiallyContained) : childAt(common, startOffset),
     lastPartiallyContained !== 0 ? lastPartiallyContained : childAt(common, endOffset),
-  )
-  if (contained.some((child) => kindOf(child) === DOCUMENT_TYPE_NODE)) {
-    throw domException(R, 'HierarchyRequestError', 'The range contains a doctype.')
+  );
+  if (contained.some((child) => kindOf(child) === NodeType.DOCUMENT_TYPE)) {
+    throw domException(R, 'HierarchyRequestError', 'The range contains a doctype.');
   }
-  let newNode = start
-  let newOffset = startOffset
+  let newNode = start;
+  let newOffset = startOffset;
   if (mode === 'extract' && firstPartiallyContained !== 0) {
-    newNode = common
-    newOffset = indexOf(firstPartiallyContained) + 1
+    newNode = common;
+    newOffset = indexOf(firstPartiallyContained) + 1;
   }
   if (firstPartiallyContained !== 0) {
     if (isCharacterData(kindOf(firstPartiallyContained))) {
-      const clone = cloneCharacterData(R, start, startOffset, nodeLength(start))
-      mutations.append(R, clone, fragment)
+      const clone = cloneCharacterData(R, start, startOffset, nodeLength(start));
+      mutations.append(R, clone, fragment);
       if (mode === 'extract') {
-        replaceDataOf(R, start, startOffset, nodeLength(start) - startOffset, '')
+        replaceDataOf(R, start, startOffset, nodeLength(start) - startOffset, '');
       }
     } else {
-      const clone = mutations.clone(R, firstPartiallyContained, false)
-      mutations.append(R, clone, fragment)
+      const clone = mutations.clone(R, firstPartiallyContained, false);
+      mutations.append(R, clone, fragment);
       const sub: LiveRange = {
         start,
         startOffset,
         end: firstPartiallyContained,
         endOffset: nodeLength(firstPartiallyContained),
-      }
-      const subfragment = yield contents(R, sub, mode, firstPartiallyContained, startPath, endPath, depth + 1)
-      mutations.append(R, subfragment, clone)
+      };
+      const subfragment = yield contents(R, sub, mode, firstPartiallyContained, startPath, endPath, depth + 1);
+      mutations.append(R, subfragment, clone);
     }
   }
   for (const child of contained) {
     if (mode === 'clone') {
-      mutations.append(R, mutations.clone(R, child, true), fragment)
+      mutations.append(R, mutations.clone(R, child, true), fragment);
     } else {
-      mutations.append(R, child, fragment)
+      mutations.append(R, child, fragment);
     }
   }
   if (lastPartiallyContained !== 0) {
     if (isCharacterData(kindOf(lastPartiallyContained))) {
-      const clone = cloneCharacterData(R, end, 0, endOffset)
-      mutations.append(R, clone, fragment)
+      const clone = cloneCharacterData(R, end, 0, endOffset);
+      mutations.append(R, clone, fragment);
       if (mode === 'extract') {
-        replaceDataOf(R, end, 0, endOffset, '')
+        replaceDataOf(R, end, 0, endOffset, '');
       }
     } else {
-      const clone = mutations.clone(R, lastPartiallyContained, false)
-      mutations.append(R, clone, fragment)
-      const sub: LiveRange = { start: lastPartiallyContained, startOffset: 0, end, endOffset }
-      const subfragment = yield contents(R, sub, mode, lastPartiallyContained, startPath, endPath, depth + 1)
-      mutations.append(R, subfragment, clone)
+      const clone = mutations.clone(R, lastPartiallyContained, false);
+      mutations.append(R, clone, fragment);
+      const sub: LiveRange = { start: lastPartiallyContained, startOffset: 0, end, endOffset };
+      const subfragment = yield contents(R, sub, mode, lastPartiallyContained, startPath, endPath, depth + 1);
+      mutations.append(R, subfragment, clone);
     }
   }
   if (mode === 'extract') {
-    state.start = newNode
-    state.startOffset = newOffset
-    state.end = newNode
-    state.endOffset = newOffset
+    state.start = newNode;
+    state.startOffset = newOffset;
+    state.end = newNode;
+    state.endOffset = newOffset;
   }
-  return fragment
-}
+  return fragment;
+};
 
-function deleteContents(R: Realm, state: LiveRange): void {
+const deleteContents = (R: Realm, state: LiveRange): void => {
   if (isCollapsed(state)) {
-    return
+    return;
   }
-  const { start, startOffset, end, endOffset } = state
+  const { start, startOffset, end, endOffset } = state;
   if (start === end && isCharacterData(kindOf(start))) {
-    replaceDataOf(R, start, startOffset, endOffset - startOffset, '')
-    return
+    replaceDataOf(R, start, startOffset, endOffset - startOffset, '');
+    return;
   }
-  const common = commonAncestor(start, end)
-  const startPath = pathBelow(common, start)
-  const endPath = pathBelow(common, end)
-  const toRemove: number[] = []
+  const common = commonAncestor(start, end);
+  const startPath = pathBelow(common, start);
+  const endPath = pathBelow(common, end);
+  const toRemove: number[] = [];
   if (startPath.length > 0 && !isCharacterData(kindOf(start))) {
-    childrenBetween(childAt(start, startOffset), 0, toRemove)
+    childrenBetween(childAt(start, startOffset), 0, toRemove);
   }
   for (let i = startPath.length - 1; i > 0; i--) {
-    childrenBetween(nextSiblingOf(startPath[i]), 0, toRemove)
+    childrenBetween(nextSiblingOf(startPath[i]), 0, toRemove);
   }
   childrenBetween(
     startPath.length > 0 ? nextSiblingOf(startPath[0]) : childAt(common, startOffset),
     endPath.length > 0 ? endPath[0] : childAt(common, endOffset),
     toRemove,
-  )
+  );
   for (let i = 1; i < endPath.length; i++) {
-    childrenBetween(firstChildOf(endPath[i - 1]), endPath[i], toRemove)
+    childrenBetween(firstChildOf(endPath[i - 1]), endPath[i], toRemove);
   }
   if (endPath.length > 0 && !isCharacterData(kindOf(end))) {
-    childrenBetween(firstChildOf(end), childAt(end, endOffset), toRemove)
+    childrenBetween(firstChildOf(end), childAt(end, endOffset), toRemove);
   }
-  let newNode = start
-  let newOffset = startOffset
+  let newNode = start;
+  let newOffset = startOffset;
   if (startPath.length > 0) {
-    newNode = common
-    newOffset = indexOf(startPath[0]) + 1
+    newNode = common;
+    newOffset = indexOf(startPath[0]) + 1;
   }
   if (isCharacterData(kindOf(start))) {
-    replaceDataOf(R, start, startOffset, nodeLength(start) - startOffset, '')
+    replaceDataOf(R, start, startOffset, nodeLength(start) - startOffset, '');
   }
   for (const node of toRemove) {
-    mutations.remove(R, node)
+    mutations.remove(R, node);
   }
   if (isCharacterData(kindOf(end))) {
-    replaceDataOf(R, end, 0, endOffset, '')
+    replaceDataOf(R, end, 0, endOffset, '');
   }
-  state.start = newNode
-  state.startOffset = newOffset
-  state.end = newNode
-  state.endOffset = newOffset
-}
+  state.start = newNode;
+  state.startOffset = newOffset;
+  state.end = newNode;
+  state.endOffset = newOffset;
+};
 
-function insertNode(R: Realm, state: LiveRange, node: number): void {
-  const start = state.start
-  const startKind = kindOf(start)
+const insertNode = (R: Realm, state: LiveRange, node: number): void => {
+  const start = state.start;
+  const startKind = kindOf(start);
   if (
-    startKind === PROCESSING_INSTRUCTION_NODE ||
-    startKind === COMMENT_NODE ||
+    startKind === NodeType.PROCESSING_INSTRUCTION ||
+    startKind === NodeType.COMMENT ||
     (isText(start) && parentOf(start) === 0) ||
     start === node
   ) {
-    throw domException(R, 'HierarchyRequestError', 'The node cannot be inserted at the range start.')
+    throw domException(R, 'HierarchyRequestError', 'The node cannot be inserted at the range start.');
   }
-  let reference = isText(start) ? start : childAt(start, state.startOffset)
-  const parent = reference === 0 ? start : parentOf(reference)
-  mutations.ensurePreInsertValidity(R, node, parent, reference)
+  let reference = isText(start) ? start : childAt(start, state.startOffset);
+  const parent = reference === 0 ? start : parentOf(reference);
+  mutations.ensurePreInsertValidity(R, node, parent, reference);
   if (isText(start)) {
-    reference = mutations.splitText(R, start, state.startOffset)
+    reference = mutations.splitText(R, start, state.startOffset);
   }
   if (node === reference) {
-    reference = nextSiblingOf(reference)
+    reference = nextSiblingOf(reference);
   }
   if (parentOf(node) !== 0) {
-    mutations.remove(R, node)
+    mutations.remove(R, node);
   }
-  let newOffset = reference === 0 ? nodeLength(parent) : indexOf(reference)
-  newOffset += kindOf(node) === DOCUMENT_FRAGMENT_NODE ? nodeLength(node) : 1
-  mutations.preInsert(R, node, parent, reference)
+  let newOffset = reference === 0 ? nodeLength(parent) : indexOf(reference);
+  newOffset += kindOf(node) === NodeType.DOCUMENT_FRAGMENT ? nodeLength(node) : 1;
+  mutations.preInsert(R, node, parent, reference);
   if (isCollapsed(state)) {
-    state.end = parent
-    state.endOffset = newOffset
+    state.end = parent;
+    state.endOffset = newOffset;
   }
-}
+};
 
-const attrBoundaries = new WeakMap<object, number>()
-const boundaryAttrs = new Map<number, object>()
+const attrBoundaries = new WeakMap<object, number>();
+const boundaryAttrs = new Map<number, object>();
 
-function boundaryId(node: object): number {
-  const id = nodeId(node)
+const boundaryId = (node: object): number => {
+  const id = nodeId(node);
   if (id !== 0) {
-    return id
+    return id;
   }
-  const attr = Platform.unwrap(node)!
-  let standIn = attrBoundaries.get(attr)
+  const attr = Platform.unwrap(node)!;
+  let standIn = attrBoundaries.get(attr);
   if (standIn === undefined) {
     // HACK: Attr nodes are not in the native tree, so an empty detached comment in the Attr's node
     // document stands in for an Attr range boundary; both have no parent, no children and length 0.
-    standIn = binding.createComment(nodeDocument(attr), '')
-    attrBoundaries.set(attr, standIn)
-    boundaryAttrs.set(standIn, node)
+    standIn = binding.createComment(nodeDocument(attr), '');
+    attrBoundaries.set(attr, standIn);
+    boundaryAttrs.set(standIn, node);
   }
-  return standIn
-}
+  return standIn;
+};
 
-const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id)
+const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id);
 
-export function forgetAttrBoundaries(ids: Iterable<number>): void {
+export const forgetAttrBoundaries = (ids: Iterable<number>): void => {
   if (boundaryAttrs.size === 0) {
-    return
+    return;
   }
   for (const id of ids) {
-    const attr = boundaryAttrs.get(id)
+    const attr = boundaryAttrs.get(id);
     if (attr !== undefined) {
-      boundaryAttrs.delete(id)
-      attrBoundaries.delete(Platform.unwrap(attr)!)
+      boundaryAttrs.delete(id);
+      attrBoundaries.delete(Platform.unwrap(attr)!);
     }
   }
-}
+};
 
-const boundaryNode = (_: Realm, node: object): number => boundaryId(node)
+const boundaryNode = (_: Realm, node: object): number => boundaryId(node);
 
 const contentNode = (R: Realm, node: object): number => {
-  const id = nodeId(node)
+  const id = nodeId(node);
   if (id === 0) {
-    throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be inserted.')
+    throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be inserted.');
   }
-  return id
-}
+  return id;
+};
 
 const parentForBoundary = (R: Realm, id: number): number => {
-  const parent = parentOf(id)
+  const parent = parentOf(id);
   if (parent === 0) {
-    throw domException(R, 'InvalidNodeTypeError', 'The node has no parent.')
+    throw domException(R, 'InvalidNodeTypeError', 'The node has no parent.');
   }
-  return parent
-}
+  return parent;
+};
 
-export function stringify(state: LiveRange, included: (text: number) => boolean = () => true): string {
-  const { start, startOffset, end, endOffset } = state
+export const stringify = (state: LiveRange, included: (text: number) => boolean = () => true): string => {
+  const { start, startOffset, end, endOffset } = state;
   if (start === end && isText(start)) {
-    return included(start) ? binding.data(start).substring(startOffset, endOffset) : ''
+    return included(start) ? binding.data(start).substring(startOffset, endOffset) : '';
   }
-  let result = ''
+  let result = '';
   if (isText(start) && included(start)) {
-    result += binding.data(start).substring(startOffset)
+    result += binding.data(start).substring(startOffset);
   }
-  const root = rootOfRange(state)
+  const root = rootOfRange(state);
   for (let node = following(root, root); node !== 0; node = following(node, root)) {
     if (isText(node) && isContained(state, node) && included(node)) {
-      result += binding.data(node)
+      result += binding.data(node);
     }
   }
   if (isText(end) && included(end)) {
-    result += binding.data(end).substring(0, endOffset)
+    result += binding.data(end).substring(0, endOffset);
   }
-  return result
-}
+  return result;
+};
 
 export const AbstractRange = {
   get_startContainer: (_: Realm, self: Platform) =>
@@ -492,19 +484,19 @@ export const AbstractRange = {
     isOpaqueRange(self) ? opaqueRangeAccessors.get_endOffset(R, self) : rangeState(self).endOffset,
   get_collapsed: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_collapsed(R, self) : isCollapsed(rangeState(self)),
-}
+};
 
 export const StaticRange = {
   construct(
     R: Realm,
-    newTarget: Function,
+    newTarget: AnyConstructor,
     init: { startContainer: object; startOffset: number; endContainer: object; endOffset: number },
   ): object {
-    const start = nodeId(init.startContainer)
-    const end = nodeId(init.endContainer)
+    const start = nodeId(init.startContainer);
+    const end = nodeId(init.endContainer);
     for (const id of [start, end]) {
-      if (id === 0 || kindOf(id) === DOCUMENT_TYPE_NODE) {
-        throw domException(R, 'InvalidNodeTypeError', 'DocumentType and Attr nodes cannot be range boundaries.')
+      if (id === 0 || kindOf(id) === NodeType.DOCUMENT_TYPE) {
+        throw domException(R, 'InvalidNodeTypeError', 'DocumentType and Attr nodes cannot be range boundaries.');
       }
     }
     return tie(
@@ -516,12 +508,12 @@ export const StaticRange = {
         newTarget,
       ),
       [init.startContainer, init.endContainer],
-    )
+    );
   },
-}
+};
 
 export const Range = {
-  construct: (R: Realm, newTarget: Function) => createRange(R, R.document, newTarget),
+  construct: (R: Realm, newTarget: AnyConstructor) => createRange(R, R.document, newTarget),
   get_commonAncestorContainer: (_: Realm, self: Platform) =>
     boundaryObject(commonAncestor(rangeState(self).start, rangeState(self).end)),
   setStart: (R: Realm, self: Platform, node: object, offset: number) =>
@@ -529,177 +521,177 @@ export const Range = {
   setEnd: (R: Realm, self: Platform, node: object, offset: number) =>
     setBoundary(R, rangeState(self), boundaryNode(R, node), offset, false),
   setStartBefore(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id), true)
+    const id = boundaryNode(R, node);
+    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id), true);
   },
   setStartAfter(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id) + 1, true)
+    const id = boundaryNode(R, node);
+    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id) + 1, true);
   },
   setEndBefore(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id), false)
+    const id = boundaryNode(R, node);
+    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id), false);
   },
   setEndAfter(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id) + 1, false)
+    const id = boundaryNode(R, node);
+    setBoundary(R, rangeState(self), parentForBoundary(R, id), indexOf(id) + 1, false);
   },
   collapse(_: Realm, self: Platform, toStart: boolean): void {
-    const state = rangeState(self)
+    const state = rangeState(self);
     if (toStart) {
-      state.end = state.start
-      state.endOffset = state.startOffset
+      state.end = state.start;
+      state.endOffset = state.startOffset;
     } else {
-      state.start = state.end
-      state.startOffset = state.endOffset
+      state.start = state.end;
+      state.startOffset = state.endOffset;
     }
   },
   selectNode(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    const parent = parentForBoundary(R, id)
-    const index = indexOf(id)
-    const state = rangeState(self)
-    state.start = parent
-    state.startOffset = index
-    state.end = parent
-    state.endOffset = index + 1
-    rangeMoved(state)
+    const id = boundaryNode(R, node);
+    const parent = parentForBoundary(R, id);
+    const index = indexOf(id);
+    const state = rangeState(self);
+    state.start = parent;
+    state.startOffset = index;
+    state.end = parent;
+    state.endOffset = index + 1;
+    rangeMoved(state);
   },
   selectNodeContents(R: Realm, self: Platform, node: object): void {
-    const id = boundaryNode(R, node)
-    if (kindOf(id) === DOCUMENT_TYPE_NODE) {
-      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.')
+    const id = boundaryNode(R, node);
+    if (kindOf(id) === NodeType.DOCUMENT_TYPE) {
+      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.');
     }
-    const state = rangeState(self)
-    state.start = id
-    state.startOffset = 0
-    state.end = id
-    state.endOffset = nodeLength(id)
-    rangeMoved(state)
+    const state = rangeState(self);
+    state.start = id;
+    state.startOffset = 0;
+    state.end = id;
+    state.endOffset = nodeLength(id);
+    rangeMoved(state);
   },
   compareBoundaryPoints(R: Realm, self: Platform, how: number, sourceRange: object): number {
     if (how > 3) {
-      throw domException(R, 'NotSupportedError', `The comparison method ${how} is not one of the supported values.`)
+      throw domException(R, 'NotSupportedError', `The comparison method ${how} is not one of the supported values.`);
     }
-    const state = rangeState(self)
-    const source = rangeState(Platform.unwrap(sourceRange)!)
+    const state = rangeState(self);
+    const source = rangeState(Platform.unwrap(sourceRange)!);
     if (rootOfRange(state) !== rootOfRange(source)) {
-      throw domException(R, 'WrongDocumentError', 'The two ranges are not in the same tree.')
+      throw domException(R, 'WrongDocumentError', 'The two ranges are not in the same tree.');
     }
     switch (how) {
       case 0:
-        return comparePoints(state.start, state.startOffset, source.start, source.startOffset)
+        return comparePoints(state.start, state.startOffset, source.start, source.startOffset);
       case 1:
-        return comparePoints(state.end, state.endOffset, source.start, source.startOffset)
+        return comparePoints(state.end, state.endOffset, source.start, source.startOffset);
       case 2:
-        return comparePoints(state.end, state.endOffset, source.end, source.endOffset)
+        return comparePoints(state.end, state.endOffset, source.end, source.endOffset);
       default:
-        return comparePoints(state.start, state.startOffset, source.end, source.endOffset)
+        return comparePoints(state.start, state.startOffset, source.end, source.endOffset);
     }
   },
   deleteContents: (R: Realm, self: Platform) => deleteContents(R, rangeState(self)),
   extractContents: (R: Realm, self: Platform) => wrap(processContents(R, rangeState(self), 'extract')),
   cloneContents: (R: Realm, self: Platform) => wrap(processContents(R, rangeState(self), 'clone')),
   insertNode(R: Realm, self: Platform, node: object): void {
-    insertNode(R, rangeState(self), contentNode(R, node))
+    insertNode(R, rangeState(self), contentNode(R, node));
   },
   surroundContents(R: Realm, self: Platform, newParent: object): void {
-    const state = rangeState(self)
-    const root = rootOfRange(state)
+    const state = rangeState(self);
+    const root = rootOfRange(state);
     for (let node = following(root, root); node !== 0; node = following(node, root)) {
       if (!isText(node) && isPartiallyContained(state, node)) {
-        throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.')
+        throw domException(R, 'InvalidStateError', 'The range partially contains a non-Text node.');
       }
     }
-    const parent = contentNode(R, newParent)
-    const kind = kindOf(parent)
-    if (kind === DOCUMENT_NODE || kind === DOCUMENT_TYPE_NODE || kind === DOCUMENT_FRAGMENT_NODE) {
-      throw domException(R, 'InvalidNodeTypeError', 'The new parent cannot be a document, doctype, or fragment.')
+    const parent = contentNode(R, newParent);
+    const kind = kindOf(parent);
+    if (kind === NodeType.DOCUMENT || kind === NodeType.DOCUMENT_TYPE || kind === NodeType.DOCUMENT_FRAGMENT) {
+      throw domException(R, 'InvalidNodeTypeError', 'The new parent cannot be a document, doctype, or fragment.');
     }
-    const fragment = processContents(R, state, 'extract')
+    const fragment = processContents(R, state, 'extract');
     if (firstChildOf(parent) !== 0) {
-      mutations.replaceAll(R, 0, parent)
+      mutations.replaceAll(R, 0, parent);
     }
-    insertNode(R, state, parent)
-    mutations.append(R, fragment, parent)
-    const index = indexOf(parent)
-    state.start = parentOf(parent)
-    state.startOffset = index
-    state.end = parentOf(parent)
-    state.endOffset = index + 1
+    insertNode(R, state, parent);
+    mutations.append(R, fragment, parent);
+    const index = indexOf(parent);
+    state.start = parentOf(parent);
+    state.startOffset = index;
+    state.end = parentOf(parent);
+    state.endOffset = index + 1;
   },
   cloneRange(R: Realm, self: Platform): object {
-    const state = rangeState(self)
-    const clone = createRange(R, ownerDocumentOf(state.start))
-    const cloned = rangeState(Platform.unwrap(clone)!)
+    const state = rangeState(self);
+    const clone = createRange(R, ownerDocumentOf(state.start));
+    const cloned = rangeState(Platform.unwrap(clone)!);
     Object.assign(cloned, {
       start: state.start,
       startOffset: state.startOffset,
       end: state.end,
       endOffset: state.endOffset,
-    })
-    rangeMoved(cloned)
-    return clone
+    });
+    rangeMoved(cloned);
+    return clone;
   },
   detach: () => {},
   isPointInRange(R: Realm, self: Platform, node: object, offset: number): boolean {
-    const state = rangeState(self)
-    const id = boundaryId(node)
+    const state = rangeState(self);
+    const id = boundaryId(node);
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
-      return false
+      return false;
     }
-    if (kindOf(id) === DOCUMENT_TYPE_NODE) {
-      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.')
+    if (kindOf(id) === NodeType.DOCUMENT_TYPE) {
+      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.');
     }
     if (offset > nodeLength(id)) {
-      throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
+      throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`);
     }
     return (
-      comparePoints(id, offset, state.start, state.startOffset) !== BEFORE &&
-      comparePoints(id, offset, state.end, state.endOffset) !== AFTER
-    )
+      comparePoints(id, offset, state.start, state.startOffset) !== PointOrder.BEFORE &&
+      comparePoints(id, offset, state.end, state.endOffset) !== PointOrder.AFTER
+    );
   },
   comparePoint(R: Realm, self: Platform, node: object, offset: number): number {
-    const state = rangeState(self)
-    const id = boundaryId(node)
+    const state = rangeState(self);
+    const id = boundaryId(node);
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
-      throw domException(R, 'WrongDocumentError', 'The node is not in the same tree as the range.')
+      throw domException(R, 'WrongDocumentError', 'The node is not in the same tree as the range.');
     }
-    if (kindOf(id) === DOCUMENT_TYPE_NODE) {
-      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.')
+    if (kindOf(id) === NodeType.DOCUMENT_TYPE) {
+      throw domException(R, 'InvalidNodeTypeError', 'DocumentType nodes cannot be range boundaries.');
     }
     if (offset > nodeLength(id)) {
-      throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`)
+      throw domException(R, 'IndexSizeError', `The offset ${offset} is larger than the node's length.`);
     }
-    if (comparePoints(id, offset, state.start, state.startOffset) === BEFORE) {
-      return -1
+    if (comparePoints(id, offset, state.start, state.startOffset) === PointOrder.BEFORE) {
+      return -1;
     }
-    if (comparePoints(id, offset, state.end, state.endOffset) === AFTER) {
-      return 1
+    if (comparePoints(id, offset, state.end, state.endOffset) === PointOrder.AFTER) {
+      return 1;
     }
-    return 0
+    return 0;
   },
   intersectsNode(_: Realm, self: Platform, node: object): boolean {
-    const state = rangeState(self)
-    const id = boundaryId(node)
+    const state = rangeState(self);
+    const id = boundaryId(node);
     if (id === 0 || rootOf(id) !== rootOfRange(state)) {
-      return false
+      return false;
     }
-    const parent = parentOf(id)
+    const parent = parentOf(id);
     if (parent === 0) {
-      return true
+      return true;
     }
-    const offset = indexOf(id)
+    const offset = indexOf(id);
     return (
-      comparePoints(parent, offset, state.end, state.endOffset) === BEFORE &&
-      comparePoints(parent, offset + 1, state.start, state.startOffset) === AFTER
-    )
+      comparePoints(parent, offset, state.end, state.endOffset) === PointOrder.BEFORE &&
+      comparePoints(parent, offset + 1, state.start, state.startOffset) === PointOrder.AFTER
+    );
   },
   toString: (_: Realm, self: Platform) => stringify(rangeState(self)),
   createContextualFragment(R: Realm, self: Platform, html: string): object {
-    const state = rangeState(self)
-    const startKind = kindOf(state.start)
-    let element = startKind === 1 ? state.start : isCharacterData(startKind) ? parentOf(state.start) : 0
+    const state = rangeState(self);
+    const startKind = kindOf(state.start);
+    let element = startKind === 1 ? state.start : isCharacterData(startKind) ? parentOf(state.start) : 0;
     if (
       element === 0 ||
       kindOf(element) !== 1 ||
@@ -707,12 +699,12 @@ export const Range = {
         elementLocalName(element) === 'html' &&
         !isXMLDocument(ownerDocumentOf(element)))
     ) {
-      element = check(R, binding.createElement(ownerDocumentOf(state.start), 'body'))
+      element = check(R, binding.createElement(ownerDocumentOf(state.start), 'body'));
     }
-    const fragment = parseMarkupFragment(R, element, html, scriptingEnabled(element))
+    const fragment = parseMarkupFragment(R, element, html, scriptingEnabled(element));
     if (isXMLDocument(ownerDocumentOf(element))) {
-      stripDocumentElements(R, fragment)
+      stripDocumentElements(R, fragment);
     }
-    return wrap(fragment)!
+    return wrap(fragment)!;
   },
-}
+};

@@ -1,133 +1,124 @@
-import { CSS_PROPERTIES } from '../generated/css.ts'
-import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
-import { domException } from '../errors.ts'
-import { attributeVersion, binding, elementLocalName, treeVersion } from '../native.ts'
-import { NodeImpl, StateImpl } from '../objects.ts'
-import { Platform, create } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { type FetchedResource, resourceBody, resourceHeader } from '../redirects.ts'
-import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap.ts'
-import { getAttributeValue, setAttributeValue } from './element.ts'
-import { cePop, cePush } from './custom-elements.ts'
-import { asciiLowercase, idOfSelf } from './node.ts'
-import { syncStates } from './states.ts'
-import { inTopLayer } from './top-layer.ts'
-import { baseURL, documentState, originOf, parseURL } from './document.ts'
-import { scheduleFontSync } from './fonts.ts'
-import { highlightRegistry, metrics } from './geometry.ts'
-import { rendersAsDropDown } from './select.ts'
-import { selectPickerOf } from './picker.ts'
-
-interface StyleState {
-  element: number
-  readonly: boolean
-  text: string
-  names: { source: string; list: string[] } | null
-  serialized?: { source: string; text: string }
-  computed: ComputedValues | null
-  context: number
-  rule: { sheet: number; key: number; fontFace?: true } | null
-}
+import { CSS_PROPERTIES } from '../generated/css';
+import { ATTRIBUTES, END, IFACE } from '../generated/ids';
+import { domException } from '../errors';
+import { attributeVersion, binding, elementLocalName, treeVersion } from '../native';
+import { NodeImpl, StateImpl } from '../objects';
+import { Platform, create } from '../platform';
+import { resourceBody, resourceHeader } from '../redirects';
+import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap';
+import { getAttributeValue, setAttributeValue } from './element';
+import { cePop, cePush } from './custom-elements';
+import { asciiLowercase, idOfSelf } from './node';
+import { syncStates } from './states';
+import { inTopLayer } from './top-layer';
+import { baseURL, documentState, originOf, parseURL } from './document';
+import { scheduleFontSync } from './fonts';
+import { highlightRegistry, metrics } from './geometry';
+import { rendersAsDropDown } from './select';
+import { selectPickerOf } from './picker';
+import type { StyleState } from '../types/css';
+import type { FetchedResource } from '../types/network';
+import type { Realm } from '../types/realm';
 
 class CSSStyleDeclarationImpl extends StateImpl<StyleState> {}
 
-const byName = new Map<string, (typeof CSS_PROPERTIES)[number]>()
+const byName = new Map<string, (typeof CSS_PROPERTIES)[number]>();
 for (const property of CSS_PROPERTIES) {
-  byName.set(property[0], property)
+  byName.set(property[0], property);
 }
 
 const canonical = (name: string): string => {
   if (name.startsWith('--')) {
-    return name
+    return name;
   }
-  const lowered = asciiLowercase(name)
-  const property = byName.get(lowered)
-  return property !== undefined && property[5] !== '' ? property[5] : lowered
-}
+  const lowered = asciiLowercase(name);
+  const property = byName.get(lowered);
+  return property !== undefined && property[5] !== '' ? property[5] : lowered;
+};
 
-const propertyName = (name: string): string => (name.startsWith('--') ? name : asciiLowercase(name))
+const propertyName = (name: string): string => (name.startsWith('--') ? name : asciiLowercase(name));
 
 const fontFace = (state: StyleState): { sheet: number; key: number } | null =>
-  state.rule?.fontFace === true ? state.rule : null
+  state.rule?.fontFace === true ? state.rule : null;
 
-const inlineOf = (state: StyleState): number => (state.rule === null ? state.element : 0)
+const inlineOf = (state: StyleState): number => (state.rule === null ? state.element : 0);
 
 const sourceOf = (state: StyleState): string => {
   if (state.rule?.fontFace === true) {
-    return binding.fontFaceText(state.rule.sheet, state.rule.key)
+    return binding.fontFaceText(state.rule.sheet, state.rule.key);
   }
   if (state.rule !== null) {
-    return binding.ruleDeclarations(state.rule.sheet, state.rule.key) ?? ''
+    return binding.ruleDeclarations(state.rule.sheet, state.rule.key) ?? '';
   }
-  return state.element === 0 ? state.text : (getAttributeValue(state.element, 'style') ?? '')
-}
+  return state.element === 0 ? state.text : (getAttributeValue(state.element, 'style') ?? '');
+};
 
-function namesOf(state: StyleState): string[] {
-  const rule = fontFace(state)
+const namesOf = (state: StyleState): string[] => {
+  const rule = fontFace(state);
   if (rule !== null) {
-    return binding.fontFaceNames(rule.sheet, rule.key)
+    return binding.fontFaceNames(rule.sheet, rule.key);
   }
-  const source = sourceOf(state)
+  const source = sourceOf(state);
   if (state.names?.source !== source) {
     const list =
       state.rule === null
         ? binding.styleNames(state.context, source)
-        : binding.ruleStyleNames(state.rule.sheet, state.rule.key)
-    state.names = { source, list }
+        : binding.ruleStyleNames(state.rule.sheet, state.rule.key);
+    state.names = { source, list };
   }
-  return state.names.list
-}
+  return state.names.list;
+};
 
-function commit(R: Realm, state: StyleState, text: string): void {
+const commit = (R: Realm, state: StyleState, text: string): void => {
   if (state.rule?.fontFace === true) {
-    binding.setFontFaceText(state.rule.sheet, state.rule.key, text)
+    binding.setFontFaceText(state.rule.sheet, state.rule.key, text);
   } else if (state.rule !== null) {
-    binding.setRuleDeclarations(state.rule.sheet, state.rule.key, text)
+    binding.setRuleDeclarations(state.rule.sheet, state.rule.key, text);
   } else if (state.element === 0) {
-    state.text = text
+    state.text = text;
   } else {
-    state.serialized = { source: text, text }
-    setAttributeValue(R, state.element, 'style', text)
+    state.serialized = { source: text, text };
+    setAttributeValue(R, state.element, 'style', text);
   }
-}
+};
 
-function getValue(state: StyleState, property: string): string {
+const getValue = (state: StyleState, property: string): string => {
   if (state.computed !== null) {
-    return state.computed.get(canonical(property)) ?? ''
+    return state.computed.get(canonical(property)) ?? '';
   }
-  const rule = fontFace(state)
+  const rule = fontFace(state);
   if (rule !== null) {
-    return binding.fontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
+    return binding.fontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property));
   }
   if (state.rule !== null) {
-    return binding.ruleStyleValue(state.rule.sheet, state.rule.key, propertyName(property))
+    return binding.ruleStyleValue(state.rule.sheet, state.rule.key, propertyName(property));
   }
-  return binding.styleValue(state.context, sourceOf(state), propertyName(property))
-}
+  return binding.styleValue(state.context, sourceOf(state), propertyName(property));
+};
 
 const checkWritable = (R: Realm, state: StyleState): void => {
   if (state.readonly) {
-    throw domException(R, 'NoModificationAllowedError', 'The declaration block is read-only.')
+    throw domException(R, 'NoModificationAllowedError', 'The declaration block is read-only.');
   }
-}
+};
 
-function setValue(R: Realm, state: StyleState, property: string, value: string, priority: string): void {
-  checkWritable(R, state)
+const setValue = (R: Realm, state: StyleState, property: string, value: string, priority: string): void => {
+  checkWritable(R, state);
   if (value === '') {
-    removeValue(R, state, property)
-    return
+    removeValue(R, state, property);
+    return;
   }
   if (priority !== '' && asciiLowercase(priority) !== 'important') {
-    return
+    return;
   }
-  const rule = fontFace(state)
+  const rule = fontFace(state);
   if (rule !== null) {
-    binding.setFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property), value)
-    return
+    binding.setFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property), value);
+    return;
   }
   if (state.rule !== null) {
-    binding.setRuleProperty(state.rule.sheet, state.rule.key, propertyName(property), value, priority !== '')
-    return
+    binding.setRuleProperty(state.rule.sheet, state.rule.key, propertyName(property), value, priority !== '');
+    return;
   }
   const next = binding.styleSet(
     state.context,
@@ -136,64 +127,64 @@ function setValue(R: Realm, state: StyleState, property: string, value: string, 
     propertyName(property),
     value,
     priority !== '',
-  )
+  );
   if (next !== null) {
-    commit(R, state, next)
+    commit(R, state, next);
   }
-}
+};
 
-function removeValue(R: Realm, state: StyleState, property: string): string {
-  checkWritable(R, state)
-  const rule = fontFace(state)
+const removeValue = (R: Realm, state: StyleState, property: string): string => {
+  checkWritable(R, state);
+  const rule = fontFace(state);
   if (rule !== null) {
-    return binding.removeFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property))
+    return binding.removeFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property));
   }
-  const result = binding.styleRemove(state.context, inlineOf(state), sourceOf(state), propertyName(property))
+  const result = binding.styleRemove(state.context, inlineOf(state), sourceOf(state), propertyName(property));
   if (result === null) {
-    return ''
+    return '';
   }
-  commit(R, state, result[0])
-  return result[1]
-}
+  commit(R, state, result[0]);
+  return result[1];
+};
 
-const styleState = (self: Platform): StyleState => StateImpl.state(self as CSSStyleDeclarationImpl)
+const styleState = (self: Platform): StyleState => StateImpl.state(self as CSSStyleDeclarationImpl);
 
 export const CSSStyleDeclaration = {
   get_cssText(_: Realm, self: Platform): string {
-    const state = styleState(self)
+    const state = styleState(self);
     if (state.computed !== null) {
-      return ''
+      return '';
     }
-    const source = sourceOf(state)
+    const source = sourceOf(state);
     if (state.rule !== null) {
-      return source
+      return source;
     }
     if (state.serialized?.source !== source) {
-      state.serialized = { source, text: binding.styleText(state.context, 0, source) }
+      state.serialized = { source, text: binding.styleText(state.context, 0, source) };
     }
-    return state.serialized.text
+    return state.serialized.text;
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
-    const state = styleState(self)
-    checkWritable(R, state)
-    commit(R, state, state.rule !== null ? value : binding.styleText(state.context, inlineOf(state), value))
+    const state = styleState(self);
+    checkWritable(R, state);
+    commit(R, state, state.rule !== null ? value : binding.styleText(state.context, inlineOf(state), value));
   },
   get_length(_: Realm, self: Platform): number {
-    const state = styleState(self)
-    return state.computed !== null ? state.computed.size : namesOf(state).length
+    const state = styleState(self);
+    return state.computed !== null ? state.computed.size : namesOf(state).length;
   },
   item(_: Realm, self: Platform, index: number): string {
-    const state = styleState(self)
-    return (state.computed !== null ? state.computed.keys() : namesOf(state))[index] ?? ''
+    const state = styleState(self);
+    return (state.computed !== null ? state.computed.keys() : namesOf(state))[index] ?? '';
   },
   indexedGetter(R: Realm, self: Platform, index: number): string {
-    return CSSStyleDeclaration.item(R, self, index)
+    return CSSStyleDeclaration.item(R, self, index);
   },
   getPropertyValue: (_: Realm, self: Platform, property: string) => getValue(styleState(self), property),
   getPropertyPriority(_: Realm, self: Platform, property: string): string {
-    const state = styleState(self)
+    const state = styleState(self);
     if (state.computed !== null || fontFace(state) !== null) {
-      return ''
+      return '';
     }
     return (
       state.rule === null
@@ -201,27 +192,27 @@ export const CSSStyleDeclaration = {
         : binding.ruleStyleImportant(state.rule.sheet, state.rule.key, propertyName(property))
     )
       ? 'important'
-      : ''
+      : '';
   },
   setProperty: (R: Realm, self: Platform, property: string, value: string, priority: string) =>
     setValue(R, styleState(self), property, value, priority),
   removeProperty: (R: Realm, self: Platform, property: string) => removeValue(R, styleState(self), property),
   get_parentRule: () => null,
-}
+};
 
 export const CSSStyleProperties = {
   get_cssFloat: (_: Realm, self: Platform) => getValue(styleState(self), 'float'),
   set_cssFloat: (R: Realm, self: Platform, value: string) => setValue(R, styleState(self), 'float', value, ''),
-}
+};
 
-export function inlineStyle(R: Realm, self: Platform): object {
-  const extra = NodeImpl.extra(self as NodeImpl)
-  const id = idOfSelf(self)
+export const inlineStyle = (R: Realm, self: Platform): object => {
+  const extra = NodeImpl.extra(self as NodeImpl);
+  const id = idOfSelf(self);
   return (extra.style ??= tie(
     createStyle(R, [{ element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null }]),
     self,
-  )) as object
-}
+  ));
+};
 
 export const fontFaceStyle = (R: Realm, sheet: number, key: number, owner: object): object =>
   tie(
@@ -237,10 +228,10 @@ export const fontFaceStyle = (R: Realm, sheet: number, key: number, owner: objec
       },
     ]),
     owner,
-  )
+  );
 
 const descriptorName = (attribute: string): string =>
-  attribute.includes('-') ? attribute : attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+  attribute.includes('-') ? attribute : attribute.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 const descriptors = (attributes: readonly string[]): Record<string, unknown> =>
   Object.fromEntries(
@@ -252,13 +243,13 @@ const descriptors = (attributes: readonly string[]): Record<string, unknown> =>
           setValue(R, styleState(self), descriptorName(attribute), value, ''),
       ],
     ]),
-  )
+  );
 
-export const CSSFontFaceDescriptors = descriptors(ATTRIBUTES.CSSFontFaceDescriptors)
+export const CSSFontFaceDescriptors = descriptors(ATTRIBUTES.CSSFontFaceDescriptors);
 
-export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDescriptors)
+export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDescriptors);
 
-export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors)
+export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors);
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
@@ -266,7 +257,7 @@ export const ruleStyle = (R: Realm, sheet: number, key: number, context: number,
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,
-  )
+  );
 
 export const descriptorStyle = (
   R: Realm,
@@ -281,96 +272,96 @@ export const descriptorStyle = (
       { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
     ]),
     owner,
-  )
+  );
 
-let supported: Set<string> | undefined
+let supported: Set<string> | undefined;
 
 export const supportedProperties = (): Set<string> =>
-  (supported ??= new Set([...binding.cssPropertyNames(), 'overlay']))
+  (supported ??= new Set([...binding.cssPropertyNames(), 'overlay']));
 
-function idlAttribute(name: string, lowercaseFirst: boolean): string {
-  let output = ''
-  let upper = false
+const idlAttribute = (name: string, lowercaseFirst: boolean): string => {
+  let output = '';
+  let upper = false;
   for (const character of lowercaseFirst ? name.slice(1) : name) {
     if (character === '-') {
-      upper = true
-      continue
+      upper = true;
+      continue;
     }
-    output += upper ? character.toUpperCase() : character
-    upper = false
+    output += upper ? character.toUpperCase() : character;
+    upper = false;
   }
-  return output
-}
+  return output;
+};
 
-function attributesOf(name: string): string[] {
-  const attributes = [idlAttribute(name, false)]
+const attributesOf = (name: string): string[] => {
+  const attributes = [idlAttribute(name, false)];
   if (name.startsWith('-webkit-')) {
-    attributes.push(idlAttribute(name, true))
+    attributes.push(idlAttribute(name, true));
   }
   if (name.includes('-')) {
-    attributes.push(name)
+    attributes.push(name);
   }
-  return attributes
-}
+  return attributes;
+};
 
-let accessorList: [attribute: string, name: string][] | undefined
+let accessorList: [attribute: string, name: string][] | undefined;
 
 const accessors = (): [string, string][] =>
   (accessorList ??= [...supportedProperties()].flatMap((name) =>
     attributesOf(name).map((attribute): [string, string] => [attribute, name]),
-  ))
+  ));
 
-const accessorsInstalled = new WeakSet<Realm>()
+const accessorsInstalled = new WeakSet<Realm>();
 
-function createStyle(R: Realm, args: unknown[]): object {
+const createStyle = (R: Realm, args: unknown[]): object => {
   if (!accessorsInstalled.has(R)) {
-    accessorsInstalled.add(R)
-    installPropertyAccessors(R)
+    accessorsInstalled.add(R);
+    installPropertyAccessors(R);
   }
-  return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, args)
-}
+  return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, args);
+};
 
-function installPropertyAccessors(R: Realm): void {
-  const prototype = R.classes[IFACE.CSSStyleProperties]?.prototype as object | undefined
+const installPropertyAccessors = (R: Realm): void => {
+  const prototype = R.classes[IFACE.CSSStyleProperties]?.prototype as object | undefined;
   if (prototype === undefined) {
-    return
+    return;
   }
   for (const [attribute, name] of accessors()) {
     if (!Object.hasOwn(prototype, attribute)) {
       Object.defineProperty(prototype, attribute, {
         get(this: object) {
-          const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration])
+          const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
           if (target === null) {
-            throw new R.intrinsics.TypeError('Illegal invocation')
+            throw new R.intrinsics.TypeError('Illegal invocation');
           }
-          return getValue(styleState(target), name)
+          return getValue(styleState(target), name);
         },
         set(this: object, value: unknown) {
-          const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration])
+          const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
           if (target === null) {
-            throw new R.intrinsics.TypeError('Illegal invocation')
+            throw new R.intrinsics.TypeError('Illegal invocation');
           }
-          let text: string
+          let text: string;
           try {
-            text = value === null ? '' : `${value as string}`
+            text = value === null ? '' : `${value as string}`;
           } catch (error) {
-            throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error
+            throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error;
           }
-          cePush()
+          cePush();
           try {
-            setValue(R, styleState(target), name, text, '')
+            setValue(R, styleState(target), name, text, '');
           } finally {
-            cePop()
+            cePop();
           }
         },
         enumerable: true,
         configurable: true,
-      })
+      });
     }
   }
-}
+};
 
-let longhandList: string[] | undefined
+let longhandList: string[] | undefined;
 
 const longhands = (): string[] =>
   (longhandList ??= CSS_PROPERTIES.filter(
@@ -380,176 +371,176 @@ const longhands = (): string[] =>
       property[0] !== 'all' &&
       !property[0].startsWith('-') &&
       supportedProperties().has(property[0]),
-  ).map((property) => property[0]))
+  ).map((property) => property[0]));
 
-function pseudoElement(value: string | null | undefined): string | null | undefined {
+const pseudoElement = (value: string | null | undefined): string | null | undefined => {
   if (value === undefined || value === null || !value.startsWith(':')) {
-    return undefined
+    return undefined;
   }
-  return binding.pseudoElementName(value)
-}
+  return binding.pseudoElementName(value);
+};
 
-const importURLs = new Map<number, string>()
-let importsTree = -1
-let importsAttributes = -1
-const importLoads = new Map<number, { count: number; waiters: (() => void)[] }>()
+const importURLs = new Map<number, string>();
+let importsTree = -1;
+let importsAttributes = -1;
+const importLoads = new Map<number, { count: number; waiters: (() => void)[] }>();
 
-function importURL(document: number, item: { id: number; url: string; sheet: number; parent: number }): URL | null {
-  let url: URL | null = null
+const importURL = (document: number, item: { id: number; url: string; sheet: number; parent: number }): URL | null => {
+  let url: URL | null = null;
   try {
-    url = new URL(item.url, importBase(document, item.sheet, item.parent))
+    url = new URL(item.url, importBase(document, item.sheet, item.parent));
   } catch {}
   if (url !== null) {
-    importURLs.set(item.id, url.href)
+    importURLs.set(item.id, url.href);
   }
-  return url
-}
+  return url;
+};
 
-function fetchImports(R: Realm, document: number): void {
+const fetchImports = (R: Realm, document: number): void => {
   for (const item of binding.takeImports(document)) {
-    const url = importURL(document, item)
-    const loads = importLoads.get(document) ?? { count: 0, waiters: [] }
-    importLoads.set(document, loads)
-    loads.count++
-    const signal = R.requests.signal
+    const url = importURL(document, item);
+    const loads = importLoads.get(document) ?? { count: 0, waiters: [] };
+    importLoads.set(document, loads);
+    loads.count++;
+    const signal = R.requests.signal;
     const fetched =
       url === null
         ? Promise.resolve(null)
         : R.fetchResource!(url.href, null, signal).then(
             (result) => styleSheetText(document, url.href, result),
             () => null,
-          )
-    void fetched.then((text) => {
+          );
+    fetched.then((text) => {
       if (!signal.aborted) {
-        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
-        fetchImports(R, document)
+        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined));
+        fetchImports(R, document);
       }
-      loads.count--
+      loads.count--;
       if (loads.count === 0) {
-        importLoads.delete(document)
-        loads.waiters.forEach((callback) => callback())
+        importLoads.delete(document);
+        loads.waiters.forEach((callback) => callback());
       }
-    })
+    });
   }
-}
+};
 
-const MIME_ESSENCE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/
+const MIME_ESSENCE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/;
 
-export function styleSheetText(
+export const styleSheetText = (
   document: number,
   url: string,
   result: Uint8Array | FetchedResource | null,
-): string | null {
-  const body = resourceBody(result)
+): string | null => {
+  const body = resourceBody(result);
   if (body === null) {
-    return null
+    return null;
   }
   if (!(result instanceof Uint8Array) && result !== null) {
-    const essence = result.contentType?.split(';')[0].trim().toLowerCase()
-    const valid = essence !== undefined && MIME_ESSENCE.test(essence)
+    const essence = result.contentType?.split(';')[0].trim().toLowerCase();
+    const valid = essence !== undefined && MIME_ESSENCE.test(essence);
     const nosniff = asciiLowercase(resourceHeader(result, 'x-content-type-options') ?? '')
       .split(',')[0]
-      .trim()
+      .trim();
     if (nosniff === 'nosniff' && essence !== 'text/css') {
-      return null
+      return null;
     }
-    const origin = new URL(originOf(document)).origin
+    const origin = new URL(originOf(document)).origin;
     const sameOrigin =
-      origin !== 'null' && result.tainting !== 'opaque' && new URL((result.urls ?? [url]).at(-1)!).origin === origin
+      origin !== 'null' && result.tainting !== 'opaque' && new URL((result.urls ?? [url]).at(-1)!).origin === origin;
     if (valid && essence !== 'text/css' && !(sameOrigin && binding.quirksMode(document) === 2)) {
-      return null
+      return null;
     }
   }
-  return new TextDecoder().decode(body)
-}
+  return new TextDecoder().decode(body);
+};
 
-export function whenImportsLoaded(document: number, callback: () => void): void {
-  const loads = importLoads.get(document)
+export const whenImportsLoaded = (document: number, callback: () => void): void => {
+  const loads = importLoads.get(document);
   if (loads === undefined) {
-    callback()
+    callback();
   } else {
-    loads.waiters.push(callback)
+    loads.waiters.push(callback);
   }
-}
+};
 
-function ownerBase(document: number, owner: number): string {
-  const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null
-  return (href === null ? null : parseURL(document, href))?.href ?? baseURL(document)
-}
+const ownerBase = (document: number, owner: number): string => {
+  const href = owner !== 0 && elementLocalName(owner) === 'link' ? getAttributeValue(owner, 'href') : null;
+  return (href === null ? null : parseURL(document, href))?.href ?? baseURL(document);
+};
 
-function importBase(document: number, sheet: number, parent: number): string | undefined {
+const importBase = (document: number, sheet: number, parent: number): string | undefined => {
   if (parent !== 0) {
-    return importURLs.get(parent)
+    return importURLs.get(parent);
   }
-  return ownerBase(document, binding.sheetOwner(sheet) ?? 0)
-}
+  return ownerBase(document, binding.sheetOwner(sheet) ?? 0);
+};
 
-function reportSyntaxErrors(R: Realm | undefined, sheetText: string, errors: string[]): void {
+const reportSyntaxErrors = (R: Realm | undefined, sheetText: string, errors: string[]): void => {
   for (const message of errors) {
-    R?.onCSSError?.({ sheetText, cause: new SyntaxError(message) })
+    R?.onCSSError?.({ sheetText, cause: new SyntaxError(message) });
   }
-}
+};
 
-export function updateStyleBlock(id: number): void {
-  const document = ownerDocumentOf(id)
-  scheduleFontSync(document)
-  const R = documentRealms[document]
+export const updateStyleBlock = (id: number): void => {
+  const document = ownerDocumentOf(id);
+  scheduleFontSync(document);
+  const R = documentRealms[document];
   if (R?.onCSSError === undefined) {
-    return
+    return;
   }
-  const { source, errors, imports } = binding.updateStyleBlock(id)
-  reportSyntaxErrors(R, source, errors)
-  const base = ownerBase(document, id)
+  const { source, errors, imports } = binding.updateStyleBlock(id);
+  reportSyntaxErrors(R, source, errors);
+  const base = ownerBase(document, id);
   for (const url of imports) {
     try {
-      new URL(url, base)
+      new URL(url, base);
     } catch (cause) {
-      R.onCSSError?.({ url, base, cause: cause as TypeError })
+      R.onCSSError?.({ url, base, cause: cause as TypeError });
     }
   }
-}
+};
 
-function importFailed(sheet: number, seen: Set<number>): boolean {
-  seen.add(sheet)
-  const rules = binding.sheetRules(sheet, 0)
+const importFailed = (sheet: number, seen: Set<number>): boolean => {
+  seen.add(sheet);
+  const rules = binding.sheetRules(sheet, 0);
   for (let index = 0; index < rules.length; index += 2) {
     if (rules[index + 1] === 3) {
-      const info = binding.importInfo(sheet, rules[index])
-      const imported = info?.sheet ?? 0
+      const info = binding.importInfo(sheet, rules[index]);
+      const imported = info?.sheet ?? 0;
       if (imported === 0 || info!.failed || (!seen.has(imported) && importFailed(imported, seen))) {
-        return true
+        return true;
       }
     }
   }
-  return false
-}
+  return false;
+};
 
-export function styleBlockFailed(id: number): boolean {
-  loadImports(id)
-  const sheet = binding.sheetForOwner(id)
-  return sheet !== 0 && importFailed(sheet, new Set())
-}
+export const styleBlockFailed = (id: number): boolean => {
+  loadImports(id);
+  const sheet = binding.sheetForOwner(id);
+  return sheet !== 0 && importFailed(sheet, new Set());
+};
 
-export function loadImports(context: number): void {
+export const loadImports = (context: number): void => {
   if (importsTree === treeVersion() && importsAttributes === attributeVersion()) {
-    return
+    return;
   }
-  const document = ownerDocumentOf(context)
-  const R = documentRealms[document]
+  const document = ownerDocumentOf(context);
+  const R = documentRealms[document];
   if (R?.fetchResource !== undefined) {
-    fetchImports(R, document)
+    fetchImports(R, document);
   } else {
     for (let pending = binding.takeImports(document); pending.length > 0; pending = binding.takeImports(document)) {
       for (const item of pending) {
-        const url = importURL(document, item)
-        const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href)
-        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined))
+        const url = importURL(document, item);
+        const text = url === null || R?.loadResource === undefined ? null : R.loadResource(url.href);
+        reportSyntaxErrors(R, text ?? '', binding.resolveImport(item.id, text ?? undefined));
       }
     }
   }
-  importsTree = treeVersion()
-  importsAttributes = attributeVersion()
-}
+  importsTree = treeVersion();
+  importsAttributes = attributeVersion();
+};
 
 const LAYOUT_RESOLVED = new Set([
   'top',
@@ -561,175 +552,177 @@ const LAYOUT_RESOLVED = new Set([
   'transform',
   'transform-origin',
   'perspective-origin',
-])
-const SIDES = ['top', 'right', 'bottom', 'left']
+]);
+const SIDES = ['top', 'right', 'bottom', 'left'];
 const USED_SIZES = new Set([
   'width',
   'height',
   ...SIDES.map((side) => `padding-${side}`),
   ...SIDES.map((side) => `margin-${side}`),
-])
+]);
 
-const MAPPED = /^-|(^|-)(block|inline)-/
+const MAPPED = /^-|(^|-)(block|inline)-/;
 
-function sides([top, right, bottom, left]: string[]): string {
+const sides = ([top, right, bottom, left]: string[]): string => {
   if (left !== right) {
-    return `${top} ${right} ${bottom} ${left}`
+    return `${top} ${right} ${bottom} ${left}`;
   }
   if (bottom !== top) {
-    return `${top} ${right} ${bottom}`
+    return `${top} ${right} ${bottom}`;
   }
-  return right === top ? top : `${top} ${right}`
-}
+  return right === top ? top : `${top} ${right}`;
+};
 
-function hasStyle(id: number): boolean {
-  const document = ownerDocumentOf(id)
-  const frame = documentRealms[document]?.frame
+const hasStyle = (id: number): boolean => {
+  const document = ownerDocumentOf(id);
+  const frame = documentRealms[document]?.frame;
   return (
     binding.inFlatTree(id) &&
     documentState(document).browsingContext &&
     (frame === undefined || binding.isBeingRendered(frame.element))
-  )
-}
+  );
+};
 
-const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid'])
+const ITEM_CONTAINERS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid']);
 
-function minSize(id: number, name: string): string {
-  const value = binding.computedValue(id, name) ?? ''
+const minSize = (id: number, name: string): string => {
+  const value = binding.computedValue(id, name) ?? '';
   if (value !== 'auto') {
-    return value
+    return value;
   }
   if (!binding.isBeingRendered(id)) {
-    return '0px'
+    return '0px';
   }
   if (binding.computedValue(id, 'aspect-ratio') !== 'auto') {
-    return value
+    return value;
   }
-  const container = binding.containingBlock(id)
-  return container !== 0 && ITEM_CONTAINERS.has(binding.computedValue(container, 'display') ?? '') ? value : '0px'
-}
+  const container = binding.containingBlock(id);
+  return container !== 0 && ITEM_CONTAINERS.has(binding.computedValue(container, 'display') ?? '') ? value : '0px';
+};
 
-function usedSize(id: number, name: string, pseudo?: string): string | null {
-  const box = metrics(id, pseudo)
+const usedSize = (id: number, name: string, pseudo?: string): string | null => {
+  const box = metrics(id, pseudo);
   if (box === null || box.inline) {
-    return null
+    return null;
   }
-  let value: number
+  let value: number;
   if (name === 'width' || name === 'height') {
-    const horizontal = name === 'width'
-    value = horizontal ? box.width : box.height
+    const horizontal = name === 'width';
+    value = horizontal ? box.width : box.height;
     if (binding.computedValue(id, 'box-sizing', pseudo) !== 'border-box') {
       value -= horizontal
         ? box.border[1] + box.border[3] + box.padding[1] + box.padding[3]
-        : box.border[0] + box.border[2] + box.padding[0] + box.padding[2]
+        : box.border[0] + box.border[2] + box.padding[0] + box.padding[2];
     }
-    value = Math.max(0, value)
+    value = Math.max(0, value);
   } else {
-    const [property, side] = name.split('-')
-    value = (property === 'margin' ? box.margin : box.padding)[SIDES.indexOf(side)]
+    const [property, side] = name.split('-');
+    value = (property === 'margin' ? box.margin : box.padding)[SIDES.indexOf(side)];
   }
-  return `${Number(value.toFixed(4))}px`
-}
+  return `${Number(value.toFixed(4))}px`;
+};
 
-const computedCache = new Map<string, Map<string, string>>()
-let cachedTree = -1
-let cachedAttributes = -1
+const computedCache = new Map<string, Map<string, string>>();
+let cachedTree = -1;
+let cachedAttributes = -1;
+
+export type { ComputedValues };
 
 class ComputedValues {
-  readonly #id: number
-  readonly #pseudo: string | null | undefined
-  readonly #key: string
-  #names: { tree: number; attributes: number; list: string[] } | null = null
+  readonly #id: number;
+  readonly #pseudo: string | null | undefined;
+  readonly #key: string;
+  #names: { tree: number; attributes: number; list: string[] } | null = null;
 
   constructor(id: number, pseudo: string | null | undefined) {
-    this.#id = id
-    this.#pseudo = pseudo
-    this.#key = pseudo === undefined ? `${id}` : `${id}${pseudo}`
+    this.#id = id;
+    this.#pseudo = pseudo;
+    this.#key = pseudo === undefined ? `${id}` : `${id}${pseudo}`;
   }
 
   get(name: string): string | undefined {
-    syncStates(this.#id)
-    loadImports(this.#id)
+    syncStates(this.#id);
+    loadImports(this.#id);
     if (cachedTree !== treeVersion() || cachedAttributes !== attributeVersion() || computedCache.size > 4096) {
-      computedCache.clear()
-      cachedTree = treeVersion()
-      cachedAttributes = attributeVersion()
+      computedCache.clear();
+      cachedTree = treeVersion();
+      cachedAttributes = attributeVersion();
     }
-    let values = computedCache.get(this.#key)
+    let values = computedCache.get(this.#key);
     if (values === undefined) {
-      values = new Map()
-      computedCache.set(this.#key, values)
+      values = new Map();
+      computedCache.set(this.#key, values);
     }
-    let value = values.get(name)
+    let value = values.get(name);
     if (value === undefined) {
-      value = this.#compute(name)
+      value = this.#compute(name);
       if (value !== undefined) {
-        values.set(name, value)
+        values.set(name, value);
       }
     }
-    return value
+    return value;
   }
 
   #compute(name: string): string | undefined {
     if (!name.startsWith('--') && !supportedProperties().has(name)) {
-      return undefined
+      return undefined;
     }
     if (this.#pseudo === null || !hasStyle(this.#id)) {
-      return ''
+      return '';
     }
     if (name === 'overlay') {
-      return this.#pseudo === undefined && inTopLayer(this.#id) ? 'auto' : 'none'
+      return this.#pseudo === undefined && inTopLayer(this.#id) ? 'auto' : 'none';
     }
     if (name === 'padding' || name === 'margin') {
-      return sides(SIDES.map((side) => this.#compute(`${name}-${side}`) ?? ''))
+      return sides(SIDES.map((side) => this.#compute(`${name}-${side}`) ?? ''));
     }
-    const physical = MAPPED.test(name) ? (binding.physicalProperty(this.#id, name, this.#pseudo) ?? name) : name
+    const physical = MAPPED.test(name) ? (binding.physicalProperty(this.#id, name, this.#pseudo) ?? name) : name;
     if (USED_SIZES.has(physical)) {
-      const used = usedSize(this.#id, physical, this.#pseudo)
+      const used = usedSize(this.#id, physical, this.#pseudo);
       if (used !== null) {
-        return used
+        return used;
       }
     }
     if (LAYOUT_RESOLVED.has(physical)) {
-      const resolved = binding.resolvedValue(this.#id, physical, this.#pseudo ?? undefined)
+      const resolved = binding.resolvedValue(this.#id, physical, this.#pseudo ?? undefined);
       if (resolved !== null) {
-        return resolved
+        return resolved;
       }
     }
     if (this.#pseudo === undefined && (physical === 'min-width' || physical === 'min-height')) {
-      return minSize(this.#id, physical)
+      return minSize(this.#id, physical);
     }
-    return binding.computedValue(this.#id, name, this.#pseudo) ?? ''
+    return binding.computedValue(this.#id, name, this.#pseudo) ?? '';
   }
 
   keys(): string[] {
     if (this.#pseudo === null || !hasStyle(this.#id)) {
-      return []
+      return [];
     }
-    syncStates(this.#id)
-    loadImports(this.#id)
-    const tree = treeVersion()
-    const attributes = attributeVersion()
+    syncStates(this.#id);
+    loadImports(this.#id);
+    const tree = treeVersion();
+    const attributes = attributeVersion();
     if (this.#names?.tree !== tree || this.#names.attributes !== attributes) {
-      const custom = binding.computedCustomPropertyNames(this.#id, this.#pseudo ?? undefined)
-      this.#names = { tree, attributes, list: [...longhands(), ...custom] }
+      const custom = binding.computedCustomPropertyNames(this.#id, this.#pseudo ?? undefined);
+      this.#names = { tree, attributes, list: [...longhands(), ...custom] };
     }
-    return this.#names.list
+    return this.#names.list;
   }
 
   get size(): number {
-    return this.keys().length
+    return this.keys().length;
   }
 }
 
-export function computedStyle(R: Realm, element: object, pseudo?: string | null): object {
-  const id = nodeId(element)
-  const name = pseudoElement(pseudo)
-  const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id)
+export const computedStyle = (R: Realm, element: object, pseudo?: string | null): object => {
+  const id = nodeId(element);
+  const name = pseudoElement(pseudo);
+  const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id);
   if (name === '::picker(select)' && !missing) {
-    syncStates(id)
+    syncStates(id);
   }
-  const picker = name === '::picker(select)' && !missing ? selectPickerOf(id) : 0
+  const picker = name === '::picker(select)' && !missing ? selectPickerOf(id) : 0;
   return createStyle(R, [
     {
       element: 0,
@@ -740,28 +733,26 @@ export function computedStyle(R: Realm, element: object, pseudo?: string | null)
       context: nodeId(element),
       rule: null,
     },
-  ])
-}
+  ]);
+};
 
-export { canonical }
-
-export function escapeIdentifier(identifier: string): string {
-  let result = ''
-  const first = identifier.codePointAt(0)
-  let index = 0
+export const escapeIdentifier = (identifier: string): string => {
+  let result = '';
+  const first = identifier.codePointAt(0);
+  let index = 0;
   for (const character of identifier) {
-    const code = character.codePointAt(0)!
+    const code = character.codePointAt(0)!;
     if (code === 0) {
-      result += '�'
+      result += '�';
     } else if (
       (code >= 0x1 && code <= 0x1f) ||
       code === 0x7f ||
       (index === 0 && code >= 0x30 && code <= 0x39) ||
       (index === 1 && code >= 0x30 && code <= 0x39 && first === 0x2d)
     ) {
-      result += `\\${code.toString(16)} `
+      result += `\\${code.toString(16)} `;
     } else if (index === 0 && code === 0x2d && identifier.length === 1) {
-      result += `\\${character}`
+      result += `\\${character}`;
     } else if (
       code >= 0x80 ||
       code === 0x2d ||
@@ -770,18 +761,18 @@ export function escapeIdentifier(identifier: string): string {
       (code >= 0x41 && code <= 0x5a) ||
       (code >= 0x61 && code <= 0x7a)
     ) {
-      result += character
+      result += character;
     } else {
-      result += `\\${character}`
+      result += `\\${character}`;
     }
-    index++
+    index++;
   }
-  return result
-}
+  return result;
+};
 
 export const CSS = {
   get_highlights: (R: Realm) => highlightRegistry(R),
   escape: (_: Realm, identifier: string) => escapeIdentifier(identifier),
   supports: (_: Realm, first: string, second?: string) =>
     second === undefined ? binding.cssSupports(first) : binding.cssSupportsDeclaration(first, second),
-}
+};

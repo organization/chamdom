@@ -19,10 +19,10 @@ const WORDS = [
   'nostrud',
   'exercitation',
   'ullamco',
-]
+];
 
 const words = (count: number, seed: number): string =>
-  Array.from({ length: count }, (_, index) => WORDS[(seed * 7 + index * 13) % WORDS.length]).join(' ')
+  Array.from({ length: count }, (_, index) => WORDS[(seed * 7 + index * 13) % WORDS.length]).join(' ');
 
 const section = (index: number): string => `
 <section id="section-${index}" class="card card--${index % 4}" data-index="${index}">
@@ -38,15 +38,15 @@ const section = (index: number): string => `
     <button type="submit" class="button button--primary">${words(1, index + 10)}</button>
     <button type="button" class="button" aria-pressed="false">${words(1, index + 11)}</button>
   </form>
-</section>`
+</section>`;
 
 export const article = (bytes: number): string => {
-  const sections: string[] = []
-  let length = 0
+  const sections: string[] = [];
+  let length = 0;
   for (let index = 0; length < bytes; index++) {
-    const html = section(index)
-    sections.push(html)
-    length += html.length
+    const html = section(index);
+    sections.push(html);
+    length += html.length;
   }
   return `<!doctype html>
 <html lang="en">
@@ -56,16 +56,16 @@ export const article = (bytes: number): string => {
 <main id="main">${sections.join('')}</main>
 <footer class="site-footer"><p>${words(10, 4)}</p></footer>
 </body>
-</html>`
-}
+</html>`;
+};
 
 export const table = (rows: number): string => {
   const body = Array.from(
     { length: rows },
     (_, row) =>
       `<tr id="row-${row}" class="${row % 2 === 0 ? 'even' : 'odd'}"><td>${row}</td><td>${words(2, row)}</td><td class="number">${(row * 37) % 1000}</td><td><a href="/items/${row}">${words(1, row + 1)}</a></td><td><button type="button">${words(1, row + 2)}</button></td></tr>`,
-  ).join('\n')
+  ).join('\n');
   return `<!doctype html><html><head><title>table</title></head><body><table id="data"><thead><tr><th>id</th><th>name</th><th>value</th><th>link</th><th>action</th></tr></thead><tbody>
 ${body}
-</tbody></table></body></html>`
-}
+</tbody></table></body></html>`;
+};

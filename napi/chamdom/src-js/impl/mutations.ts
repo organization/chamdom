@@ -1,115 +1,115 @@
-import { check, domException } from '../errors.ts'
-import { binding, elementLocalName, isConnected, isHTMLElement } from '../native.ts'
-import type { Platform } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { noteRemoval, ownerDocumentOf, regroup } from '../wrap.ts'
-import { attrState } from './attr.ts'
-import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements.ts'
-import { hooks } from './hooks.ts'
-import { noteMarkup } from './dialog.ts'
-import { enableMutationLog, liveRanges, processMutationLog, queueCharacterDataRecord } from './observers.ts'
-import type { SanitizerConfig } from './sanitizer.ts'
-import { indexOf, nextSiblingOf, parentOf } from './tree.ts'
+import { check, domException } from '../errors';
+import { binding, elementLocalName, isConnected, isHTMLElement } from '../native';
+import type { Platform } from '../platform';
+import { noteRemoval, ownerDocumentOf, regroup } from '../wrap';
+import { attrState } from './attr';
+import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements';
+import { hooks } from './hooks';
+import { noteMarkup } from './dialog';
+import { enableMutationLog, liveRanges, processMutationLog, queueCharacterDataRecord } from './observers';
+import { indexOf, nextSiblingOf, parentOf } from './tree';
+import type { SanitizerConfig } from '../types/dom';
+import type { Realm } from '../types/realm';
 
 const watchMedia = (parent: number): void => {
   if (isHTMLElement(parent) && (elementLocalName(parent) === 'audio' || elementLocalName(parent) === 'video')) {
-    enableMutationLog()
+    enableMutationLog();
   }
-}
+};
 
 const after = (R: Realm, target = 0): void => {
-  processMutationLog()
-  hooks.afterMutation(R, target === 0 || isConnected(target))
-}
+  processMutationLog();
+  hooks.afterMutation(R, target === 0 || isConnected(target));
+};
 
-export const instructionAttributes = new Map<number, Map<string, string>>()
+export const instructionAttributes = new Map<number, Map<string, string>>();
 
-export function forgetInstructionAttributes(ids: Iterable<number>): void {
+export const forgetInstructionAttributes = (ids: Iterable<number>): void => {
   if (instructionAttributes.size === 0) {
-    return
+    return;
   }
   for (const id of ids) {
-    instructionAttributes.delete(id)
+    instructionAttributes.delete(id);
   }
-}
+};
 
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
-    watchMedia(parent)
-    noteRemoval(parentOf(node))
-    check(R, binding.insertBefore(parent, node, child))
-    regroup(node, parent)
-    after(R, parent)
+    watchMedia(parent);
+    noteRemoval(parentOf(node));
+    check(R, binding.insertBefore(parent, node, child));
+    regroup(node, parent);
+    after(R, parent);
   },
   append(R: Realm, node: number, parent: number): void {
-    watchMedia(parent)
-    noteRemoval(parentOf(node))
-    check(R, binding.insertBefore(parent, node, 0))
-    regroup(node, parent)
-    after(R, parent)
+    watchMedia(parent);
+    noteRemoval(parentOf(node));
+    check(R, binding.insertBefore(parent, node, 0));
+    regroup(node, parent);
+    after(R, parent);
   },
   ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
-    check(R, binding.ensurePreInsertValidity(node, parent, child))
+    check(R, binding.ensurePreInsertValidity(node, parent, child));
   },
   ensureReplaceAllValidity(R: Realm, node: number, parent: number): void {
-    check(R, binding.ensureReplaceAllValidity(node, parent))
+    check(R, binding.ensureReplaceAllValidity(node, parent));
   },
   replaceAll(R: Realm, node: number, parent: number): void {
-    noteRemoval(parent, node === 0 ? 0 : parentOf(node))
-    binding.replaceAll(parent, node)
-    regroup(node, parent)
-    after(R, parent)
+    noteRemoval(parent, node === 0 ? 0 : parentOf(node));
+    binding.replaceAll(parent, node);
+    regroup(node, parent);
+    after(R, parent);
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
-    watchMedia(parent)
-    noteRemoval(parent, parentOf(node))
-    check(R, binding.replaceChild(parent, node, child))
-    regroup(node, parent)
-    after(R, parent)
+    watchMedia(parent);
+    noteRemoval(parent, parentOf(node));
+    check(R, binding.replaceChild(parent, node, child));
+    regroup(node, parent);
+    after(R, parent);
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
-    watchMedia(parent)
-    noteRemoval(parent, parentOf(node))
-    check(R, binding.replaceChild(parent, node, child))
-    regroup(node, parent)
-    after(R, parent)
+    watchMedia(parent);
+    noteRemoval(parent, parentOf(node));
+    check(R, binding.replaceChild(parent, node, child));
+    regroup(node, parent);
+    after(R, parent);
   },
   move(R: Realm, node: number, parent: number, child: number): void {
     if (node === 0) {
-      throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be moved.')
+      throw domException(R, 'HierarchyRequestError', 'Attr nodes cannot be moved.');
     }
-    watchMedia(parent)
-    check(R, binding.moveBefore(parent, node, child))
-    regroup(node, parent)
-    after(R, parent)
+    watchMedia(parent);
+    check(R, binding.moveBefore(parent, node, child));
+    regroup(node, parent);
+    after(R, parent);
   },
   remove(R: Realm, id: number): void {
-    const parent = parentOf(id)
+    const parent = parentOf(id);
     if (parent !== 0) {
-      noteRemoval(parent)
-      check(R, binding.removeChild(parent, id))
-      after(R, parent)
+      noteRemoval(parent);
+      check(R, binding.removeChild(parent, id));
+      after(R, parent);
     }
   },
   replaceAllWithText(R: Realm, id: number, text: string): void {
-    noteRemoval(id)
-    binding.setTextContent(id, text)
-    after(R, id)
+    noteRemoval(id);
+    binding.setTextContent(id, text);
+    after(R, id);
   },
   setInnerHTML(R: Realm, id: number, html: string, fragment = 0): void {
-    const registry = fragmentRegistry(id)
-    watchMedia(id)
-    const contents = binding.templateContents(id)
-    noteRemoval(id, contents)
-    noteMarkup(html)
+    const registry = fragmentRegistry(id);
+    watchMedia(id);
+    const contents = binding.templateContents(id);
+    noteRemoval(id, contents);
+    noteMarkup(html);
     if (fragment === 0) {
-      binding.setInnerHtml(id, html)
+      binding.setInnerHtml(id, html);
     } else {
-      binding.replaceAll(contents || id, fragment)
+      binding.replaceAll(contents || id, fragment);
     }
-    parsedWithRegistry(id, registry)
-    parsed(id)
-    after(R, id)
+    parsedWithRegistry(id, registry);
+    parsed(id);
+    after(R, id);
   },
   parseFragment(
     context: number,
@@ -119,90 +119,90 @@ export const mutations = {
     sanitizer: SanitizerConfig | null = null,
     registryContext: number | null = context,
   ): number {
-    const registry = registryContext === null ? null : fragmentRegistry(registryContext)
-    noteMarkup(html)
-    const fragment = binding.parseFragment(context, html, allowShadowRoots, runScripts, sanitizer)
+    const registry = registryContext === null ? null : fragmentRegistry(registryContext);
+    noteMarkup(html);
+    const fragment = binding.parseFragment(context, html, allowShadowRoots, runScripts, sanitizer);
     if (registryContext !== null) {
-      parsedWithRegistry(fragment, registry)
-      parsed(fragment)
+      parsedWithRegistry(fragment, registry);
+      parsed(fragment);
     }
-    return fragment
+    return fragment;
   },
   adopt(R: Realm, id: number, document: number): void {
-    noteRemoval(parentOf(id))
-    binding.adopt(id, document)
-    after(R)
+    noteRemoval(parentOf(id));
+    binding.adopt(id, document);
+    after(R);
   },
   replaceData(R: Realm, id: number, offset: number, count: number, data: string): void {
-    const current = binding.data(id)
+    const current = binding.data(id);
     if (offset > current.length) {
-      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.')
+      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.');
     }
-    const removed = Math.min(count, current.length - offset)
-    queueCharacterDataRecord(id, current)
-    instructionAttributes.delete(id)
-    binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed))
+    const removed = Math.min(count, current.length - offset);
+    queueCharacterDataRecord(id, current);
+    instructionAttributes.delete(id);
+    binding.setData(id, current.slice(0, offset) + data + current.slice(offset + removed));
     for (const range of liveRanges(id)) {
       if (range.start === id && range.startOffset > offset && range.startOffset <= offset + removed) {
-        range.startOffset = offset
+        range.startOffset = offset;
       }
       if (range.end === id && range.endOffset > offset && range.endOffset <= offset + removed) {
-        range.endOffset = offset
+        range.endOffset = offset;
       }
       if (range.start === id && range.startOffset > offset + removed) {
-        range.startOffset += data.length - removed
+        range.startOffset += data.length - removed;
       }
       if (range.end === id && range.endOffset > offset + removed) {
-        range.endOffset += data.length - removed
+        range.endOffset += data.length - removed;
       }
     }
-    hooks.childrenChanged(R, parentOf(id))
+    hooks.childrenChanged(R, parentOf(id));
   },
   setAttrValue(R: Realm, attr: Platform, value: string): void {
-    const state = attrState(attr)
+    const state = attrState(attr);
     if (state.element === 0) {
-      state.value = value
-      return
+      state.value = value;
+      return;
     }
-    hooks.setAttributeValue(R, state.element, state.localName, value, state.prefix, state.namespace)
+    hooks.setAttributeValue(R, state.element, state.localName, value, state.prefix, state.namespace);
   },
   clone(R: Realm, id: number, deep: boolean): number {
-    const copy = binding.cloneNode(id, deep)
-    processMutationLog()
-    hooks.afterClone(R, id, copy, deep, null)
-    return copy
+    const copy = binding.cloneNode(id, deep);
+    processMutationLog();
+    hooks.afterClone(R, id, copy, deep, null);
+    return copy;
   },
   splitText(R: Realm, id: number, offset: number): number {
-    const data = binding.data(id)
+    const data = binding.data(id);
     if (offset > data.length) {
-      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.')
+      throw domException(R, 'IndexSizeError', 'The offset is greater than the length of the data.');
     }
-    const newData = data.slice(offset)
-    const created = binding.createText(ownerDocumentOf(id), newData)
-    const parent = parentOf(id)
+    const newData = data.slice(offset);
+    const created = binding.createText(ownerDocumentOf(id), newData);
+    const parent = parentOf(id);
     if (parent !== 0) {
-      check(R, binding.insertBefore(parent, created, nextSiblingOf(id)))
-      regroup(created, parent)
-      after(R, parent)
-      const index = indexOf(id)
+      check(R, binding.insertBefore(parent, created, nextSiblingOf(id)));
+      regroup(created, parent);
+      after(R, parent);
+      const index = indexOf(id);
       for (const range of liveRanges(id)) {
         if (range.start === id && range.startOffset > offset) {
-          range.start = created
-          range.startOffset -= offset
+          range.start = created;
+          range.startOffset -= offset;
         }
         if (range.end === id && range.endOffset > offset) {
-          range.end = created
-          range.endOffset -= offset
+          range.end = created;
+          range.endOffset -= offset;
         }
         if (range.start === parent && range.startOffset === index + 1) {
-          range.startOffset++
+          range.startOffset++;
         }
         if (range.end === parent && range.endOffset === index + 1) {
-          range.endOffset++
+          range.endOffset++;
         }
       }
     }
-    mutations.replaceData(R, id, offset, newData.length, '')
-    return created
+    mutations.replaceData(R, id, offset, newData.length, '');
+    return created;
   },
-}
+};

@@ -1,8 +1,8 @@
-import type { Platform } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { tokenList } from './element.ts'
-import { mediaImplementations } from './media.ts'
-import { textTrackImplementations } from './text-tracks.ts'
+import type { Platform } from '../platform';
+import { tokenList } from './element';
+import { mediaImplementations } from './media';
+import { textTrackImplementations } from './text-tracks';
+import type { Realm } from '../types/realm';
 
 export {
   isMediaElement,
@@ -14,7 +14,7 @@ export {
   mediaParserProgress,
   mediaRemoved,
   provideStableState,
-} from './media.ts'
+} from './media';
 
 const SANDBOX_TOKENS = [
   'allow-downloads',
@@ -30,7 +30,7 @@ const SANDBOX_TOKENS = [
   'allow-top-navigation',
   'allow-top-navigation-by-user-activation',
   'allow-top-navigation-to-custom-protocols',
-]
+];
 
 export const embeddedImplementations = {
   HTMLIFrameElement: {
@@ -39,4 +39,4 @@ export const embeddedImplementations = {
   ...mediaImplementations,
   ...textTrackImplementations,
   HTMLMediaElement: { ...mediaImplementations.HTMLMediaElement, ...textTrackImplementations.HTMLMediaElement },
-}
+};

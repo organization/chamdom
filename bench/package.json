@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "bench": "node boundary.ts",
-    "baseline": "node --expose-gc baseline.ts",
-    "check": "node --expose-gc check.ts",
-    "startup": "node startup.ts",
-    "memory": "node memory.ts",
-    "large": "node large.ts"
+    "bench": "tsx boundary.ts",
+    "baseline": "tsx --expose-gc baseline.ts",
+    "check": "tsx --expose-gc check.ts",
+    "startup": "tsx startup.ts",
+    "memory": "tsx memory.ts",
+    "large": "tsx large.ts"
   },
   "dependencies": {
     "@testing-library/dom": "catalog:",
@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@types/jsdom": "catalog:",
-    "@types/node": "catalog:"
+    "@types/node": "catalog:",
+    "tsx": "catalog:"
   }
 }

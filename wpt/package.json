@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node run.ts",
-    "update": "node run.ts --update"
+    "test": "tsx run.ts",
+    "update": "tsx run.ts --update"
   },
   "dependencies": {
     "chamdom": "workspace:*"
@@ -12,6 +12,7 @@
   "devDependencies": {
     "@types/jsdom": "catalog:",
     "@types/node": "catalog:",
-    "jsdom": "catalog:"
+    "jsdom": "catalog:",
+    "tsx": "catalog:"
   }
 }

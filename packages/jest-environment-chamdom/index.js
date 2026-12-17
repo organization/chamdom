@@ -1,1 +1,1 @@
-export { default, TestEnvironment } from 'chamdom/jest'
+export { default, TestEnvironment } from 'chamdom/jest';

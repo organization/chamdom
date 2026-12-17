@@ -1,14 +1,7 @@
-import type { FontOptions } from '../realm.ts'
-import { type WindowOptions, closeChamdomWindow, createWindow, defineLazy } from '../window.ts'
-
-export interface EnvironmentOptions {
-  url?: string
-  html?: string
-  userAgent?: string
-  width?: number
-  height?: number
-  fonts?: FontOptions
-}
+import { closeChamdomWindow, createWindow, defineLazy } from '../window';
+import { getProperty } from '../schemas';
+import type { EnvironmentOptions } from '../types/compat';
+import type { WindowOptions } from '../types/realm';
 
 const HOST_GLOBALS = [
   'BroadcastChannel',
@@ -28,15 +21,15 @@ const HOST_GLOBALS = [
   'WritableStream',
   'crypto',
   'fetch',
-]
+];
 
-const NETWORK_GLOBALS = new Set(['Headers', 'Request', 'Response', 'fetch'])
+const NETWORK_GLOBALS = new Set(['Headers', 'Request', 'Response', 'fetch']);
 
-export function createTestWindow(
+export const createTestWindow = (
   options: EnvironmentOptions,
   isolated: boolean,
   extra: Partial<WindowOptions> = {},
-): Window & typeof globalThis {
+): Window & typeof globalThis => {
   const window = createWindow({
     url: options.url ?? 'http://localhost:3000',
     html: options.html ?? '<!DOCTYPE html>',
@@ -46,20 +39,23 @@ export function createTestWindow(
     fonts: options.fonts,
     isolated,
     ...extra,
-  })
-  const target = window as unknown as Record<string, unknown>
-  const host = globalThis as unknown as Record<string, unknown>
+  });
   for (const name of HOST_GLOBALS) {
     if (NETWORK_GLOBALS.has(name)) {
-      defineLazy(target, name, () => host[name])
-    } else if (host[name] !== undefined && !(name in target)) {
-      Object.defineProperty(target, name, { value: host[name], writable: true, enumerable: false, configurable: true })
+      defineLazy(window, name, () => getProperty(globalThis, name));
+    } else {
+      const value = getProperty(globalThis, name);
+      if (value !== undefined && !(name in window)) {
+        Object.defineProperty(window, name, { value, writable: true, enumerable: false, configurable: true });
+      }
     }
   }
   if (isolated) {
-    Object.defineProperty(target, 'Buffer', { value: Buffer, writable: true, enumerable: false, configurable: true })
+    Object.defineProperty(window, 'Buffer', { value: Buffer, writable: true, enumerable: false, configurable: true });
   }
-  return window
-}
+  return window;
+};
 
-export const closeTestWindow = (window: object): void => closeChamdomWindow(window)
+export const closeTestWindow = (window: object): void => closeChamdomWindow(window);
+
+export type { EnvironmentOptions } from '../types/compat';

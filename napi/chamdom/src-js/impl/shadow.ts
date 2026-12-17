@@ -1,25 +1,14 @@
-import { check, domException } from '../errors.ts'
-import {
-  ELEMENT_NODE,
-  KIND,
-  NS_HTML,
-  NULL_REGISTRY,
-  TEXT_NODE,
-  binding,
-  elementLocalName,
-  namespaceOf,
-  read,
-} from '../native.ts'
-import type { Platform } from '../platform.ts'
-import type { Realm } from '../realm.ts'
-import { nodeId, realmOfNode, wrap } from '../wrap.ts'
-import { attachShadowRegistry, useRegistries } from './custom-elements.ts'
-import { type GetHTMLOptions, getAttributeValue, getHTML } from './element.ts'
-import { fire } from './events.ts'
-import { hooks } from './hooks.ts'
-import { setInnerMarkup } from './parsing.ts'
-import { enableMutationLog, queueObserverMicrotask } from './observers.ts'
-import { idOfSelf } from './node.ts'
+import { check, domException } from '../errors';
+import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import type { Platform } from '../platform';
+import { nodeId, realmOfNode, wrap } from '../wrap';
+import { attachShadowRegistry, useRegistries } from './custom-elements';
+import { getAttributeValue, getHTML } from './element';
+import { fire } from './events';
+import { hooks } from './hooks';
+import { setInnerMarkup } from './parsing';
+import { enableMutationLog, queueObserverMicrotask } from './observers';
+import { idOfSelf } from './node';
 import {
   bumpAttributeVersion,
   childrenOf,
@@ -30,23 +19,16 @@ import {
   retarget,
   rootOf,
   shadowHost,
-} from './tree.ts'
+} from './tree';
+import type { GetHTMLOptions, ShadowInfo } from '../types/dom';
+import type { Realm } from '../types/realm';
 
-interface ShadowInfo {
-  closed: boolean
-  delegatesFocus: boolean
-  manual: boolean
-  clonable: boolean
-  serializable: boolean
-  declarative: boolean
-}
+const infoCache = new Map<number, ShadowInfo>();
 
-const infoCache = new Map<number, ShadowInfo>()
-
-export function shadowInfo(root: number): ShadowInfo {
-  let info = infoCache.get(root)
+export const shadowInfo = (root: number): ShadowInfo => {
+  let info = infoCache.get(root);
   if (info === undefined) {
-    const [closed, delegatesFocus, manual, clonable, serializable, declarative] = binding.shadowInfo(root)
+    const [closed, delegatesFocus, manual, clonable, serializable, declarative] = binding.shadowInfo(root);
     info = {
       closed: closed === 1,
       delegatesFocus: delegatesFocus === 1,
@@ -54,242 +36,243 @@ export function shadowInfo(root: number): ShadowInfo {
       clonable: clonable === 1,
       serializable: serializable === 1,
       declarative: declarative === 1,
-    }
-    infoCache.set(root, info)
+    };
+    infoCache.set(root, info);
   }
-  return info
-}
+  return info;
+};
 
-const shadowRoots = new Set<number>()
-const dirtyRoots = new Set<number>()
-const orphanedSlots = new Set<number>()
-const assignedSlots = new Map<number, number>()
-const assignedNodes = new Map<number, number[]>()
-const manualAssignments = new Map<number, number[]>()
-let userAgentSlottables: (slot: number) => number[] | null = () => null
+const shadowRoots = new Set<number>();
+const dirtyRoots = new Set<number>();
+const orphanedSlots = new Set<number>();
+const assignedSlots = new Map<number, number>();
+const assignedNodes = new Map<number, number[]>();
+const manualAssignments = new Map<number, number[]>();
+let userAgentSlottables: (slot: number) => number[] | null = () => null;
 
 export const setUserAgentSlottables = (slottables: (slot: number) => number[] | null): void => {
-  userAgentSlottables = slottables
-}
+  userAgentSlottables = slottables;
+};
 
-const manuallyAssigned = (slot: number): number[] => userAgentSlottables(slot) ?? manualAssignments.get(slot) ?? []
-const signalSlots: number[] = []
+const manuallyAssigned = (slot: number): number[] => userAgentSlottables(slot) ?? manualAssignments.get(slot) ?? [];
+const signalSlots: number[] = [];
 
 const isSlot = (id: number): boolean =>
-  kindOf(id) === ELEMENT_NODE && namespaceOf(id) === NS_HTML && elementLocalName(id) === 'slot'
+  kindOf(id) === NodeType.ELEMENT && namespaceOf(id) === NamespaceCode.HTML && elementLocalName(id) === 'slot';
 
 const isSlottable = (id: number): boolean => {
-  const kind = kindOf(id)
-  return kind === ELEMENT_NODE || kind === TEXT_NODE
-}
+  const kind = kindOf(id);
+  return kind === NodeType.ELEMENT || kind === NodeType.TEXT;
+};
 
-const slotName = (id: number): string => getAttributeValue(id, 'name') ?? ''
+const slotName = (id: number): string => getAttributeValue(id, 'name') ?? '';
 
-const slottableName = (id: number): string => (kindOf(id) === ELEMENT_NODE ? (getAttributeValue(id, 'slot') ?? '') : '')
+const slottableName = (id: number): string =>
+  kindOf(id) === NodeType.ELEMENT ? (getAttributeValue(id, 'slot') ?? '') : '';
 
-function findSlot(slottable: number, openOnly: boolean): number {
-  const parent = parentOf(slottable)
-  if (parent === 0 || kindOf(parent) !== ELEMENT_NODE) {
-    return 0
+const findSlot = (slottable: number, openOnly: boolean): number => {
+  const parent = parentOf(slottable);
+  if (parent === 0 || kindOf(parent) !== NodeType.ELEMENT) {
+    return 0;
   }
-  const shadow = binding.shadowRoot(parent)
+  const shadow = binding.shadowRoot(parent);
   if (shadow === 0) {
-    return 0
+    return 0;
   }
-  const info = shadowInfo(shadow)
+  const info = shadowInfo(shadow);
   if (openOnly && info.closed) {
-    return 0
+    return 0;
   }
   for (let id = following(shadow, shadow); id !== 0; id = following(id, shadow)) {
     if (!isSlot(id)) {
-      continue
+      continue;
     }
     if (info.manual) {
       if (manuallyAssigned(id).includes(slottable)) {
-        return id
+        return id;
       }
     } else if (slotName(id) === slottableName(slottable)) {
-      return id
+      return id;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-function findSlottables(slot: number): number[] {
-  const root = rootOf(slot)
+const findSlottables = (slot: number): number[] => {
+  const root = rootOf(slot);
   if (!isShadowRootId(root)) {
-    return []
+    return [];
   }
-  const host = shadowHost(root)
-  const result: number[] = []
+  const host = shadowHost(root);
+  const result: number[] = [];
   if (shadowInfo(root).manual) {
     for (const slottable of manuallyAssigned(slot)) {
       if (parentOf(slottable) === host) {
-        result.push(slottable)
+        result.push(slottable);
       }
     }
-    return result
+    return result;
   }
   for (const child of childrenOf(host)) {
     if (isSlottable(child) && findSlot(child, false) === slot) {
-      result.push(child)
+      result.push(child);
     }
   }
-  return result
-}
+  return result;
+};
 
-function findFlattened(slot: number): number[] {
-  const result: number[] = []
+const findFlattened = (slot: number): number[] => {
+  const result: number[] = [];
   if (!isShadowRootId(rootOf(slot))) {
-    return result
+    return result;
   }
-  const slottables = findSlottables(slot)
+  const slottables = findSlottables(slot);
   if (slottables.length === 0) {
     for (const child of childrenOf(slot)) {
       if (isSlottable(child)) {
-        slottables.push(child)
+        slottables.push(child);
       }
     }
   }
   for (const node of slottables) {
     if (isSlot(node) && isShadowRootId(rootOf(node))) {
-      result.push(...findFlattened(node))
+      result.push(...findFlattened(node));
     } else {
-      result.push(node)
+      result.push(node);
     }
   }
-  return result
-}
+  return result;
+};
 
 const sameList = (a: number[], b: number[]): boolean =>
-  a.length === b.length && a.every((value, index) => value === b[index])
+  a.length === b.length && a.every((value, index) => value === b[index]);
 
-function signal(slot: number): void {
+const signal = (slot: number): void => {
   if (!signalSlots.includes(slot)) {
-    signalSlots.push(slot)
+    signalSlots.push(slot);
   }
-  queueObserverMicrotask()
-}
+  queueObserverMicrotask();
+};
 
-function assignSlottables(slot: number): void {
-  const slottables = findSlottables(slot)
-  const previous = assignedNodes.get(slot) ?? []
+const assignSlottables = (slot: number): void => {
+  const slottables = findSlottables(slot);
+  const previous = assignedNodes.get(slot) ?? [];
   if (!sameList(previous, slottables)) {
-    signal(slot)
-    binding.setAssignedNodes(slot, slottables)
+    signal(slot);
+    binding.setAssignedNodes(slot, slottables);
   }
   for (const node of previous) {
     if (assignedSlots.get(node) === slot) {
-      assignedSlots.delete(node)
+      assignedSlots.delete(node);
     }
   }
-  assignedNodes.set(slot, slottables)
+  assignedNodes.set(slot, slottables);
   for (const node of slottables) {
-    assignedSlots.set(node, slot)
+    assignedSlots.set(node, slot);
   }
-}
+};
 
-function trackRoot(root: number): void {
-  enableMutationLog()
-  shadowRoots.add(root)
-  dirtyRoots.add(root)
-}
+const trackRoot = (root: number): void => {
+  enableMutationLog();
+  shadowRoots.add(root);
+  dirtyRoots.add(root);
+};
 
-function markRoot(root: number): void {
+const markRoot = (root: number): void => {
   if (shadowRoots.has(root)) {
-    dirtyRoots.add(root)
+    dirtyRoots.add(root);
   }
-}
+};
 
 const containsSlot = (node: number): boolean =>
-  isSlot(node) || (kindOf(node) === ELEMENT_NODE && binding.querySelector(node, 'slot') > 0)
+  isSlot(node) || (kindOf(node) === NodeType.ELEMENT && binding.querySelector(node, 'slot') > 0);
 
-export function slotTreeChanged(node: number, parent: number): void {
+export const slotTreeChanged = (node: number, parent: number): void => {
   if (shadowRoots.size === 0 || parent === 0) {
-    return
+    return;
   }
-  if (kindOf(parent) === ELEMENT_NODE) {
-    markRoot(binding.shadowRoot(parent))
+  if (kindOf(parent) === NodeType.ELEMENT) {
+    markRoot(binding.shadowRoot(parent));
   }
   if (!containsSlot(node)) {
-    return
+    return;
   }
-  const root = rootOf(parent)
+  const root = rootOf(parent);
   if (isShadowRootId(root)) {
-    markRoot(root)
+    markRoot(root);
   }
   for (let id = node; id !== 0; id = following(id, node)) {
     if (assignedNodes.has(id)) {
-      orphanedSlots.add(id)
+      orphanedSlots.add(id);
     }
   }
-}
+};
 
-export function slotAttributeChanged(id: number, localName: string): void {
+export const slotAttributeChanged = (id: number, localName: string): void => {
   if (shadowRoots.size === 0) {
-    return
+    return;
   }
   if (localName === 'slot') {
-    const parent = parentOf(id)
-    if (parent !== 0 && kindOf(parent) === ELEMENT_NODE) {
-      markRoot(binding.shadowRoot(parent))
+    const parent = parentOf(id);
+    if (parent !== 0 && kindOf(parent) === NodeType.ELEMENT) {
+      markRoot(binding.shadowRoot(parent));
     }
   } else if (localName === 'name' && isSlot(id)) {
-    markRoot(rootOf(id))
+    markRoot(rootOf(id));
   }
-}
+};
 
-export function refreshSlots(): void {
+export const refreshSlots = (): void => {
   for (const root of dirtyRoots) {
-    dirtyRoots.delete(root)
+    dirtyRoots.delete(root);
     if (!isShadowRootId(root)) {
-      shadowRoots.delete(root)
-      continue
+      shadowRoots.delete(root);
+      continue;
     }
     for (let id = following(root, root); id !== 0; id = following(id, root)) {
       if (isSlot(id)) {
-        assignSlottables(id)
+        assignSlottables(id);
       }
     }
   }
   for (const slot of orphanedSlots) {
-    orphanedSlots.delete(slot)
-    const nodes = assignedNodes.get(slot)
+    orphanedSlots.delete(slot);
+    const nodes = assignedNodes.get(slot);
     if (nodes === undefined || isShadowRootId(rootOf(slot))) {
-      continue
+      continue;
     }
     if (nodes.length > 0) {
-      signal(slot)
-      binding.setAssignedNodes(slot, [])
+      signal(slot);
+      binding.setAssignedNodes(slot, []);
     }
     for (const node of nodes) {
       if (assignedSlots.get(node) === slot) {
-        assignedSlots.delete(node)
+        assignedSlots.delete(node);
       }
     }
-    assignedNodes.delete(slot)
+    assignedNodes.delete(slot);
   }
-}
+};
 
-export function slotChildrenChanged(parent: number): void {
+export const slotChildrenChanged = (parent: number): void => {
   if (shadowRoots.size > 0 && isSlot(parent) && isShadowRootId(rootOf(parent)) && findSlottables(parent).length === 0) {
-    signal(parent)
+    signal(parent);
   }
-}
+};
 
-export const assignedSlot = (id: number): number => (shadowRoots.size === 0 ? 0 : (assignedSlots.get(id) ?? 0))
+export const assignedSlot = (id: number): number => (shadowRoots.size === 0 ? 0 : (assignedSlots.get(id) ?? 0));
 
-export const takeSignalSlots = (): number[] => signalSlots.splice(0)
+export const takeSignalSlots = (): number[] => signalSlots.splice(0);
 
-export function fireSlotChanges(slots: number[]): void {
+export const fireSlotChanges = (slots: number[]): void => {
   for (const slot of slots) {
-    fire(realmOfNode(slot), wrap(slot)!, 'slotchange', { bubbles: true })
+    fire(realmOfNode(slot), wrap(slot)!, 'slotchange', { bubbles: true });
   }
-}
+};
 
-export const hasShadowRoots = (): boolean => shadowRoots.size > 0
+export const hasShadowRoots = (): boolean => shadowRoots.size > 0;
 
-export const trackShadowRoot = (root: number): void => trackRoot(root)
+export const trackShadowRoot = (root: number): void => trackRoot(root);
 
 const ShadowRoot = {
   get_mode: (_: Realm, self: Platform) => (shadowInfo(idOfSelf(self)).closed ? 'closed' : 'open'),
@@ -300,168 +283,168 @@ const ShadowRoot = {
   get_host: (_: Realm, self: Platform) => wrap(shadowHost(idOfSelf(self))),
   get_innerHTML: (_: Realm, self: Platform) => binding.innerHtml(idOfSelf(self)),
   set_innerHTML(R: Realm, self: Platform, html: string): void {
-    setInnerMarkup(R, idOfSelf(self), html)
+    setInnerMarkup(R, idOfSelf(self), html);
   },
   getHTML: (_: Realm, self: Platform, options: GetHTMLOptions) => getHTML(idOfSelf(self), options),
   get_activeElement: (_: Realm, self: Platform) => hooks.shadowActiveElement(idOfSelf(self)),
   get_referenceTarget: (_: Realm, self: Platform) => binding.shadowReferenceTarget(idOfSelf(self)),
   set_referenceTarget(_: Realm, self: Platform, value: string | null): void {
-    binding.setShadowReferenceTarget(idOfSelf(self), value)
-    bumpAttributeVersion()
+    binding.setShadowReferenceTarget(idOfSelf(self), value);
+    bumpAttributeVersion();
   },
-}
+};
 
-export function resolveReferenceTarget(id: number): number {
-  let element = id
-  while (element !== 0 && kindOf(element) === ELEMENT_NODE) {
-    const root = binding.shadowRoot(element)
-    const target = root === 0 ? null : binding.shadowReferenceTarget(root)
+export const resolveReferenceTarget = (id: number): number => {
+  let element = id;
+  while (element !== 0 && kindOf(element) === NodeType.ELEMENT) {
+    const root = binding.shadowRoot(element);
+    const target = root === 0 ? null : binding.shadowReferenceTarget(root);
     if (target === null) {
-      return element
+      return element;
     }
-    element = target === '' ? 0 : binding.elementById(root, target)
+    element = target === '' ? 0 : binding.elementById(root, target);
   }
-  return element
-}
+  return element;
+};
 
-function attachShadow(R: Realm, self: Platform, init: Record<string, unknown>): object {
-  const host = idOfSelf(self)
+const attachShadow = (R: Realm, self: Platform, init: Record<string, unknown>): object => {
+  const host = idOfSelf(self);
   if (hooks.shadowDisabled(host)) {
-    throw domException(R, 'NotSupportedError', 'This element does not allow a shadow root.')
+    throw domException(R, 'NotSupportedError', 'This element does not allow a shadow root.');
   }
-  const assignRegistry = attachShadowRegistry(R, host, init)
-  const existing = binding.shadowRoot(host)
-  let flags = 0
+  const assignRegistry = attachShadowRegistry(R, host, init);
+  const existing = binding.shadowRoot(host);
+  let flags = 0;
   if (init.mode === 'closed') {
-    flags |= 1
+    flags |= 1;
   }
   if (init.delegatesFocus === true) {
-    flags |= 2
+    flags |= 2;
   }
   if (init.slotAssignment === 'manual') {
-    flags |= 4
+    flags |= 4;
   }
   if (init.clonable === true) {
-    flags |= 8
+    flags |= 8;
   }
   if (init.serializable === true) {
-    flags |= 16
+    flags |= 16;
   }
-  enableMutationLog()
-  const root = check(R, binding.attachShadow(host, flags))
+  enableMutationLog();
+  const root = check(R, binding.attachShadow(host, flags));
   if (root !== existing) {
-    assignRegistry(root)
+    assignRegistry(root);
   }
-  infoCache.delete(root)
-  trackRoot(root)
+  infoCache.delete(root);
+  trackRoot(root);
   if (typeof init.referenceTarget === 'string') {
-    binding.setShadowReferenceTarget(root, init.referenceTarget)
+    binding.setShadowReferenceTarget(root, init.referenceTarget);
   }
-  hooks.afterShadowAttached(R, root)
-  return wrap(root)!
-}
+  hooks.afterShadowAttached(R, root);
+  return wrap(root)!;
+};
 
 export const Element = {
   attachShadow,
   get_shadowRoot(_: Realm, self: Platform): object | null {
-    const root = binding.shadowRoot(idOfSelf(self))
+    const root = binding.shadowRoot(idOfSelf(self));
     if (root === 0 || shadowInfo(root).closed) {
-      return null
+      return null;
     }
-    return wrap(root)
+    return wrap(root);
   },
   get_assignedSlot: (_: Realm, self: Platform) => wrap(assignedSlotForBinding(idOfSelf(self))),
-}
+};
 
 const assignedSlotForBinding = (id: number): number => {
-  refreshSlots()
-  return findSlot(id, true)
-}
+  refreshSlots();
+  return findSlot(id, true);
+};
 
 const HTMLSlotElement = {
   assignedNodes(_: Realm, self: Platform, options: { flatten?: boolean }): object[] {
-    refreshSlots()
-    const id = idOfSelf(self)
-    const nodes = options.flatten ? findFlattened(id) : (assignedNodes.get(id) ?? [])
-    return nodes.map((node) => wrap(node)!)
+    refreshSlots();
+    const id = idOfSelf(self);
+    const nodes = options.flatten ? findFlattened(id) : (assignedNodes.get(id) ?? []);
+    return nodes.map((node) => wrap(node)!);
   },
   assignedElements(_: Realm, self: Platform, options: { flatten?: boolean }): object[] {
-    refreshSlots()
-    const id = idOfSelf(self)
-    const nodes = options.flatten ? findFlattened(id) : (assignedNodes.get(id) ?? [])
-    return nodes.filter((node) => kindOf(node) === ELEMENT_NODE).map((node) => wrap(node)!)
+    refreshSlots();
+    const id = idOfSelf(self);
+    const nodes = options.flatten ? findFlattened(id) : (assignedNodes.get(id) ?? []);
+    return nodes.filter((node) => kindOf(node) === NodeType.ELEMENT).map((node) => wrap(node)!);
   },
   assign(_: Realm, self: Platform, ...nodes: object[]): void {
-    const slot = idOfSelf(self)
-    const ids = nodes.map((node) => nodeId(node))
+    const slot = idOfSelf(self);
+    const ids = nodes.map((node) => nodeId(node));
     for (const [other, list] of manualAssignments) {
-      const kept = list.filter((node) => !ids.includes(node))
+      const kept = list.filter((node) => !ids.includes(node));
       if (other !== slot && kept.length !== list.length) {
-        manualAssignments.set(other, kept)
-        markRoot(rootOf(other))
+        manualAssignments.set(other, kept);
+        markRoot(rootOf(other));
       }
     }
-    manualAssignments.set(slot, [...new Set(ids)])
-    markRoot(rootOf(slot))
-    refreshSlots()
+    manualAssignments.set(slot, [...new Set(ids)]);
+    markRoot(rootOf(slot));
+    refreshSlots();
   },
-}
+};
 
 export const Text = {
   get_assignedSlot: (_: Realm, self: Platform) => wrap(assignedSlotForBinding(idOfSelf(self))),
-}
+};
 
-export const shadowImplementations = { ShadowRoot, HTMLSlotElement }
+export const shadowImplementations = { ShadowRoot, HTMLSlotElement };
 
-function addParsedShadowRoots(root: number): void {
+const addParsedShadowRoots = (root: number): void => {
   for (let id = root; id !== 0; id = following(id, root)) {
-    if (kindOf(id) === ELEMENT_NODE) {
-      const shadow = binding.shadowRoot(id)
+    if (kindOf(id) === NodeType.ELEMENT) {
+      const shadow = binding.shadowRoot(id);
       if (shadow !== 0) {
-        if ((read(shadow, KIND) & NULL_REGISTRY) !== 0) {
-          useRegistries()
+        if ((read(shadow, NodeField.KIND) & NodeFlag.NULL_REGISTRY) !== 0) {
+          useRegistries();
         }
         if (!shadowRoots.has(shadow)) {
-          trackRoot(shadow)
+          trackRoot(shadow);
         }
-        addParsedShadowRoots(shadow)
+        addParsedShadowRoots(shadow);
       }
     }
   }
-}
+};
 
-export function registerParsedShadowRoots(root: number): void {
-  const known = shadowRoots.size
-  addParsedShadowRoots(root)
+export const registerParsedShadowRoots = (root: number): void => {
+  const known = shadowRoots.size;
+  addParsedShadowRoots(root);
   if (shadowRoots.size !== known) {
-    refreshSlots()
+    refreshSlots();
   }
-}
+};
 
-export { findSlottables, isSlot, retarget, shadowHost }
-
-export function forgetShadowNodes(ids: Uint32Array): void {
+export const forgetShadowNodes = (ids: Uint32Array): void => {
   if (shadowRoots.size === 0 && assignedNodes.size === 0 && manualAssignments.size === 0) {
-    return
+    return;
   }
   for (const id of ids) {
-    shadowRoots.delete(id)
-    dirtyRoots.delete(id)
-    orphanedSlots.delete(id)
-    infoCache.delete(id)
-    assignedSlots.delete(id)
-    assignedNodes.delete(id)
-    manualAssignments.delete(id)
+    shadowRoots.delete(id);
+    dirtyRoots.delete(id);
+    orphanedSlots.delete(id);
+    infoCache.delete(id);
+    assignedSlots.delete(id);
+    assignedNodes.delete(id);
+    manualAssignments.delete(id);
   }
   if (manualAssignments.size > 0) {
-    const freed = new Set(ids)
+    const freed = new Set(ids);
     for (const [slot, nodes] of manualAssignments) {
       if (nodes.some((node) => freed.has(node))) {
         manualAssignments.set(
           slot,
           nodes.filter((node) => !freed.has(node)),
-        )
+        );
       }
     }
   }
-}
+};
+
+export { findSlottables, isSlot, retarget, shadowHost };

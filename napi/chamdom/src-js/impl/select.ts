@@ -1,13 +1,12 @@
-import { IFACE } from '../generated/ids.ts'
-import { domException } from '../errors.ts'
-import { binding, CONNECTED, ELEMENT_NODE, elementLocalName, KIND, namespaceOf, read, TEXT_NODE } from '../native.ts'
-import type { Realm } from '../realm.ts'
-import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap.ts'
-import { createCollection } from './collections.ts'
-import { getAttributeValue } from './element.ts'
-import { fire } from './events.ts'
-import { mutations } from './mutations.ts'
-import { enableMutationLog } from './observers.ts'
+import { IFACE } from '../generated/ids';
+import { domException } from '../errors';
+import { NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import { nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { createCollection } from './collections';
+import { getAttributeValue } from './element';
+import { fire } from './events';
+import { mutations } from './mutations';
+import { enableMutationLog } from './observers';
 import {
   bumpAttributeVersion,
   childrenOf,
@@ -17,455 +16,456 @@ import {
   isInclusiveAncestor,
   kindOf,
   parentOf,
-} from './tree.ts'
-import { controlState, isDisabled, isHTML, peekState } from './forms.ts'
+} from './tree';
+import { controlState, isDisabled, isHTML, peekState } from './forms';
+import type { Realm } from '../types/realm';
 
-export function optionsOf(select: number): number[] {
-  const options: number[] = []
-  let node = following(select, select)
+export const optionsOf = (select: number): number[] => {
+  const options: number[] = [];
+  let node = following(select, select);
   while (node !== 0) {
     if (isHTML(node, 'option')) {
-      options.push(node)
+      options.push(node);
     }
     const skip =
       isHTML(node, 'select', 'hr', 'option', 'datalist', 'selectedcontent') ||
-      (isHTML(node, 'optgroup') && optgroupBetween(node, select))
-    node = skip ? followingSkippingChildren(node, select) : following(node, select)
+      (isHTML(node, 'optgroup') && optgroupBetween(node, select));
+    node = skip ? followingSkippingChildren(node, select) : following(node, select);
   }
-  return options
-}
+  return options;
+};
 
-export function optgroupBetween(node: number, select: number): boolean {
+export const optgroupBetween = (node: number, select: number): boolean => {
   for (let ancestor = parentOf(node); ancestor !== select && ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'optgroup')) {
-      return true
+      return true;
     }
   }
-  return false
-}
+  return false;
+};
 
-export function selectOf(option: number, optgroups = 0): number {
+export const selectOf = (option: number, optgroups = 0): number => {
   for (let ancestor = parentOf(option); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'select')) {
-      return ancestor
+      return ancestor;
     }
     if (isHTML(ancestor, 'hr', 'option', 'datalist') || (isHTML(ancestor, 'optgroup') && ++optgroups > 1)) {
-      return 0
+      return 0;
     }
   }
-  return 0
-}
+  return 0;
+};
 
-export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null
+export const isMultiple = (select: number): boolean => getAttributeValue(select, 'multiple') !== null;
 
 export const displaySize = (select: number): number => {
-  const size = getAttributeValue(select, 'size')
-  const parsed = size === null ? Number.NaN : Number.parseInt(size, 10)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1
-}
+  const size = getAttributeValue(select, 'size');
+  const parsed = size === null ? Number.NaN : Number.parseInt(size, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : isMultiple(select) ? 4 : 1;
+};
 
-export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1
+export const rendersAsDropDown = (select: number): boolean => !isMultiple(select) && displaySize(select) === 1;
 
-export function setSelected(option: number, selected: boolean): void {
+export const setSelected = (option: number, selected: boolean): void => {
   if (selected) {
-    enableMutationLog()
+    enableMutationLog();
   }
-  const state = controlState(option)
+  const state = controlState(option);
   if (state.selected !== selected || !state.selectedSet) {
-    bumpAttributeVersion()
+    bumpAttributeVersion();
   }
-  state.selected = selected
-  state.selectedSet = true
-}
+  state.selected = selected;
+  state.selectedSet = true;
+};
 
 export const optionSelected = (option: number): boolean => {
-  const state = peekState(option)
-  return state !== undefined && state.selectedSet ? state.selected : getAttributeValue(option, 'selected') !== null
-}
+  const state = peekState(option);
+  return state !== undefined && state.selectedSet ? state.selected : getAttributeValue(option, 'selected') !== null;
+};
 
 const selectednessKey = (select: number, options: number[]): string =>
-  `${isMultiple(select)} ${displaySize(select)} ${options.map((option) => (isDisabled(option) ? -option : option))}`
+  `${isMultiple(select)} ${displaySize(select)} ${options.map((option) => (isDisabled(option) ? -option : option)).join(',')}`;
 
-export function runSelectedness(select: number): void {
-  const options = optionsOf(select)
-  controlState(select).settled = selectednessKey(select, options)
+export const runSelectedness = (select: number): void => {
+  const options = optionsOf(select);
+  controlState(select).settled = selectednessKey(select, options);
   if (isMultiple(select)) {
-    return
+    return;
   }
-  const selected = options.filter(optionSelected)
+  const selected = options.filter(optionSelected);
   if (selected.length === 0 && displaySize(select) === 1) {
-    const first = options.find((option) => !isDisabled(option))
+    const first = options.find((option) => !isDisabled(option));
     if (first !== undefined) {
       for (const option of options) {
-        setSelected(option, option === first)
+        setSelected(option, option === first);
       }
     }
   } else if (selected.length > 1) {
-    const last = selected[selected.length - 1]
+    const last = selected[selected.length - 1];
     for (const option of options) {
-      setSelected(option, option === last)
+      setSelected(option, option === last);
     }
   }
-}
+};
 
-export function settleSelectedness(select: number): void {
+export const settleSelectedness = (select: number): void => {
   if (peekState(select)?.settled !== selectednessKey(select, optionsOf(select))) {
-    runSelectedness(select)
+    runSelectedness(select);
   }
-}
+};
 
 export const isOptionSelected = (option: number): boolean => {
-  const select = selectOf(option)
+  const select = selectOf(option);
   if (select !== 0) {
-    settleSelectedness(select)
+    settleSelectedness(select);
   }
-  return optionSelected(option)
-}
+  return optionSelected(option);
+};
 
-export function selectOption(select: number, target: number): void {
-  settleSelectedness(select)
+export const selectOption = (select: number, target: number): void => {
+  settleSelectedness(select);
   for (const option of optionsOf(select)) {
     if (option === target) {
-      setSelected(option, true)
-      controlState(option).dirtySelected = true
+      setSelected(option, true);
+      controlState(option).dirtySelected = true;
     } else if (!isMultiple(select)) {
-      setSelected(option, false)
+      setSelected(option, false);
     }
   }
-}
+};
 
-export function optionText(id: number): string {
-  let text = ''
+export const optionText = (id: number): string => {
+  let text = '';
   for (let node = following(id, id); node !== 0; node = following(node, id)) {
-    if (kindOf(node) === TEXT_NODE) {
-      let ancestor = parentOf(node)
-      let skip = false
+    if (kindOf(node) === NodeType.TEXT) {
+      let ancestor = parentOf(node);
+      let skip = false;
       while (ancestor !== id && ancestor !== 0) {
         if (isHTML(ancestor, 'script') || (namespaceOf(ancestor) === 2 && elementLocalName(ancestor) === 'script')) {
-          skip = true
-          break
+          skip = true;
+          break;
         }
-        ancestor = parentOf(ancestor)
+        ancestor = parentOf(ancestor);
       }
       if (!skip) {
-        text += binding.data(node)
+        text += binding.data(node);
       }
     }
   }
-  return text.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '')
-}
+  return text.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
+};
 
-export const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? optionText(id)
+export const optionValue = (id: number): string => getAttributeValue(id, 'value') ?? optionText(id);
 
-export function selectValue(select: number): string {
-  const option = optionsOf(select).find(isOptionSelected)
-  return option === undefined ? '' : optionValue(option)
-}
+export const selectValue = (select: number): string => {
+  const option = optionsOf(select).find(isOptionSelected);
+  return option === undefined ? '' : optionValue(option);
+};
 
-export function selectedOptionOf(select: number): number {
-  return optionsOf(select).find(isOptionSelected) ?? 0
-}
+export const selectedOptionOf = (select: number): number => {
+  return optionsOf(select).find(isOptionSelected) ?? 0;
+};
 
-export function selectedIndex(select: number): number {
-  return optionsOf(select).findIndex(isOptionSelected)
-}
+export const selectedIndex = (select: number): number => {
+  return optionsOf(select).findIndex(isOptionSelected);
+};
 
-function selectedContentSelect(id: number): number {
-  let select = 0
+const selectedContentSelect = (id: number): number => {
+  let select = 0;
   for (let ancestor = parentOf(id); ancestor !== 0; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'option', 'selectedcontent') || (select !== 0 && isHTML(ancestor, 'select'))) {
-      return 0
+      return 0;
     }
     if (isHTML(ancestor, 'select')) {
-      select = ancestor
+      select = ancestor;
     }
   }
-  return select
-}
+  return select;
+};
 
-function updateSelectedContent(R: Realm, select: number, selectedContent: number): void {
-  pendingSelectedContents.delete(selectedContent)
-  const option = optionsOf(select).find(isOptionSelected)
+const updateSelectedContent = (R: Realm, select: number, selectedContent: number): void => {
+  pendingSelectedContents.delete(selectedContent);
+  const option = optionsOf(select).find(isOptionSelected);
   if (option === undefined) {
-    mutations.replaceAll(R, 0, selectedContent)
-    return
+    mutations.replaceAll(R, 0, selectedContent);
+    return;
   }
-  const fragment = binding.createDocumentFragment(ownerDocumentOf(option))
+  const fragment = binding.createDocumentFragment(ownerDocumentOf(option));
   for (const child of childrenOf(option)) {
-    mutations.append(R, mutations.clone(R, child, true), fragment)
+    mutations.append(R, mutations.clone(R, child, true), fragment);
   }
-  mutations.replaceAll(R, fragment, selectedContent)
-}
+  mutations.replaceAll(R, fragment, selectedContent);
+};
 
 const selectedContentsOf = (select: number): number[] =>
   Array.from(binding.querySelectorAll(select, 'selectedcontent') ?? []).filter(
     (id) => isHTML(id, 'selectedcontent') && selectedContentSelect(id) === select,
-  )
+  );
 
-export function updateSelectedContents(R: Realm, select: number): void {
-  pendingSelects.delete(select)
+export const updateSelectedContents = (R: Realm, select: number): void => {
+  pendingSelects.delete(select);
   if (isMultiple(select)) {
-    return
+    return;
   }
   for (const selectedContent of selectedContentsOf(select)) {
-    updateSelectedContent(R, select, selectedContent)
+    updateSelectedContent(R, select, selectedContent);
   }
-}
+};
 
-const selectedOptions = (select: number): string => optionsOf(select).filter(optionSelected).join()
+const selectedOptions = (select: number): string => optionsOf(select).filter(optionSelected).join();
 
-function selectionChanged(select: number): boolean {
-  const before = selectedOptions(select)
-  runSelectedness(select)
-  return selectedOptions(select) !== before
-}
+const selectionChanged = (select: number): boolean => {
+  const before = selectedOptions(select);
+  runSelectedness(select);
+  return selectedOptions(select) !== before;
+};
 
-export function resetSelectedness(R: Realm, select: number, changed: boolean, mutate: () => void): void {
-  const before = selectedOptions(select)
-  mutate()
-  runSelectedness(select)
+export const resetSelectedness = (R: Realm, select: number, changed: boolean, mutate: () => void): void => {
+  const before = selectedOptions(select);
+  mutate();
+  runSelectedness(select);
   if (changed || selectedOptions(select) !== before) {
-    updateSelectedContents(R, select)
+    updateSelectedContents(R, select);
   }
-}
+};
 
-export function stepSelect(R: Realm, select: number, forward: boolean): void {
+export const stepSelect = (R: Realm, select: number, forward: boolean): void => {
   if (!isHTML(select, 'select') || isMultiple(select) || isDisabled(select)) {
-    return
+    return;
   }
-  const options = optionsOf(select).filter((option) => !isDisabled(option))
-  const index = options.findIndex(isOptionSelected)
-  const next = index === -1 ? options[forward ? 0 : options.length - 1] : options[index + (forward ? 1 : -1)]
+  const options = optionsOf(select).filter((option) => !isDisabled(option));
+  const index = options.findIndex(isOptionSelected);
+  const next = index === -1 ? options[forward ? 0 : options.length - 1] : options[index + (forward ? 1 : -1)];
   if (next === undefined) {
-    return
+    return;
   }
-  selectOption(select, next)
-  updateSelectedContents(R, select)
-  fire(R, wrap(select)!, 'input', { bubbles: true, composed: true })
-  fire(R, wrap(select)!, 'change', { bubbles: true })
-}
+  selectOption(select, next);
+  updateSelectedContents(R, select);
+  fire(R, wrap(select)!, 'input', { bubbles: true, composed: true });
+  fire(R, wrap(select)!, 'change', { bubbles: true });
+};
 
-const pendingSelects = new Set<number>()
+const pendingSelects = new Set<number>();
 
-const pendingSelectedContents = new Set<number>()
+const pendingSelectedContents = new Set<number>();
 
-const insertedRoots: number[] = []
+const insertedRoots: number[] = [];
 
-function queueSelectUpdate(select: number): void {
+const queueSelectUpdate = (select: number): void => {
   if (pendingSelects.has(select)) {
-    return
+    return;
   }
-  pendingSelects.add(select)
+  pendingSelects.add(select);
   queueMicrotask(() => {
     if (pendingSelects.has(select)) {
-      updateSelectedContents(realmOfNode(select), select)
+      updateSelectedContents(realmOfNode(select), select);
     }
-  })
-}
+  });
+};
 
-export function selectedContentInserted(node: number): void {
-  if (kindOf(node) === ELEMENT_NODE && (firstChildOf(node) !== 0 || isHTML(node, 'option', 'selectedcontent'))) {
-    insertedRoots.push(node)
+export const selectedContentInserted = (node: number): void => {
+  if (kindOf(node) === NodeType.ELEMENT && (firstChildOf(node) !== 0 || isHTML(node, 'option', 'selectedcontent'))) {
+    insertedRoots.push(node);
   }
-}
+};
 
-export function selectedContentConnected(id: number): void {
-  enableMutationLog()
-  insertedRoots.push(id)
-}
+export const selectedContentConnected = (id: number): void => {
+  enableMutationLog();
+  insertedRoots.push(id);
+};
 
 const optionsAndSelectedContents = (root: number): number[] => [
   ...(isHTML(root, 'option', 'selectedcontent') ? [root] : []),
   ...(firstChildOf(root) === 0 ? [] : (binding.querySelectorAll(root, 'option, selectedcontent') ?? [])),
-]
+];
 
-export function selectedContentRemoved(node: number, parent: number): void {
-  if (kindOf(node) !== ELEMENT_NODE) {
-    return
+export const selectedContentRemoved = (node: number, parent: number): void => {
+  if (kindOf(node) !== NodeType.ELEMENT) {
+    return;
   }
-  const select = isHTML(parent, 'select') ? parent : selectOf(parent)
+  const select = isHTML(parent, 'select') ? parent : selectOf(parent);
   if (select === 0) {
-    return
+    return;
   }
-  const removed = optionsAndSelectedContents(node).filter((id) => isHTML(id, 'option'))
+  const removed = optionsAndSelectedContents(node).filter((id) => isHTML(id, 'option'));
   if (removed.length > 0 && (removed.some(optionSelected) || selectionChanged(select))) {
-    queueSelectUpdate(select)
+    queueSelectUpdate(select);
   }
-}
+};
 
-export function selectedContentMoved(node: number): void {
-  if (kindOf(node) !== ELEMENT_NODE) {
-    return
+export const selectedContentMoved = (node: number): void => {
+  if (kindOf(node) !== NodeType.ELEMENT) {
+    return;
   }
   for (const id of optionsAndSelectedContents(node)) {
     if (isHTML(id, 'option')) {
-      const select = selectOf(id)
+      const select = selectOf(id);
       if (select !== 0 && !isInclusiveAncestor(node, select)) {
         if (!isMultiple(select) && optionSelected(id)) {
           for (const other of optionsOf(select)) {
             if (other !== id && optionSelected(other)) {
-              setSelected(other, false)
+              setSelected(other, false);
             }
           }
-          runSelectedness(select)
-          queueSelectUpdate(select)
+          runSelectedness(select);
+          queueSelectUpdate(select);
         } else if (optionSelected(id) || selectionChanged(select)) {
-          queueSelectUpdate(select)
+          queueSelectUpdate(select);
         }
       }
-      continue
+      continue;
     }
-    const select = selectedContentSelect(id)
+    const select = selectedContentSelect(id);
     if (select === 0 || isMultiple(select) || isInclusiveAncestor(node, select) || pendingSelectedContents.has(id)) {
-      continue
+      continue;
     }
-    pendingSelectedContents.add(id)
+    pendingSelectedContents.add(id);
     queueMicrotask(() => {
-      const current = selectedContentSelect(id)
+      const current = selectedContentSelect(id);
       if (pendingSelectedContents.delete(id) && current !== 0 && !isMultiple(current)) {
-        updateSelectedContent(realmOfNode(id), current, id)
+        updateSelectedContent(realmOfNode(id), current, id);
       }
-    })
+    });
   }
-}
+};
 
-export function flushSelectedContent(R: Realm): void {
+export const flushSelectedContent = (R: Realm): void => {
   if (insertedRoots.length === 0) {
-    return
+    return;
   }
-  const roots = insertedRoots.splice(0)
-  const seen = new Set<number>()
+  const roots = insertedRoots.splice(0);
+  const seen = new Set<number>();
   const batches = roots.map((root) =>
     optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
-  )
-  const changed = new Map<number, boolean>()
-  const winners = new Map<number, number>()
+  );
+  const changed = new Map<number, boolean>();
+  const winners = new Map<number, number>();
   for (const option of batches.flat()) {
-    const select = isHTML(option, 'option') ? selectOf(option) : 0
+    const select = isHTML(option, 'option') ? selectOf(option) : 0;
     if (select !== 0 && !isMultiple(select) && optionSelected(option)) {
-      winners.set(select, option)
+      winners.set(select, option);
     }
   }
   for (const [select, winner] of winners) {
     for (const other of optionsOf(select)) {
       if (other !== winner && optionSelected(other)) {
-        setSelected(other, false)
-        changed.set(select, true)
+        setSelected(other, false);
+        changed.set(select, true);
       }
     }
   }
   roots.forEach((root, index) => {
-    const later = roots.slice(index + 1)
+    const later = roots.slice(index + 1);
     for (const option of batches[index]) {
-      const select = isHTML(option, 'option') ? selectOf(option) : 0
+      const select = isHTML(option, 'option') ? selectOf(option) : 0;
       if (select === 0 || isInclusiveAncestor(root, select)) {
-        continue
+        continue;
       }
       if (!changed.has(select)) {
-        changed.set(select, selectionChanged(select))
+        changed.set(select, selectionChanged(select));
       }
-      const present = selectedContentsOf(select).some((id) => !later.some((other) => isInclusiveAncestor(other, id)))
+      const present = selectedContentsOf(select).some((id) => !later.some((other) => isInclusiveAncestor(other, id)));
       if (present && (changed.get(select) || isOptionSelected(option))) {
-        queueSelectUpdate(select)
+        queueSelectUpdate(select);
       }
     }
-  })
+  });
   for (const id of batches.flat()) {
-    if ((read(id, KIND) & CONNECTED) === 0) {
-      continue
+    if ((read(id, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
+      continue;
     }
     if (isHTML(id, 'option')) {
-      const select = selectOf(id)
+      const select = selectOf(id);
       if (select !== 0 && pendingSelects.has(select)) {
-        updateSelectedContents(R, select)
+        updateSelectedContents(R, select);
       }
-      continue
+      continue;
     }
-    const select = selectedContentSelect(id)
+    const select = selectedContentSelect(id);
     if (select !== 0 && !isMultiple(select) && !pendingSelects.has(select)) {
-      updateSelectedContent(R, select, id)
+      updateSelectedContent(R, select, id);
     }
   }
-}
+};
 
-function isListedOption(id: number, select: number): boolean {
+const isListedOption = (id: number, select: number): boolean => {
   if (!isHTML(id, 'option') || selectOf(id) !== select) {
-    return false
+    return false;
   }
   for (let ancestor = parentOf(id); ancestor !== select; ancestor = parentOf(ancestor)) {
     if (isHTML(ancestor, 'selectedcontent')) {
-      return false
+      return false;
     }
   }
-  return true
-}
+  return true;
+};
 
-export function optionsCollection(R: Realm, select: number): object {
+export const optionsCollection = (R: Realm, select: number): object => {
   return createCollection(R, select, (id) => isListedOption(id, select), {
     iface: IFACE.HTMLOptionsCollection,
-  })
-}
+  });
+};
 
-export function selectedOptionsCollection(R: Realm, select: number): object {
+export const selectedOptionsCollection = (R: Realm, select: number): object => {
   return createCollection(R, select, (id) => isListedOption(id, select) && isOptionSelected(id), {
     attributeSensitive: true,
-  })
-}
+  });
+};
 
-export function addOption(R: Realm, select: number, element: object, before: object | number | null): void {
-  const id = nodeId(element)
+export const addOption = (R: Realm, select: number, element: object, before: object | number | null): void => {
+  const id = nodeId(element);
   if (isInclusiveAncestor(id, select)) {
-    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the select element.')
+    throw domException(R, 'HierarchyRequestError', 'The element is an ancestor of the select element.');
   }
-  let reference = 0
+  let reference = 0;
   if (typeof before === 'number') {
-    reference = optionsOf(select)[before] ?? 0
+    reference = optionsOf(select)[before] ?? 0;
   } else if (before !== null) {
-    reference = nodeId(before)
+    reference = nodeId(before);
   }
   if (reference !== 0 && !isInclusiveAncestor(select, reference)) {
-    throw domException(R, 'NotFoundError', 'The reference element is not a descendant of the select element.')
+    throw domException(R, 'NotFoundError', 'The reference element is not a descendant of the select element.');
   }
   if (reference === id) {
-    return
+    return;
   }
-  const parent = reference === 0 ? select : parentOf(reference)
-  mutations.preInsert(R, id, parent, reference)
-  runSelectedness(select)
-}
+  const parent = reference === 0 ? select : parentOf(reference);
+  mutations.preInsert(R, id, parent, reference);
+  runSelectedness(select);
+};
 
-export function setLength(R: Realm, select: number, length: number): void {
-  const options = optionsOf(select)
+export const setLength = (R: Realm, select: number, length: number): void => {
+  const options = optionsOf(select);
   if (length > 100000) {
-    return
+    return;
   }
   if (length > options.length) {
-    const document = ownerDocumentOf(select)
+    const document = ownerDocumentOf(select);
     for (let i = options.length; i < length; i++) {
-      mutations.append(R, binding.createElement(document, 'option'), select)
+      mutations.append(R, binding.createElement(document, 'option'), select);
     }
   } else {
     for (const option of options.slice(length)) {
-      mutations.remove(R, option)
+      mutations.remove(R, option);
     }
   }
-  runSelectedness(select)
-}
+  runSelectedness(select);
+};
 
-export function setOptionAt(R: Realm, select: number, index: number, option: object | null): void {
-  const options = optionsOf(select)
+export const setOptionAt = (R: Realm, select: number, index: number, option: object | null): void => {
+  const options = optionsOf(select);
   if (option === null) {
     if (options[index] !== undefined) {
-      mutations.remove(R, options[index])
+      mutations.remove(R, options[index]);
     }
-    return
+    return;
   }
-  const id = nodeId(option)
+  const id = nodeId(option);
   if (index >= options.length) {
-    setLength(R, select, index)
-    mutations.append(R, id, select)
+    setLength(R, select, index);
+    mutations.append(R, id, select);
   } else {
-    mutations.replace(R, options[index], id, parentOf(options[index]))
+    mutations.replace(R, options[index], id, parentOf(options[index]));
   }
-  runSelectedness(select)
-}
+  runSelectedness(select);
+};

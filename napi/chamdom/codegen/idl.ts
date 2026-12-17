@@ -1,9 +1,13 @@
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 
-import { parse } from 'webidl2'
-import type * as W from 'webidl2'
+import { parse } from 'webidl2';
+import type * as W from 'webidl2';
+
+import type { Interface, Member, Model } from './types';
+
+export type { Interface, Member, Model } from './types';
 
 export const SPECS = [
   'webidl',
@@ -53,7 +57,7 @@ export const SPECS = [
   'observable',
   'orientation-event',
   'webvtt',
-]
+];
 
 const streamingMethods = (positions: string[]): string =>
   positions
@@ -61,13 +65,13 @@ const streamingMethods = (positions: string[]): string =>
       `[CEReactions] WritableStream stream${position}HTML(optional SetHTMLOptions options = {});`,
       `[CEReactions] WritableStream stream${position}HTMLUnsafe(optional SetHTMLUnsafeOptions options = {});`,
     ])
-    .join('\n')
+    .join('\n');
 
 const STREAMING_METHODS = `
 partial interface Element { ${streamingMethods(['', 'Append', 'Prepend'])} };
 partial interface ShadowRoot { ${streamingMethods(['', 'Append', 'Prepend'])} };
 partial interface mixin NonDocumentTypeChildNode { ${streamingMethods(['Before', 'After', 'ReplaceWith'])} };
-`
+`;
 
 const CANVAS_TEXT = `
 dictionary TextClusterOptions {
@@ -109,7 +113,7 @@ partial interface mixin CanvasText {
   undefined fillTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
   undefined strokeTextCluster(TextCluster textCluster, double x, double y, optional TextClusterOptions options = {});
 };
-`
+`;
 
 const TYPED_OM = new Set([
   'CSSStyleValue',
@@ -122,7 +126,7 @@ const TYPED_OM = new Set([
   'CSSStyleRule',
   'ElementCSSInlineStyle',
   'CSS',
-])
+]);
 const HTML_IN_CANVAS = `
 dictionary UpdateElementGeometryOptions {
   boolean preserveHitTestOrder = false;
@@ -180,70 +184,47 @@ interface ElementGeometryUpdateEvent : Event {
 dictionary ElementGeometryUpdateEventInit : EventInit {
   sequence<Element> elements = [];
 };
-`
-
-export type Member = W.IDLInterfaceMemberType | W.IDLInterfaceMixinMemberType
-
-export interface Interface {
-  name: string
-  inheritance: string | null
-  extAttrs: W.ExtendedAttribute[]
-  members: Member[]
-  index: number
-  end: number
-  children: Interface[]
-}
-
-export interface Model {
-  interfaces: Map<string, Interface>
-  order: Interface[]
-  dictionaries: Map<string, { inheritance: string | null; members: W.FieldType[] }>
-  enums: Map<string, string[]>
-  typedefs: Map<string, W.IDLTypeDescription>
-  callbacks: Map<string, W.CallbackType>
-  callbackInterfaces: Map<string, W.CallbackInterfaceType>
-  namespaces: Map<string, Member[]>
-}
+`;
 
 export const extAttr = (node: { extAttrs: W.ExtendedAttribute[] }, name: string): W.ExtendedAttribute | undefined =>
-  node.extAttrs.find((attribute) => attribute.name === name)
+  node.extAttrs.find((attribute) => attribute.name === name);
 
 const exposedOnWindow = (node: { extAttrs: W.ExtendedAttribute[] }, fallback: boolean): boolean => {
-  const exposed = extAttr(node, 'Exposed')
+  const exposed = extAttr(node, 'Exposed');
   if (exposed === undefined) {
-    return fallback
+    return fallback;
   }
-  const rhs = exposed.rhs
+  const rhs = exposed.rhs;
   if (rhs === null) {
-    return fallback
+    return fallback;
   }
-  if (rhs.type === '*') {
-    return true
+  if (String(rhs.type) === '*') {
+    return true;
   }
   if (rhs.type === 'identifier') {
-    return rhs.value === 'Window'
+    return rhs.value === 'Window';
   }
   if (rhs.type === 'identifier-list') {
-    return rhs.value.some((item) => item.value === 'Window')
+    return rhs.value.some((item) => item.value === 'Window');
   }
-  return fallback
-}
+  return fallback;
+};
 
-export function load(): Model {
-  const require = createRequire(import.meta.url)
-  const folder = dirname(require.resolve('@webref/idl/package.json'))
-  const roots = SPECS.flatMap((spec) => parse(readFileSync(join(folder, `${spec}.idl`), 'utf8')))
+export const load = (): Model => {
+  const require = createRequire(import.meta.url);
+  const folder = dirname(require.resolve('@webref/idl/package.json'));
+  const roots = SPECS.flatMap((spec) => parse(readFileSync(join(folder, `${spec}.idl`), 'utf8')));
   for (const root of roots) {
     if (root.type === 'dictionary' && root.name === 'ViewTimelineOptions') {
-      root.members = root.members.filter((member) => member.name !== 'inset')
+      root.members = root.members.filter((member) => member.name !== 'inset');
     }
   }
-  roots.push(...parse('partial dictionary ViewTimelineOptions { any inset = "auto"; };'))
+  roots.push(...parse('partial dictionary ViewTimelineOptions { any inset = "auto"; };'));
   const fetchTypedefs = parse(readFileSync(join(folder, 'fetch.idl'), 'utf8')).filter(
     (root) => root.type === 'typedef' && root.name === 'XMLHttpRequestBodyInit',
-  )
-  roots.push(...fetchTypedefs)
-  roots.push(...parse('typedef DOMString CSSOMString;'))
+  );
+  roots.push(...fetchTypedefs);
+  roots.push(...parse('typedef DOMString CSSOMString;'));
   roots.push(
     ...parse(`
       typedef (double or CSSNumericValue) CSSNumberish;
@@ -274,7 +255,7 @@ export function load(): Model {
       };
       dictionary AnimationPlaybackEventInit : EventInit { CSSNumberish? currentTime = null; CSSNumberish? timelineTime = null; };
     `),
-  )
+  );
   roots.push(
     ...parse(`
       partial interface ShadowRoot { attribute DOMString? referenceTarget; };
@@ -340,37 +321,37 @@ export function load(): Model {
       partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
       partial interface HTMLMediaElement { [SameObject, PutForwards=value] readonly attribute DOMTokenList controlsList; };
     `),
-  )
-  roots.push(...parse(CANVAS_TEXT))
-  roots.push(...parse(HTML_IN_CANVAS))
-  roots.push(...parse(STREAMING_METHODS))
+  );
+  roots.push(...parse(CANVAS_TEXT));
+  roots.push(...parse(HTML_IN_CANVAS));
+  roots.push(...parse(STREAMING_METHODS));
   for (const root of parse(readFileSync(join(folder, 'css-typed-om.idl'), 'utf8'))) {
     if (!('name' in root) || root.type === 'typedef' || root.type === 'enum' || root.type === 'dictionary') {
-      continue
+      continue;
     }
     if (TYPED_OM.has(root.name)) {
       if (root.name === 'CSSNumericValue' && root.type === 'interface') {
-        root.members = root.members.filter((member) => member.type === 'operation' && member.special === 'static')
+        root.members = root.members.filter((member) => member.type === 'operation' && member.special === 'static');
       }
-      roots.push(root)
+      roots.push(root);
     }
   }
-  const interfaces = new Map<string, Interface>()
-  const mixins = new Map<string, Member[]>()
-  const includes: W.IncludesType[] = []
-  const dictionaries = new Map<string, { inheritance: string | null; members: W.FieldType[] }>()
-  const enums = new Map<string, string[]>()
-  const typedefs = new Map<string, W.IDLTypeDescription>()
-  const callbacks = new Map<string, W.CallbackType>()
-  const callbackInterfaces = new Map<string, W.CallbackInterfaceType>()
-  const pending: W.InterfaceType[] = []
-  const namespaces = new Map<string, Member[]>()
+  const interfaces = new Map<string, Interface>();
+  const mixins = new Map<string, Member[]>();
+  const includes: W.IncludesType[] = [];
+  const dictionaries = new Map<string, { inheritance: string | null; members: W.FieldType[] }>();
+  const enums = new Map<string, string[]>();
+  const typedefs = new Map<string, W.IDLTypeDescription>();
+  const callbacks = new Map<string, W.CallbackType>();
+  const callbackInterfaces = new Map<string, W.CallbackInterfaceType>();
+  const pending: W.InterfaceType[] = [];
+  const namespaces = new Map<string, Member[]>();
 
   for (const root of roots) {
     switch (root.type) {
       case 'interface':
         if (root.partial) {
-          pending.push(root)
+          pending.push(root);
         } else if (exposedOnWindow(root, false)) {
           interfaces.set(root.name, {
             name: root.name,
@@ -380,97 +361,97 @@ export function load(): Model {
             index: -1,
             end: -1,
             children: [],
-          })
+          });
         }
-        break
+        break;
       case 'interface mixin':
         if (exposedOnWindow(root, true)) {
-          const members = root.members.filter((member) => exposedOnWindow(member, true))
-          mixins.set(root.name, [...(mixins.get(root.name) ?? []), ...members])
+          const members = root.members.filter((member) => exposedOnWindow(member, true));
+          mixins.set(root.name, [...(mixins.get(root.name) ?? []), ...members]);
         }
-        break
+        break;
       case 'includes':
-        includes.push(root)
-        break
+        includes.push(root);
+        break;
       case 'dictionary': {
-        const existing = dictionaries.get(root.name)
+        const existing = dictionaries.get(root.name);
         if (existing === undefined) {
-          dictionaries.set(root.name, { inheritance: root.inheritance, members: [...root.members] })
+          dictionaries.set(root.name, { inheritance: root.inheritance, members: [...root.members] });
         } else {
-          existing.members.push(...root.members)
-          existing.inheritance ??= root.inheritance
+          existing.members.push(...root.members);
+          existing.inheritance ??= root.inheritance;
         }
-        break
+        break;
       }
       case 'enum':
         enums.set(
           root.name,
           root.values.map((value) => value.value),
-        )
-        break
+        );
+        break;
       case 'typedef':
-        typedefs.set(root.name, root.idlType)
-        break
+        typedefs.set(root.name, root.idlType);
+        break;
       case 'callback':
-        callbacks.set(root.name, root)
-        break
+        callbacks.set(root.name, root);
+        break;
       case 'callback interface':
-        callbackInterfaces.set(root.name, root)
-        break
+        callbackInterfaces.set(root.name, root);
+        break;
       case 'namespace':
         if (exposedOnWindow(root, true)) {
-          const members = root.members.filter((member) => exposedOnWindow(member, true)) as Member[]
-          namespaces.set(root.name, [...(namespaces.get(root.name) ?? []), ...members])
+          const members = root.members.filter((member) => exposedOnWindow(member, true)) as Member[];
+          namespaces.set(root.name, [...(namespaces.get(root.name) ?? []), ...members]);
         }
-        break
+        break;
       default:
-        break
+        break;
     }
   }
   for (const partial of pending) {
-    const target = interfaces.get(partial.name)
+    const target = interfaces.get(partial.name);
     if (target !== undefined && exposedOnWindow(partial, true)) {
-      target.members.push(...partial.members.filter((member) => exposedOnWindow(member, true)))
+      target.members.push(...partial.members.filter((member) => exposedOnWindow(member, true)));
     }
   }
-  const filters = mixins.get('CanvasFilters')
-  const filter = filters?.findIndex((member) => member.type === 'attribute' && member.name === 'filter') ?? -1
+  const filters = mixins.get('CanvasFilters');
+  const filter = filters?.findIndex((member) => member.type === 'attribute' && member.name === 'filter') ?? -1;
   if (filters !== undefined && filter !== -1) {
-    const [mixin] = parse('interface mixin CanvasFilters { attribute (DOMString or CanvasFilter) filter; };')
-    filters[filter] = (mixin as W.InterfaceMixinType).members[0] as Member
+    const [mixin] = parse('interface mixin CanvasFilters { attribute (DOMString or CanvasFilter) filter; };');
+    filters[filter] = (mixin as W.InterfaceMixinType).members[0] as Member;
   }
   for (const include of includes) {
-    const target = interfaces.get(include.target)
-    const members = mixins.get(include.includes)
+    const target = interfaces.get(include.target);
+    const members = mixins.get(include.includes);
     if (target !== undefined && members !== undefined) {
-      target.members.push(...members)
+      target.members.push(...members);
     }
   }
 
-  const order: Interface[] = []
+  const order: Interface[] = [];
   const visit = (node: Interface): void => {
-    node.index = order.length
-    order.push(node)
+    node.index = order.length;
+    order.push(node);
     for (const child of node.children.sort((a, b) => a.name.localeCompare(b.name))) {
-      visit(child)
+      visit(child);
     }
-    node.end = order.length
-  }
-  const roots_: Interface[] = []
+    node.end = order.length;
+  };
+  const roots_: Interface[] = [];
   for (const node of interfaces.values()) {
     if (node.inheritance === null) {
-      roots_.push(node)
+      roots_.push(node);
     } else {
-      interfaces.get(node.inheritance)?.children.push(node)
+      interfaces.get(node.inheritance)?.children.push(node);
     }
   }
   for (const root of roots_.sort((a, b) => a.name.localeCompare(b.name))) {
-    visit(root)
+    visit(root);
   }
   for (const [name, node] of interfaces) {
     if (node.index === -1) {
-      interfaces.delete(name)
+      interfaces.delete(name);
     }
   }
-  return { interfaces, order, dictionaries, enums, typedefs, callbacks, callbackInterfaces, namespaces }
-}
+  return { interfaces, order, dictionaries, enums, typedefs, callbacks, callbackInterfaces, namespaces };
+};

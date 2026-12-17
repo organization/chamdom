@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: scripts/fetch-wpt.sh
-      - run: node wpt/run.ts dom domparsing html/syntax --timeout-multiplier=3
+      - run: pnpm exec tsx wpt/run.ts dom domparsing html/syntax --timeout-multiplier=3
 
   bench:
     runs-on: ubuntu-latest

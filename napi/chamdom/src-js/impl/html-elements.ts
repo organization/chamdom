@@ -1,4 +1,4 @@
-import { IFACE } from '../generated/ids.ts'
+import { IFACE } from '../generated/ids';
 
 const BY_NAME: Record<string, string> = {
   a: 'HTMLAnchorElement',
@@ -88,9 +88,9 @@ const BY_NAME: Record<string, string> = {
   ul: 'HTMLUListElement',
   usermedia: 'HTMLUserMediaElement',
   video: 'HTMLVideoElement',
-}
+};
 
-const UNKNOWN = new Set(['applet', 'bgsound', 'blink', 'isindex', 'keygen', 'multicol', 'nextid', 'spacer'])
+const UNKNOWN = new Set(['applet', 'bgsound', 'blink', 'isindex', 'keygen', 'multicol', 'nextid', 'spacer']);
 
 const PLAIN = new Set([
   'abbr',
@@ -144,13 +144,13 @@ const PLAIN = new Set([
   'u',
   'var',
   'wbr',
-])
+]);
 
-const ids = IFACE as Record<string, number>
+const ids = IFACE as Record<string, number>;
 
 export const isValidCustomElementName = (name: string): boolean => {
   if (!/^[a-z][^A-Z\0\t\n\f\r />]*$/.test(name) || !name.includes('-')) {
-    return false
+    return false;
   }
   return ![
     'annotation-xml',
@@ -161,52 +161,52 @@ export const isValidCustomElementName = (name: string): boolean => {
     'font-face-format',
     'font-face-name',
     'missing-glyph',
-  ].includes(name)
-}
+  ].includes(name);
+};
 
-const cache = new Map<string, number>()
-const svgCache = new Map<string, number>()
+const cache = new Map<string, number>();
+const svgCache = new Map<string, number>();
 
-const ABSTRACT_SVG = new Set(['gradient', 'graphics', 'geometry', 'textContent', 'textPositioning'])
+const ABSTRACT_SVG = new Set(['gradient', 'graphics', 'geometry', 'textContent', 'textPositioning']);
 
-export function svgInterface(localName: string): number {
-  let iface = svgCache.get(localName)
+export const svgInterface = (localName: string): number => {
+  let iface = svgCache.get(localName);
   if (iface === undefined) {
     const name =
       localName === 'svg'
         ? 'SVGSVGElement'
         : localName === 'tspan'
           ? 'SVGTSpanElement'
-          : `SVG${localName.charAt(0).toUpperCase()}${localName.slice(1)}Element`
+          : `SVG${localName.charAt(0).toUpperCase()}${localName.slice(1)}Element`;
     iface = ABSTRACT_SVG.has(localName)
       ? IFACE.SVGElement
-      : ((IFACE as Record<string, number>)[name] ?? IFACE.SVGElement)
-    svgCache.set(localName, iface)
+      : ((IFACE as Record<string, number>)[name] ?? IFACE.SVGElement);
+    svgCache.set(localName, iface);
   }
-  return iface
-}
+  return iface;
+};
 
-export function htmlInterface(localName: string): number {
-  let iface = cache.get(localName)
+export const htmlInterface = (localName: string): number => {
+  let iface = cache.get(localName);
   if (iface === undefined) {
-    iface = compute(localName)
-    cache.set(localName, iface)
+    iface = compute(localName);
+    cache.set(localName, iface);
   }
-  return iface
-}
+  return iface;
+};
 
-function compute(localName: string): number {
+const compute = (localName: string): number => {
   if (UNKNOWN.has(localName)) {
-    return IFACE.HTMLUnknownElement
+    return IFACE.HTMLUnknownElement;
   }
   if (PLAIN.has(localName)) {
-    return IFACE.HTMLElement
+    return IFACE.HTMLElement;
   }
-  const name = BY_NAME[localName]
+  const name = BY_NAME[localName];
   if (name !== undefined && ids[name] !== undefined) {
-    return ids[name]
+    return ids[name];
   }
-  return isValidCustomElementName(localName) ? IFACE.HTMLElement : IFACE.HTMLUnknownElement
-}
+  return isValidCustomElementName(localName) ? IFACE.HTMLElement : IFACE.HTMLUnknownElement;
+};
 
-export const HTML_ELEMENT_INTERFACES = [...new Set(Object.values(BY_NAME))].filter((name) => ids[name] !== undefined)
+export const HTML_ELEMENT_INTERFACES = [...new Set(Object.values(BY_NAME))].filter((name) => ids[name] !== undefined);
