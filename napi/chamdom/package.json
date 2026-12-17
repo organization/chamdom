@@ -1,8 +1,17 @@
 {
   "name": "chamdom",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "homepage": "https://github.com/organization/chamdom#readme",
+  "bugs": {
+    "url": "https://github.com/organization/chamdom/issues"
+  },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/organization/chamdom.git",
+    "directory": "napi/chamdom"
+  },
   "files": [
     "dist",
     "binding.js",
@@ -90,6 +99,7 @@
   },
   "napi": {
     "binaryName": "chamdom",
+    "packageName": "@chamdom/binding",
     "targets": [
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",
