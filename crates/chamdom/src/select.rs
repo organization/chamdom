@@ -6,12 +6,13 @@ use html5ever::{LocalName, Namespace, local_name, ns};
 use icu_properties::CodePointMapData;
 use icu_properties::props::BidiClass;
 use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
-use selectors::bloom::BloomFilter;
+use selectors::bloom::{BLOOM_HASH_MASK, BloomFilter};
 use selectors::context::{
     MatchingContext, MatchingForInvalidation, MatchingMode, NeedsSelectorFlags,
     QuirksMode as SelectorQuirksMode, SelectorCaches,
 };
 use selectors::matching::{ElementSelectorFlags, matches_selector_list};
+use selectors::parser::Component;
 use selectors::{Element, OpaqueElement, SelectorList};
 use style::CaseSensitivityExt;
 use style::selector_parser::{
@@ -208,6 +209,9 @@ impl<'a> ElementRef<'a> {
 
     fn heading_offset(self) -> u64 {
         let store = self.store();
+        if !store.any_heading_offset.get() {
+            return 0;
+        }
         let mut offset: u64 = 0;
         let mut current = Some(self.node());
         while let Some(node) = current {
@@ -277,6 +281,24 @@ impl<'a> ElementRef<'a> {
     }
 
     fn is_rtl(self) -> bool {
+        let store = self.store();
+        if !store.any_dir_or_bdi.get() {
+            return false;
+        }
+        let version = u64::from(store.dir_version.get());
+        let cached = self.0.dir_cache.load(std::sync::atomic::Ordering::Relaxed);
+        if (cached >> 2) == version && (cached & 3) != 0 {
+            return (cached & 3) == 2;
+        }
+        let rtl = self.compute_is_rtl();
+        self.0.dir_cache.store(
+            (version << 2) | if rtl { 2 } else { 1 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        rtl
+    }
+
+    fn compute_is_rtl(self) -> bool {
         let store = self.store();
         let mut element = self;
         loop {
@@ -432,6 +454,75 @@ impl<'a> ElementRef<'a> {
         (checkable && self.has_attribute(&local_name!("checked")))
             || (self.is_html(&local_name!("option"))
                 && self.has_attribute(&local_name!("selected")))
+    }
+
+    pub(crate) fn apply_control_states(self, state: &mut ElementState, raw: u64) {
+        if self.0.name.ns != ns!(html)
+            || !matches!(
+                self.0.name.local,
+                local_name!("button")
+                    | local_name!("details")
+                    | local_name!("dialog")
+                    | local_name!("fieldset")
+                    | local_name!("input")
+                    | local_name!("optgroup")
+                    | local_name!("option")
+                    | local_name!("select")
+                    | local_name!("textarea")
+            )
+        {
+            return;
+        }
+        let known = raw & STATE_KNOWN != 0;
+        let bit = |flag: ElementState| raw & flag.bits() != 0;
+        let form_control = self.is_form_control();
+        state.set(
+            ElementState::CHECKED,
+            if known {
+                bit(ElementState::CHECKED)
+            } else {
+                self.is_checked()
+            },
+        );
+        state.set(
+            ElementState::DISABLED,
+            if known {
+                bit(ElementState::DISABLED)
+            } else {
+                form_control && self.has_attribute(&local_name!("disabled"))
+            },
+        );
+        state.set(
+            ElementState::ENABLED,
+            if known {
+                bit(ElementState::ENABLED)
+            } else {
+                form_control && !self.has_attribute(&local_name!("disabled"))
+            },
+        );
+        state.set(
+            ElementState::REQUIRED,
+            if known {
+                bit(ElementState::REQUIRED)
+            } else {
+                form_control && self.has_attribute(&local_name!("required"))
+            },
+        );
+        state.set(
+            ElementState::OPTIONAL_,
+            if known {
+                bit(ElementState::OPTIONAL_)
+            } else {
+                form_control && !self.has_attribute(&local_name!("required"))
+            },
+        );
+        let open = if self.is_html(&local_name!("select")) {
+            known && bit(ElementState::OPEN)
+        } else {
+            (self.is_html(&local_name!("details")) || self.is_html(&local_name!("dialog")))
+                && self.has_attribute(&local_name!("open"))
+        };
+        state.set(ElementState::OPEN, open);
     }
 
     pub(crate) fn language(self) -> Option<&'a str> {
@@ -752,8 +843,11 @@ impl Element for ElementRef<'_> {
             .is_some_and(|parent| store.node_type(parent) == NodeType::Document)
     }
 
-    fn add_element_unique_hashes(&self, _: &mut BloomFilter) -> bool {
-        false
+    fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
+        style::bloom::each_relevant_element_hash(*self, |hash| {
+            filter.insert_hash(hash & BLOOM_HASH_MASK);
+        });
+        true
     }
 }
 
@@ -765,6 +859,24 @@ impl Selectors {
         SelectorParser::parse_author_origin_no_namespace(selectors, &URL_DATA)
             .map(Self)
             .map_err(|_| DomError::Syntax)
+    }
+
+    fn subject_id(&self) -> Option<&style::Atom> {
+        let [selector] = self.0.slice() else {
+            return None;
+        };
+        selector.iter().find_map(|component| match component {
+            Component::ID(id) => Some(&id.0),
+            _ => None,
+        })
+    }
+
+    fn has_combinator(&self) -> bool {
+        self.0.slice().iter().any(|selector| {
+            selector
+                .iter_raw_match_order()
+                .any(|component| matches!(component, Component::Combinator(_)))
+        })
     }
 }
 
@@ -781,7 +893,7 @@ impl Tree {
         &'a self,
         scope: NodeId,
         selectors: &'a Selectors,
-    ) -> impl FnMut(NodeId) -> bool + 'a {
+    ) -> impl FnMut(NodeId, Option<&BloomFilter>) -> bool + 'a {
         let quirks_mode = self.selector_quirks_mode(scope);
         let scope_element = ElementRef::new(self, scope);
         let current_host = match scope_element {
@@ -794,13 +906,13 @@ impl Tree {
         .map(|host| host.opaque());
         let scope = scope_element.map(|scope| scope.opaque());
         let mut caches = SelectorCaches::default();
-        move |node| {
+        move |node, bloom| {
             let Some(element) = ElementRef::new(self, node) else {
                 return false;
             };
             let mut context = MatchingContext::new(
                 MatchingMode::Normal,
-                None,
+                bloom,
                 &mut caches,
                 quirks_mode,
                 NeedsSelectorFlags::No,
@@ -812,25 +924,171 @@ impl Tree {
         }
     }
 
-    pub fn query_selector(&self, root: NodeId, selectors: &Selectors) -> Option<NodeId> {
+    fn cmp_descendants(&self, root: NodeId, left: NodeId, right: NodeId) -> std::cmp::Ordering {
+        if left == right {
+            return std::cmp::Ordering::Equal;
+        }
+        let chain = |mut node: NodeId| {
+            let mut path = Vec::new();
+            while node != root {
+                path.push(node);
+                let Some(parent) = self.parent(node) else {
+                    break;
+                };
+                node = parent;
+            }
+            path
+        };
+        let path_a = chain(left);
+        let path_b = chain(right);
+        let mut iter_a = path_a.iter().rev();
+        let mut iter_b = path_b.iter().rev();
+        loop {
+            match (iter_a.next(), iter_b.next()) {
+                (Some(&ca), Some(&cb)) if ca == cb => {}
+                (Some(&ca), Some(&cb)) => {
+                    return if std::iter::successors(self.next_sibling(ca), |&n| {
+                        self.next_sibling(n)
+                    })
+                    .any(|sibling| sibling == cb)
+                    {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    };
+                }
+                (None, Some(_)) => return std::cmp::Ordering::Less,
+                (Some(_), None) => return std::cmp::Ordering::Greater,
+                (None, None) => return std::cmp::Ordering::Equal,
+            }
+        }
+    }
+
+    fn id_candidates(
+        &self,
+        root: NodeId,
+        selectors: &Selectors,
+        matches: &mut impl FnMut(NodeId, Option<&BloomFilter>) -> bool,
+    ) -> Option<Vec<NodeId>> {
+        if !self.is_connected(root) || self.selector_quirks_mode(root) == SelectorQuirksMode::Quirks
+        {
+            return None;
+        }
+        let id = selectors.subject_id()?;
+        let Some(bucket) = self.store.named.get(id) else {
+            return Some(Vec::new());
+        };
+        let mut found = Vec::new();
+        for candidate in bucket.iter() {
+            if candidate != root
+                && self.is_inclusive_ancestor(root, candidate)
+                && matches(candidate, None)
+            {
+                found.push(candidate);
+                if found.len() > 8 {
+                    return None;
+                }
+            }
+        }
+        if found.len() > 1 {
+            found.sort_by(|&a, &b| self.cmp_descendants(root, a, b));
+        }
+        Some(found)
+    }
+
+    fn seed_bloom(&self, root: NodeId) -> Box<BloomFilter> {
+        let mut bloom = Box::new(BloomFilter::new());
+        for ancestor in self.inclusive_ancestors(root) {
+            if let Some(element) = ElementRef::new(&self.store, ancestor) {
+                style::bloom::each_relevant_element_hash(element, |hash| {
+                    bloom.insert_hash(hash & BLOOM_HASH_MASK);
+                });
+            }
+        }
+        bloom
+    }
+
+    fn query_dfs(&self, root: NodeId, selectors: &Selectors, first_only: bool) -> Vec<NodeId> {
+        enum Step {
+            Enter(NodeId),
+            Exit(NodeId),
+        }
         let mut matches = self.matcher(root, selectors);
-        self.descendants(root).find(|&node| matches(node))
+        if let Some(found) = self.id_candidates(root, selectors, &mut matches) {
+            return found;
+        }
+        if !selectors.has_combinator() {
+            if first_only {
+                return self
+                    .descendants(root)
+                    .find(|&node| matches(node, None))
+                    .into_iter()
+                    .collect();
+            }
+            return self
+                .descendants(root)
+                .filter(|&node| matches(node, None))
+                .collect();
+        }
+        let mut out = Vec::new();
+        let mut bloom = self.seed_bloom(root);
+        let mut stack = Vec::new();
+        let mut child = self.last_child(root);
+        while let Some(node) = child {
+            stack.push(Step::Enter(node));
+            child = self.previous_sibling(node);
+        }
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Enter(node) => {
+                    let Some(element) = ElementRef::new(&self.store, node) else {
+                        continue;
+                    };
+                    if matches(node, Some(&bloom)) {
+                        out.push(node);
+                        if first_only {
+                            return out;
+                        }
+                    }
+                    if self.first_child(node).is_some() {
+                        stack.push(Step::Exit(node));
+                        style::bloom::each_relevant_element_hash(element, |hash| {
+                            bloom.insert_hash(hash & BLOOM_HASH_MASK);
+                        });
+                        let mut sub = self.last_child(node);
+                        while let Some(next) = sub {
+                            stack.push(Step::Enter(next));
+                            sub = self.previous_sibling(next);
+                        }
+                    }
+                }
+                Step::Exit(node) => {
+                    if let Some(element) = ElementRef::new(&self.store, node) {
+                        style::bloom::each_relevant_element_hash(element, |hash| {
+                            bloom.remove_hash(hash & BLOOM_HASH_MASK);
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn query_selector(&self, root: NodeId, selectors: &Selectors) -> Option<NodeId> {
+        self.query_dfs(root, selectors, true).into_iter().next()
     }
 
     pub fn query_selector_all(&self, root: NodeId, selectors: &Selectors) -> Vec<NodeId> {
-        let mut matches = self.matcher(root, selectors);
-        self.descendants(root)
-            .filter(|&node| matches(node))
-            .collect()
+        self.query_dfs(root, selectors, false)
     }
 
     pub fn matches(&self, element: NodeId, selectors: &Selectors) -> bool {
-        self.matcher(element, selectors)(element)
+        self.matcher(element, selectors)(element, None)
     }
 
     pub fn closest(&self, element: NodeId, selectors: &Selectors) -> Option<NodeId> {
         let mut matches = self.matcher(element, selectors);
         self.inclusive_ancestors(element)
-            .find(|&node| matches(node))
+            .find(|&node| matches(node, None))
     }
 }

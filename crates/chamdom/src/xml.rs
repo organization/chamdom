@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 use quick_xml::XmlVersion;
@@ -379,6 +379,18 @@ fn has_prefix(map: &PrefixMap, namespace: &str, prefix: &str) -> bool {
         .is_some_and(|candidates| candidates.iter().any(|candidate| candidate == prefix))
 }
 
+fn pop_prefixes(map: &mut PrefixMap, pushed: Vec<String>) {
+    for namespace in pushed.into_iter().rev() {
+        let Some(prefixes) = map.get_mut(&namespace) else {
+            continue;
+        };
+        prefixes.pop();
+        if prefixes.is_empty() {
+            map.remove(&namespace);
+        }
+    }
+}
+
 impl XmlSerializer<'_> {
     fn fail(&self) -> Result<(), DomError> {
         if self.require_well_formed {
@@ -388,12 +400,18 @@ impl XmlSerializer<'_> {
         }
     }
 
-    fn generate_prefix(&mut self, map: &mut PrefixMap, namespace: &str) -> String {
+    fn generate_prefix(
+        &mut self,
+        map: &mut PrefixMap,
+        namespace: &str,
+        pushed: &mut Vec<String>,
+    ) -> String {
         let prefix = format!("ns{}", self.prefix_index);
         self.prefix_index += 1;
         map.entry(namespace.to_owned())
             .or_default()
             .push(prefix.clone());
+        pushed.push(namespace.to_owned());
         prefix
     }
 
@@ -409,14 +427,18 @@ impl XmlSerializer<'_> {
                 if self.require_well_formed && self.tree.document_element(node).is_none() {
                     return Err(DomError::InvalidState);
                 }
-                for child in self.tree.children(node).collect::<Vec<_>>() {
-                    self.node(child, namespace, map)?;
+                let mut child = self.tree.first_child(node);
+                while let Some(current) = child {
+                    self.node(current, namespace, map)?;
+                    child = self.tree.next_sibling(current);
                 }
                 Ok(())
             }
             NodeType::DocumentFragment => {
-                for child in self.tree.children(node).collect::<Vec<_>>() {
-                    self.node(child, namespace, map)?;
+                let mut child = self.tree.first_child(node);
+                while let Some(current) = child {
+                    self.node(current, namespace, map)?;
+                    child = self.tree.next_sibling(current);
                 }
                 Ok(())
             }
@@ -488,6 +510,7 @@ impl XmlSerializer<'_> {
         element: NodeId,
         map: &mut PrefixMap,
         local_prefixes: &mut HashMap<String, String>,
+        pushed: &mut Vec<String>,
     ) -> Option<String> {
         let mut default_namespace = None;
         for attribute in self.tree.attributes(element) {
@@ -514,6 +537,7 @@ impl XmlSerializer<'_> {
             map.entry(namespace.clone())
                 .or_default()
                 .push(prefix.clone());
+            pushed.push(namespace.clone());
             local_prefixes.insert(prefix, namespace);
         }
         default_namespace
@@ -523,29 +547,43 @@ impl XmlSerializer<'_> {
         &mut self,
         element: NodeId,
         inherited: Option<&str>,
-        parent_map: &mut PrefixMap,
+        map: &mut PrefixMap,
+    ) -> Result<(), DomError> {
+        let mut pushed = Vec::new();
+        let result = self.element_inner(element, inherited, map, &mut pushed);
+        pop_prefixes(map, pushed);
+        result
+    }
+
+    fn element_inner(
+        &mut self,
+        element: NodeId,
+        inherited: Option<&str>,
+        map: &mut PrefixMap,
+        pushed: &mut Vec<String>,
     ) -> Result<(), DomError> {
         let record = self.tree.element(element).expect("an element");
         let local = record.name.local.to_string();
         if self.require_well_formed && (local.contains(':') || !crate::names::is_xml_name(&local)) {
             return Err(DomError::InvalidState);
         }
-        let mut map = parent_map.clone();
         let mut local_prefixes = HashMap::new();
-        let local_default = self.record_namespaces(element, &mut map, &mut local_prefixes);
+        let local_default = self.record_namespaces(element, map, &mut local_prefixes, pushed);
         self.out.push('<');
         let (qualified_name, inherited_namespace, ignore_namespace_definition) = self.start_tag(
             element,
             inherited,
-            &mut map,
+            map,
             &local_prefixes,
             local_default.as_deref(),
+            pushed,
         )?;
         self.attributes(
             element,
-            &mut map,
+            map,
             &local_prefixes,
             ignore_namespace_definition,
+            pushed,
         )?;
         let has_children = self.tree.first_child(element).is_some()
             || record
@@ -566,8 +604,10 @@ impl XmlSerializer<'_> {
         } else {
             element
         };
-        for child in self.tree.children(container).collect::<Vec<_>>() {
-            ensure_sufficient_stack(|| self.node(child, inherited_namespace.as_deref(), &mut map))?;
+        let mut child = self.tree.first_child(container);
+        while let Some(current) = child {
+            ensure_sufficient_stack(|| self.node(current, inherited_namespace.as_deref(), map))?;
+            child = self.tree.next_sibling(current);
         }
         self.out.push_str("</");
         self.out.push_str(&qualified_name);
@@ -582,6 +622,7 @@ impl XmlSerializer<'_> {
         map: &mut PrefixMap,
         local_prefixes: &HashMap<String, String>,
         local_default: Option<&str>,
+        pushed: &mut Vec<String>,
     ) -> Result<(String, Option<String>, bool), DomError> {
         let record = self.tree.element(element).expect("an element");
         let local = record.name.local.to_string();
@@ -615,11 +656,12 @@ impl XmlSerializer<'_> {
         }
         if let Some(mut prefix) = element_prefix.filter(|_| element_namespace.is_some()) {
             if local_prefixes.contains_key(&prefix) {
-                prefix = self.generate_prefix(map, &namespace);
+                prefix = self.generate_prefix(map, &namespace, pushed);
             } else {
                 map.entry(namespace.clone())
                     .or_default()
                     .push(prefix.clone());
+                pushed.push(namespace.clone());
             }
             let qualified_name = format!("{prefix}:{local}");
             self.out.push_str(&qualified_name);
@@ -652,16 +694,20 @@ impl XmlSerializer<'_> {
         map: &mut PrefixMap,
         local_prefixes: &HashMap<String, String>,
         ignore_namespace_definition: bool,
+        pushed: &mut Vec<String>,
     ) -> Result<(), DomError> {
         let attributes = self.tree.attributes(element).to_vec();
-        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut seen: Option<HashSet<(String, String)>> = self
+            .require_well_formed
+            .then(|| HashSet::with_capacity(attributes.len()));
         for attribute in &attributes {
             let namespace = attribute.name.ns.to_string();
             let local = attribute.name.local.to_string();
-            if self.require_well_formed && seen.contains(&(namespace.clone(), local.clone())) {
+            if let Some(seen) = &mut seen
+                && !seen.insert((namespace.clone(), local.clone()))
+            {
                 return Err(DomError::InvalidState);
             }
-            seen.push((namespace.clone(), local.clone()));
             let attribute_prefix = attribute.name.prefix.as_ref().map(ToString::to_string);
             let mut candidate = None;
             if !namespace.is_empty() {
@@ -702,9 +748,10 @@ impl XmlSerializer<'_> {
                             map.entry(namespace.clone())
                                 .or_default()
                                 .push(prefix.to_owned());
+                            pushed.push(namespace.clone());
                             prefix.to_owned()
                         }
-                        _ => self.generate_prefix(map, &namespace),
+                        _ => self.generate_prefix(map, &namespace, pushed),
                     };
                     self.out.push_str(" xmlns:");
                     self.out.push_str(&prefix);
@@ -774,8 +821,10 @@ impl Tree {
             .element(node)
             .and_then(|element| element.template_contents)
             .unwrap_or(node);
-        for child in self.children(container).collect::<Vec<_>>() {
-            serializer.node(child, None, &mut map)?;
+        let mut child = self.first_child(container);
+        while let Some(current) = child {
+            serializer.node(current, None, &mut map)?;
+            child = self.next_sibling(current);
         }
         Ok(serializer.out)
     }

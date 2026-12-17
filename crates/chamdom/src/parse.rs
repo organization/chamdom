@@ -316,9 +316,22 @@ impl Recorder {
 
     fn close_released(&self, before: &[NodeId]) {
         let after = self.held();
-        let count = |list: &[NodeId], node: NodeId| list.iter().filter(|&&n| n == node).count();
-        for (index, &node) in before.iter().enumerate() {
-            if !before[..index].contains(&node) && count(&after, node) < count(before, node) {
+        if before == after.as_slice() {
+            return;
+        }
+        let mut delta = std::collections::HashMap::<NodeId, isize>::with_capacity(before.len());
+        for &node in before {
+            *delta.entry(node).or_insert(0) += 1;
+        }
+        for node in after {
+            *delta.entry(node).or_insert(0) -= 1;
+        }
+        for &node in before {
+            let Some(remaining) = delta.get_mut(&node) else {
+                continue;
+            };
+            if *remaining > 0 {
+                *remaining = 0;
                 self.builder.sink.close_located(node);
             }
         }

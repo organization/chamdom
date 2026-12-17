@@ -89,13 +89,12 @@ fn box_key(layout: &DocumentLayout, index: usize) -> BoxKey {
     if layout.principal.get(&element) == Some(&index) {
         return (element, 0);
     }
-    layout
-        .generated
-        .iter()
-        .find(|&(_, &generated)| generated == index)
-        .map_or((element, usize::MAX), |(&(element, which), _)| {
-            (element, which + 1)
+    (0..3_usize)
+        .find_map(|which| {
+            (layout.generated.get(&(element, which)) == Some(&index))
+                .then_some((element, which + 1))
         })
+        .unwrap_or((element, usize::MAX))
 }
 
 pub(crate) struct AnchorMemory {

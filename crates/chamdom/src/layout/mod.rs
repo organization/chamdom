@@ -181,25 +181,83 @@ fn is_floating(style: &ComputedValues) -> bool {
     )
 }
 
+pub(crate) enum LayoutChildren<'a> {
+    Siblings {
+        store: &'a Store,
+        front: Option<NodeId>,
+        back: Option<NodeId>,
+    },
+    Slice(std::iter::Copied<std::slice::Iter<'a, NodeId>>),
+    Empty,
+}
+
+impl Iterator for LayoutChildren<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Siblings { store, front, back } => {
+                let current = (*front)?;
+                if *front == *back {
+                    *front = None;
+                    *back = None;
+                } else {
+                    *front = store.next_sibling(current);
+                }
+                Some(current)
+            }
+            Self::Slice(iter) => iter.next(),
+            Self::Empty => None,
+        }
+    }
+}
+
+impl DoubleEndedIterator for LayoutChildren<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Siblings { store, front, back } => {
+                let current = (*back)?;
+                if *front == *back {
+                    *front = None;
+                    *back = None;
+                } else {
+                    *back = store.previous_sibling(current);
+                }
+                Some(current)
+            }
+            Self::Slice(iter) => iter.next_back(),
+            Self::Empty => None,
+        }
+    }
+}
+
 impl Store {
-    pub(crate) fn layout_children(&self, node: NodeId) -> Vec<NodeId> {
+    pub(crate) fn layout_children(&self, node: NodeId) -> LayoutChildren<'_> {
         if let Some(element) = self.element(node) {
             if let Some(root) = element.shadow_root {
-                return self.children(root).collect();
+                return LayoutChildren::Siblings {
+                    store: self,
+                    front: self.first_child(root),
+                    back: self.last_child(root),
+                };
             }
             if element.name.ns == ns!(html) {
                 if element.name.local == local_name!("template") {
-                    return Vec::new();
+                    return LayoutChildren::Empty;
                 }
-                if element.name.local == local_name!("slot") {
-                    let assigned = self.assigned_nodes(node);
-                    if !assigned.is_empty() {
-                        return assigned;
-                    }
+                if element.name.local == local_name!("slot")
+                    && let Some(assigned) = self.assigned_nodes.get(&node)
+                    && !assigned.is_empty()
+                {
+                    return LayoutChildren::Slice(assigned.iter().copied());
                 }
             }
         }
-        self.children(node).collect()
+        LayoutChildren::Siblings {
+            store: self,
+            front: self.first_child(node),
+            back: self.last_child(node),
+        }
     }
 }
 

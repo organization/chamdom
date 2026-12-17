@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cssparser::ToCss as _;
 use cssparser::{BasicParseErrorKind, Delimiter, ParseErrorKind, Parser, SourceLocation, Token};
@@ -921,13 +921,9 @@ impl Tree {
         update
     }
 
-    fn sheet_list_key(&self, root: NodeId) -> [u32; 3] {
+    fn sheet_list_key(&self, root: NodeId) -> [u32; 2] {
         let versions = self.store.versions(self.owner_document(root));
-        [
-            versions.tree.get(),
-            versions.owners.get(),
-            versions.sheets.get(),
-        ]
+        [versions.owners.get(), versions.sheets.get()]
     }
 
     pub(crate) fn collect_sheets(&mut self, root: NodeId) -> Vec<u32> {
@@ -945,6 +941,7 @@ impl Tree {
     fn gather_sheets(&mut self, root: NodeId) -> Vec<u32> {
         let document = self.owner_document(root);
         let owners = self.owners(root);
+        let owner_ids: HashSet<NodeId> = owners.iter().map(|(node, ..)| *node).collect();
         let mut handles = Vec::with_capacity(owners.len());
         for (owner, source, media) in &owners {
             let handle = self
@@ -960,7 +957,7 @@ impl Tree {
             .filter(|&(owner, &handle)| {
                 self.sheet(handle)
                     .is_some_and(|record| record.document == document)
-                    && !owners.iter().any(|(node, ..)| node == owner)
+                    && !owner_ids.contains(owner)
                     && (self.root(*owner) == root
                         || (root == document && !self.is_connected(*owner)))
             })
@@ -1046,8 +1043,9 @@ impl Tree {
     }
 
     pub(crate) fn release_sheets(&mut self, documents: &[NodeId]) {
+        let document_set: HashSet<NodeId> = documents.iter().copied().collect();
         self.sheets
-            .retain(|_, record| !documents.contains(&record.document));
+            .retain(|_, record| !document_set.contains(&record.document));
         self.imports
             .retain(|_, import| self.sheets.contains_key(&import.sheet));
         self.owner_sheets

@@ -1,4 +1,7 @@
-use html5ever::{Namespace, QualName, local_name, ns};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -7,17 +10,75 @@ pub struct SanitizerName {
     pub namespace: Option<String>,
 }
 
-impl SanitizerName {
-    fn is(&self, local: &str, namespace: &Namespace) -> bool {
-        self.name == local && self.namespace.as_deref().unwrap_or("") == &**namespace
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct SanitizerElement {
     pub name: SanitizerName,
     pub attributes: Option<Vec<SanitizerName>>,
     pub remove_attributes: Option<Vec<SanitizerName>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SanitizerElementIndex {
+    attributes: Option<HashSet<(LocalName, Namespace)>>,
+    remove_attributes: Option<HashSet<(LocalName, Namespace)>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SanitizerIndex {
+    elements: Option<HashMap<(LocalName, Namespace), SanitizerElementIndex>>,
+    remove_elements: HashSet<(LocalName, Namespace)>,
+    replace_with_children_elements: HashSet<(LocalName, Namespace)>,
+    attributes: Option<HashSet<(LocalName, Namespace)>>,
+    remove_attributes: HashSet<(LocalName, Namespace)>,
+    processing_instructions: Option<HashSet<String>>,
+    remove_processing_instructions: HashSet<String>,
+}
+
+fn name_key(item: &SanitizerName) -> (LocalName, Namespace) {
+    (
+        LocalName::from(item.name.as_str()),
+        Namespace::from(item.namespace.as_deref().unwrap_or("")),
+    )
+}
+
+fn qual_key(name: &QualName) -> (LocalName, Namespace) {
+    (name.local.clone(), name.ns.clone())
+}
+
+fn name_set(list: &[SanitizerName]) -> HashSet<(LocalName, Namespace)> {
+    list.iter().map(name_key).collect()
+}
+
+impl SanitizerIndex {
+    fn build(sanitizer: &Sanitizer) -> Self {
+        let elements = sanitizer.elements.as_ref().map(|elements| {
+            let mut map = HashMap::with_capacity(elements.len());
+            for element in elements {
+                map.entry(name_key(&element.name))
+                    .or_insert_with(|| SanitizerElementIndex {
+                        attributes: element.attributes.as_deref().map(name_set),
+                        remove_attributes: element.remove_attributes.as_deref().map(name_set),
+                    });
+            }
+            map
+        });
+        Self {
+            elements,
+            remove_elements: name_set(&sanitizer.remove_elements),
+            replace_with_children_elements: name_set(&sanitizer.replace_with_children_elements),
+            attributes: sanitizer.attributes.as_deref().map(name_set),
+            remove_attributes: name_set(&sanitizer.remove_attributes),
+            processing_instructions: sanitizer
+                .processing_instructions
+                .as_ref()
+                .map(|list| list.iter().cloned().collect()),
+            remove_processing_instructions: sanitizer
+                .remove_processing_instructions
+                .iter()
+                .cloned()
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -32,6 +93,8 @@ pub struct Sanitizer {
     pub comments: bool,
     pub data_attributes: bool,
     pub javascript_urls: bool,
+    #[doc(hidden)]
+    pub index: OnceLock<SanitizerIndex>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,10 +102,6 @@ pub enum SanitizerAction {
     Keep,
     ReplaceWithChildren,
     Remove,
-}
-
-fn contains(list: &[SanitizerName], name: &QualName) -> bool {
-    list.iter().any(|item| item.is(&name.local, &name.ns))
 }
 
 fn contains_javascript_url(value: &str) -> bool {
@@ -70,15 +129,19 @@ fn is_navigating_url_attribute(element: &QualName, attribute: &QualName) -> bool
 }
 
 impl Sanitizer {
+    fn compiled(&self) -> &SanitizerIndex {
+        self.index.get_or_init(|| SanitizerIndex::build(self))
+    }
+
     pub fn action(&self, name: &QualName) -> SanitizerAction {
-        if contains(&self.replace_with_children_elements, name) {
+        let index = self.compiled();
+        let key = qual_key(name);
+        if index.replace_with_children_elements.contains(&key) {
             return SanitizerAction::ReplaceWithChildren;
         }
-        let removed = match &self.elements {
-            Some(elements) => !elements
-                .iter()
-                .any(|element| element.name.is(&name.local, &name.ns)),
-            None => contains(&self.remove_elements, name),
+        let removed = match &index.elements {
+            Some(elements) => !elements.contains_key(&key),
+            None => index.remove_elements.contains(&key),
         };
         if removed {
             SanitizerAction::Remove
@@ -88,43 +151,43 @@ impl Sanitizer {
     }
 
     pub fn allows_processing_instruction(&self, target: &str) -> bool {
-        match &self.processing_instructions {
-            Some(list) => list.iter().any(|item| item == target),
-            None => !self
-                .remove_processing_instructions
-                .iter()
-                .any(|item| item == target),
+        let index = self.compiled();
+        match &index.processing_instructions {
+            Some(list) => list.contains(target),
+            None => !index.remove_processing_instructions.contains(target),
         }
     }
 
     pub fn allows_attribute(&self, attribute: &QualName, value: &str, element: &QualName) -> bool {
-        let local = self.elements.as_ref().and_then(|elements| {
-            elements
-                .iter()
-                .find(|item| item.name.is(&element.local, &element.ns))
-        });
-        let local_attributes = local.and_then(|item| item.attributes.as_deref());
+        let index = self.compiled();
+        let element_key = qual_key(element);
+        let attribute_key = qual_key(attribute);
+        let local = index
+            .elements
+            .as_ref()
+            .and_then(|elements| elements.get(&element_key));
+        let local_attributes = local.and_then(|item| item.attributes.as_ref());
         if local
-            .and_then(|item| item.remove_attributes.as_deref())
-            .is_some_and(|list| contains(list, attribute))
+            .and_then(|item| item.remove_attributes.as_ref())
+            .is_some_and(|set| set.contains(&attribute_key))
         {
             return false;
         }
-        if let Some(attributes) = &self.attributes {
+        if let Some(attributes) = &index.attributes {
             let data = self.data_attributes
                 && attribute.ns == ns!()
                 && attribute.local.starts_with("data-");
-            if !contains(attributes, attribute)
-                && !local_attributes.is_some_and(|list| contains(list, attribute))
+            if !attributes.contains(&attribute_key)
+                && !local_attributes.is_some_and(|set| set.contains(&attribute_key))
                 && !data
             {
                 return false;
             }
-        } else if let Some(list) = local_attributes {
-            if !contains(list, attribute) {
+        } else if let Some(set) = local_attributes {
+            if !set.contains(&attribute_key) {
                 return false;
             }
-        } else if contains(&self.remove_attributes, attribute) {
+        } else if index.remove_attributes.contains(&attribute_key) {
             return false;
         }
         if self.javascript_urls {

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 use style::Atom;
 
@@ -265,7 +263,7 @@ impl Tree {
     pub fn element_by_id(&self, root: NodeId, id: &str) -> Option<NodeId> {
         if self.is_connected(root) {
             let id = Atom::from(id);
-            let mut found = self.store.named.get(&id)?.iter().copied().filter(|&node| {
+            let mut found = self.store.named.get(&id)?.iter().filter(|&node| {
                 node != root
                     && self.element(node).and_then(ElementRecord::id) == Some(&id)
                     && self.is_inclusive_ancestor(root, node)
@@ -288,8 +286,7 @@ impl Tree {
             .named
             .get(&Atom::from(name))
             .into_iter()
-            .flatten()
-            .copied()
+            .flat_map(crate::tree::NamedBucket::iter)
             .filter(|&node| self.root(node) == document)
             .collect();
         found.sort_unstable();
@@ -506,6 +503,30 @@ impl Tree {
             |child| self.previous_sibling(child),
         );
         self.link(node, parent, previous, child);
+        if self.is_connected(parent) {
+            let mut owners_changed = false;
+            let mut meta_changed = false;
+            for descendant in self.inclusive_descendants(node) {
+                if self.store.owns_sheet(descendant) {
+                    owners_changed = true;
+                }
+                if self
+                    .store
+                    .is_element_named(descendant, &local_name!("meta"))
+                {
+                    meta_changed = true;
+                }
+                if owners_changed && meta_changed {
+                    break;
+                }
+            }
+            if owners_changed {
+                self.store.bump_owners_version(parent);
+            }
+            if meta_changed {
+                self.store.bump_meta_version(parent);
+            }
+        }
         if let Some(log) = &mut self.store.log {
             log.extend([LOG_MOVED, node.get()]);
         }
@@ -574,11 +595,15 @@ impl Tree {
         let added = node
             .map(|node| self.inserted_nodes(node))
             .unwrap_or_default();
+        let mut batch = Vec::new();
         while let Some(child) = self.first_child(parent) {
             self.remove_node(child, true);
             if !logging {
-                self.release_unreachable(child);
+                self.collect_unreachable(child, &mut batch);
             }
+        }
+        if !batch.is_empty() {
+            self.forget_nodes(&batch);
         }
         if let Some(node) = node {
             self.insert_node(node, parent, None, true);
@@ -675,6 +700,11 @@ impl Tree {
         self.link(node, parent, previous, child);
         if self.is_connected(parent) {
             self.set_connected(node, true);
+        } else if self
+            .inclusive_descendants(node)
+            .any(|descendant| self.store.owns_sheet(descendant))
+        {
+            self.store.bump_owners_version(parent);
         }
         self.inserted_node(tracked, node, parent);
         if let Some(log) = &mut self.store.log {
@@ -706,6 +736,11 @@ impl Tree {
         self.unlink(node, parent);
         if self.is_connected(node) {
             self.set_connected(node, false);
+        } else if self
+            .inclusive_descendants(node)
+            .any(|descendant| self.store.owns_sheet(descendant))
+        {
+            self.store.bump_owners_version(parent);
         }
         self.removed_node(tracked, parent, next);
         self.children_changed(parent, false);
@@ -773,6 +808,12 @@ impl Tree {
         let mut frames = Vec::new();
         let mut resources = Vec::new();
         let mut named = Vec::new();
+        let mut drawables = Vec::new();
+        let mut disconnected_anim = Vec::new();
+        let track_anim = !connected && self.animations.has_style_state();
+        let mut owners_changed = false;
+        let mut meta_changed = false;
+        let animations = &self.animations;
         let mut visit = |store: &Store, descendant: NodeId| {
             store.set_flag(descendant, Flags::CONNECTED, connected);
             if store.is_frame(descendant) {
@@ -784,10 +825,24 @@ impl Tree {
             if store.is_html_element(descendant, &local_name!("base")) {
                 store.bump_base_version();
             }
+            if store.owns_sheet(descendant) {
+                owners_changed = true;
+            }
+            if store.is_element_named(descendant, &local_name!("meta")) {
+                meta_changed = true;
+            }
+            if store.is_drawable_canvas_element(descendant)
+                || (!connected && store.drawable_canvases.contains(&descendant))
+            {
+                drawables.push(descendant);
+            }
             if (connected && store.named_keys(descendant) != [None, None])
                 || (!connected && store.is_named_indexed(descendant))
             {
                 named.push(descendant);
+            }
+            if track_anim && animations.has_node_state(descendant) {
+                disconnected_anim.push(descendant);
             }
         };
         if self.store.shadow_roots.is_empty() {
@@ -799,13 +854,25 @@ impl Tree {
                 visit(&self.store, descendant);
             }
         }
+        if owners_changed {
+            self.store.bump_owners_version(node);
+        }
+        if meta_changed {
+            self.store.bump_meta_version(node);
+        }
         if !frames.is_empty() {
             self.store.bump_frames_version();
         }
-        if !connected {
-            for frame in frames {
+        for frame in frames {
+            if connected {
+                self.store.connected_frames.insert(frame);
+            } else {
+                self.store.connected_frames.remove(&frame);
                 self.store.record_removed_frame(frame);
             }
+        }
+        for canvas in drawables {
+            self.store.update_drawable_canvas(canvas, connected);
         }
         for resource in resources {
             self.store.record_resource(resource);
@@ -813,12 +880,8 @@ impl Tree {
         for element in named {
             self.store.index_named(element, connected);
         }
-        if !connected && self.animations.has_style_state() {
-            let nodes: HashSet<NodeId> = self
-                .shadow_including_inclusive_descendants(node)
-                .into_iter()
-                .collect();
-            self.animations.disconnect(&nodes);
+        if !disconnected_anim.is_empty() {
+            self.animations.disconnect_slice(&disconnected_anim);
         }
     }
 
@@ -858,11 +921,7 @@ impl Tree {
         }
     }
 
-    pub(crate) fn release_unreachable(&mut self, root: NodeId) {
-        self.release_unreachable_into(root, &mut Vec::new());
-    }
-
-    fn release_unreachable_into(&mut self, root: NodeId, released: &mut Vec<NodeId>) {
+    fn collect_unreachable(&mut self, root: NodeId, batch: &mut Vec<NodeId>) {
         let owner = self.owner_document(root);
         if self.parent(root).is_some()
             || self.parsers.contains_key(&owner)
@@ -886,11 +945,27 @@ impl Tree {
                 .and_then(|element| element.template_contents)
             {
                 self.store.set(contents, Field::Name, 0);
-                ensure_sufficient_stack(|| self.release_unreachable_into(contents, released));
+                ensure_sufficient_stack(|| self.collect_unreachable(contents, batch));
             }
         }
-        self.forget_nodes(&nodes);
-        released.extend(nodes);
+        batch.extend(nodes);
+    }
+
+    pub(crate) fn release_unreachable(&mut self, root: NodeId) {
+        let mut nodes = Vec::new();
+        self.collect_unreachable(root, &mut nodes);
+        if !nodes.is_empty() {
+            self.forget_nodes(&nodes);
+        }
+    }
+
+    fn release_unreachable_into(&mut self, root: NodeId, released: &mut Vec<NodeId>) {
+        let before = released.len();
+        self.collect_unreachable(root, released);
+        if released.len() > before {
+            let slice = released[before..].to_vec();
+            self.forget_nodes(&slice);
+        }
     }
 
     pub fn release_detached(&mut self, root: NodeId) -> Vec<NodeId> {

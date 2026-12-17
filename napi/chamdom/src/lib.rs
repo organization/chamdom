@@ -303,6 +303,7 @@ fn sanitizer(input: SanitizerInput) -> Sanitizer {
         comments: input.comments == Some(true),
         data_attributes: input.data_attributes == Some(true),
         javascript_urls: input.javascript_urls == Some(true),
+        ..Default::default()
     }
 }
 

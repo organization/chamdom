@@ -140,8 +140,11 @@ impl Tree {
         let mut stack = vec![node];
         while let Some(current) = stack.pop() {
             nodes.push(current);
-            let children: Vec<NodeId> = self.children(current).collect();
-            stack.extend(children.into_iter().rev());
+            let mut child = self.last_child(current);
+            while let Some(current_child) = child {
+                stack.push(current_child);
+                child = self.previous_sibling(current_child);
+            }
             if let Some(shadow) = self.shadow_root(current) {
                 stack.push(shadow);
             }

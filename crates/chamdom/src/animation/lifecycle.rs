@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use style::Atom;
 use style::dom::TNode;
 use style::properties::animated_properties::AnimationValue;
@@ -413,7 +415,18 @@ impl Animations {
                 })
                 .filter(|style| !style.get_box().display.is_none())
         });
-        let mut matched: Vec<OwnedPropertyDeclarationId> = Vec::new();
+        let mut running_map: HashMap<OwnedPropertyDeclarationId, u32> =
+            HashMap::with_capacity(running.len());
+        for &id in &running {
+            if let Kind::Transition { property, .. } = &self.records[&id].kind {
+                running_map.insert(property.clone(), id);
+            }
+        }
+        let mut completed: HashMap<OwnedPropertyDeclarationId, AnimationValue> =
+            completed.into_iter().collect();
+        let mut cancelled: HashSet<u32> = HashSet::new();
+        let mut added: Vec<u32> = Vec::new();
+        let mut matched: HashSet<OwnedPropertyDeclarationId> = HashSet::new();
         if let Some(before) = before {
             let mut properties: Vec<_> = after.transition_properties().collect();
             properties.reverse();
@@ -425,10 +438,9 @@ impl Animations {
                     .as_borrowed()
                     .to_physical(after.writing_mode)
                     .to_owned();
-                if matched.contains(&property) {
+                if !matched.insert(property.clone()) {
                     continue;
                 }
-                matched.push(property.clone());
                 started |= self.consider_transition(
                     cx,
                     key,
@@ -436,7 +448,9 @@ impl Animations {
                     transition.index,
                     &before,
                     after,
-                    &mut running,
+                    &mut running_map,
+                    &mut cancelled,
+                    &mut added,
                     &mut completed,
                     generation,
                 );
@@ -446,18 +460,22 @@ impl Animations {
             }
         }
         running.retain(|&id| {
+            if cancelled.contains(&id) {
+                return false;
+            }
             let keep = matches!(&self.records[&id].kind, Kind::Transition { property, .. } if matched.contains(property));
             if !keep {
                 self.cancel_by_style(id);
             }
             keep
         });
-        completed.retain(|(property, _)| matched.contains(property));
+        running.extend(added);
+        completed.retain(|property, _| matched.contains(property));
         if !running.is_empty() {
             self.transitions.insert(key, running);
         }
         if !completed.is_empty() {
-            self.completed.insert(key, completed);
+            self.completed.insert(key, completed.into_iter().collect());
         }
     }
 
@@ -470,8 +488,10 @@ impl Animations {
         index: usize,
         before: &ComputedValues,
         after: &ComputedValues,
-        running: &mut Vec<u32>,
-        completed: &mut Vec<(OwnedPropertyDeclarationId, AnimationValue)>,
+        running_map: &mut HashMap<OwnedPropertyDeclarationId, u32>,
+        cancelled: &mut HashSet<u32>,
+        added: &mut Vec<u32>,
+        completed: &mut HashMap<OwnedPropertyDeclarationId, AnimationValue>,
         generation: u64,
     ) -> bool {
         let ui = after.get_ui();
@@ -494,18 +514,16 @@ impl Animations {
             && (allow_discrete || !discrete)
             && (allow_discrete || from.interpolable_with(&to));
         let combined = duration.max(0.0) + delay;
-        let existing = running.iter().position(|&id| {
-            matches!(&self.records[&id].kind, Kind::Transition { property: other, .. } if other == property)
-        });
-        let finished = completed.iter().position(|(other, _)| other == property);
+        let existing = running_map.get(property).copied();
+        let finished_matches_to = completed.get(property).map(|value| value == &to);
         if existing.is_none()
             && from != to
             && transitionable
-            && finished.is_none_or(|position| completed[position].1 != to)
+            && finished_matches_to != Some(true)
             && combined > 0.0
         {
-            if let Some(position) = finished {
-                completed.remove(position);
+            if finished_matches_to.is_some() {
+                completed.remove(property);
             }
             let id = self.start_transition(
                 cx,
@@ -522,18 +540,16 @@ impl Animations {
                 duration,
                 generation,
             );
-            running.push(id);
+            running_map.insert(property.clone(), id);
+            added.push(id);
             return true;
         }
-        if let Some(position) = finished
-            && completed[position].1 != to
-        {
-            completed.remove(position);
+        if finished_matches_to == Some(false) {
+            completed.remove(property);
         }
-        let Some(position) = existing else {
+        let Some(old) = existing else {
             return false;
         };
-        let old = running[position];
         let Some(effect) = self.records[&old].effect else {
             return false;
         };
@@ -552,7 +568,8 @@ impl Animations {
         let Some((current, eased)) = self.transition_value(old) else {
             return false;
         };
-        running.remove(position);
+        running_map.remove(property);
+        cancelled.insert(old);
         self.cancel_by_style(old);
         if current == to
             || !(transitionable && (allow_discrete || current.interpolable_with(&to)))
@@ -584,7 +601,8 @@ impl Animations {
                 duration * shortening,
                 generation,
             );
-            running.push(id);
+            running_map.insert(property.clone(), id);
+            added.push(id);
             return true;
         } else {
             TransitionFrames {
@@ -597,7 +615,8 @@ impl Animations {
             }
         };
         let id = self.start_transition(cx, key, frames, delay, duration, generation);
-        running.push(id);
+        running_map.insert(property.clone(), id);
+        added.push(id);
         true
     }
 

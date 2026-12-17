@@ -319,8 +319,8 @@ pub(crate) struct Drawables {
     frames: HashMap<NodeId, (NodeId, bool)>,
     sources: HashMap<NodeId, String>,
     css_images: HashMap<(NodeId, String), Option<(Bitmap, bool)>>,
-    scan: Option<((u32, u32), bool)>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
+    free_snapshots: Vec<u32>,
 }
 
 impl Drawables {
@@ -340,14 +340,12 @@ impl Drawables {
     }
 
     fn insert(&mut self, snapshot: StdArc<Snapshot>) -> u32 {
-        let index = self
-            .snapshots
-            .iter()
-            .position(Option::is_none)
-            .unwrap_or_else(|| {
-                self.snapshots.push(None);
-                self.snapshots.len() - 1
-            });
+        let index = if let Some(index) = self.free_snapshots.pop() {
+            index as usize
+        } else {
+            self.snapshots.push(None);
+            self.snapshots.len() - 1
+        };
         self.snapshots[index] = Some(snapshot);
         u32::try_from(index + 1).expect("fewer than 2^32 snapshots")
     }
@@ -605,38 +603,50 @@ impl<'a> Painter<'a> {
             .collect()
     }
 
-    fn clip_of(&self, index: usize, context: usize) -> Option<Rect> {
-        let boxes = &self.layout.boxes;
-        let mut chain = Vec::new();
-        let mut current = boxes[index].parent;
-        while let Some(ancestor) = current {
-            chain.push(ancestor);
-            if ancestor == context || ancestor == self.root {
-                break;
-            }
-            current = boxes[ancestor].parent;
+    fn clip_chain(
+        &self,
+        ancestor: usize,
+        context: usize,
+        document: NodeId,
+        memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+    ) -> (Option<Rect>, (f64, f64)) {
+        if let Some(&cached) = memo.get(&ancestor) {
+            return cached;
         }
-        let document = self.tree.owner_document(boxes[index].element);
-        let mut clip: Option<Rect> = None;
-        let (mut x, mut y) = (0.0, 0.0);
-        for &ancestor in chain.iter().rev() {
-            let item = &boxes[ancestor];
-            let clips = overflow_clips(self.tree, self.layout, document, ancestor);
-            if clips.x || clips.y {
-                let port = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
-                let area = Rect::new(
-                    if clips.x { port.x0 } else { -UNCLIPPED },
-                    if clips.y { port.y0 } else { -UNCLIPPED },
-                    if clips.x { port.x1 } else { UNCLIPPED },
-                    if clips.y { port.y1 } else { UNCLIPPED },
-                );
-                clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
-            }
-            let (left, top) = self.scroll_offset(ancestor);
-            x += left;
-            y += top;
+        let (mut clip, (x, y)) = if ancestor == context || ancestor == self.root {
+            (None, (0.0, 0.0))
+        } else if let Some(parent) = self.layout.boxes[ancestor].parent {
+            self.clip_chain(parent, context, document, memo)
+        } else {
+            (None, (0.0, 0.0))
+        };
+        let item = &self.layout.boxes[ancestor];
+        let clips = overflow_clips(self.tree, self.layout, document, ancestor);
+        if clips.x || clips.y {
+            let port = rect(padding_box(item)) - kurbo::Vec2::new(x, y);
+            let area = Rect::new(
+                if clips.x { port.x0 } else { -UNCLIPPED },
+                if clips.y { port.y0 } else { -UNCLIPPED },
+                if clips.x { port.x1 } else { UNCLIPPED },
+                if clips.y { port.y1 } else { UNCLIPPED },
+            );
+            clip = Some(clip.map_or(area, |inner| inner.intersect(area)));
         }
-        clip
+        let (left, top) = self.scroll_offset(ancestor);
+        let result = (clip, (x + left, y + top));
+        memo.insert(ancestor, result);
+        result
+    }
+
+    fn clip_of(
+        &self,
+        index: usize,
+        context: usize,
+        memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+    ) -> Option<Rect> {
+        let ancestor = self.layout.boxes[index].parent?;
+        let document = self.tree.owner_document(self.layout.boxes[index].element);
+        self.clip_chain(ancestor, context, document, memo).0
     }
 
     fn clipped(
@@ -644,12 +654,13 @@ impl<'a> Painter<'a> {
         index: usize,
         context: usize,
         transform: Affine,
+        clip_memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
         paint: impl FnOnce(&mut Self),
     ) {
         let clip = if index == context {
             None
         } else {
-            self.clip_of(index, context)
+            self.clip_of(index, context, clip_memo)
         };
         if let Some(clip) = clip {
             self.items.push(Item::Push {
@@ -692,27 +703,28 @@ impl<'a> Painter<'a> {
                 element: child_box.element.get(),
             });
         }
+        let mut clip_memo = HashMap::new();
         self.decorations(index, transform);
         for &(child, moved) in &order.negative {
-            self.clipped(child, index, transform, |painter| {
+            self.clipped(child, index, transform, &mut clip_memo, |painter| {
                 painter.context(child, moved);
             });
         }
         self.content(index, transform);
-        self.flow(index, transform, &order.flows[0]);
+        self.flow(index, transform, &order.flows[0], &mut clip_memo);
         for &(child, moved, flow) in &order.positioned {
             match flow {
                 Some(flow) => {
-                    self.flow(index, transform, &[(child, moved)]);
-                    self.flow(index, transform, &order.flows[flow]);
+                    self.flow(index, transform, &[(child, moved)], &mut clip_memo);
+                    self.flow(index, transform, &order.flows[flow], &mut clip_memo);
                 }
-                None => self.clipped(child, index, transform, |painter| {
+                None => self.clipped(child, index, transform, &mut clip_memo, |painter| {
                     painter.context(child, moved);
                 }),
             }
         }
         for &(child, moved) in &order.positive {
-            self.clipped(child, index, transform, |painter| {
+            self.clipped(child, index, transform, &mut clip_memo, |painter| {
                 painter.context(child, moved);
             });
         }
@@ -724,9 +736,15 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn flow(&mut self, context: usize, transform: Affine, boxes: &[(usize, Affine)]) {
+    fn flow(
+        &mut self,
+        context: usize,
+        transform: Affine,
+        boxes: &[(usize, Affine)],
+        clip_memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+    ) {
         for &(child, moved) in boxes {
-            self.clipped(child, context, transform, |painter| {
+            self.clipped(child, context, transform, clip_memo, |painter| {
                 painter.decorations(child, moved);
                 painter.content(child, moved);
             });
@@ -2104,26 +2122,8 @@ impl Tree {
         false
     }
 
-    fn has_drawable_canvas(&mut self) -> bool {
-        let key = (
-            self.store.header_value(crate::tree::Header::TreeVersion),
-            self.store
-                .header_value(crate::tree::Header::AttributeVersion),
-        );
-        if let Some((cached, found)) = self.drawables.scan
-            && cached == key
-        {
-            return found;
-        }
-        let content = local_name!("content");
-        let found = self.store.elements.iter().any(|record| {
-            record.name.ns == ns!(html)
-                && record.name.local == local_name!("canvas")
-                && crate::tree::is_drawable_content(record.attribute(&ns!(), &content))
-                && self.is_connected(record.node)
-        });
-        self.drawables.scan = Some((key, found));
-        found
+    fn has_drawable_canvas(&self) -> bool {
+        !self.store.drawable_canvases.is_empty()
     }
 
     pub fn drawable_canvases(&mut self, document: NodeId) -> Vec<NodeId> {
@@ -2258,11 +2258,12 @@ impl Tree {
     }
 
     pub fn release_snapshot(&mut self, handle: u32) {
-        if let Some(slot) = (handle as usize)
-            .checked_sub(1)
-            .and_then(|index| self.drawables.snapshots.get_mut(index))
+        if let Some(index) = (handle as usize).checked_sub(1)
+            && let Some(slot) = self.drawables.snapshots.get_mut(index)
+            && slot.take().is_some()
+            && let Ok(raw) = u32::try_from(index)
         {
-            *slot = None;
+            self.drawables.free_snapshots.push(raw);
         }
     }
 

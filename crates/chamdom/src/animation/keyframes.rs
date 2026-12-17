@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use selectors::matching::QuirksMode;
@@ -27,7 +28,7 @@ use style_traits::{ParsingMode, ToCss};
 use super::timing::{accumulation, interval};
 use super::{
     Animations, Composite, Cx, EPSILON, Effect, Frame, FrameCache, Key, KeyframeText, Keyframes,
-    composition, linear,
+    PropertyTrack, composition, linear,
 };
 use crate::select::{ElementRef, URL_DATA};
 
@@ -81,57 +82,69 @@ pub(super) fn interpolate(
 }
 
 #[allow(clippy::float_cmp)]
-fn apply_frames(
-    frames: &[Frame],
+fn build_tracks(frames: &[Frame]) -> Rc<[PropertyTrack]> {
+    let mut index_by_property: HashMap<OwnedPropertyDeclarationId, usize> = HashMap::new();
+    let mut tracks: Vec<PropertyTrack> = Vec::new();
+    for frame in frames {
+        for (property, value) in &frame.values {
+            let track_index = if let Some(&index) = index_by_property.get(property) {
+                index
+            } else {
+                let index = tracks.len();
+                index_by_property.insert(property.clone(), index);
+                tracks.push(PropertyTrack {
+                    property: property.clone(),
+                    offsets: Vec::new(),
+                    steps: Vec::new(),
+                });
+                index
+            };
+            let track = &mut tracks[track_index];
+            track.offsets.push(frame.offset);
+            track
+                .steps
+                .push((frame.easing.clone(), frame.composite, Some(value.clone())));
+        }
+    }
+    let linear_fn = linear();
+    for track in &mut tracks {
+        if !track.offsets.iter().any(|&offset| offset <= 0.0) {
+            track.offsets.insert(0, 0.0);
+            track
+                .steps
+                .insert(0, (linear_fn.clone(), Composite::Add, None));
+        }
+        if !track.offsets.iter().any(|&offset| offset >= 1.0) {
+            track.offsets.push(1.0);
+            track.steps.push((linear_fn.clone(), Composite::Add, None));
+        }
+    }
+    tracks.into()
+}
+
+fn apply_tracks(
+    tracks: &[PropertyTrack],
     progress: f64,
     iteration: u64,
     base: &ComputedValues,
     map: &mut AnimationValueMap,
 ) {
-    let linear = linear();
-    let mut properties: Vec<&OwnedPropertyDeclarationId> = Vec::new();
-    for frame in frames {
-        for (property, _) in &frame.values {
-            if !properties.contains(&property) {
-                properties.push(property);
-            }
-        }
-    }
-    for property in properties {
+    for track in tracks {
         let Some(underlying) = map
-            .get(property)
+            .get(&track.property)
             .cloned()
-            .or_else(|| AnimationValue::from_computed_values(property.as_borrowed(), base))
+            .or_else(|| AnimationValue::from_computed_values(track.property.as_borrowed(), base))
         else {
             continue;
         };
-        let mut specific: Vec<(f64, &TimingFunction, Composite, Option<&AnimationValue>)> = frames
-            .iter()
-            .filter_map(|frame| {
-                frame
-                    .values
-                    .iter()
-                    .find(|(id, _)| id == property)
-                    .map(|(_, value)| (frame.offset, &frame.easing, frame.composite, Some(value)))
-            })
-            .collect();
-        if specific.is_empty() {
-            continue;
-        }
-        if !specific.iter().any(|frame| frame.0 <= 0.0) {
-            specific.insert(0, (0.0, &linear, Composite::Add, None));
-        }
-        if !specific.iter().any(|frame| frame.0 >= 1.0) {
-            specific.push((1.0, &linear, Composite::Add, None));
-        }
         let composited = |index: usize| -> AnimationValue {
-            let (_, _, composite, value) = specific[index];
-            value.map_or_else(
+            let (_, composite, ref value) = track.steps[index];
+            value.as_ref().map_or_else(
                 || underlying.clone(),
                 |value| composite_value(&underlying, value, composite),
             )
         };
-        let last = (iteration > 0).then(|| composited(specific.len() - 1));
+        let last = (iteration > 0).then(|| composited(track.steps.len() - 1));
         let value_at = |index: usize| -> AnimationValue {
             let value = composited(index);
             match &last {
@@ -141,19 +154,19 @@ fn apply_frames(
                 None => value,
             }
         };
-        let offsets: Vec<f64> = specific.iter().map(|frame| frame.0).collect();
-        let value = match interval(&offsets, progress) {
+        let value = match interval(&track.offsets, progress) {
             (start, Some(end)) => {
-                let distance = (progress - offsets[start]) / (offsets[end] - offsets[start]);
+                let distance =
+                    (progress - track.offsets[start]) / (track.offsets[end] - track.offsets[start]);
                 let eased =
-                    specific[start]
-                        .1
+                    track.steps[start]
+                        .0
                         .calculate_output(distance, BeforeFlag::Unset, EPSILON);
                 interpolate(&value_at(start), &value_at(end), eased)
             }
             (only, None) => value_at(only),
         };
-        map.insert(property.clone(), value);
+        map.insert(track.property.clone(), value);
     }
 }
 
@@ -275,7 +288,7 @@ impl Animations {
             let Some(progress) = timing.progress else {
                 continue;
             };
-            let frames = self.cached_frames(
+            let tracks = self.cached_tracks(
                 cx,
                 element,
                 effect_id,
@@ -284,8 +297,8 @@ impl Animations {
                 parents,
                 animation.named.as_deref(),
             );
-            apply_frames(
-                &frames,
+            apply_tracks(
+                &tracks,
                 progress,
                 accumulation(effect, &timing),
                 base,
@@ -296,7 +309,7 @@ impl Animations {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn cached_frames(
+    fn cached_tracks(
         &self,
         cx: &Cx<'_>,
         element: ElementRef<'_>,
@@ -305,10 +318,11 @@ impl Animations {
         base: &Arc<ComputedValues>,
         parents: (Option<&ComputedValues>, Option<&ComputedValues>),
         named: Option<&[f64; 14]>,
-    ) -> Rc<[Frame]> {
+    ) -> Rc<[PropertyTrack]> {
         let pseudo = effect.target.and_then(|(_, pseudo)| pseudo);
         if matches!(effect.keyframes, Keyframes::Transition(_)) {
-            return Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named).into();
+            let frames = Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named);
+            return build_tracks(&frames);
         }
         let composite = [effect.composite, effect.css_composite];
         if let Some(cached) = self.frames.borrow().get(&id)
@@ -317,10 +331,10 @@ impl Animations {
             && cached.easing == effect.css_easing
             && cached.composite == composite
         {
-            return cached.frames.clone();
+            return cached.tracks.clone();
         }
-        let frames: Rc<[Frame]> =
-            Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named).into();
+        let frames = Self::frames(cx, element, pseudo.as_ref(), effect, base, parents, named);
+        let tracks = build_tracks(&frames);
         self.frames.borrow_mut().insert(
             id,
             FrameCache {
@@ -328,10 +342,10 @@ impl Animations {
                 named: named.copied(),
                 easing: effect.css_easing.clone(),
                 composite,
-                frames: frames.clone(),
+                tracks: tracks.clone(),
             },
         );
-        frames
+        tracks
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -467,8 +481,9 @@ impl Animations {
             }
             let timing = self.sample(candidate, candidate_effect, true);
             if let Some(progress) = timing.progress {
-                apply_frames(
-                    &frames,
+                let tracks = build_tracks(&frames);
+                apply_tracks(
+                    &tracks,
                     progress,
                     accumulation(candidate_effect, &timing),
                     base,

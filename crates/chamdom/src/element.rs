@@ -62,6 +62,7 @@ pub struct ElementRecord {
     pub(crate) handled_snapshot: AtomicBool,
     pub(crate) state: AtomicU64,
     pub(crate) root: AtomicU64,
+    pub(crate) dir_cache: AtomicU64,
     pub(crate) inline_style: Option<(String, Arc<Locked<PropertyDeclarationBlock>>)>,
 }
 
@@ -89,6 +90,7 @@ impl ElementRecord {
             handled_snapshot: AtomicBool::new(false),
             state: AtomicU64::new(0),
             root: AtomicU64::new(0),
+            dir_cache: AtomicU64::new(0),
             inline_style: None,
         };
         record.refresh_selectors();
@@ -104,6 +106,7 @@ impl ElementRecord {
         self.shadow_root = None;
         self.style = StyleSlot::default();
         self.state = AtomicU64::new(0);
+        self.dir_cache = AtomicU64::new(0);
         self.inline_style = None;
     }
 
