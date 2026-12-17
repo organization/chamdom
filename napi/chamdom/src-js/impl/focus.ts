@@ -170,14 +170,16 @@ const blurFrameContents = (element: number): void => {
   }
 };
 
-const focusContainers = (document: number): void => {
+const focusContainers = (document: number): boolean => {
+  let changed = false;
   for (let frame = frameOf(document); frame !== undefined; frame = frameOf(ownerDocumentOf(frame.element))) {
     const parent = ownerDocumentOf(frame.element);
     const state = documentState(parent);
     const previous = state.activeElement;
     if (previous === frame.element) {
-      return;
+      return changed;
     }
+    changed = true;
     state.activeElement = frame.element;
     withFocus.add(parent);
     if (
@@ -200,6 +202,7 @@ const focusContainers = (document: number): void => {
     }
     handleInterestChange(frame.parent, frame.element, true, true);
   }
+  return changed;
 };
 
 let focusChanges = 0;
@@ -256,7 +259,7 @@ export const activeElements = (): Set<number> => {
   return active;
 };
 
-const setFocus = (R: Realm, document: number, target: number): void => {
+const setFocus = (R: Realm, document: number, target: number): boolean => {
   focusChanges++;
   const state = documentState(document);
   const old = state.activeElement;
@@ -266,10 +269,7 @@ const setFocus = (R: Realm, document: number, target: number): void => {
     withFocus.add(document);
   }
   if (old === target) {
-    if (target !== 0) {
-      focusContainers(document);
-    }
-    return;
+    return target !== 0 && focusContainers(document);
   }
   if (old !== 0) {
     commitUserInput(R, old);
@@ -296,12 +296,12 @@ const setFocus = (R: Realm, document: number, target: number): void => {
       IFACE.FocusEvent,
     );
     if (state.activeElement !== 0) {
-      return;
+      return false;
     }
   }
   if (target !== 0 && (read(target, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
     withFocus.delete(document);
-    return;
+    return false;
   }
   if (target !== 0) {
     enableMutationLog();
@@ -310,7 +310,7 @@ const setFocus = (R: Realm, document: number, target: number): void => {
     fire(R, wrap(target)!, 'focus', { composed: true, relatedTarget: old === 0 ? null : wrap(old) }, IFACE.FocusEvent);
     handleInterestChange(R, target, true, true);
     if (state.activeElement !== target) {
-      return;
+      return false;
     }
     fire(
       R,
@@ -319,7 +319,9 @@ const setFocus = (R: Realm, document: number, target: number): void => {
       { bubbles: true, composed: true, relatedTarget: old === 0 ? null : wrap(old) },
       IFACE.FocusEvent,
     );
+    return state.activeElement === target;
   }
+  return true;
 };
 
 const delegatesFocus = (id: number): boolean => {
@@ -390,17 +392,18 @@ export const noteKeyboardInput = (document: number): void => {
   }
 };
 
-export const focus = (R: Realm, id: number, options: unknown): void => {
+export const focus = (R: Realm, id: number, options: unknown): boolean => {
   const target = delegatesFocus(id) ? focusableAreaFor(id) : isFocusable(id) ? id : 0;
   if (target === 0 || (isCapabilityElement(target) && !hasTransientActivation(realmOfNode(target)))) {
-    return;
+    return false;
   }
   const document = ownerDocumentOf(id);
   const state = documentState(document);
   const requested = (options as { focusVisible?: boolean } | null | undefined)?.focusVisible;
   state.focusVisible = requested ?? (!pointerFocus && state.focusVisible);
-  setFocus(R, document, target);
+  const updated = setFocus(R, document, target);
   scheduleRendering(R);
+  return updated;
 };
 
 export const blur = (R: Realm, id: number): void => {
