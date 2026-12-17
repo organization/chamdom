@@ -4,7 +4,7 @@ import { ATTRIBUTES, END, IFACE } from '../generated/ids.ts'
 import { domException, typeError } from '../errors.ts'
 import { DOCUMENT_NODE, ELEMENT_NODE, KIND, PARENT, elementLocalName, isHTMLElement, read } from '../native.ts'
 import { EventTargetImpl, EventTargetStateImpl, type Listener, NodeImpl, StateImpl, WindowImpl } from '../objects.ts'
-import { Platform, create, proxyOf, realmsByPrototype } from '../platform.ts'
+import { Platform, create, proxyOf, proxyRealms, realmsByPrototype } from '../platform.ts'
 import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap.ts'
 import { bodyOf, documentState } from './document.ts'
@@ -502,11 +502,19 @@ const HANDLER_TYPES: Record<string, string> = {
 }
 
 export function callbackRealm(callback: object): Realm | undefined {
-  for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
-    const realm = realmsByPrototype.get(proto as object)
-    if (realm !== undefined) {
-      return realm
+  const proxied = proxyRealms.get(callback)
+  if (proxied !== undefined) {
+    return proxied
+  }
+  try {
+    for (let proto = Object.getPrototypeOf(callback); proto !== null; proto = Object.getPrototypeOf(proto)) {
+      const realm = realmsByPrototype.get(proto as object)
+      if (realm !== undefined) {
+        return realm
+      }
     }
+  } catch {
+    return undefined
   }
   return undefined
 }
@@ -523,7 +531,7 @@ function inactiveWindow(realm: Realm | undefined): boolean {
   return false
 }
 
-function fromInactiveWindow(callback: unknown): boolean {
+export function fromInactiveWindow(callback: unknown): boolean {
   if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
     return false
   }
@@ -621,14 +629,15 @@ export function callUserObject(
   thisArg: unknown,
   args: unknown[],
 ): unknown {
+  const realm = callbackRealm(callback) ?? R
   if (typeof callback === 'function') {
-    return withIncumbent(callbackRealm(callback), () => Reflect.apply(callback, thisArg, args))
+    return withIncumbent(realm, () => realm.intrinsics.Reflect.apply(callback, thisArg, args))
   }
-  const method = (callback as Record<string, unknown>)[operation]
+  const method = realm.intrinsics.Reflect.get(callback, operation)
   if (typeof method !== 'function') {
-    throw typeError(R, `${operation} is not a function.`)
+    throw typeError(realm, `${operation} is not a function.`)
   }
-  return withIncumbent(callbackRealm(method), () => Reflect.apply(method, callback, args))
+  return withIncumbent(callbackRealm(method) ?? realm, () => realm.intrinsics.Reflect.apply(method, callback, args))
 }
 
 export function reportException(R: Realm, error: unknown, muted = false): void {

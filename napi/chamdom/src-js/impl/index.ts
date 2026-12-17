@@ -52,6 +52,7 @@ import {
   NamedNodeMap,
   forgetNonces,
   getAttributeValue,
+  hideNonce,
   nonceAttribute,
   removeAttributeValue,
   setAttributeValue,
@@ -907,6 +908,7 @@ export { namespaceOf, NS_HTML, elementLocalName }
 hooks.htmlConstructor = htmlConstructor
 hooks.insertedFromLog = (node) => {
   connected(node)
+  hideNonce(node)
   selectedContentInserted(node)
   radiosInserted(node)
   noteInsertedNode(node)

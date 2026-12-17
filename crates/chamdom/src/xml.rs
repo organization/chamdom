@@ -492,6 +492,14 @@ impl XmlSerializer<'_> {
         let mut default_namespace = None;
         for attribute in self.tree.attributes(element) {
             if &*attribute.name.ns != XMLNS_NAMESPACE {
+                if !self.require_well_formed
+                    && attribute.name.ns.is_empty()
+                    && attribute.name.prefix.is_none()
+                    && &*attribute.name.local == "xmlns"
+                    && default_namespace.is_none()
+                {
+                    default_namespace = Some(attribute.value.clone());
+                }
                 continue;
             }
             if attribute.name.prefix.is_none() {
@@ -683,14 +691,34 @@ impl XmlSerializer<'_> {
                         candidate = None;
                     }
                 } else if candidate.is_none() {
-                    let generated = self.generate_prefix(map, &namespace);
+                    let prefix = match attribute_prefix.as_deref() {
+                        Some(prefix)
+                            if prefix != "xmlns"
+                                && !local_prefixes.contains_key(prefix)
+                                && !map.values().any(|prefixes| {
+                                    prefixes.iter().any(|existing| existing == prefix)
+                                }) =>
+                        {
+                            map.entry(namespace.clone())
+                                .or_default()
+                                .push(prefix.to_owned());
+                            prefix.to_owned()
+                        }
+                        _ => self.generate_prefix(map, &namespace),
+                    };
                     self.out.push_str(" xmlns:");
-                    self.out.push_str(&generated);
+                    self.out.push_str(&prefix);
                     self.out.push_str("=\"");
                     escape_xml_attribute(&mut self.out, &namespace);
                     self.out.push('"');
-                    candidate = Some(generated);
+                    candidate = Some(prefix);
                 }
+            } else if !self.require_well_formed
+                && ignore_namespace_definition
+                && attribute_prefix.is_none()
+                && local == "xmlns"
+            {
+                continue;
             }
             self.out.push(' ');
             if let Some(candidate) = &candidate {

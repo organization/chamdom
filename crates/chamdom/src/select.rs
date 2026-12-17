@@ -783,7 +783,16 @@ impl Tree {
         selectors: &'a Selectors,
     ) -> impl FnMut(NodeId) -> bool + 'a {
         let quirks_mode = self.selector_quirks_mode(scope);
-        let scope = ElementRef::new(self, scope).map(|scope| scope.opaque());
+        let scope_element = ElementRef::new(self, scope);
+        let current_host = match scope_element {
+            Some(element) => element.containing_shadow_host(),
+            None if self.is_shadow_root(scope) => self
+                .shadow_host(scope)
+                .and_then(|host| ElementRef::new(self, host)),
+            None => None,
+        }
+        .map(|host| host.opaque());
+        let scope = scope_element.map(|scope| scope.opaque());
         let mut caches = SelectorCaches::default();
         move |node| {
             let Some(element) = ElementRef::new(self, node) else {
@@ -798,6 +807,7 @@ impl Tree {
                 MatchingForInvalidation::No,
             );
             context.scope_element = scope;
+            context.current_host = current_host;
             matches_selector_list(&selectors.0, element, &mut context)
         }
     }

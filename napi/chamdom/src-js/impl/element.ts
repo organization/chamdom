@@ -1,14 +1,20 @@
 import { IFACE } from '../generated/ids.ts'
 import { check, domException, typeError } from '../errors.ts'
 import {
+  CONNECTED,
   DOCUMENT_FRAGMENT_NODE,
   DOCUMENT_NODE,
+  ELEMENT_NODE,
+  KIND,
   NS_HTML,
+  NS_MATHML,
+  NS_SVG,
   attributeVersion,
   binding,
   elementLocalName,
   isXMLDocument,
   namespaceOf,
+  read,
   treeVersion,
 } from '../native.ts'
 import { NodeImpl, StateImpl } from '../objects.ts'
@@ -17,10 +23,11 @@ import type { Realm } from '../realm.ts'
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, tie, wrap } from '../wrap.ts'
 import { attrState, createAttr } from './attr.ts'
 import { cachedList, createCollection } from './collections.ts'
+import { documentState } from './document.ts'
 import { hooks } from './hooks.ts'
 import { parseMarkupFragment, setInnerMarkup } from './parsing.ts'
 import { mutations } from './mutations.ts'
-import { hasObservers, queueAttributeRecord } from './observers.ts'
+import { enableMutationLog, hasObservers, queueAttributeRecord } from './observers.ts'
 import { syncStates } from './states.ts'
 import { attributeChanged, isCustom, registryAttributeRoots } from './custom-elements.ts'
 import { slotAttributeChanged } from './shadow.ts'
@@ -33,7 +40,7 @@ import {
   qualifiedNameOf,
   selectorError,
 } from './node.ts'
-import { bumpAttributeVersion, firstChildOf, kindOf, nextSiblingOf, parentOf } from './tree.ts'
+import { bumpAttributeVersion, firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree.ts'
 
 export const ASCII_WHITESPACE = /[\t\n\f\r ]+/
 
@@ -151,6 +158,32 @@ export function forgetNonces(ids: Uint32Array): void {
   }
 }
 
+const hideElementNonce = (id: number): void => {
+  if (kindOf(id) !== ELEMENT_NODE || (read(id, KIND) & CONNECTED) === 0) {
+    return
+  }
+  const ns = namespaceOf(id)
+  if (ns !== NS_HTML && ns !== NS_SVG && ns !== NS_MATHML) {
+    return
+  }
+  if (!documentState(ownerDocumentOf(id)).browsingContext) {
+    return
+  }
+  const value = getAttributeValue(id, 'nonce')
+  if (value === null || value === '') {
+    return
+  }
+  nonces.set(id, value)
+  binding.setAttributeNs(id, null, 'nonce', '')
+  byLocalName.set(id, 'nonce', '')
+  bumpAttributeVersion('nonce')
+}
+
+export function hideNonce(id: number): void {
+  hideElementNonce(id)
+  forEachDescendant(id, hideElementNonce)
+}
+
 const changed = (
   R: Realm,
   id: number,
@@ -162,6 +195,9 @@ const changed = (
   bumpAttributeVersion(localName)
   if (localName === 'nonce' && namespace === null) {
     nonces.delete(id)
+    if (value !== null && value !== '') {
+      enableMutationLog()
+    }
   }
   queueAttributeRecord(id, localName, namespace, oldValue)
   attributeChanged(id, localName, namespace, oldValue, value)

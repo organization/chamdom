@@ -300,8 +300,18 @@ export function selectedContentMoved(node: number): void {
   for (const id of optionsAndSelectedContents(node)) {
     if (isHTML(id, 'option')) {
       const select = selectOf(id)
-      if (select !== 0 && !isInclusiveAncestor(node, select) && (optionSelected(id) || selectionChanged(select))) {
-        queueSelectUpdate(select)
+      if (select !== 0 && !isInclusiveAncestor(node, select)) {
+        if (!isMultiple(select) && optionSelected(id)) {
+          for (const other of optionsOf(select)) {
+            if (other !== id && optionSelected(other)) {
+              setSelected(other, false)
+            }
+          }
+          runSelectedness(select)
+          queueSelectUpdate(select)
+        } else if (optionSelected(id) || selectionChanged(select)) {
+          queueSelectUpdate(select)
+        }
       }
       continue
     }
