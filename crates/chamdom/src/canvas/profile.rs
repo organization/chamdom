@@ -5,7 +5,7 @@ use style::color::{AbsoluteColor, ColorSpace};
 use vello_cpu::Pixmap;
 
 use super::color::channel;
-use super::image::{premultiply, unpremultiply};
+use crate::simd;
 
 type Matrix = [[f32; 3]; 3];
 type Curve = [f32; 256];
@@ -328,20 +328,72 @@ impl<'a> Conversion<'a> {
     }
 
     pub fn rgba(&self, pixels: &mut [u8]) {
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let [red, green, blue] = self.rgb([pixel[0], pixel[1], pixel[2]]);
-            pixel[..3].copy_from_slice(&[red, green, blue]);
+        const BATCH: usize = 64;
+        let mut r = [0.0_f32; BATCH];
+        let mut g = [0.0_f32; BATCH];
+        let mut b = [0.0_f32; BATCH];
+        for batch in pixels.chunks_mut(BATCH * 4) {
+            let count = batch.len() / 4;
+            for (index, pixel) in batch.as_chunks::<4>().0.iter().enumerate() {
+                r[index] = self.from.curves[0][usize::from(pixel[0])];
+                g[index] = self.from.curves[1][usize::from(pixel[1])];
+                b[index] = self.from.curves[2][usize::from(pixel[2])];
+            }
+            simd::matrix3x3_f32_slice(
+                &mut r[..count],
+                &mut g[..count],
+                &mut b[..count],
+                &self.matrix,
+            );
+            for (index, pixel) in batch.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                pixel[0] = encode(&self.to.curves[0], r[index]);
+                pixel[1] = encode(&self.to.curves[1], g[index]);
+                pixel[2] = encode(&self.to.curves[2], b[index]);
+            }
         }
     }
 
     pub fn pixmap(&self, pixmap: &Pixmap) -> Pixmap {
         let mut converted = pixmap.clone();
-        for pixel in converted.data_mut() {
-            let [red, green, blue, alpha] = unpremultiply(*pixel);
-            let [red, green, blue] = self.rgb([red, green, blue]);
-            *pixel = premultiply([red, green, blue, alpha]);
+        let mut unpremul = [0_u8; 1024];
+        for (src, dst) in pixmap
+            .data_as_u8_slice()
+            .chunks(1024)
+            .zip(converted.data_as_u8_slice_mut().chunks_mut(1024))
+        {
+            let len = src.len();
+            simd::unpremultiply_rgba8_bytes(src, &mut unpremul[..len]);
+            self.rgba(&mut unpremul[..len]);
+            simd::premultiply_rgba8_bytes(&unpremul[..len], dst);
         }
         converted
+    }
+
+    pub fn convert_premul_f32_slice(&self, pixels: &mut [f32]) {
+        let analytic_from = matches!(self.from.transfer, Transfer::Srgb | Transfer::Linear);
+        let analytic_to = matches!(self.to.transfer, Transfer::Srgb | Transfer::Linear);
+        let converted = if analytic_from && analytic_to {
+            simd::convert_premul_f32_analytic(
+                pixels,
+                self.from.transfer == Transfer::Srgb,
+                self.to.transfer == Transfer::Srgb,
+                &self.matrix,
+            )
+        } else {
+            0
+        };
+        for pixel in pixels[converted * 4..].as_chunks_mut::<4>().0 {
+            let alpha = pixel[3];
+            let [red, green, blue, _] = if alpha == 0.0 {
+                [0.0; 4]
+            } else {
+                [pixel[0] / alpha, pixel[1] / alpha, pixel[2] / alpha, alpha]
+            };
+            let [red, green, blue] = self.rgb_f32([red, green, blue]);
+            pixel[0] = red * alpha;
+            pixel[1] = green * alpha;
+            pixel[2] = blue * alpha;
+        }
     }
 }
 

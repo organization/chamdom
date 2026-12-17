@@ -46,9 +46,9 @@ impl Tree {
         }
         let html = !self.is_xml_document(document);
         let local = if html {
-            local_name.to_ascii_lowercase()
+            crate::simd::ascii_lowercase_cow(local_name)
         } else {
-            local_name.to_owned()
+            std::borrow::Cow::Borrowed(local_name)
         };
         let namespace = if html || self.document(document).content_type == "application/xhtml+xml" {
             ns!(html)
@@ -57,7 +57,7 @@ impl Tree {
         };
         Ok(self.create_element(
             document,
-            QualName::new(None, namespace, LocalName::from(local)),
+            QualName::new(None, namespace, LocalName::from(&*local)),
             Vec::new(),
         ))
     }
@@ -911,7 +911,7 @@ impl Tree {
     pub fn get_attribute(&self, element: NodeId, qualified_name: &str) -> Option<&str> {
         let record = self.element(element)?;
         let attribute = if self.element_has_html_names(element) {
-            record.attribute_by_qualified_name(&qualified_name.to_ascii_lowercase())
+            record.attribute_by_qualified_name(&crate::simd::ascii_lowercase_cow(qualified_name))
         } else {
             record.attribute_by_qualified_name(qualified_name)
         };
@@ -945,8 +945,8 @@ impl Tree {
         }
         let lowered;
         let qualified_name = if self.element_has_html_names(element) {
-            lowered = qualified_name.to_ascii_lowercase();
-            lowered.as_str()
+            lowered = crate::simd::ascii_lowercase_cow(qualified_name);
+            &*lowered
         } else {
             qualified_name
         };
@@ -1044,9 +1044,9 @@ impl Tree {
 
     pub fn remove_attribute(&mut self, element: NodeId, qualified_name: &str) -> bool {
         let qualified_name = if self.element_has_html_names(element) {
-            qualified_name.to_ascii_lowercase()
+            crate::simd::ascii_lowercase_cow(qualified_name)
         } else {
-            qualified_name.to_owned()
+            std::borrow::Cow::Borrowed(qualified_name)
         };
         let Some(name) = self
             .attributes(element)

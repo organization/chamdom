@@ -45,22 +45,16 @@ impl NamespaceKind {
     }
 }
 
-const fn is_forbidden_in_name(c: char) -> bool {
-    c.is_ascii_whitespace() || matches!(c, '\0' | '/' | '>')
-}
-
 pub fn is_valid_attribute_local_name(name: &str) -> bool {
-    !name.is_empty() && !name.chars().any(|c| is_forbidden_in_name(c) || c == '=')
+    !name.is_empty() && !crate::simd::contains_forbidden_name_byte(name.as_bytes(), true)
 }
 
 pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
-    !prefix.is_empty() && !prefix.chars().any(is_forbidden_in_name)
+    !prefix.is_empty() && !crate::simd::contains_forbidden_name_byte(prefix.as_bytes(), false)
 }
 
 pub fn is_valid_doctype_name(name: &str) -> bool {
-    !name
-        .chars()
-        .any(|c| c.is_ascii_whitespace() || matches!(c, '\0' | '>'))
+    !crate::simd::contains_forbidden_doctype_byte(name.as_bytes())
 }
 
 pub fn is_valid_element_local_name(name: &str) -> bool {
@@ -69,7 +63,7 @@ pub fn is_valid_element_local_name(name: &str) -> bool {
         return false;
     };
     if first.is_ascii_alphabetic() {
-        return !name.chars().any(is_forbidden_in_name);
+        return !crate::simd::contains_forbidden_name_byte(name.as_bytes(), false);
     }
     let is_extended = |c: char| matches!(c, ':' | '_') || c >= '\u{80}';
     is_extended(first)
@@ -107,7 +101,7 @@ const RESERVED_CUSTOM_ELEMENT_NAMES: [&str; 8] = [
 pub fn is_valid_custom_element_name(name: &str) -> bool {
     is_valid_element_local_name(name)
         && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && !name.chars().any(|c| c.is_ascii_uppercase())
+        && !crate::simd::has_ascii_uppercase(name.as_bytes())
         && name.contains('-')
         && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
 }
