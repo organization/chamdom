@@ -7,10 +7,11 @@ import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../object
 import { Platform, create } from '../platform';
 import {
   documentInterfaces,
-  documentRealms,
+  documentRealm,
   forgetReleased,
-  onNodesReleased,
   onCollected,
+  onNodesReleased,
+  onRealmCollected,
   ownerDocumentOf,
   peekWrapper,
   realmOf,
@@ -487,14 +488,14 @@ const isCookieAverse = (document: number): boolean => {
   return !browsingContext || !/^https?:/i.test(url);
 };
 hooks.getCookie = (document) =>
-  isCookieAverse(document) ? '' : (documentRealms[document]?.cookies?.get(documentState(document).url) ?? '');
+  isCookieAverse(document) ? '' : (documentRealm(document)?.cookies?.get(documentState(document).url) ?? '');
 const isCookieControl = (character: string): boolean => {
   const code = character.charCodeAt(0);
   return code === 0x7f || (code < 0x20 && code !== 0x09);
 };
 hooks.setCookie = (document, value) => {
   if (!isCookieAverse(document) && !Array.from(value).some(isCookieControl)) {
-    documentRealms[document]?.cookies?.set(documentState(document).url, value);
+    documentRealm(document)?.cookies?.set(documentState(document).url, value);
   }
 };
 hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*');
@@ -989,6 +990,14 @@ export const releaseRealm = (R: Realm): void => {
 };
 
 const releaseDocuments = (documents: number[]): void => {
+  const realms = new Set<Realm>();
+  for (const document of documents) {
+    const R = documentRealm(document);
+    if (R !== undefined) {
+      realms.add(R);
+      forgetSelection(document, R);
+    }
+  }
   const released = binding.releaseDocuments(documents);
   for (const id of released) {
     documentStates[id] = undefined;
@@ -999,49 +1008,51 @@ const releaseDocuments = (documents: number[]): void => {
   forgetPopovers(documents);
   for (const document of documents) {
     focusedDocuments().delete(document);
-    forgetSelection(document);
   }
-  forgetNodes(released);
+  forgetNodes(released, realms);
   forgetNonces(released);
-  forgetSubmissionValues(released);
+  forgetSubmissionValues(released, realms);
   forgetPopovers(released);
   forgetCapabilities(released);
   forgetPickers(released);
   forgetPastNames(released);
   forgetFullscreen(documents);
   forgetFullscreen(released);
-  forgetObservedNodes(released);
+  forgetObservedNodes(released, realms);
   forgetShadowNodes(released);
   forgetResources(released);
-  forgetCreatedState(released);
+  forgetCreatedState(released, realms);
   runDocumentsReleased(documents);
-  runNodesFreed(released);
+  runNodesFreed(released, realms);
 };
 
-onNodesReleased((ids) => {
+onNodesReleased((ids, realm) => {
+  const realms = realm === undefined ? undefined : new Set([realm]);
   forgetReleased(ids);
   forgetNonces(ids);
-  forgetSubmissionValues(ids);
-  forgetNodes(ids);
+  forgetSubmissionValues(ids, realms);
+  forgetNodes(ids, realms);
   forgetPopovers(ids);
   forgetCapabilities(ids);
   forgetPickers(ids);
   forgetPastNames(ids);
-  forgetObservedNodes(ids);
+  forgetObservedNodes(ids, realms);
   forgetShadowNodes(ids);
   forgetResources(ids);
-  forgetCreatedState(ids);
-  runNodesFreed(ids);
+  forgetCreatedState(ids, realms);
+  runNodesFreed(ids, realms);
 }, hasShadowRoots);
 
-const forgetCreatedState = (ids: Uint32Array): void => {
-  forgetAttrBoundaries(ids);
+onRealmCollected((documents) => releaseDocuments(documents));
+
+const forgetCreatedState = (ids: Uint32Array, realms?: ReadonlySet<Realm>): void => {
+  forgetAttrBoundaries(ids, realms);
   forgetOpaqueRanges(ids);
   forgetInstructionAttributes(ids);
 };
 
 onCollected((document) => {
-  if (documentRealms[document] !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {
+  if (documentRealm(document) !== undefined && !binding.hasParser(document) && !binding.isTemplateOwner(document)) {
     releaseDocuments([document]);
   }
 });

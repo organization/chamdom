@@ -36,7 +36,7 @@ export interface ObserverState {
   realm: Realm;
   callback: Callable;
   queue: object[];
-  nodes: Set<number>;
+  nodes: Map<number, WeakRef<Realm>>;
   order: number;
 }
 

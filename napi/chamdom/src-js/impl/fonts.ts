@@ -3,7 +3,7 @@ import { domException } from '../errors';
 import { attributeVersion, binding, treeVersion } from '../native';
 import { EventTargetStateImpl, StateImpl } from '../objects';
 import { type Platform, create, proxyOf } from '../platform';
-import { documentRealms } from '../wrap';
+import { documentRealm } from '../wrap';
 import { delayLoad } from '../loader';
 import { documentState, fontSet } from './document';
 import { idOfSelf } from './node';
@@ -122,7 +122,8 @@ const applyFaces = (set: SetState): void => {
     if (handles.length === 0) {
       return;
     }
-    set.fonts = binding.deriveFontSet(fontSet(documentRealms[set.document]?.fonts));
+    set.fonts = binding.deriveFontSet(fontSet(documentRealm(set.document)?.fonts));
+    fontSetHandles.set(set.document, set.fonts);
     binding.setDocumentFonts(set.document, set.fonts);
   }
   binding.setFontFaces(set.fonts, handles);
@@ -313,19 +314,25 @@ const parseRule = (
   };
 };
 
-const sets = new Map<number, object>();
+const sets = new WeakMap<Realm, Map<number, object>>();
+const fontSetHandles = new Map<number, number>();
+
+const peekSet = (document: number): object | undefined => {
+  const R = documentRealm(document);
+  return R === undefined ? undefined : sets.get(R)?.get(document);
+};
 
 const sheetBase = (document: number): string => {
   return documentState(document).url;
 };
 
 export const syncFontFaces = (document: number): void => {
-  const set = sets.get(document);
+  const set = peekSet(document);
   const stamp = `${treeVersion()}:${attributeVersion()}`;
   if (set !== undefined && setState(set as Platform).stamp === stamp) {
     return;
   }
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R === undefined) {
     return;
   }
@@ -365,7 +372,7 @@ export const syncFontFaces = (document: number): void => {
 const syncing = new Set<number>();
 
 export const scheduleFontSync = (document: number): void => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R === undefined || R.document !== document || syncing.has(document)) {
     return;
   }
@@ -389,13 +396,14 @@ export const fontSetOf = (R: Realm, document: number): number => {
   if (document !== 0) {
     syncFontFaces(document);
   }
-  const set = sets.get(document);
-  const fonts = set === undefined ? 0 : setState(set as Platform).fonts;
+  const set = document === 0 ? undefined : (sets.get(documentRealm(document) ?? R)?.get(document) ?? peekSet(document));
+  const fonts = set === undefined ? (fontSetHandles.get(document) ?? 0) : setState(set as Platform).fonts;
   return fonts === 0 ? fontSet(R.fonts) : fonts;
 };
 
 export const fontsOf = (R: Realm, document: number): object => {
-  let set = sets.get(document);
+  let map = sets.get(R);
+  let set = map?.get(document);
   if (set === undefined) {
     const state: SetState = {
       realm: R,
@@ -413,33 +421,46 @@ export const fontsOf = (R: Realm, document: number): object => {
     };
     set = create(R, IFACE.FontFaceSet, FontFaceSetImpl, [state]);
     state.self = set as Platform;
-    sets.set(document, set);
+    if (map === undefined) {
+      map = new Map();
+      sets.set(R, map);
+    }
+    map.set(document, set);
   }
   return set;
 };
 
-onNodesFreed((ids) => {
-  if (sets.size === 0 && syncing.size === 0) {
+onNodesFreed((ids, realms) => {
+  if (fontSetHandles.size === 0 && syncing.size === 0 && (realms === undefined || realms.size === 0)) {
     return;
   }
   for (let index = 0; index < ids.length; index++) {
-    syncing.delete(ids[index]);
-    const set = sets.get(ids[index]);
-    if (set === undefined) {
+    const id = ids[index];
+    syncing.delete(id);
+    const handle = fontSetHandles.get(id);
+    if (handle !== undefined) {
+      fontSetHandles.delete(id);
+      binding.releaseFontSet(handle);
+    }
+    if (realms === undefined) {
       continue;
     }
-    sets.delete(ids[index]);
-    const state = setState(set as Platform);
-    if (state.fonts !== 0) {
-      binding.releaseFontSet(state.fonts);
+    for (const R of realms) {
+      const map = sets.get(R);
+      const set = map?.get(id);
+      if (set === undefined) {
+        continue;
+      }
+      map!.delete(id);
+      const state = setState(set as Platform);
       state.fonts = 0;
-    }
-    for (const face of state.added) {
-      detach(state, face);
-    }
-    for (const face of state.css.values()) {
-      detach(state, face);
-      freeFace(faceState(face as Platform));
+      for (const face of state.added) {
+        detach(state, face);
+      }
+      for (const face of state.css.values()) {
+        detach(state, face);
+        freeFace(faceState(face as Platform));
+      }
     }
   }
 });

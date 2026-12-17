@@ -10,6 +10,7 @@ import { Platform, create } from '../platform';
 import { serializableInterfaces } from '../structured-clone';
 import { fire, objectOf } from './events';
 import { hooks } from './hooks';
+import { registerRealmCleanup } from '../wrap';
 import { coerceString } from '../schemas';
 import type { AnyConstructor } from '../types/common';
 import type { BlobState, ReaderState } from '../types/dom';
@@ -63,25 +64,42 @@ export const blobLastModifiedOf = (value: object): number | undefined => {
 
 const blobURLStore = new Map<string, HostBlob>();
 
+const revokeUrls =
+  (urls: string[]): (() => void) =>
+  () => {
+    for (const url of urls) {
+      blobURLStore.delete(url);
+    }
+    urls.length = 0;
+  };
+
 export const createObjectURL = (R: Realm, origin: string, object: object): string => {
   if (!(Platform.unwrap(object) instanceof BlobImpl)) {
     throw new R.intrinsics.TypeError('The object is not a Blob.');
   }
   const url = `blob:${origin}/${process.getBuiltinModule('node:crypto').randomUUID()}`;
   blobURLStore.set(url, hostBlobOf(object));
-  const urls = realmURLs.get(R) ?? [];
+  let urls = realmURLs.get(R);
+  if (urls === undefined) {
+    urls = [];
+    realmURLs.set(R, urls);
+    registerRealmCleanup(R, revokeUrls(urls));
+  }
   urls.push(url);
-  realmURLs.set(R, urls);
   return url;
 };
 
 const realmURLs = new WeakMap<Realm, string[]>();
 
 export const revokeRealmURLs = (R: Realm): void => {
-  for (const url of realmURLs.get(R) ?? []) {
-    blobURLStore.delete(url);
+  const urls = realmURLs.get(R);
+  if (urls !== undefined) {
+    for (const url of urls) {
+      blobURLStore.delete(url);
+    }
+    urls.length = 0;
+    realmURLs.delete(R);
   }
-  realmURLs.delete(R);
 };
 
 export const revokeObjectURL = (url: string): void => {

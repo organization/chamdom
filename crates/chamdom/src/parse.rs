@@ -677,7 +677,8 @@ impl Sink {
         if let Some(previous) =
             previous.filter(|&previous| tree.node_type(previous) == NodeType::Text)
         {
-            tree.store.data_mut(previous).push_str(text);
+            tree.store
+                .with_data_mut(previous, |data| data.push_str(text));
             if let Some(span) = span
                 && let Some(location) = tree.locations.get_mut(&previous)
             {

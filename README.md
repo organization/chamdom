@@ -56,6 +56,8 @@ console.log(greeting.textContent, greeting.getBoundingClientRect().width); // He
 closeWindow(window);
 ```
 
+Unreachable windows with no active timers or sockets are reclaimed when collected by GC. For immediate disposal, pass an `AbortSignal` via `createWindow({ signal })`, use `using window = createWindow(...)` (`Symbol.dispose`), or call `closeWindow(window)`.
+
 `createWindow` also accepts options for running scripts, loading subresources, cookies, storage, and fonts. See [docs/design/compat.md](docs/design/compat.md#resource-loading-options) for the full list.
 
 ### Test environments

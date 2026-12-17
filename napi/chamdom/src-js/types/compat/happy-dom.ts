@@ -1,4 +1,4 @@
-export type ChamdomWindow = Window & typeof globalThis;
+export type ChamdomWindow = Window & typeof globalThis & { [Symbol.dispose](): void };
 
 export interface HappyDOMWindowOptions {
   url?: string;

@@ -3,7 +3,18 @@ import { typeError } from '../errors';
 import { NodeField, NodeFlag, binding, read } from '../native';
 import { StateImpl } from '../objects';
 import { type Platform, create, proxyOf } from '../platform';
-import { nodeId, onAdopted, ownerDocumentOf, retain, syncAdopted, tie, wrap } from '../wrap';
+import {
+  documentRealm,
+  nodeId,
+  onAdopted,
+  ownerDocumentOf,
+  registerRealmCleanup,
+  resolveDocumentRealm,
+  retain,
+  syncAdopted,
+  tie,
+  wrap,
+} from '../wrap';
 import { staticNodeList } from './collections';
 import { reportException } from './events';
 import { hooks } from './hooks';
@@ -325,11 +336,38 @@ const readLog = (log: Uint32Array, length: number): void => {
 
 export class MutationObserverImpl extends StateImpl<ObserverState> {}
 
-const registrations = new Map<number, Registration[]>();
+interface RealmRegistrations {
+  nodes: Map<number, Registration[]>;
+  counter: { count: number };
+}
+
+const registrations = new WeakMap<Realm, RealmRegistrations>();
 const pending = new Set<MutationObserverImpl>();
 let created = 0;
 let observedTargets = 0;
 let microtaskQueued = false;
+
+const releaseRealmRegistrations =
+  (counter: { count: number }): (() => void) =>
+  () => {
+    observedTargets -= counter.count;
+    counter.count = 0;
+  };
+
+const ensureRegistrations = (R: Realm): RealmRegistrations => {
+  let entry = registrations.get(R);
+  if (entry === undefined) {
+    entry = { nodes: new Map(), counter: { count: 0 } };
+    registrations.set(R, entry);
+    registerRealmCleanup(R, releaseRealmRegistrations(entry.counter));
+  }
+  return entry;
+};
+
+const peekRegistrations = (id: number): RealmRegistrations | undefined => {
+  const realm = documentRealm(ownerDocumentOf(id));
+  return realm === undefined ? undefined : registrations.get(realm);
+};
 
 const observerState = (self: Platform): ObserverState => StateImpl.state(self as MutationObserverImpl);
 
@@ -337,13 +375,24 @@ const addTransientObservers = (node: number, parent: number): void => {
   if (observedTargets === 0) {
     return;
   }
+  const target = documentRealm(ownerDocumentOf(node));
+  if (target === undefined) {
+    return;
+  }
+  let targetEntry: RealmRegistrations | undefined;
+  const ancestorEntry = peekRegistrations(parent);
+  if (ancestorEntry === undefined || ancestorEntry.nodes.size === 0) {
+    return;
+  }
   for (let ancestor = parent; ancestor !== 0; ancestor = parentOf(ancestor)) {
-    for (const registered of registrations.get(ancestor) ?? []) {
+    for (const registered of ancestorEntry.nodes.get(ancestor) ?? []) {
       if (registered.options.subtree) {
-        let list = registrations.get(node);
+        targetEntry ??= ensureRegistrations(target);
+        let list = targetEntry.nodes.get(node);
         if (list === undefined) {
           list = [];
-          registrations.set(node, list);
+          targetEntry.nodes.set(node, list);
+          targetEntry.counter.count++;
           observedTargets++;
         }
         list.push({
@@ -351,7 +400,7 @@ const addTransientObservers = (node: number, parent: number): void => {
           options: registered.options,
           source: registered.source ?? registered,
         });
-        observerState(registered.observer).nodes.add(node);
+        observerState(registered.observer).nodes.set(node, new WeakRef(target));
         pending.add(registered.observer);
         queueObserverMicrotask();
       }
@@ -373,9 +422,13 @@ class MutationRecordImpl extends StateImpl<{
 }> {}
 
 const queueRecord = (init: RecordInit): void => {
+  const entry = peekRegistrations(init.target);
+  if (entry === undefined || entry.nodes.size === 0) {
+    return;
+  }
   const interested = new Map<MutationObserverImpl, string | null>();
   for (let node = init.target; node !== 0; node = parentOf(node)) {
-    for (const registered of registrations.get(node) ?? []) {
+    for (const registered of entry.nodes.get(node) ?? []) {
       const options = registered.options;
       if (node !== init.target && !options.subtree) {
         continue;
@@ -467,18 +520,21 @@ export const queueObserverMicrotask = (): void => {
 
 const dropRegistrations = (observer: MutationObserverImpl, keep: (registered: Registration) => boolean): void => {
   const nodes = observerState(observer).nodes;
-  for (const node of nodes) {
-    const list = registrations.get(node);
-    if (list === undefined) {
+  for (const [node, ref] of nodes) {
+    const realm = ref.deref();
+    const entry = realm === undefined ? undefined : registrations.get(realm);
+    const list = entry?.nodes.get(node);
+    if (entry === undefined || list === undefined) {
       nodes.delete(node);
       continue;
     }
     const kept = list.filter(keep);
     if (kept.length === 0) {
-      registrations.delete(node);
+      entry.nodes.delete(node);
+      entry.counter.count--;
       observedTargets--;
     } else if (kept.length !== list.length) {
-      registrations.set(node, kept);
+      entry.nodes.set(node, kept);
     }
     if (!kept.some((registered) => registered.observer === observer)) {
       nodes.delete(node);
@@ -513,7 +569,7 @@ export const MutationObserver = {
       R,
       IFACE.MutationObserver,
       MutationObserverImpl,
-      [{ realm: R, callback, queue: [], nodes: new Set(), order: created++ }],
+      [{ realm: R, callback, queue: [], nodes: new Map(), order: created++ }],
       newTarget,
     );
   },
@@ -560,12 +616,18 @@ export const MutationObserver = {
       attributeFilter: options.attributeFilter,
     };
     const id = nodeId(target);
+    const realm = resolveDocumentRealm(ownerDocumentOf(id));
+    if (realm === undefined) {
+      return;
+    }
+    const entry = ensureRegistrations(realm);
     const observer = self as MutationObserverImpl;
     const state = observerState(observer);
-    let list = registrations.get(id);
+    let list = entry.nodes.get(id);
     if (list === undefined) {
       list = [];
-      registrations.set(id, list);
+      entry.nodes.set(id, list);
+      entry.counter.count++;
       observedTargets++;
     }
     const existing = list.find((registered) => registered.observer === observer && registered.source === null);
@@ -574,7 +636,7 @@ export const MutationObserver = {
       existing.options = normalized;
     } else {
       list.push({ observer, options: normalized, source: null });
-      state.nodes.add(id);
+      state.nodes.set(id, new WeakRef(realm));
     }
   },
   disconnect(_: Realm, self: Platform): void {
@@ -608,17 +670,24 @@ export const MutationRecord = {
   get_oldValue: (_: Realm, self: Platform) => recordState(self).oldValue,
 };
 
-export const forgetObservedNodes = (ids: Uint32Array): void => {
-  if (registrations.size === 0) {
+export const forgetObservedNodes = (ids: Uint32Array, realms?: ReadonlySet<Realm>): void => {
+  if (observedTargets === 0 || realms === undefined || realms.size === 0) {
     return;
   }
-  for (const id of ids) {
-    const list = registrations.get(id);
-    if (list !== undefined) {
-      registrations.delete(id);
-      observedTargets--;
-      for (const registered of list) {
-        observerState(registered.observer).nodes.delete(id);
+  for (const R of realms) {
+    const entry = registrations.get(R);
+    if (entry === undefined || entry.nodes.size === 0) {
+      continue;
+    }
+    for (const id of ids) {
+      const list = entry.nodes.get(id);
+      if (list !== undefined) {
+        entry.nodes.delete(id);
+        entry.counter.count--;
+        observedTargets--;
+        for (const registered of list) {
+          observerState(registered.observer).nodes.delete(id);
+        }
       }
     }
   }

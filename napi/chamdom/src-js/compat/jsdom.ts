@@ -12,8 +12,8 @@ import { toBytes } from '../encoding';
 import { fetchWithModes, readBody, resourceHeader } from '../redirects';
 import { binding, isXMLDocument } from '../native';
 import { createDispatch, dispatchFetcher, hasHeader, headerPairs, send, upgrade } from './jsdom-resources';
-import { documentRealms, nodeId, ownerDocumentOf } from '../wrap';
-import { createWindow } from '../window';
+import { documentRealm, nodeId, ownerDocumentOf } from '../wrap';
+import { closeChamdomWindow, createWindow } from '../window';
 import { applyCallable, isCallable, nullRecord } from '../schemas';
 import type { ConstructorOptions, Dispatch, JSDOMError } from '../types/compat';
 import type { CookieStore, NetworkFetcher, RequestBody, ResourceFetcher } from '../types/network';
@@ -202,7 +202,7 @@ const essence = (contentType: string): string => {
 
 const realmOfWindow = (window: object): Realm | undefined => {
   const document = nodeId((window as { document: object }).document);
-  return documentRealms[document];
+  return documentRealm(document);
 };
 
 const kWindow = Symbol('window');
@@ -301,6 +301,10 @@ export class JSDOM {
 
   get cookieJar(): CookieJar {
     return this[kOptions].cookieJar;
+  }
+
+  [Symbol.dispose](): void {
+    closeChamdomWindow(this[kWindow]);
   }
 
   serialize(): string {

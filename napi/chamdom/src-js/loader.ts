@@ -59,7 +59,7 @@ import { type EventTargetImpl, EventTargetStateImpl } from './objects';
 import { Platform } from './platform';
 import { referrerFor, referrerPolicy, resourceBody } from './redirects';
 import { onWindowClosed } from './impl/release';
-import { documentRealms, ownerDocumentOf, peekWrapper, wrap } from './wrap';
+import { documentRealm, ownerDocumentOf, peekWrapper, wrap } from './wrap';
 import type { WindowState } from './types/common';
 import type { DocumentState, SanitizerConfig } from './types/dom';
 import type { BufferedFetcher, FetchedResource, FetchRequest } from './types/network';
@@ -589,7 +589,7 @@ const prepareScript = (script: number, session?: ParserSession, parser = 0): voi
   if (parser !== 0 && parser !== document) {
     return;
   }
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (
     !isActive(R, document) ||
     !R.runScripts ||
@@ -1019,6 +1019,7 @@ const finishParsing = (R: Realm, document: number, session: ParserSession): void
     }
     state.completed = performance.now();
     state.afterCompleted?.splice(0).forEach((callback) => callback());
+    state.afterCompleted = undefined;
   };
   whenLoaded(document, () => (R.fetchResource === undefined ? load() : hooks.setTimeout(R, load, 0)));
 };
@@ -1340,7 +1341,7 @@ export const isActive = (R: Realm | undefined, document: number): R is Realm =>
 
 export const loadLink = (id: number, changed = false): void => {
   const document = ownerDocumentOf(id);
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (
     !isActive(R, document) ||
     namespaceOf(id) !== NamespaceCode.HTML ||
@@ -1618,7 +1619,7 @@ export const syncResources = (): void => {
       styles.add(id);
       updateStyleBlock(id);
       const document = ownerDocumentOf(id);
-      const R = documentRealms[document];
+      const R = documentRealm(document);
       if (isActive(R, document) && namespaceOf(id) === NamespaceCode.HTML) {
         const settle = (): void =>
           hooks.setTimeout(

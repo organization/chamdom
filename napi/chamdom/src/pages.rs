@@ -120,6 +120,7 @@ fn detach(env: sys::napi_env) {
     });
     let Some(references) = references else { return };
     drop(crate::TREE.take());
+    crate::reset_external_memory();
     for reference in references {
         // SAFETY: `env` is alive while its cleanup hook runs, it created `reference`, and the
         // tree that used the buffer is gone.

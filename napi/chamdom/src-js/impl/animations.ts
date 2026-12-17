@@ -3,7 +3,7 @@ import { domException } from '../errors';
 import { NamespaceCode, NodeType, binding, namespaceOf } from '../native';
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
-import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, retain, wrap } from '../wrap';
 import { fire } from './events';
 import { getAttributeValue, setAttributeValue } from './element';
 import { cePop, cePush } from './custom-elements';
@@ -67,9 +67,11 @@ const effectState = (effect: object | null): EffectState | null =>
   effect === null ? null : effectOf(Platform.unwrap(effect)!);
 
 const byRust = new Map<number, WeakRef<object>>();
-const live = new Map<Realm, Set<AnimationState>>();
+const live = new WeakMap<Realm, Set<AnimationState>>();
+const liveRealms = new Set<WeakRef<Realm>>();
+const liveRealmRefs = new WeakMap<Realm, WeakRef<Realm>>();
 
-const pendingEvents = new Map<Realm, QueuedEvent[]>();
+const pendingEvents = new WeakMap<Realm, QueuedEvent[]>();
 let sequence = 0;
 let eventOrder = 0;
 
@@ -85,6 +87,11 @@ const effectDropped = new FinalizationRegistry<number>((effect) => binding.effec
 
 onRealmReleased((R) => {
   live.delete(R);
+  const ref = liveRealmRefs.get(R);
+  if (ref !== undefined) {
+    liveRealms.delete(ref);
+    liveRealmRefs.delete(R);
+  }
   pendingEvents.delete(R);
 });
 
@@ -93,6 +100,9 @@ const liveOf = (R: Realm): Set<AnimationState> => {
   if (set === undefined) {
     set = new Set();
     live.set(R, set);
+    const ref = new WeakRef(R);
+    liveRealmRefs.set(R, ref);
+    liveRealms.add(ref);
   }
   return set;
 };
@@ -139,7 +149,7 @@ const timelineTime = (state: AnimationState): number | null => {
   if (timeline.progress !== null) {
     return progressTime(timeline);
   }
-  const realm = documentRealms[timeline.document];
+  const realm = documentRealm(timeline.document);
   if (realm === undefined || realm.document !== timeline.document || realm.window === undefined) {
     return null;
   }
@@ -808,7 +818,7 @@ const sync = (): void => {
   for (const change of binding.takeAnimationChanges()) {
     if (change.kind === 0 || change.kind === 1) {
       const document = ownerDocumentOf(change.element);
-      const R = documentRealms[document];
+      const R = documentRealm(document);
       if (R === undefined) {
         binding.animationDrop(change.id);
         continue;
@@ -1429,7 +1439,13 @@ const flushed = (state: AnimationState): AnimationState => {
 
 const animationsIn = (include: (target: number, pseudo: string | null) => boolean): object[] => {
   const result: AnimationState[] = [];
-  for (const [realm, states] of live) {
+  for (const ref of liveRealms) {
+    const realm = ref.deref();
+    const states = realm === undefined ? undefined : live.get(realm);
+    if (realm === undefined || states === undefined) {
+      liveRealms.delete(ref);
+      continue;
+    }
     if (realm.window !== undefined && EventTargetStateImpl.state(realm.window).closed) {
       continue;
     }

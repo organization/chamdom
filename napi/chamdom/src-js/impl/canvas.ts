@@ -133,6 +133,10 @@ const releaseCanvas = (handle: number): void => {
   binding.canvasRelease(handle);
 };
 
+const registerCanvasRelease = (context: object, handle: number): void => {
+  released.register(context, () => releaseCanvas(handle));
+};
+
 const assertOriginClean = (R: Realm, handle: number | undefined): void => {
   if (handle !== undefined && tainted.has(handle)) {
     throw domException(R, 'SecurityError', 'The canvas has been tainted by cross-origin data.');
@@ -200,15 +204,20 @@ const assertNoLayers = (R: Realm, handle: number | undefined): void => {
   }
 };
 
-onNodesFreed((ids) => {
-  if (contextHandles.size === 0 && placeholders.size === 0) {
+onNodesFreed((ids, realms) => {
+  if (contextHandles.size === 0 && (realms === undefined || realms.size === 0)) {
     return;
   }
   for (let index = 0; index < ids.length; index++) {
-    placeholders.delete(ids[index]);
-    const handle = contextHandles.get(ids[index]);
+    const id = ids[index];
+    if (realms !== undefined) {
+      for (const R of realms) {
+        placeholders.get(R)?.delete(id);
+      }
+    }
+    const handle = contextHandles.get(id);
     if (handle !== undefined) {
-      contextHandles.delete(ids[index]);
+      contextHandles.delete(id);
       releaseCanvas(handle);
     }
   }
@@ -239,7 +248,7 @@ const createContext = (
     { realm: R, handle, canvas, element, styles: freshStyles(), stack: [], layers: [], settings },
   ]);
   if (element === 0) {
-    released.register(context, () => releaseCanvas(handle));
+    registerCanvasRelease(context, handle);
   }
   return context;
 };
@@ -281,13 +290,10 @@ const pngBytes = (id: number): Uint8Array => {
   }
 };
 
-const placeholders = new Map<number, { realm: Realm; state: OffscreenState }>();
+const placeholders = new WeakMap<Realm, Map<number, OffscreenState>>();
 
 export const commitPlaceholders = (R: Realm): void => {
-  for (const [id, { realm, state }] of placeholders) {
-    if (realm !== R) {
-      continue;
-    }
+  for (const [id, state] of placeholders.get(R) ?? []) {
     if (canvasWidth(id) !== state.width) {
       setAttributeValue(R, id, 'width', String(state.width));
     }
@@ -347,7 +353,12 @@ const HTMLCanvasElement = {
     };
     const offscreen = create(R, IFACE.OffscreenCanvas, OffscreenImpl, [state]);
     extra.offscreen = offscreen;
-    placeholders.set(id, { realm: R, state });
+    let map = placeholders.get(R);
+    if (map === undefined) {
+      map = new Map();
+      placeholders.set(R, map);
+    }
+    map.set(id, state);
     return offscreen;
   },
   getContext(R: Realm, self: Platform, contextId: string, options: unknown): object | null {

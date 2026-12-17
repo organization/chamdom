@@ -45,6 +45,7 @@ export interface NodeExtra {
   attributes?: object;
   collections?: Map<string, object>;
   attr?: AttrState;
+  implementation?: object;
   [key: string]: unknown;
 }
 
@@ -63,7 +64,23 @@ export interface WindowState {
   currentEvent: unknown;
   closed: boolean;
   name: string;
+  pinLoad?: () => void;
+  abortCleanup?: () => void;
   [key: string]: unknown;
+}
+
+export interface PinnedDoc {
+  document: number;
+  wrappers: (object | undefined)[];
+  strongIds: Set<number>;
+  strongCreated: number;
+  strongLive: number;
+  liveAtSweep: number;
+}
+
+export interface RealmHeld {
+  documents: Set<number>;
+  cleanups: Set<() => void>;
 }
 
 export interface Group {

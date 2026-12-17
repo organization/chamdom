@@ -3,7 +3,7 @@ import { domException } from '../errors';
 import { NodeType, binding, elementLocalName } from '../native';
 import { EventTargetStateImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
-import { documentRealms, nodeId, ownerDocumentOf, retain, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, retain, wrap } from '../wrap';
 import { bodyOf, documentState } from './document';
 import { callbackRealm, fire, reportException } from './events';
 import { blur, flushAutofocusCandidates, focusedElement, hasAutofocusCandidates, isFocusable } from './focus';
@@ -314,7 +314,7 @@ const finishRendering = (R: Realm, rendering: Rendering, time: number): void => 
 
 const recordFramePositions = (R: Realm): void => {
   for (const child of R.children) {
-    if (child.frame !== undefined && documentRealms[child.document] === child) {
+    if (child.frame !== undefined && documentRealm(child.document) === child) {
       binding.recordPositionOptions(child.document);
       recordFramePositions(child);
     }
@@ -707,7 +707,7 @@ const computeIntersection = (
       }
     }
     const document = ownerDocumentOf(node);
-    const frame = state.root === null ? documentRealms[document]?.frame : undefined;
+    const frame = state.root === null ? documentRealm(document)?.frame : undefined;
     const view = viewOf(document);
     const found = frame === undefined ? null : metrics(frame.element);
     if (frame === undefined || view === null || found === null) {
@@ -941,7 +941,7 @@ const AnimationTimeline = {
       const time = progressTime(state);
       return time === null ? null : unitValue(R, time, 'percent');
     }
-    const realm = documentRealms[state.document];
+    const realm = documentRealm(state.document);
     if (realm === undefined || realm.document !== state.document || closed(realm)) {
       return null;
     }

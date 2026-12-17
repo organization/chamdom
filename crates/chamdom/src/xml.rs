@@ -137,7 +137,7 @@ impl Tree {
         if let Some(last) = self.last_child(parent)
             && self.node_type(last) == NodeType::Text
         {
-            self.store.data_mut(last).push_str(text);
+            self.store.with_data_mut(last, |data| data.push_str(text));
             return;
         }
         let node = self.create_text(document, text);

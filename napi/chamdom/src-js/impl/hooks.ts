@@ -114,4 +114,6 @@ export const hooks = {
   eventHandlerSet: (_target: object, _type: string): void => {},
   mediaListenersChanged: (_target: Platform): void => {},
   containerListenersChanged: (_target: Platform): void => {},
+  channelListenersChanged: (_target: Platform): void => {},
+  loadListenerAdded: (_target: Platform): void => {},
 };

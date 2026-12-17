@@ -9,7 +9,6 @@ export interface DocumentState {
   origin?: string;
   lastModified?: Date;
   cookie: string[];
-  implementation?: object;
   browsingContext: boolean;
   activeElement: number;
   focusVisible: boolean;

@@ -5,6 +5,8 @@ pub mod canvas;
 mod pages;
 pub mod websocket;
 
+#[cfg(not(target_family = "wasm"))]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -23,6 +25,29 @@ thread_local! {
     static TREE: RefCell<Tree> = RefCell::default();
     static SELECTORS: RefCell<HashMap<String, std::result::Result<Rc<Selectors>, DomError>>> =
         RefCell::default();
+    #[cfg(not(target_family = "wasm"))]
+    static REPORTED_EXTERNAL_BYTES: Cell<i64> = const { Cell::new(0) };
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn sync_external_memory(env: Env, tree: &Tree) {
+    const THRESHOLD: i64 = 4096;
+    let current = i64::try_from(tree.estimated_memory_bytes()).unwrap_or(i64::MAX);
+    let reported = REPORTED_EXTERNAL_BYTES.get();
+    let delta = current - reported;
+    if (delta.abs() >= THRESHOLD || (current == 0 && reported != 0))
+        && env.adjust_external_memory(delta).is_ok()
+    {
+        REPORTED_EXTERNAL_BYTES.set(current);
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn sync_external_memory(_: Env, _: &Tree) {}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn reset_external_memory() {
+    REPORTED_EXTERNAL_BYTES.set(0);
 }
 
 const SELECTOR_CACHE_LIMIT: usize = 4096;
@@ -175,8 +200,12 @@ pub fn local_name(id: u32) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn create_document(xml: bool) -> u32 {
-    with(|tree| tree.create_document(xml).get())
+pub fn create_document(env: &Env, xml: bool) -> u32 {
+    with(|tree| {
+        let document = tree.create_document(xml).get();
+        sync_external_memory(*env, tree);
+        document
+    })
 }
 
 #[napi(catch_unwind)]
@@ -217,10 +246,18 @@ pub fn prescan_meta_charset(text: String) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn parse_html(html: String, scripting: bool, allow_shadow_roots: Option<bool>) -> u32 {
+pub fn parse_html(
+    env: &Env,
+    html: String,
+    scripting: bool,
+    allow_shadow_roots: Option<bool>,
+) -> u32 {
     with(|tree| {
-        tree.parse_html_document_with(&html, scripting, None, allow_shadow_roots != Some(false))
-            .get()
+        let document = tree
+            .parse_html_document_with(&html, scripting, None, allow_shadow_roots != Some(false))
+            .get();
+        sync_external_memory(*env, tree);
+        document
     })
 }
 
@@ -313,10 +350,13 @@ pub fn set_safe_sanitizer(config: SanitizerInput) {
 }
 
 #[napi(catch_unwind)]
-pub fn parse_html_sanitized(html: String, config: Option<SanitizerInput>) -> u32 {
+pub fn parse_html_sanitized(env: &Env, html: String, config: Option<SanitizerInput>) -> u32 {
     with(|tree| {
-        tree.parse_html_document_with(&html, false, config.map(sanitizer), true)
-            .get()
+        let document = tree
+            .parse_html_document_with(&html, false, config.map(sanitizer), true)
+            .get();
+        sync_external_memory(*env, tree);
+        document
     })
 }
 
@@ -455,14 +495,16 @@ pub fn abort_parser(document: u32) {
 }
 
 #[napi(catch_unwind)]
-pub fn parser_step(document: u32, written_only: bool) -> i32 {
-    with(
-        |tree| match tree.parser_step(node(document), written_only) {
+pub fn parser_step(env: &Env, document: u32, written_only: bool) -> i32 {
+    with(|tree| {
+        let step = match tree.parser_step(node(document), written_only) {
             ParserStep::Script(script) => script.get().cast_signed(),
             ParserStep::Waiting => 0,
             ParserStep::Finished => -1,
-        },
-    )
+        };
+        sync_external_memory(*env, tree);
+        step
+    })
 }
 
 #[napi(catch_unwind)]
@@ -474,8 +516,11 @@ pub fn speculative_parse(document: u32, context: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn set_inner_html(element: u32, html: String) {
-    with(|tree| tree.set_inner_html(node(element), &html));
+pub fn set_inner_html(env: &Env, element: u32, html: String) {
+    with(|tree| {
+        tree.set_inner_html(node(element), &html);
+        sync_external_memory(*env, tree);
+    });
 }
 
 #[napi(catch_unwind)]
@@ -1753,30 +1798,44 @@ pub fn connected_frames() -> Uint32Array {
 }
 
 #[napi(catch_unwind)]
-pub fn release_detached(root: u32) -> Uint32Array {
+pub fn release_detached(env: &Env, root: u32) -> Uint32Array {
     Uint32Array::new(with(|tree| {
-        tree.release_detached(node(root))
+        let released = tree
+            .release_detached(node(root))
             .into_iter()
             .map(NodeId::get)
-            .collect()
+            .collect();
+        sync_external_memory(*env, tree);
+        released
     }))
 }
 
 #[napi(catch_unwind)]
-pub fn release_documents(documents: Vec<u32>) -> Uint32Array {
+pub fn release_documents(env: &Env, documents: Vec<u32>) -> Uint32Array {
     let documents: Vec<NodeId> = documents.into_iter().filter_map(NodeId::new).collect();
     Uint32Array::new(with(|tree| {
-        tree.release_documents(&documents)
+        let released = tree
+            .release_documents(&documents)
             .into_iter()
             .map(NodeId::get)
-            .collect()
+            .collect();
+        sync_external_memory(*env, tree);
+        released
     }))
 }
 
 #[napi(catch_unwind)]
-pub fn parse_xml(xml: String) -> Either<u32, String> {
+pub fn estimated_memory_bytes() -> i64 {
+    with(|tree| i64::try_from(tree.estimated_memory_bytes()).unwrap_or(i64::MAX))
+}
+
+#[napi(catch_unwind)]
+pub fn parse_xml(env: &Env, xml: String) -> Either<u32, String> {
     with(|tree| match tree.parse_xml_document(&xml) {
-        Ok(document) => Either::A(document.get()),
+        Ok(document) => {
+            sync_external_memory(*env, tree);
+            Either::A(document.get())
+        }
         Err(message) => Either::B(message),
     })
 }

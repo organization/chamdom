@@ -35,6 +35,11 @@ impl Bitmap {
         }
     }
 
+    pub fn estimated_bytes(&self) -> usize {
+        let pixels = usize::from(self.pixmap.width()) * usize::from(self.pixmap.height());
+        pixels * if self.float.is_some() { 20 } else { 4 }
+    }
+
     pub fn from_float(
         width: u16,
         height: u16,

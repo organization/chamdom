@@ -3,7 +3,7 @@ import { check, domException } from '../errors';
 import { NodeType, binding, elementLocalName, isXMLDocument } from '../native';
 import { StateImpl } from '../objects';
 import { Platform, create } from '../platform';
-import { nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, retain, tie, wrap } from '../wrap';
 import { parseMarkupFragment, stripDocumentElements } from './parsing';
 import { scriptingEnabled } from './image';
 import { mutations } from './mutations';
@@ -404,7 +404,7 @@ const insertNode = (R: Realm, state: LiveRange, node: number): void => {
 };
 
 const attrBoundaries = new WeakMap<object, number>();
-const boundaryAttrs = new Map<number, object>();
+const boundaryAttrs = new WeakMap<Realm, Map<number, object>>();
 
 const boundaryId = (node: object): number => {
   const id = nodeId(node);
@@ -416,24 +416,42 @@ const boundaryId = (node: object): number => {
   if (standIn === undefined) {
     // HACK: Attr nodes are not in the native tree, so an empty detached comment in the Attr's node
     // document stands in for an Attr range boundary; both have no parent, no children and length 0.
-    standIn = binding.createComment(nodeDocument(attr), '');
+    const document = nodeDocument(attr);
+    standIn = binding.createComment(document, '');
     attrBoundaries.set(attr, standIn);
-    boundaryAttrs.set(standIn, node);
+    const R = documentRealm(document);
+    if (R !== undefined) {
+      let attrs = boundaryAttrs.get(R);
+      if (attrs === undefined) {
+        attrs = new Map();
+        boundaryAttrs.set(R, attrs);
+      }
+      attrs.set(standIn, node);
+    }
   }
   return standIn;
 };
 
-const boundaryObject = (id: number): object | null => boundaryAttrs.get(id) ?? wrap(id);
+const boundaryObject = (id: number): object | null => {
+  const R = documentRealm(ownerDocumentOf(id));
+  return (R === undefined ? undefined : boundaryAttrs.get(R)?.get(id)) ?? wrap(id);
+};
 
-export const forgetAttrBoundaries = (ids: Iterable<number>): void => {
-  if (boundaryAttrs.size === 0) {
+export const forgetAttrBoundaries = (ids: Iterable<number>, realms?: ReadonlySet<Realm>): void => {
+  if (realms === undefined || realms.size === 0) {
     return;
   }
-  for (const id of ids) {
-    const attr = boundaryAttrs.get(id);
-    if (attr !== undefined) {
-      boundaryAttrs.delete(id);
-      attrBoundaries.delete(Platform.unwrap(attr)!);
+  for (const R of realms) {
+    const attrs = boundaryAttrs.get(R);
+    if (attrs === undefined || attrs.size === 0) {
+      continue;
+    }
+    for (const id of ids) {
+      const attr = attrs.get(id);
+      if (attr !== undefined) {
+        attrs.delete(id);
+        attrBoundaries.delete(Platform.unwrap(attr)!);
+      }
     }
   }
 };

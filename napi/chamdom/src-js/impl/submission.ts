@@ -2,7 +2,7 @@ import { IFACE } from '../generated/ids';
 import { NodeField, NodeFlag, binding, read } from '../native';
 import { StateImpl } from '../objects';
 import { create, Platform } from '../platform';
-import { ownerDocumentOf, wrap } from '../wrap';
+import { documentRealm, ownerDocumentOf, wrap } from '../wrap';
 import { getAttributeValue } from './element';
 import { createEvent, dispatch } from './events';
 import { documentState, parseURL } from './document';
@@ -256,11 +256,20 @@ export class FormDataImpl extends StateImpl<{ entries: Entry[] }> {
   }
 }
 
-const submissionValues = new Map<number, Entry[] | string | object | null>();
+const submissionValues = new WeakMap<Realm, Map<number, Entry[] | string | object | null>>();
 
 export const setSubmissionValue = (id: number, value: string | object | null): void => {
+  const R = documentRealm(ownerDocumentOf(id));
+  if (R === undefined) {
+    return;
+  }
+  let values = submissionValues.get(R);
+  if (values === undefined) {
+    values = new Map();
+    submissionValues.set(R, values);
+  }
   const target = typeof value === 'object' && value !== null ? Platform.unwrap(value) : null;
-  submissionValues.set(
+  values.set(
     id,
     target instanceof FormDataImpl
       ? StateImpl.state(target).entries.map((entry): Entry => [entry[0], entry[1]])
@@ -268,10 +277,19 @@ export const setSubmissionValue = (id: number, value: string | object | null): v
   );
 };
 
-export const forgetSubmissionValues = (ids: Uint32Array): void => {
-  if (submissionValues.size !== 0 || selectedCoordinates.size !== 0) {
+export const forgetSubmissionValues = (ids: Uint32Array, realms?: ReadonlySet<Realm>): void => {
+  if (realms !== undefined) {
+    for (const R of realms) {
+      const values = submissionValues.get(R);
+      if (values !== undefined && values.size > 0) {
+        for (const id of ids) {
+          values.delete(id);
+        }
+      }
+    }
+  }
+  if (selectedCoordinates.size !== 0) {
     for (const id of ids) {
-      submissionValues.delete(id);
       selectedCoordinates.delete(id);
     }
   }
@@ -346,7 +364,7 @@ export const constructEntryList = (R: Realm, form: number, submitter: number, en
   const entries: Entry[] = [];
   for (const field of submittableElements(form)) {
     if (isFormAssociatedCustomElement(field)) {
-      const value = submissionValues.get(field);
+      const value = submissionValues.get(R)?.get(field);
       const name = getAttributeValue(field, 'name') ?? '';
       if (isDisabled(field) || value === undefined || value === null) {
         continue;

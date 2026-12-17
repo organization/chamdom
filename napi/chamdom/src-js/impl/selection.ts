@@ -3,7 +3,7 @@ import { domException } from '../errors';
 import { NodeType, binding } from '../native';
 import { StateImpl } from '../objects';
 import { Platform, create } from '../platform';
-import { nodeId, wrap } from '../wrap';
+import { documentRealm, nodeId, wrap } from '../wrap';
 import { documentState } from './document';
 import { fire } from './events';
 import { isInert } from './focus';
@@ -20,7 +20,7 @@ import type { Realm } from '../types/realm';
 
 class SelectionImpl extends StateImpl<SelectionState> {}
 
-const selections = new Map<number, object>();
+const selections = new WeakMap<Realm, Map<number, object>>();
 
 const selectionState = (self: Platform): SelectionState => StateImpl.state(self as SelectionImpl);
 
@@ -31,12 +31,17 @@ export const selectionFor = (R: Realm, document: number): object | null => {
   if (!documentState(document).browsingContext) {
     return null;
   }
-  let selection = selections.get(document);
+  let map = selections.get(R);
+  let selection = map?.get(document);
   if (selection === undefined) {
     selection = create(R, IFACE.Selection, SelectionImpl, [
       { realm: R, document, range: null, direction: 'directionless', pending: false },
     ]);
-    selections.set(document, selection);
+    if (map === undefined) {
+      map = new Map();
+      selections.set(R, map);
+    }
+    map.set(document, selection);
   }
   return selection;
 };
@@ -78,8 +83,10 @@ export const pointerSelection = (R: Realm, type: string, init: Record<string, un
   }
 };
 
-export const forgetSelection = (document: number): void => {
-  selections.delete(document);
+export const forgetSelection = (document: number, R = documentRealm(document)): void => {
+  if (R !== undefined) {
+    selections.get(R)?.delete(document);
+  }
 };
 
 const changed = (state: SelectionState): void => {
