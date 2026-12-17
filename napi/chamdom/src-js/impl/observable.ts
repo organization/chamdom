@@ -12,6 +12,7 @@ import {
   createDependentAbortSignal,
   removeAbortAlgorithm,
   reportException,
+  resolveAbortSignal,
   signalAbort,
 } from './events';
 import { getProperty, isCallable, isObject } from '../schemas';
@@ -47,8 +48,10 @@ const fullyActive = (R: Realm): boolean => R.window === undefined || !EventTarge
 
 const aborted = (signal: AbortSignalImpl): boolean => abortState(signal).aborted;
 
-const optionsSignal = (options: SubscribeOptions): AbortSignalImpl | null =>
-  options.signal === undefined ? null : (Platform.unwrap(options.signal) as AbortSignalImpl);
+const optionsSignal = (R: Realm, options: SubscribeOptions): AbortSignalImpl | null =>
+  options.signal === undefined ? null : resolveAbortSignal(R, options.signal);
+
+const subscriberSignals = new WeakMap<SubscriberImpl, [AbortSignalImpl, () => void][]>();
 
 const invokeReporting = (R: Realm, callback: Callable, args: unknown[]): void => {
   try {
@@ -71,6 +74,13 @@ const closeSubscription = (subscriber: SubscriberImpl, reason?: unknown): void =
     return;
   }
   state.active = false;
+  const attached = subscriberSignals.get(subscriber);
+  if (attached !== undefined) {
+    subscriberSignals.delete(subscriber);
+    for (const [signal, algorithm] of attached) {
+      removeAbortAlgorithm(signal, algorithm);
+    }
+  }
   signalAbort(state.realm, state.signal, reason);
   for (const teardown of [...state.teardowns].reverse()) {
     if (!fullyActive(state.realm)) {
@@ -118,7 +128,7 @@ const subscriberComplete = (subscriber: SubscriberImpl): void => {
 
 const observeSignal = (subscriber: SubscriberImpl, observer: InternalObserver, signal: AbortSignalImpl): void => {
   const state = subscriberState(subscriber);
-  addAbortAlgorithm(signal, () => {
+  const algorithm = (): void => {
     if (!state.active) {
       return;
     }
@@ -126,7 +136,14 @@ const observeSignal = (subscriber: SubscriberImpl, observer: InternalObserver, s
     if (state.observers.length === 0) {
       closeSubscription(subscriber, abortState(signal).reason);
     }
-  });
+  };
+  let attached = subscriberSignals.get(subscriber);
+  if (attached === undefined) {
+    attached = [];
+    subscriberSignals.set(subscriber, attached);
+  }
+  attached.push([signal, algorithm]);
+  addAbortAlgorithm(signal, algorithm);
 };
 
 const subscribeTo = (observable: ObservableImpl, observer: InternalObserver, signal: AbortSignalImpl | null): void => {
@@ -486,7 +503,7 @@ const consume = (
 ): Promise<unknown> => {
   const capability = promiseCapability(R);
   const controller = createAbortSignal(R);
-  const outer = optionsSignal(options);
+  const outer = optionsSignal(R, options);
   const signal = createDependentAbortSignal(R, outer === null ? [controller] : [controller, outer]);
   if (aborted(signal)) {
     capability.reject(abortState(signal).reason);
@@ -504,7 +521,7 @@ const consumeWithoutController = (
   observer: (capability: PromiseCapability) => InternalObserver,
 ): Promise<unknown> => {
   const capability = promiseCapability(R);
-  const signal = optionsSignal(options);
+  const signal = optionsSignal(R, options);
   if (signal !== null) {
     if (aborted(signal)) {
       capability.reject(abortState(signal).reason);
@@ -527,7 +544,7 @@ const Observable = {
     );
   },
   subscribe(R: Realm, self: Platform, observer: Callable | ObserverDictionary, options: SubscribeOptions): void {
-    subscribeTo(self as ObservableImpl, internalObserver(R, observer), optionsSignal(options));
+    subscribeTo(self as ObservableImpl, internalObserver(R, observer), optionsSignal(R, options));
   },
   static_from: (R: Realm, value: unknown) => toObservable(R, value),
   takeUntil(R: Realm, self: Platform, value: unknown): object {

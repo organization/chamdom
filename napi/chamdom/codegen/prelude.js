@@ -206,7 +206,7 @@ function $bigint(value, context) {
 }
 
 function $iface(value, start, end, name, context) {
-  if (H.target(value, start, end) === null) {
+  if (H.target(value, start, end) === null && !(name === 'AbortSignal' && H.isHostAbortSignal(value))) {
     throw new TypeError(`${context} is not of type '${name}'.`);
   }
   return value;

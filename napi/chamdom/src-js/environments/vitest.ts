@@ -1,14 +1,7 @@
 import { closeTestWindow, createTestWindow } from './common';
 import type { EnvironmentOptions, Populate } from '../types/compat';
 
-const ADDITIONAL_KEYS = [
-  'AbortController',
-  'AbortSignal',
-  'CustomElementRegistry',
-  'customElements',
-  'ShadowRoot',
-  'MutationObserver',
-];
+const ADDITIONAL_KEYS = ['CustomElementRegistry', 'customElements', 'ShadowRoot', 'MutationObserver'];
 
 export default {
   name: 'chamdom',
