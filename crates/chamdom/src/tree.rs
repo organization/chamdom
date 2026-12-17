@@ -310,6 +310,7 @@ pub struct Store {
     free_elements: Vec<u32>,
     pub(crate) texts: Vec<String>,
     free_texts: Vec<u32>,
+    live_text_bytes: usize,
     pub(crate) doctypes: Vec<Doctype>,
     free_doctypes: Vec<u32>,
     pub(crate) documents: Vec<DocumentRecord>,
@@ -433,6 +434,7 @@ impl Tree {
             free_elements: Vec::new(),
             texts: Vec::new(),
             free_texts: Vec::new(),
+            live_text_bytes: 0,
             doctypes: Vec::new(),
             free_doctypes: Vec::new(),
             documents: Vec::new(),
@@ -710,7 +712,7 @@ impl Store {
         &self.texts[self.record_index(node, NodeType::is_character_data)]
     }
 
-    pub(crate) fn data_mut(&mut self, node: NodeId) -> &mut String {
+    pub(crate) fn with_data_mut<R>(&mut self, node: NodeId, f: impl FnOnce(&mut String) -> R) -> R {
         let index = self.record_index(node, NodeType::is_character_data);
         self.bump_data_version(node);
         if self
@@ -719,7 +721,11 @@ impl Store {
         {
             self.stamp(node, |versions| &versions.owners);
         }
-        &mut self.texts[index]
+        let before = self.texts[index].len();
+        let result = f(&mut self.texts[index]);
+        let after = self.texts[index].len();
+        self.live_text_bytes = self.live_text_bytes.saturating_sub(before) + after;
+        result
     }
 
     pub fn doctype(&self, node: NodeId) -> &Doctype {
@@ -887,6 +893,7 @@ impl Store {
     }
 
     pub(crate) fn store_text(&mut self, text: String) -> u32 {
+        self.live_text_bytes += text.len();
         recycle(&mut self.texts, &mut self.free_texts, text)
     }
 
@@ -1203,7 +1210,9 @@ impl Store {
                 self.container_fallbacks.remove(&node);
             }
             kind if kind.is_character_data() => {
-                self.texts[data as usize] = String::new();
+                let text = &mut self.texts[data as usize];
+                self.live_text_bytes = self.live_text_bytes.saturating_sub(text.len());
+                *text = String::new();
                 self.free_texts.push(data);
             }
             NodeType::DocumentType => {
@@ -1292,6 +1301,39 @@ impl Tree {
 
     pub fn take_removed_frames(&mut self) -> Vec<u32> {
         self.store.take_removed_frames()
+    }
+
+    pub fn estimated_memory_bytes(&self) -> usize {
+        let live_elements = self
+            .store
+            .elements
+            .len()
+            .saturating_sub(self.store.free_elements.len());
+        let live_texts = self
+            .store
+            .texts
+            .len()
+            .saturating_sub(self.store.free_texts.len());
+        let live_documents = self
+            .store
+            .documents
+            .len()
+            .saturating_sub(self.store.free_documents.len());
+        let live_shadow_roots = self
+            .store
+            .shadow_roots
+            .len()
+            .saturating_sub(self.store.free_shadow_roots.len());
+        live_elements * 192
+            + live_texts * 64
+            + self.store.live_text_bytes
+            + live_documents * 512
+            + live_shadow_roots * 256
+            + self.styles.len() * 16_384
+            + self.layouts.len() * 16_384
+            + self.sheets.len() * 4_096
+            + self.parsers.len() * 8_192
+            + self.canvases.estimated_memory_bytes()
     }
 
     pub(crate) fn is_live_document(&self, node: NodeId) -> bool {

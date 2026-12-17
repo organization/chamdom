@@ -108,7 +108,15 @@ const defaultPassive = (target: EventTargetImpl, type: string): boolean => {
   return hooks.isRootOrBody(id);
 };
 
-const noteChangeListeners = (target: EventTargetImpl, type: string): void => {
+const noteChangeListeners = (target: EventTargetImpl, type: string, added = false): void => {
+  if (type === 'load' && added && target instanceof WindowImpl) {
+    hooks.loadListenerAdded(target);
+    return;
+  }
+  if (type === 'message' && Platform.iface(target) === IFACE.BroadcastChannel) {
+    hooks.channelListenersChanged(target);
+    return;
+  }
   if (type !== 'change') {
     return;
   }
@@ -162,7 +170,7 @@ export const addEventListener = (
   if (type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
     holdDependent(target as AbortSignalImpl);
   }
-  noteChangeListeners(target, type);
+  noteChangeListeners(target, type, true);
 };
 
 const listenerAborts = new WeakMap<Listener, [AbortSignalImpl, () => void]>();
@@ -844,6 +852,7 @@ export const eraseEventListeners = (target: EventTargetImpl): void => {
   EventTargetImpl.peekHandlers(target)?.clear();
   const listeners = EventTargetImpl.peekListeners(target);
   const hadChange = listeners?.has('change') === true;
+  const hadMessage = listeners?.has('message') === true;
   for (const list of listeners?.values() ?? []) {
     for (const listener of list) {
       forgetListener(listener);
@@ -852,6 +861,9 @@ export const eraseEventListeners = (target: EventTargetImpl): void => {
   listeners?.clear();
   if (hadChange) {
     noteChangeListeners(target, 'change');
+  }
+  if (hadMessage) {
+    noteChangeListeners(target, 'message');
   }
 };
 

@@ -15,7 +15,6 @@ import { descriptorStyle, escapeIdentifier, fontFaceStyle, ruleStyle } from './s
 import { getProperty } from '../schemas';
 import type { AnyConstructor } from '../types/common';
 import type {
-  ContainerEntry,
   ContainerQueryListState,
   FeatureMapState,
   FeatureValues,
@@ -853,7 +852,7 @@ export const setAdoptedSheets = (R: Realm, self: Platform, values: object[]): vo
 
 class ContainerQueryListImpl extends EventTargetStateImpl<ContainerQueryListState> {}
 
-const containerLists = new WeakMap<Realm, Set<ContainerEntry>>();
+const containerLists = new WeakMap<Realm, { all: Set<WeakRef<object>>; held: Set<object> }>();
 
 const listened = (list: object): boolean => {
   const listeners = EventTargetImpl.peekListeners(Platform.unwrap(list) as EventTargetImpl)?.values() ?? [];
@@ -879,13 +878,20 @@ const containerMatches = (state: ContainerQueryListState): boolean => {
 export const reportContainerChanges = (R: Realm): void => {
   const changed: object[] = [];
   const lists = containerLists.get(R);
-  for (const entry of lists ?? []) {
-    const list = entry.list.deref();
+  if (lists === undefined) {
+    return;
+  }
+  for (const ref of lists.all) {
+    const list = ref.deref();
     if (list === undefined) {
-      lists!.delete(entry);
+      lists.all.delete(ref);
       continue;
     }
-    entry.held = listened(list) ? list : undefined;
+    if (listened(list)) {
+      lists.held.add(list);
+    } else {
+      lists.held.delete(list);
+    }
     const state = containerState(Platform.unwrap(list)!);
     if (!documentState(ownerDocumentOf(state.element)).browsingContext) {
       continue;
@@ -906,10 +912,13 @@ const ContainerQueryList = {
   get_matches: (_: Realm, self: Platform) => containerMatches(containerState(self)),
 };
 
-const containerEntries = new WeakMap<Platform, { lists: Set<ContainerEntry>; entry: ContainerEntry }>();
-const containerRegistry = new FinalizationRegistry<{ lists: Set<ContainerEntry>; entry: ContainerEntry }>(
-  ({ lists, entry }) => {
-    lists.delete(entry);
+const containerEntries = new WeakMap<
+  Platform,
+  { lists: { all: Set<WeakRef<object>>; held: Set<object> }; ref: WeakRef<object> }
+>();
+const containerRegistry = new FinalizationRegistry<{ all: Set<WeakRef<object>>; ref: WeakRef<object> }>(
+  ({ all, ref }) => {
+    all.delete(ref);
   },
 );
 
@@ -918,8 +927,15 @@ hooks.containerListenersChanged = (target) => {
   if (record === undefined) {
     return;
   }
-  const list = record.entry.list.deref();
-  record.entry.held = list !== undefined && listened(list) ? list : undefined;
+  const list = record.ref.deref();
+  if (list === undefined) {
+    return;
+  }
+  if (listened(list)) {
+    record.lists.held.add(list);
+  } else {
+    record.lists.held.delete(list);
+  }
 };
 
 const matchContainer = (R: Realm, self: Platform, query: string): object => {
@@ -929,13 +945,13 @@ const matchContainer = (R: Realm, self: Platform, query: string): object => {
   const list = tie(create(R, IFACE.ContainerQueryList, ContainerQueryListImpl, [state]), element);
   let lists = containerLists.get(R);
   if (lists === undefined) {
-    lists = new Set();
+    lists = { all: new Set(), held: new Set() };
     containerLists.set(R, lists);
   }
-  const entry: ContainerEntry = { list: new WeakRef(list), held: undefined };
-  lists.add(entry);
-  containerEntries.set(Platform.unwrap(list)!, { lists, entry });
-  containerRegistry.register(list, { lists, entry });
+  const ref = new WeakRef(list);
+  lists.all.add(ref);
+  containerEntries.set(Platform.unwrap(list)!, { lists, ref });
+  containerRegistry.register(list, { all: lists.all, ref });
   return list;
 };
 

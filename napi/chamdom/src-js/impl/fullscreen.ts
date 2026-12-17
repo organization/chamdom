@@ -1,7 +1,7 @@
 import { typeError } from '../errors';
 import { NamespaceCode, NodeField, NodeFlag, elementLocalName, namespaceOf, read } from '../native';
 import type { Platform } from '../platform';
-import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { documentRealm, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
 import { documentState } from './document';
 import { fire } from './events';
 import { hooks } from './hooks';
@@ -32,7 +32,7 @@ export const isFullscreen = (id: number): boolean => listOf(ownerDocumentOf(id))
 export const fullscreenElements = (): number[] => [...fullscreenFlags];
 
 const containerOf = (document: number): number => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   return R !== undefined && R.document === document && R.frame !== undefined ? R.frame.element : 0;
 };
 
@@ -82,7 +82,7 @@ const documentsToUnfullscreen = (document: number): number[] => {
 };
 
 const descendantDocuments = (document: number): number[] => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R === undefined || R.document !== document) {
     return [];
   }

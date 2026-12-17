@@ -10,7 +10,6 @@ export interface DrawableSnapshot {
 }
 
 export interface CanvasPaintState {
-  realm: Realm;
   requested: boolean;
   snapshots: Map<number, DrawableSnapshot>;
   generations: Map<number, number>;

@@ -5,7 +5,7 @@ import { attributeVersion, binding, elementLocalName, treeVersion } from '../nat
 import { NodeImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
 import { resourceBody, resourceHeader } from '../redirects';
-import { documentRealms, nodeId, ownerDocumentOf, tie } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, tie } from '../wrap';
 import { getAttributeValue, setAttributeValue } from './element';
 import { cePop, cePush } from './custom-elements';
 import { asciiLowercase, idOfSelf } from './node';
@@ -505,7 +505,7 @@ const reportSyntaxErrors = (R: Realm | undefined, sheetText: string, errors: str
 export const updateStyleBlock = (id: number): void => {
   const document = ownerDocumentOf(id);
   scheduleFontSync(document);
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R?.onCSSError === undefined) {
     return;
   }
@@ -547,7 +547,7 @@ export const loadImports = (context: number): void => {
     return;
   }
   const document = ownerDocumentOf(context);
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R?.fetchResource !== undefined) {
     fetchImports(R, document);
   } else {
@@ -596,7 +596,7 @@ const sides = ([top, right, bottom, left]: string[]): string => {
 
 const hasStyle = (id: number): boolean => {
   const document = ownerDocumentOf(id);
-  const frame = documentRealms[document]?.frame;
+  const frame = documentRealm(document)?.frame;
   return (
     binding.inFlatTree(id) &&
     documentState(document).browsingContext &&

@@ -528,8 +528,8 @@ export const Document = {
     return object;
   },
   get_implementation(R: Realm, self: Platform): object {
-    const state = documentState(docOf(self));
-    return (state.implementation ??= tie(
+    const extra = NodeImpl.extra(self as NodeImpl);
+    return (extra.implementation ??= tie(
       create(R, IFACE.DOMImplementation, DOMImplementationImpl, [{ document: docOf(self) }]),
       self,
     ));

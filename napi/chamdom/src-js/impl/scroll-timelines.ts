@@ -20,7 +20,7 @@ import type { Realm } from '../types/realm';
 const RANGE_NAMES = new Set(['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing', 'scroll']);
 const AXES = new Set(['block', 'inline', 'x', 'y']);
 
-const timelines = new Map<Realm, Set<WeakRef<object>>>();
+const timelines = new WeakMap<Realm, Set<WeakRef<object>>>();
 const cssTimelines = new WeakMap<object, Map<string, object>>();
 let nextKey = 0x80000000;
 

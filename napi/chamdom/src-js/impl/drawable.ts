@@ -3,7 +3,7 @@ import { domException } from '../errors';
 import { NamespaceCode, NodeType, binding, elementLocalName, isConnected, namespaceOf } from '../native';
 import { EventTargetStateImpl, NodeImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
-import { documentRealms, nodeId, ownerDocumentOf, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, wrap } from '../wrap';
 import { canvasGeneration, canvasHeight, canvasWidth, contextState, normalizeRect, offscreenState } from './canvas';
 import { baseURL, originOf } from './document';
 import { getAttributeValue } from './element';
@@ -36,10 +36,34 @@ import type { Realm } from '../types/realm';
 class ElementImageImpl extends StateImpl<ElementImageState> {}
 
 const paintStates = new Map<number, CanvasPaintState>();
-const drawableCanvases = new Map<Realm, Set<number>>();
+const drawableCanvases = new WeakMap<Realm, Set<number>>();
+const drawableRealms = new Set<WeakRef<Realm>>();
+const realmDrawableRefs = new WeakMap<Realm, WeakRef<Realm>>();
 const transforms = new Map<number, MatrixState>();
 const released = new FinalizationRegistry<number>((handle) => binding.snapshotRelease(handle));
 const loadingImages = new Map<number, Set<string>>();
+
+const removeDrawableRealm = (R: Realm): void => {
+  drawableCanvases.delete(R);
+  const ref = realmDrawableRefs.get(R);
+  if (ref !== undefined) {
+    drawableRealms.delete(ref);
+    realmDrawableRefs.delete(R);
+  }
+};
+
+const liveDrawableRealms = (): Realm[] => {
+  const realms: Realm[] = [];
+  for (const ref of drawableRealms) {
+    const realm = ref.deref();
+    if (realm === undefined || (drawableCanvases.get(realm)?.size ?? 0) === 0) {
+      drawableRealms.delete(ref);
+      continue;
+    }
+    realms.push(realm);
+  }
+  return realms;
+};
 
 onDocumentsReleased((documents) => {
   for (const document of documents) {
@@ -47,18 +71,18 @@ onDocumentsReleased((documents) => {
   }
 });
 
-onWindowClosed((R) => drawableCanvases.delete(R));
-onRealmReleased((R) => drawableCanvases.delete(R));
+onWindowClosed(removeDrawableRealm);
+onRealmReleased(removeDrawableRealm);
 
 const isCanvas = (id: number): boolean =>
   kindOf(id) === NodeType.ELEMENT && namespaceOf(id) === NamespaceCode.HTML && elementLocalName(id) === 'canvas';
 
 const isDrawableCanvas = (id: number): boolean => getAttributeValue(id, 'content')?.toLowerCase() === 'drawable';
 
-const paintStateOf = (R: Realm, canvas: number): CanvasPaintState => {
+const paintStateOf = (_R: Realm, canvas: number): CanvasPaintState => {
   let state = paintStates.get(canvas);
   if (state === undefined) {
-    state = { realm: R, requested: false, snapshots: new Map(), generations: new Map() };
+    state = { requested: false, snapshots: new Map(), generations: new Map() };
     paintStates.set(canvas, state);
   }
   return state;
@@ -444,7 +468,7 @@ export const noteDrawableCanvas = (id: number): void => {
   if (!isCanvas(id) || !isDrawableCanvas(id) || !isConnected(id)) {
     return;
   }
-  const R = documentRealms[ownerDocumentOf(id)];
+  const R = documentRealm(ownerDocumentOf(id));
   if (R === undefined) {
     return;
   }
@@ -452,6 +476,13 @@ export const noteDrawableCanvas = (id: number): void => {
   if (canvases === undefined) {
     canvases = new Set();
     drawableCanvases.set(R, canvases);
+  }
+  if (!realmDrawableRefs.has(R)) {
+    const ref = new WeakRef(R);
+    realmDrawableRefs.set(R, ref);
+    drawableRealms.add(ref);
+  } else {
+    drawableRealms.add(realmDrawableRefs.get(R)!);
   }
   canvases.add(id);
   scheduleRendering(R);
@@ -515,11 +546,11 @@ const registerFrames = (R: Realm, root: number, depth = 0): void => {
 };
 
 export const noteDrawableChange = (R: Realm): void => {
-  if (drawableCanvases.size === 0) {
+  if (drawableRealms.size === 0) {
     return;
   }
   const top = topOpenRealm(R);
-  if (hasDrawableCanvases(R) || [...drawableCanvases.keys()].some((realm) => topOpenRealm(realm) === top)) {
+  if (hasDrawableCanvases(R) || liveDrawableRealms().some((realm) => topOpenRealm(realm) === top)) {
     scheduleRendering(top);
   }
 };
@@ -552,7 +583,7 @@ export const paintCanvases = (R: Realm): void => {
     }
     return;
   }
-  const realms = [...drawableCanvases.keys()]
+  const realms = liveDrawableRealms()
     .filter((realm) => !isClosed(realm) && topOpenRealm(realm) === R)
     .sort((a, b) => frameDepth(b) - frameDepth(a));
   const events: PaintEvent[] = [];
@@ -664,14 +695,20 @@ const paintRealm = (R: Realm, repainted: Set<number>, events: PaintEvent[]): voi
   }
 };
 
-onNodesFreed((ids) => {
-  if (drawableCanvases.size === 0 && paintStates.size === 0 && transforms.size === 0) {
+onNodesFreed((ids, realms) => {
+  if (drawableRealms.size === 0 && paintStates.size === 0 && transforms.size === 0) {
     return;
   }
   for (let index = 0; index < ids.length; index++) {
     const id = ids[index];
-    for (const canvases of drawableCanvases.values()) {
-      canvases.delete(id);
+    if (realms !== undefined) {
+      for (const R of realms) {
+        drawableCanvases.get(R)?.delete(id);
+      }
+    } else {
+      for (const realm of liveDrawableRealms()) {
+        drawableCanvases.get(realm)?.delete(id);
+      }
     }
     const state = paintStates.get(id);
     if (state !== undefined) {

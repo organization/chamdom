@@ -13,7 +13,7 @@ use napi::bindgen_prelude::{
 };
 use napi_derive::napi;
 
-use crate::{with, write_back};
+use crate::{sync_external_memory, with, write_back};
 
 const PATH_FLAG: u32 = 1 << 31;
 
@@ -87,14 +87,22 @@ fn device_path<'a>(context: &'a Context2D, shared: &Shared, path: u32) -> Option
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_create(width: u32, height: u32, color_space: u32, float: Option<bool>) -> u32 {
+pub fn canvas_create(
+    env: &Env,
+    width: u32,
+    height: u32,
+    color_space: u32,
+    float: Option<bool>,
+) -> u32 {
     with(|tree| {
-        tree.canvases.create(
+        let handle = tree.canvases.create(
             width,
             height,
             Profile::predefined(color_space),
             float.unwrap_or(false),
-        )
+        );
+        sync_external_memory(*env, tree);
+        handle
     })
 }
 
@@ -109,13 +117,19 @@ pub fn canvas_is_float(handle: u32) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_release(handle: u32) {
-    with(|tree| tree.canvases.release(handle));
+pub fn canvas_release(env: &Env, handle: u32) {
+    with(|tree| {
+        tree.canvases.release(handle);
+        sync_external_memory(*env, tree);
+    });
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_resize(handle: u32, width: u32, height: u32) {
-    with_context(handle, |context, _| context.resize(width, height));
+pub fn canvas_resize(env: &Env, handle: u32, width: u32, height: u32) {
+    with(|tree| {
+        tree.canvases.resize(handle, width, height);
+        sync_external_memory(*env, tree);
+    });
 }
 
 #[napi(catch_unwind)]
@@ -498,12 +512,16 @@ pub fn gradient_release(gradient: u32) {
 }
 
 #[napi(catch_unwind)]
-pub fn pattern_create(image: u32, repetition: String) -> u32 {
+pub fn pattern_create(env: &Env, image: u32, repetition: String) -> u32 {
     with(|tree| {
         let shared = &mut tree.canvases.shared;
-        shared
+        let handle = shared
             .image(image)
-            .map_or(0, |image| shared.create_pattern(image, &repetition))
+            .map_or(0, |image| shared.create_pattern(image, &repetition));
+        if handle != 0 {
+            sync_external_memory(*env, tree);
+        }
+        handle
     })
 }
 
@@ -523,48 +541,80 @@ pub fn pattern_set_transform(pattern: u32, matrix: Float64Array) {
 }
 
 #[napi(catch_unwind)]
-pub fn pattern_release(pattern: u32) {
-    with(|tree| tree.canvases.shared.release_pattern(pattern));
+pub fn pattern_release(env: &Env, pattern: u32) {
+    with(|tree| {
+        tree.canvases.shared.release_pattern(pattern);
+        sync_external_memory(*env, tree);
+    });
 }
 
 #[napi(catch_unwind)]
-pub fn image_from_canvas(handle: u32) -> u32 {
+pub fn image_from_canvas(env: &Env, handle: u32) -> u32 {
     with(|tree| {
-        tree.canvases
+        let image = tree
+            .canvases
             .snapshot(handle)
-            .map_or(0, |image| tree.canvases.shared.add_image(image))
+            .map_or(0, |image| tree.canvases.shared.add_image(image));
+        if image != 0 {
+            sync_external_memory(*env, tree);
+        }
+        image
     })
 }
 
 #[napi(catch_unwind)]
-pub fn image_from_rgba(data: Uint8Array, width: u32, height: u32, color_space: u32) -> u32 {
+pub fn image_from_rgba(
+    env: &Env,
+    data: Uint8Array,
+    width: u32,
+    height: u32,
+    color_space: u32,
+) -> u32 {
     let (Ok(width), Ok(height)) = (usize::try_from(width), usize::try_from(height)) else {
         return 0;
     };
     chamdom::canvas::image::from_rgba(width, height, &data).map_or(0, |pixmap| {
         let image = Bitmap::new(pixmap, Profile::predefined(color_space));
-        with(|tree| tree.canvases.shared.add_image(image))
+        with(|tree| {
+            let handle = tree.canvases.shared.add_image(image);
+            sync_external_memory(*env, tree);
+            handle
+        })
     })
 }
 
 #[napi(catch_unwind)]
-pub fn image_from_rgba_f32(data: Float32Array, width: u32, height: u32, color_space: u32) -> u32 {
+pub fn image_from_rgba_f32(
+    env: &Env,
+    data: Float32Array,
+    width: u32,
+    height: u32,
+    color_space: u32,
+) -> u32 {
     let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
         return 0;
     };
     chamdom::canvas::image::from_rgba_f32(usize::from(w), usize::from(h), &data)
         .and_then(|pixels| Bitmap::from_float(w, h, pixels, Profile::predefined(color_space)))
         .map_or(0, |image| {
-            with(|tree| tree.canvases.shared.add_image(image))
+            with(|tree| {
+                let handle = tree.canvases.shared.add_image(image);
+                sync_external_memory(*env, tree);
+                handle
+            })
         })
 }
 
 #[napi(catch_unwind)]
-pub fn image_decode(bytes: Uint8Array) -> Vec<u32> {
+pub fn image_decode(env: &Env, bytes: Uint8Array) -> Vec<u32> {
     chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |image| {
         let width = u32::from(image.pixmap.width());
         let height = u32::from(image.pixmap.height());
-        let handle = with(|tree| tree.canvases.shared.add_image(image));
+        let handle = with(|tree| {
+            let handle = tree.canvases.shared.add_image(image);
+            sync_external_memory(*env, tree);
+            handle
+        });
         vec![handle, width, height]
     })
 }
@@ -586,6 +636,7 @@ pub fn media_probe(bytes: Uint8Array) -> Vec<f64> {
 
 #[napi(catch_unwind)]
 pub fn image_bitmap(
+    env: &Env,
     image: u32,
     values: Float64Array,
     flip: bool,
@@ -602,8 +653,7 @@ pub fn image_bitmap(
         values[1] + values[3],
     );
     with(|tree| {
-        let shared = &mut tree.canvases.shared;
-        let Some(image) = shared.image(image) else {
+        let Some(image) = tree.canvases.shared.image(image) else {
             return 0;
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -616,17 +666,21 @@ pub fn image_bitmap(
         if untagged {
             bitmap.profile = Profile::srgb();
         }
-        shared.add_image(bitmap)
+        let handle = tree.canvases.shared.add_image(bitmap);
+        sync_external_memory(*env, tree);
+        handle
     })
 }
 
 #[napi(catch_unwind)]
-pub fn image_clone(image: u32) -> u32 {
+pub fn image_clone(env: &Env, image: u32) -> u32 {
     with(|tree| {
-        let shared = &mut tree.canvases.shared;
-        shared
-            .image(image)
-            .map_or(0, |image| shared.add_image(image))
+        let Some(bitmap) = tree.canvases.shared.image(image) else {
+            return 0;
+        };
+        let handle = tree.canvases.shared.add_image(bitmap);
+        sync_external_memory(*env, tree);
+        handle
     })
 }
 
@@ -646,8 +700,11 @@ pub fn image_size(image: u32) -> Vec<u32> {
 }
 
 #[napi(catch_unwind)]
-pub fn image_release(image: u32) {
-    with(|tree| tree.canvases.shared.release_image(image));
+pub fn image_release(env: &Env, image: u32) {
+    with(|tree| {
+        tree.canvases.shared.release_image(image);
+        sync_external_memory(*env, tree);
+    });
 }
 
 #[napi(catch_unwind)]

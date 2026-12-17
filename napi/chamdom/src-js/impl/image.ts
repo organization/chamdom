@@ -9,7 +9,7 @@ import {
   namespaceOf,
 } from '../native';
 import type { Platform } from '../platform';
-import { documentRealms, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { documentRealm, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
 import { parseURL } from './document';
 import { getAttributeValue, setAttributeValue } from './element';
 import { fire } from './events';
@@ -459,7 +459,7 @@ export const updateImageData = (id: number): void => {
     }
     return;
   }
-  if (documentRealms[ownerDocumentOf(id)] === undefined) {
+  if (documentRealm(ownerDocumentOf(id)) === undefined) {
     return;
   }
   enableMutationLog();

@@ -1239,7 +1239,8 @@ impl Tree {
                 self.node_type(node),
                 NodeType::Text | NodeType::CDataSection
             );
-        value.clone_into(self.store.data_mut(node));
+        self.store
+            .with_data_mut(node, |data| value.clone_into(data));
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
             if emptiness_changed || self.may_affect_auto_direction(parent) {

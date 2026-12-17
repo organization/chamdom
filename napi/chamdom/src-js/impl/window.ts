@@ -3,7 +3,7 @@ import vm from 'node:vm';
 
 import { IFACE } from '../generated/ids';
 import { domException } from '../errors';
-import { EventTargetImpl, EventTargetStateImpl, StateImpl, type WindowImpl } from '../objects';
+import { EventTargetImpl, EventTargetStateImpl, StateImpl, WindowImpl } from '../objects';
 import { Platform, create, proxyOf } from '../platform';
 import { binding, isHTMLElement } from '../native';
 import { wrap } from '../wrap';
@@ -194,11 +194,60 @@ export const queueTask = (R: Realm, callback: () => void, milliseconds: number):
   });
 };
 
+export const scheduleInitialLoad = (R: Realm, document: number): void => {
+  if (R.window === undefined) {
+    return;
+  }
+  const state = windowState(R.window);
+  if (state.closed) {
+    return;
+  }
+  const hasLoad =
+    EventTargetImpl.peekListeners(R.window)
+      ?.get('load')
+      ?.some((listener) => !listener.removed) === true;
+  const timers = runtime(state).timers;
+  const id = --lastTask;
+  const ref = new WeakRef(R);
+  let pinned: Realm | undefined = hasLoad ? R : undefined;
+  const handle = setTimeout(() => {
+    const realm = pinned ?? ref.deref();
+    pinned = undefined;
+    if (realm === undefined || realm.window === undefined) {
+      return;
+    }
+    const current = windowState(realm.window);
+    current.pinLoad = undefined;
+    runtime(current).timers.delete(id);
+    if (!current.closed && realm.document === document) {
+      fire(realm, realm.global, 'load', {}, undefined, true);
+    }
+  }, 0);
+  if (!hasLoad) {
+    handle.unref?.();
+  }
+  state.pinLoad = () => {
+    if (pinned === undefined) {
+      pinned = ref.deref();
+      handle.ref?.();
+    }
+  };
+  timers.set(id, { handle, repeat: false });
+};
+
+hooks.loadListenerAdded = (target) => {
+  if (target instanceof WindowImpl) {
+    windowState(target).pinLoad?.();
+  }
+};
+
 export const closeWindow = (state: WindowState): void => {
   if (state.closed) {
     return;
   }
   state.closed = true;
+  state.abortCleanup?.();
+  state.abortCleanup = undefined;
   const children = [...state.realm.children];
   setImmediate(() => children.forEach((child) => closeWindow(windowState(child.window!))));
   abortSmoothScrolls(state.realm);
@@ -211,6 +260,7 @@ export const closeWindow = (state: WindowState): void => {
 };
 
 export const clearTimers = (state: WindowState): void => {
+  state.pinLoad = undefined;
   const data = runtime(state);
   for (const timer of data.timers.values()) {
     if (timer.repeat) {
@@ -1001,7 +1051,7 @@ const Window = {
     }
     const ref = new WeakRef(list);
     lists.all.add(ref);
-    mediaListRegistry.register(list, { realm: R, ref });
+    mediaListRegistry.register(list, { all: lists.all, ref });
     return list;
   },
 };
@@ -1044,9 +1094,11 @@ export const scrollWindow = (R: Realm, self: Platform, args: unknown[], relative
 
 const mediaLists = new WeakMap<Realm, { all: Set<WeakRef<object>>; held: Set<object> }>();
 
-const mediaListRegistry = new FinalizationRegistry<{ realm: Realm; ref: WeakRef<object> }>(({ realm, ref }) => {
-  mediaLists.get(realm)?.all.delete(ref);
-});
+const mediaListRegistry = new FinalizationRegistry<{ all: Set<WeakRef<object>>; ref: WeakRef<object> }>(
+  ({ all, ref }) => {
+    all.delete(ref);
+  },
+);
 
 const listens = (target: Platform): boolean =>
   EventTargetImpl.peekListeners(target as EventTargetImpl)
@@ -1134,12 +1186,63 @@ const bar = (R: Realm, self: Platform): object =>
 
 class BroadcastChannelImpl extends EventTargetStateImpl<ChannelState> {}
 
-const channels = new Set<BroadcastChannelImpl>();
+const channels = new Set<WeakRef<BroadcastChannelImpl>>();
+const channelRefs = new WeakMap<BroadcastChannelImpl, WeakRef<BroadcastChannelImpl>>();
+const heldChannels = new WeakMap<Realm, Set<BroadcastChannelImpl>>();
+const channelRegistry = new FinalizationRegistry<WeakRef<BroadcastChannelImpl>>((ref) => {
+  channels.delete(ref);
+});
+
+const dropChannel = (channel: BroadcastChannelImpl, state = channelState(channel)): void => {
+  const ref = channelRefs.get(channel);
+  if (ref !== undefined) {
+    channels.delete(ref);
+    channelRefs.delete(channel);
+    channelRegistry.unregister(ref);
+  }
+  heldChannels.get(state.realm)?.delete(channel);
+};
+
+const listensMessages = (target: Platform): boolean =>
+  EventTargetImpl.peekListeners(target as EventTargetImpl)
+    ?.get('message')
+    ?.some((listener) => !listener.removed) === true;
+
+hooks.channelListenersChanged = (target) => {
+  const channel = target as BroadcastChannelImpl;
+  const state = channelState(channel);
+  if (state.closed) {
+    return;
+  }
+  if (listensMessages(target)) {
+    let held = heldChannels.get(state.realm);
+    if (held === undefined) {
+      held = new Set();
+      heldChannels.set(state.realm, held);
+    }
+    held.add(channel);
+  } else {
+    heldChannels.get(state.realm)?.delete(channel);
+  }
+};
 
 onWindowClosed((R) => {
-  for (const channel of channels) {
+  const held = heldChannels.get(R);
+  if (held !== undefined) {
+    for (const channel of held) {
+      dropChannel(channel);
+    }
+    held.clear();
+    heldChannels.delete(R);
+  }
+  for (const ref of channels) {
+    const channel = ref.deref();
+    if (channel === undefined) {
+      channels.delete(ref);
+      continue;
+    }
     if (EventTargetStateImpl.state(channel).realm === R) {
-      channels.delete(channel);
+      dropChannel(channel);
     }
   }
 });
@@ -1155,7 +1258,11 @@ const BroadcastChannel = {
   construct(R: Realm, newTarget: AnyConstructor, name: string): object {
     const state = { realm: R, name, key: storageKey(R.document), closed: false };
     const object = create(R, IFACE.BroadcastChannel, BroadcastChannelImpl, [state], newTarget);
-    channels.add(Platform.unwrap(object) as BroadcastChannelImpl);
+    const channel = Platform.unwrap(object) as BroadcastChannelImpl;
+    const ref = new WeakRef(channel);
+    channelRefs.set(channel, ref);
+    channels.add(ref);
+    channelRegistry.register(channel, ref, ref);
     return object;
   },
   get_name: (_: Realm, self: Platform) => channelState(self).name,
@@ -1166,11 +1273,16 @@ const BroadcastChannel = {
     }
     const serialized = structuredSerializeWithTransfer(R, message, []);
     const origin = new URL(originOf(state.realm.document)).origin;
-    for (const channel of channels) {
+    for (const ref of channels) {
+      const channel = ref.deref();
+      if (channel === undefined) {
+        channels.delete(ref);
+        continue;
+      }
       const target = EventTargetStateImpl.state(channel);
       const window = target.realm.window;
       if (window === undefined || windowState(window).closed) {
-        channels.delete(channel);
+        dropChannel(channel, target);
         continue;
       }
       if (channel === self || target.name !== state.name || target.key !== state.key) {
@@ -1196,8 +1308,10 @@ const BroadcastChannel = {
     }
   },
   close(_: Realm, self: Platform): void {
-    channelState(self).closed = true;
-    channels.delete(self as BroadcastChannelImpl);
+    const channel = self as BroadcastChannelImpl;
+    const state = channelState(channel);
+    state.closed = true;
+    dropChannel(channel, state);
   },
 };
 

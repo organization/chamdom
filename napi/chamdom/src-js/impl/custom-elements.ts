@@ -16,14 +16,15 @@ import {
 import { NodeImpl, StateImpl } from '../objects';
 import { Platform, create, realmsByPrototype } from '../platform';
 import {
-  documentRealms,
   elementInterfaces,
   nodeId,
   ownerDocumentOf,
   realmOfNode,
   registerWrapper,
+  resolveDocumentRealm,
   wrap,
 } from '../wrap';
+import { onRealmReleased } from './release';
 import { attributeList, getAttributeValue } from './element';
 import { callbackRealm, reportException } from './events';
 import { formOwner, isDisabled } from './forms';
@@ -47,10 +48,44 @@ export class CustomElementRegistryImpl extends StateImpl<RegistryState> {}
 
 export const ALREADY_CONSTRUCTED = Symbol('already constructed');
 
-const elementStates = new Map<number, ElementState>();
-const registries = new Map<number, CustomElementRegistryImpl>();
-const nodeRegistries = new Map<number, Registry | null>();
-const documentRegistries = new Map<number, Registry | null>();
+interface CustomElementRealmData {
+  elementStates: Map<number, ElementState>;
+  registries: Map<number, CustomElementRegistryImpl>;
+  nodeRegistries: Map<number, Registry | null>;
+  documentRegistries: Map<number, Registry | null>;
+}
+
+const realmData = new WeakMap<Realm, CustomElementRealmData>();
+
+onRealmReleased((R) => realmData.delete(R));
+
+const dataOf = (R: Realm): CustomElementRealmData => {
+  let data = realmData.get(R);
+  if (data === undefined) {
+    data = {
+      elementStates: new Map(),
+      registries: new Map(),
+      nodeRegistries: new Map(),
+      documentRegistries: new Map(),
+    };
+    realmData.set(R, data);
+  }
+  return data;
+};
+
+const peekDocData = (document: number): CustomElementRealmData | undefined => {
+  const R = resolveDocumentRealm(document);
+  return R === undefined ? undefined : realmData.get(R);
+};
+
+const docData = (document: number): CustomElementRealmData | undefined => {
+  const R = resolveDocumentRealm(document);
+  return R === undefined ? undefined : dataOf(R);
+};
+
+const peekNodeData = (id: number): CustomElementRealmData | undefined => peekDocData(ownerDocumentOf(id));
+const nodeData = (id: number): CustomElementRealmData | undefined => docData(ownerDocumentOf(id));
+
 const activeConstructors = new Map<AnyConstructor, Registry | null>();
 let registriesInUse = false;
 const formAssociated = new Map<number, { form: number; disabled: boolean }>();
@@ -65,7 +100,8 @@ let anyDefinitions = false;
 const isConnected = (id: number): boolean => (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0;
 
 const elementState = (id: number): ElementState => {
-  let state = elementStates.get(id);
+  const states = nodeData(id)?.elementStates;
+  let state = states?.get(id);
   if (state === undefined) {
     const undefinedState = (read(id, NodeField.KIND) & NodeFlag.NOT_DEFINED) !== 0;
     state = {
@@ -75,7 +111,7 @@ const elementState = (id: number): ElementState => {
       reactions: [],
       reactionHead: 0,
     };
-    elementStates.set(id, state);
+    states?.set(id, state);
   }
   return state;
 };
@@ -86,15 +122,16 @@ const setDefined = (id: number, defined: boolean): void => {
   touchAttributes();
 };
 
-export const isCustom = (id: number): boolean => elementStates.get(id)?.state === 'custom';
+export const isCustom = (id: number): boolean => peekNodeData(id)?.elementStates.get(id)?.state === 'custom';
 
 export const registryFor = (R: Realm): CustomElementRegistryImpl => {
-  let registry = registries.get(R.document);
+  const data = dataOf(R);
+  let registry = data.registries.get(R.document);
   if (registry === undefined) {
     registry = Platform.unwrap(
       create(R, IFACE.CustomElementRegistry, CustomElementRegistryImpl, [newRegistryState(R, R.document)]),
     ) as CustomElementRegistryImpl;
-    registries.set(R.document, registry);
+    data.registries.set(R.document, registry);
   }
   return registry;
 };
@@ -127,16 +164,22 @@ export const useRegistries = (): void => {
 };
 
 export const documentRegistry = (document: number): Registry | null => {
-  const explicit = documentRegistries.get(document);
+  const data = peekDocData(document);
+  const explicit = data?.documentRegistries.get(document);
   if (explicit !== undefined) {
     return explicit;
   }
-  const R = documentRealms[document];
-  return registries.get(document) ?? (R !== undefined && R.document === document ? registryFor(R) : null);
+  const existing = data?.registries.get(document);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const R = resolveDocumentRealm(document);
+  return R !== undefined && R.document === document ? registryFor(R) : null;
 };
 
 const registryWith = (id: number, document: Registry | null): Registry | null => {
-  const explicit = nodeRegistries.get(id);
+  const data = peekNodeData(id);
+  const explicit = data?.nodeRegistries.get(id);
   if (explicit !== undefined) {
     return explicit;
   }
@@ -144,7 +187,7 @@ const registryWith = (id: number, document: Registry | null): Registry | null =>
   if ((kind & NodeFlag.INHERIT_REGISTRY) !== 0) {
     const parent = parentOf(id);
     const registry = parent === 0 ? null : lookUpRegistry(parent);
-    nodeRegistries.set(id, registry);
+    nodeData(id)?.nodeRegistries.set(id, registry);
     return registry;
   }
   return (kind & NodeFlag.NULL_REGISTRY) !== 0 ? null : document;
@@ -155,10 +198,14 @@ export const registryOf = (id: number): Registry | null => registryWith(id, docu
 const setRegistry = (id: number, registry: Registry | null): void => {
   const kind = read(id, NodeField.KIND);
   const implicit = (kind & NodeFlag.NULL_REGISTRY) !== 0 ? null : documentRegistry(ownerDocumentOf(id));
+  const map = nodeData(id)?.nodeRegistries;
+  if (map === undefined) {
+    return;
+  }
   if ((kind & NodeFlag.INHERIT_REGISTRY) === 0 && registry === implicit) {
-    nodeRegistries.delete(id);
+    map.delete(id);
   } else {
-    nodeRegistries.set(id, registry);
+    map.set(id, registry);
     useRegistries();
   }
 };
@@ -441,7 +488,7 @@ export const tryUpgrade = (id: number): void => {
   if (!anyDefinitions || kindOf(id) !== NodeType.ELEMENT) {
     return;
   }
-  const existing = elementStates.get(id);
+  const existing = peekNodeData(id)?.elementStates.get(id);
   const is =
     existing !== undefined
       ? existing.is
@@ -456,7 +503,7 @@ export const tryUpgrade = (id: number): void => {
 
 export const cloned = (source: number, copy: number, deep: boolean, fallback: Registry | null = null): void => {
   if (kindOf(source) === NodeType.DOCUMENT && isScoped(documentRegistry(source))) {
-    documentRegistries.set(copy, documentRegistry(source));
+    docData(copy)?.documentRegistries.set(copy, documentRegistry(source));
   }
   if (!anyDefinitions && !registriesInUse) {
     return;
@@ -492,7 +539,7 @@ export const cloned = (source: number, copy: number, deep: boolean, fallback: Re
     if (namespaceOf(b) !== NamespaceCode.HTML) {
       continue;
     }
-    const is = elementStates.get(a)?.is ?? elementState(a).is;
+    const is = peekNodeData(a)?.elementStates.get(a)?.is ?? elementState(a).is;
     const definition = lookUp(registry, true, elementLocalName(b), is);
     const state = elementState(b);
     state.is = is;
@@ -1015,7 +1062,7 @@ export const CustomElementRegistry = {
       throw domException(R, 'NotSupportedError', 'A global registry can only initialize nodes of its own document.');
     }
     if (isDocument && documentRegistry(id) === null) {
-      documentRegistries.set(id, self as Registry);
+      docData(id)?.documentRegistries.set(id, self as Registry);
       useRegistries();
     } else if (isShadowRootId(id) && registryOf(id) === null) {
       setRegistry(id, self as Registry);
@@ -1037,18 +1084,34 @@ export const CustomElementRegistry = {
   },
 };
 
-export const forgetNodes = (ids: Uint32Array): void => {
-  if (elementStates.size === 0 && nodeRegistries.size === 0 && documentRegistries.size === 0 && registries.size === 0) {
+export const forgetNodes = (ids: Uint32Array, realms?: ReadonlySet<Realm>): void => {
+  if (formAssociated.size > 0 || formAttributed.size > 0 || formAssociatedDirty.size > 0) {
+    for (const id of ids) {
+      formAssociated.delete(id);
+      formAttributed.delete(id);
+      formAssociatedDirty.delete(id);
+    }
+  }
+  if (realms === undefined || realms.size === 0) {
     return;
   }
-  for (const id of ids) {
-    elementStates.delete(id);
-    formAssociated.delete(id);
-    formAttributed.delete(id);
-    formAssociatedDirty.delete(id);
-    nodeRegistries.delete(id);
-    documentRegistries.delete(id);
-    registries.delete(id);
+  for (const R of realms) {
+    const data = realmData.get(R);
+    if (
+      data === undefined ||
+      (data.elementStates.size === 0 &&
+        data.nodeRegistries.size === 0 &&
+        data.documentRegistries.size === 0 &&
+        data.registries.size === 0)
+    ) {
+      continue;
+    }
+    for (const id of ids) {
+      data.elementStates.delete(id);
+      data.nodeRegistries.delete(id);
+      data.documentRegistries.delete(id);
+      data.registries.delete(id);
+    }
   }
 };
 
@@ -1071,14 +1134,14 @@ export const internalsError = (id: number): string | null => {
 };
 
 export const isPrecustomizedOrCustom = (id: number): boolean => {
-  const state = elementStates.get(id)?.state;
+  const state = peekNodeData(id)?.elementStates.get(id)?.state;
   return state === 'precustomized' || state === 'custom';
 };
 
 export const formAssociatedCustomElements = (): Iterable<number> => formAssociated.keys();
 
 export const isFormAssociatedCustomElement = (id: number): boolean =>
-  elementStates.get(id)?.definition?.formAssociated === true;
+  peekNodeData(id)?.elementStates.get(id)?.definition?.formAssociated === true;
 
 export const isCustomFormAssociated = (id: number): boolean => formAssociated.has(id) && isCustom(id);
 
@@ -1110,7 +1173,7 @@ export const attachShadowRegistry = (
   if (isGlobal(registry) && registry !== document) {
     throw domException(R, 'NotSupportedError', "The registry is not this document's global registry.");
   }
-  const is = elementStates.get(host)?.is ?? null;
+  const is = peekNodeData(host)?.elementStates.get(host)?.is ?? null;
   const definition =
     is === null && !isValidCustomElementName(elementLocalName(host))
       ? null
@@ -1122,7 +1185,7 @@ export const attachShadowRegistry = (
 };
 
 export const inheritParsedRegistry = (parent: number): void => {
-  if (registriesInUse && nodeRegistries.has(parent)) {
+  if (registriesInUse && peekNodeData(parent)?.nodeRegistries.has(parent) === true) {
     write(parent, NodeField.KIND, read(parent, NodeField.KIND) | NodeFlag.INHERIT_REGISTRY);
   }
 };

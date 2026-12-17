@@ -33,6 +33,7 @@ export interface WindowOptions {
   urlOnlyNavigation?: boolean;
   beforeLoad?: (window: Window & typeof globalThis) => void;
   fonts?: FontOptions;
+  signal?: AbortSignal;
 }
 
 export interface FrameNavigation {

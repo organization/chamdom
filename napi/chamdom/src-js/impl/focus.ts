@@ -1,6 +1,6 @@
 import { IFACE } from '../generated/ids';
 import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
-import { documentRealms, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, realmOfNode, wrap } from '../wrap';
 import { hooks } from './hooks';
 import { bodyOf, documentState } from './document';
 import { getAttributeValue } from './element';
@@ -159,7 +159,7 @@ const withFocus = new Set<number>();
 export const focusedDocuments = (): Set<number> => withFocus;
 
 export const frameOf = (document: number): Realm['frame'] => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   return R !== undefined && R.document === document ? R.frame : undefined;
 };
 

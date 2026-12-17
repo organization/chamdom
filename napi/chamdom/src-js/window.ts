@@ -28,6 +28,7 @@ import {
   windowObject,
   newRuntime,
   percentDecodeText,
+  scheduleInitialLoad,
 } from './impl/window';
 import {
   NamespaceCode,
@@ -46,8 +47,8 @@ import { WindowImpl, EventTargetStateImpl } from './objects';
 import { Platform, create, registerProxy } from './platform';
 import { createRealm } from './realm';
 import { buffered, cancelBody, createCookieStore, fetchWithModes, readBody, resourceHeader } from './redirects';
-import { onDocumentsReleased } from './impl/release';
-import { documentRealms, ownerDocumentOf, setDocumentRealm, wrap } from './wrap';
+import { onNodesFreed } from './impl/release';
+import { documentRealm, ownerDocumentOf, registerRealmCleanup, setDocumentRealm, wrap } from './wrap';
 import {
   consumingPreloads,
   delayLoad,
@@ -248,7 +249,7 @@ const realmURL = (R: Realm): typeof URL => {
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36 (KHTML, like Gecko) chamdom/0.1.0`;
 
 hooks.registerRealm = (document, R) => {
-  if (documentRealms[document] === undefined) {
+  if (documentRealm(document) === undefined) {
     setDocumentRealm(document, R);
   }
 };
@@ -289,10 +290,26 @@ export const defineLazy = (target: object, name: string, get: () => unknown): vo
   });
 };
 
-export const createWindow = (options: WindowOptions = {}): Window & typeof globalThis => {
+export const createWindow = (
+  options: WindowOptions = {},
+): Window & typeof globalThis & { [Symbol.dispose](): void } => {
   const window = openWindow(options, undefined);
   hooks.reconcileFrames();
   return window;
+};
+
+const attachAbortSignal = (R: Realm, windowImpl: WindowImpl, state: WindowState, signal: AbortSignal): void => {
+  const ref = new WeakRef(windowImpl);
+  const onAbort = (): void => {
+    const target = ref.deref();
+    if (target !== undefined) {
+      closeChamdomWindow(target);
+    }
+  };
+  const detach = (): void => signal.removeEventListener('abort', onAbort);
+  signal.addEventListener('abort', onAbort, { once: true });
+  state.abortCleanup = detach;
+  registerRealmCleanup(R, detach);
 };
 
 const frameSandbox = (element: number): string[] | undefined => {
@@ -307,7 +324,7 @@ const openWindow = (
   frame: Realm['frame'],
   fireLoad = true,
   pinned = true,
-): Window & typeof globalThis => {
+): Window & typeof globalThis & { [Symbol.dispose](): void } => {
   const isolated = frame !== undefined || options.isolated === true || options.runScripts === true;
   const url = new URL(options.url ?? 'about:blank').href;
   const R = createRealm(isolated);
@@ -462,8 +479,22 @@ const openWindow = (
   if (!R.visual) {
     hideVisualApis(global);
   }
-  const window = global as unknown as Window & typeof globalThis;
+  const window = global as unknown as Window & typeof globalThis & { [Symbol.dispose](): void };
+  Object.defineProperty(global, Symbol.dispose, {
+    value: () => closeChamdomWindow(window),
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
   options.beforeLoad?.(window);
+  if (frame === undefined && options.signal !== undefined) {
+    if (options.signal.aborted) {
+      closeWindow(state);
+      scheduleRelease(state);
+      return window;
+    }
+    attachAbortSignal(R, windowImpl, state, options.signal);
+  }
   if (streaming) {
     loadDocument(R);
   } else if (frame === undefined) {
@@ -471,24 +502,44 @@ const openWindow = (
     if (!fireLoad) {
       return window;
     }
-    const load = (): void => {
-      if (isActive(R, document)) {
-        fire(R, R.global, 'load', {}, undefined, true);
-      }
-    };
     if (R.fetchResource === undefined) {
-      hooks.setTimeout(R, load, 0);
+      scheduleInitialLoad(R, document);
     } else {
       const release = delayLoad(document);
-      whenLoaded(document, () => hooks.setTimeout(R, load, 0));
+      whenLoaded(document, () => scheduleInitialLoad(R, document));
       hooks.setTimeout(R, release, 0);
     }
   }
   return window;
 };
 
-const frames = new Map<number, Realm>();
+const frames = new Map<number, WeakRef<Realm>>();
 let seenFrames = -1;
+
+const frameRealm = (element: number): Realm | undefined => {
+  const ref = frames.get(element);
+  if (ref === undefined) {
+    return undefined;
+  }
+  const realm = ref.deref();
+  if (realm === undefined) {
+    frames.delete(element);
+  }
+  return realm;
+};
+
+const liveFrames = (): [number, Realm][] => {
+  const entries: [number, Realm][] = [];
+  for (const [element, ref] of frames) {
+    const realm = ref.deref();
+    if (realm === undefined) {
+      frames.delete(element);
+      continue;
+    }
+    entries.push([element, realm]);
+  }
+  return entries;
+};
 
 const windowOf = (R: Realm): WindowState => EventTargetStateImpl.state(R.window!);
 
@@ -740,7 +791,7 @@ const resizeFrame = (R: Realm, notify = false): void => {
     } else {
       scheduleRendering(R);
     }
-    for (const child of frames.values()) {
+    for (const [, child] of liveFrames()) {
       if (child.frame!.parent === R && !windowOf(child).closed) {
         resizeFrame(child, notify);
       }
@@ -928,7 +979,7 @@ const parseRefresh = (document: number, input: string): { seconds: number; url: 
 
 hooks.declarativeRefresh = (document, input, meta) => {
   const state = documentState(document);
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (state.willRefresh === true || !isActive(R, document)) {
     return;
   }
@@ -997,14 +1048,15 @@ const chooseNavigable = (R: Realm, target: string): Realm | null => {
     return null;
   }
   const top = topRealm(R);
-  for (const child of frames.values()) {
+  for (const [, child] of liveFrames()) {
     if (!windowOf(child).closed && windowOf(child).name === target && topRealm(child) === top) {
       return child;
     }
   }
-  for (const popup of auxiliaries) {
-    if (windowOf(popup).closed) {
-      auxiliaries.delete(popup);
+  for (const ref of auxiliaries) {
+    const popup = ref.deref();
+    if (popup === undefined || windowOf(popup).closed) {
+      auxiliaries.delete(ref);
     } else if (windowOf(popup).name === target) {
       return popup;
     }
@@ -1012,7 +1064,16 @@ const chooseNavigable = (R: Realm, target: string): Realm | null => {
   return null;
 };
 
-const auxiliaries = new Set<Realm>();
+const auxiliaries = new Set<WeakRef<Realm>>();
+
+const removeAuxiliary = (R: Realm): void => {
+  for (const ref of auxiliaries) {
+    const popup = ref.deref();
+    if (popup === undefined || popup === R) {
+      auxiliaries.delete(ref);
+    }
+  }
+};
 
 const openAuxiliary = (R: Realm, target: string, noopener: boolean): Realm | null => {
   const flags = documentState(R.document).sandbox;
@@ -1050,7 +1111,7 @@ const openAuxiliary = (R: Realm, target: string, noopener: boolean): Realm | nul
   });
   syncDocumentBase(popup.document);
   top.children.push(popup);
-  auxiliaries.add(popup);
+  auxiliaries.add(new WeakRef(popup));
   return popup;
 };
 
@@ -1079,7 +1140,7 @@ const navigateNew = (R: Realm, target: string, url: string, noopener: boolean, r
 };
 
 hooks.navigateForm = (document, target, url, request, noopener = false) => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (R === undefined || !isActive(R, document)) {
     return;
   }
@@ -1092,14 +1153,14 @@ hooks.navigateForm = (document, target, url, request, noopener = false) => {
 };
 
 hooks.navigateDocument = (document, url) => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (isActive(R, document)) {
     navigateRealm(R, R, url);
   }
 };
 
 hooks.followHyperlink = (document, target, url, noopener) => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (!isActive(R, document)) {
     return;
   }
@@ -1143,7 +1204,7 @@ hooks.openWindow = (R, url, target, features) => {
 };
 
 hooks.downloadHyperlink = (document, url) => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   const sandbox = documentState(document).sandbox;
   if (isActive(R, document) && (sandbox === undefined || sandbox.includes('allow-downloads'))) {
     R.fetchResource?.(url, null, R.requests.signal).catch(() => null);
@@ -1151,7 +1212,7 @@ hooks.downloadHyperlink = (document, url) => {
 };
 
 hooks.planFormNavigation = (document, target) => {
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   const frame = R === undefined ? undefined : chooseNavigable(R, target)?.frame;
   if (frame !== undefined) {
     frame.navigation = (frame.navigation ?? 0) + 1;
@@ -1308,7 +1369,7 @@ const frameList = (R: Realm): Realm[] =>
   R.children.length === 0
     ? []
     : Array.from(binding.querySelectorAll(R.document, 'iframe,frame,object,embed') ?? [])
-        .map((element) => frames.get(element))
+        .map((element) => frameRealm(element))
         .filter((child): child is Realm => child !== undefined && !windowOf(child).closed);
 
 const refreshFrameIndices = (R: Realm): void => {
@@ -1333,14 +1394,14 @@ const isEmbedding = (element: number): boolean =>
   elementLocalName(element) === 'object' || elementLocalName(element) === 'embed';
 
 const closeFrame = (element: number, touched: Set<Realm>): void => {
-  const child = frames.get(element);
+  const child = frameRealm(element);
   if (child === undefined) {
     return;
   }
   frames.delete(element);
   closeWindow(windowOf(child));
   touched.add(child.frame!.parent);
-  for (const [nested, realm] of frames) {
+  for (const [nested, realm] of liveFrames()) {
     if (realm.frame!.parent === child) {
       closeFrame(nested, touched);
     }
@@ -1360,7 +1421,7 @@ const blockedByAncestor = (element: number): boolean => {
 const queueEmbedding = (element: number): void => {
   const state = embeddings.get(element);
   const document = ownerDocumentOf(element);
-  const R = documentRealms[document];
+  const R = documentRealm(document);
   if (state === undefined || !isActive(R, document)) {
     return;
   }
@@ -1487,10 +1548,10 @@ const navigateEmbedded = (
   resource: EmbeddedResource,
   type: string,
 ): void => {
-  let child = frames.get(element);
+  let child = frameRealm(element);
   if (child === undefined || windowOf(child).closed) {
     child = openFrame(R, element);
-    frames.set(element, child);
+    frames.set(element, new WeakRef(child));
     refreshFrameIndices(R);
     resizeFrame(child);
   }
@@ -1609,14 +1670,14 @@ hooks.reconcileFrames = () => {
   }
   const connected = new Set(binding.connectedFrames());
   const opened: Realm[] = [];
-  for (const element of frames.keys()) {
+  for (const [element] of liveFrames()) {
     if (!connected.has(element)) {
       closeFrame(element, touched);
     }
   }
   for (const element of connected) {
     const document = ownerDocumentOf(element);
-    const parent = documentRealms[document];
+    const parent = documentRealm(document);
     if (isEmbedding(element)) {
       if (!embeddings.has(element) && namespaceOf(element) === NamespaceCode.HTML && isActive(parent, document)) {
         embeddings.set(element, { token: 0 });
@@ -1624,11 +1685,11 @@ hooks.reconcileFrames = () => {
       }
       continue;
     }
-    if (frames.has(element) || !isActive(parent, document)) {
+    if (frameRealm(element) !== undefined || !isActive(parent, document)) {
       continue;
     }
     const child = openFrame(parent, element);
-    frames.set(element, child);
+    frames.set(element, new WeakRef(child));
     touched.add(parent);
     refreshFrameIndices(parent);
     processFrameAttributes(element, child, true);
@@ -1647,7 +1708,7 @@ hooks.reconcileFrames = () => {
 };
 
 hooks.contentWindow = (element) => {
-  const child = frames.get(element);
+  const child = frameRealm(element);
   return child === undefined || windowOf(child).closed ? null : child.global;
 };
 
@@ -1656,34 +1717,45 @@ hooks.frameAttributeChanged = (element) => {
     queueEmbedding(element);
     return;
   }
-  const child = frames.get(element);
+  const child = frameRealm(element);
   if (child !== undefined) {
     processFrameAttributes(element, child, false);
   }
 };
 
 hooks.frameResized = (element) => {
-  const child = frames.get(element);
+  const child = frameRealm(element);
   if (child !== undefined && !windowOf(child).closed) {
     resizeFrame(child, true);
   }
 };
 
 hooks.forgetFrames = (R) => {
-  for (const [element, child] of frames) {
+  for (const [element, child] of liveFrames()) {
     if (child.frame!.parent === R) {
       frames.delete(element);
     }
   }
   for (const element of embeddings.keys()) {
-    if (documentRealms[ownerDocumentOf(element)] === R) {
+    if (documentRealm(ownerDocumentOf(element)) === R) {
       embeddings.delete(element);
     }
   }
-  auxiliaries.delete(R);
+  removeAuxiliary(R);
 };
 
 hooks.frames = frameList;
+
+onNodesFreed((ids) => {
+  if (frames.size === 0 && embeddings.size === 0) {
+    return;
+  }
+  for (let index = 0; index < ids.length; index++) {
+    const id = ids[index];
+    frames.delete(id);
+    embeddings.delete(id);
+  }
+});
 
 const scheduleRelease = (state: WindowState): void => {
   if (state.released !== true) {
@@ -1692,30 +1764,15 @@ const scheduleRelease = (state: WindowState): void => {
   }
 };
 
-const collectable = new Map<number, Realm>();
-
-onDocumentsReleased((documents) => {
-  for (const document of documents) {
-    const R = collectable.get(document);
-    if (R !== undefined) {
-      collectable.delete(document);
-      R.document = 0;
-      windowOf(R).document = 0;
-      closeWindow(windowOf(R));
-      scheduleRelease(windowOf(R));
-    }
-  }
-});
-
 const SELF = new Set<PropertyKey>(['window', 'self', 'globalThis', 'frames']);
 
 const bindMethod = protoMethod(Function.prototype, 'bind');
 
-export const createCollectableWindow = (options: WindowOptions): Window & typeof globalThis => {
-  const window = openWindow(options, undefined, true, false);
-  const R = EventTargetStateImpl.state(Platform.unwrap(window) as WindowImpl).realm;
-  const document = wrap(R.document);
-  collectable.set(R.document, R);
+export const createCollectableWindow = (
+  options: WindowOptions,
+): Window & typeof globalThis & { [Symbol.dispose](): void } => {
+  const window = openWindow(options, undefined, true, true);
+  const document = window.document;
   const methods = new WeakMap<Callable, Callable>();
   const view: object = new Proxy(window, {
     get(target, key) {
@@ -1742,7 +1799,7 @@ export const createCollectableWindow = (options: WindowOptions): Window & typeof
     },
     set: (target, key, value) => Reflect.set(target, key, value, target),
   });
-  return view as Window & typeof globalThis;
+  return view as Window & typeof globalThis & { [Symbol.dispose](): void };
 };
 
 export const closeChamdomWindow = (window: object): void => {

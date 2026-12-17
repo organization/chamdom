@@ -398,6 +398,7 @@ pub struct Context2D {
 pub struct Canvases {
     contexts: Vec<Option<Box<Context2D>>>,
     free_contexts: Vec<u32>,
+    context_bytes: usize,
     pub shared: Shared,
 }
 
@@ -411,6 +412,7 @@ pub struct Shared {
     free_paths: Vec<u32>,
     images: Vec<Option<Bitmap>>,
     free_images: Vec<u32>,
+    image_bytes: usize,
 }
 
 fn insert_into<T>(items: &mut Vec<Option<T>>, free: &mut Vec<u32>, item: T) -> u32 {
@@ -430,14 +432,17 @@ fn slot_mut<T>(items: &mut [Option<T>], handle: u32) -> Option<&mut T> {
     items.get_mut((handle as usize).checked_sub(1)?)?.as_mut()
 }
 
-fn release_from<T>(items: &mut [Option<T>], free: &mut Vec<u32>, handle: u32) {
-    if let Some(item) = (handle as usize)
+fn release_taken<T>(items: &mut [Option<T>], free: &mut Vec<u32>, handle: u32) -> Option<T> {
+    let slot = (handle as usize)
         .checked_sub(1)
-        .and_then(|index| items.get_mut(index))
-        && item.take().is_some()
-    {
-        free.push(handle);
-    }
+        .and_then(|index| items.get_mut(index))?;
+    let taken = slot.take()?;
+    free.push(handle);
+    Some(taken)
+}
+
+fn release_from<T>(items: &mut [Option<T>], free: &mut Vec<u32>, handle: u32) {
+    release_taken(items, free, handle);
 }
 
 const MAX_AREA: u64 = 1 << 28;
@@ -458,11 +463,26 @@ fn clamp_size(width: u32, height: u32) -> (u16, u16) {
 impl Canvases {
     pub fn create(&mut self, width: u32, height: u32, profile: Arc<Profile>, float: bool) -> u32 {
         let context = Box::new(Context2D::new(width, height, profile, float));
+        self.context_bytes += context.estimated_bytes();
         insert_into(&mut self.contexts, &mut self.free_contexts, context)
     }
 
     pub fn release(&mut self, handle: u32) {
-        release_from(&mut self.contexts, &mut self.free_contexts, handle);
+        if let Some(context) = release_taken(&mut self.contexts, &mut self.free_contexts, handle) {
+            self.context_bytes = self.context_bytes.saturating_sub(context.estimated_bytes());
+        }
+    }
+
+    pub fn resize(&mut self, handle: u32, width: u32, height: u32) {
+        if let Some(context) = slot_mut(&mut self.contexts, handle) {
+            self.context_bytes = self.context_bytes.saturating_sub(context.estimated_bytes());
+            context.resize(width, height);
+            self.context_bytes += context.estimated_bytes();
+        }
+    }
+
+    pub fn estimated_memory_bytes(&self) -> usize {
+        self.context_bytes + self.shared.image_bytes
     }
 
     pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
@@ -523,6 +543,7 @@ impl Shared {
             "no-repeat" => (false, false),
             _ => (true, true),
         };
+        self.image_bytes += image.estimated_bytes();
         insert_into(
             &mut self.patterns,
             &mut self.free_patterns,
@@ -542,7 +563,11 @@ impl Shared {
     }
 
     pub fn release_pattern(&mut self, pattern: u32) {
-        release_from(&mut self.patterns, &mut self.free_patterns, pattern);
+        if let Some(record) = release_taken(&mut self.patterns, &mut self.free_patterns, pattern) {
+            self.image_bytes = self
+                .image_bytes
+                .saturating_sub(record.image.estimated_bytes());
+        }
     }
 
     pub fn create_path(&mut self, path: CanvasPath) -> u32 {
@@ -562,6 +587,7 @@ impl Shared {
     }
 
     pub fn add_image(&mut self, image: Bitmap) -> u32 {
+        self.image_bytes += image.estimated_bytes();
         insert_into(&mut self.images, &mut self.free_images, image)
     }
 
@@ -570,7 +596,9 @@ impl Shared {
     }
 
     pub fn release_image(&mut self, handle: u32) {
-        release_from(&mut self.images, &mut self.free_images, handle);
+        if let Some(image) = release_taken(&mut self.images, &mut self.free_images, handle) {
+            self.image_bytes = self.image_bytes.saturating_sub(image.estimated_bytes());
+        }
     }
 
     fn paint(
@@ -793,6 +821,11 @@ impl Context2D {
 
     pub fn height(&self) -> u16 {
         self.height
+    }
+
+    pub fn estimated_bytes(&self) -> usize {
+        let pixels = usize::from(self.width) * usize::from(self.height);
+        pixels * if self.float.is_some() { 20 } else { 4 }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
