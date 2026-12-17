@@ -108,6 +108,18 @@ const defaultPassive = (target: EventTargetImpl, type: string): boolean => {
   return hooks.isRootOrBody(id);
 };
 
+const noteChangeListeners = (target: EventTargetImpl, type: string): void => {
+  if (type !== 'change') {
+    return;
+  }
+  const iface = Platform.iface(target);
+  if (iface === IFACE.MediaQueryList) {
+    hooks.mediaListenersChanged(target);
+  } else if (iface === IFACE.ContainerQueryList) {
+    hooks.containerListenersChanged(target);
+  }
+};
+
 export const addEventListener = (
   R: Realm,
   target: EventTargetImpl,
@@ -150,6 +162,7 @@ export const addEventListener = (
   if (type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
     holdDependent(target as AbortSignalImpl);
   }
+  noteChangeListeners(target, type);
 };
 
 const listenerAborts = new WeakMap<Listener, [AbortSignalImpl, () => void]>();
@@ -175,6 +188,7 @@ export const removeListener = (target: EventTargetImpl, listener: Listener): voi
   if (listener.type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
     holdDependent(target as AbortSignalImpl);
   }
+  noteChangeListeners(target, listener.type);
 };
 
 export const removeEventListener = (
@@ -275,14 +289,18 @@ const appendToPath = (
   event: EventState,
   invocationTarget: object,
   shadowAdjustedTarget: object | null,
+  effectiveTarget: object | null,
   relatedTarget: object | null,
   slotInClosedTree: boolean,
+  anyShadows: boolean,
 ): void => {
   const id = isNodeObject(invocationTarget) ? nodeId(invocationTarget) : 0;
+  const root = id === 0 ? 0 : rootOf(id);
   event.path.push({
     invocationTarget,
-    inShadowTree: id !== 0 && hooks.anyShadowRoots() && isShadowRootId(rootOf(id)),
+    inShadowTree: root !== 0 && anyShadows && isShadowRootId(root),
     shadowAdjustedTarget,
+    effectiveTarget,
     relatedTarget,
     rootOfClosedTree: id !== 0 && isShadowRootId(id) && hooks.shadowMode(id) === 'closed',
     slotInClosedTree,
@@ -305,6 +323,7 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
   let relatedTarget = retarget(state.relatedTarget, target);
   let clearTargets = false;
   const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event);
+  const anyShadows = hooks.anyShadowRoots();
   if (
     (target !== relatedTarget || target === state.relatedTarget || Platform.iface(event) === IFACE.InterestEvent) &&
     !(stopAtDisabled && isDisabledFormControl(target))
@@ -313,7 +332,8 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
     if (isActivationEvent && hasActivationBehavior(target)) {
       activationTarget = target;
     }
-    appendToPath(state, target, targetOverride, relatedTarget, false);
+    let effectiveTarget: object | null = targetOverride;
+    appendToPath(state, target, targetOverride, effectiveTarget, relatedTarget, false, anyShadows);
     let slottable: object | null = isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null;
     let slotInClosedTree = false;
     let parent = parentOf(target, state);
@@ -339,21 +359,21 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
         parentImpl instanceof WindowImpl ||
         (isNodeObject(parent) &&
           isNodeObject(currentTarget) &&
-          (!hooks.anyShadowRoots() ||
-            isShadowIncludingInclusiveAncestor(rootOf(nodeId(currentTarget)), nodeId(parent))))
+          (!anyShadows || isShadowIncludingInclusiveAncestor(rootOf(nodeId(currentTarget)), nodeId(parent))))
       ) {
         if (isActivationEvent && state.init.bubbles && activationTarget === null && hasActivationBehavior(parent)) {
           activationTarget = parent;
         }
-        appendToPath(state, parent, null, relatedTarget, slotInClosedTree);
+        appendToPath(state, parent, null, effectiveTarget, relatedTarget, slotInClosedTree, anyShadows);
       } else if (parent === relatedTarget) {
         parent = null;
       } else {
         currentTarget = parent;
+        effectiveTarget = currentTarget;
         if (isActivationEvent && activationTarget === null && hasActivationBehavior(currentTarget)) {
           activationTarget = currentTarget;
         }
-        appendToPath(state, parent, currentTarget, relatedTarget, slotInClosedTree);
+        appendToPath(state, parent, currentTarget, effectiveTarget, relatedTarget, slotInClosedTree, anyShadows);
       }
       if (parent !== null) {
         parent = parentOf(parent, state);
@@ -369,18 +389,21 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
     }
     if (clearStruct !== undefined) {
       clearTargets =
-        (clearStruct.shadowAdjustedTarget !== null && inShadowTree(clearStruct.shadowAdjustedTarget)) ||
-        (clearStruct.relatedTarget !== null && inShadowTree(clearStruct.relatedTarget));
+        (clearStruct.shadowAdjustedTarget !== null && anyShadows && inShadowTree(clearStruct.shadowAdjustedTarget)) ||
+        (clearStruct.relatedTarget !== null && anyShadows && inShadowTree(clearStruct.relatedTarget));
     }
     let preActivation: unknown;
     if (activationTarget !== null) {
       preActivation = hooks.legacyPreActivation(R, nodeId(activationTarget), event);
     }
-    const activationCandidates = isActivationEvent
-      ? state.path
-          .filter((entry) => state.init.bubbles || entry.shadowAdjustedTarget !== null)
-          .map((entry) => entry.invocationTarget)
-      : [];
+    const activationCandidates: object[] = [];
+    if (isActivationEvent) {
+      for (const entry of state.path) {
+        if (state.init.bubbles || entry.shadowAdjustedTarget !== null) {
+          activationCandidates.push(entry.invocationTarget);
+        }
+      }
+    }
     for (let i = state.path.length - 1; i >= 0; i--) {
       const entry = state.path[i];
       state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.CAPTURING_PHASE;
@@ -433,12 +456,7 @@ const isMouseEvent = (event: Platform): boolean => {
 
 const invoke = (state: EventState, event: Platform, index: number, phase: 'capturing' | 'bubbling'): void => {
   const entry = state.path[index];
-  for (let i = index; i >= 0; i--) {
-    if (state.path[i].shadowAdjustedTarget !== null) {
-      state.target = state.path[i].shadowAdjustedTarget;
-      break;
-    }
-  }
+  state.target = entry.effectiveTarget;
   state.relatedTarget = entry.relatedTarget;
   if (state.flags & EventFlag.STOP) {
     return;
@@ -455,7 +473,7 @@ const invoke = (state: EventState, event: Platform, index: number, phase: 'captu
   if (
     (list !== undefined &&
       list.length > 0 &&
-      innerInvoke(state, event, target, [...list], phase, entry.inShadowTree)) ||
+      innerInvoke(state, event, target, list.slice(), phase, entry.inShadowTree)) ||
     !state.trusted
   ) {
     return;
@@ -473,7 +491,7 @@ const invoke = (state: EventState, event: Platform, index: number, phase: 'captu
   }
   const original = state.type;
   state.type = legacy;
-  innerInvoke(state, event, target, [...legacyList], phase, entry.inShadowTree);
+  innerInvoke(state, event, target, legacyList.slice(), phase, entry.inShadowTree);
   state.type = original;
 };
 
@@ -825,12 +843,16 @@ const compileHandler = (R: Realm, raw: RawHandler, owner: EventTargetImpl): unkn
 export const eraseEventListeners = (target: EventTargetImpl): void => {
   EventTargetImpl.peekHandlers(target)?.clear();
   const listeners = EventTargetImpl.peekListeners(target);
+  const hadChange = listeners?.has('change') === true;
   for (const list of listeners?.values() ?? []) {
     for (const listener of list) {
       forgetListener(listener);
     }
   }
   listeners?.clear();
+  if (hadChange) {
+    noteChangeListeners(target, 'change');
+  }
 };
 
 export const getEventHandler = (R: Realm, target: EventTargetImpl, name: string): unknown => {
@@ -968,11 +990,9 @@ const Event = {
   composedPath(_: Realm, self: Platform): object[] {
     const state = eventState(self);
     const path = state.path;
-    const composedPath: object[] = [];
     if (path.length === 0) {
-      return composedPath;
+      return [];
     }
-    composedPath.push(state.currentTarget!);
     let currentTargetIndex = 0;
     let currentTargetHiddenSubtreeLevel = 0;
     for (let index = path.length - 1; index >= 0; index--) {
@@ -987,6 +1007,7 @@ const Event = {
         currentTargetHiddenSubtreeLevel--;
       }
     }
+    const before: object[] = [];
     let currentHiddenLevel = currentTargetHiddenSubtreeLevel;
     let maxHiddenLevel = currentTargetHiddenSubtreeLevel;
     for (let index = currentTargetIndex - 1; index >= 0; index--) {
@@ -994,7 +1015,7 @@ const Event = {
         currentHiddenLevel++;
       }
       if (currentHiddenLevel <= maxHiddenLevel) {
-        composedPath.unshift(path[index].invocationTarget);
+        before.push(path[index].invocationTarget);
       }
       if (path[index].slotInClosedTree) {
         currentHiddenLevel--;
@@ -1003,6 +1024,8 @@ const Event = {
         }
       }
     }
+    before.reverse();
+    const composedPath: object[] = [...before, state.currentTarget!];
     currentHiddenLevel = currentTargetHiddenSubtreeLevel;
     maxHiddenLevel = currentTargetHiddenSubtreeLevel;
     for (let index = currentTargetIndex + 1; index < path.length; index++) {
@@ -1273,9 +1296,9 @@ export const createAbortSignal = (R: Realm): AbortSignalImpl => {
     {
       aborted: false,
       reason: undefined,
-      algorithms: [],
+      algorithms: new Set(),
       dependent: false,
-      sourceSignals: [],
+      sourceSignals: new Set(),
       dependentSignals: new Set(),
       held: new Set(),
       realm: R,
@@ -1285,15 +1308,12 @@ export const createAbortSignal = (R: Realm): AbortSignalImpl => {
 };
 
 export const addAbortAlgorithm = (signal: AbortSignalImpl, algorithm: () => void): void => {
-  abortState(signal).algorithms.push(algorithm);
+  abortState(signal).algorithms.add(algorithm);
   holdDependent(signal);
 };
 
 export const removeAbortAlgorithm = (signal: AbortSignalImpl, algorithm: () => void): void => {
-  const algorithms = abortState(signal).algorithms;
-  const index = algorithms.indexOf(algorithm);
-  if (index !== -1) {
-    algorithms.splice(index, 1);
+  if (abortState(signal).algorithms.delete(algorithm)) {
     holdDependent(signal);
   }
 };
@@ -1305,7 +1325,7 @@ const holdDependent = (signal: AbortSignalImpl): void => {
   }
   const active =
     !state.aborted &&
-    (state.algorithms.length > 0 || (EventTargetImpl.peekListeners(signal)?.get('abort')?.length ?? 0) > 0);
+    (state.algorithms.size > 0 || (EventTargetImpl.peekListeners(signal)?.get('abort')?.length ?? 0) > 0);
   for (const source of state.sourceSignals) {
     if (active) {
       abortState(source).held.add(signal);
@@ -1378,20 +1398,27 @@ export const createDependentAbortSignal = (R: Realm, sources: AbortSignalImpl[])
     const signalState = abortState(signal);
     const roots = signalState.dependent ? signalState.sourceSignals : [signal];
     for (const root of roots) {
-      if (!state.sourceSignals.includes(root)) {
-        state.sourceSignals.push(root);
+      if (!state.sourceSignals.has(root)) {
+        state.sourceSignals.add(root);
         abortState(root).dependentSignals.add(state.self);
       }
     }
   }
-  dependents.register(result, { ref: state.self, sources: state.sourceSignals.map((source) => new WeakRef(source)) });
+  dependents.register(result, {
+    ref: state.self,
+    sources: Array.from(state.sourceSignals, (source) => new WeakRef(source)),
+  });
   return result;
 };
 
 const runAbortSteps = (R: Realm, signal: AbortSignalImpl): void => {
   const state = abortState(signal);
-  for (const algorithm of state.algorithms.splice(0)) {
-    algorithm();
+  if (state.algorithms.size > 0) {
+    const pending = Array.from(state.algorithms);
+    state.algorithms.clear();
+    for (const algorithm of pending) {
+      algorithm();
+    }
   }
   fire(R, signal, 'abort');
 };

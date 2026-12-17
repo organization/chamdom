@@ -141,7 +141,7 @@ const followSignal = (value: unknown, controller: AbortController): void => {
     if (state.aborted) {
       controller.abort(state.reason);
     } else {
-      state.algorithms.push(() => controller.abort(state.reason));
+      state.algorithms.add(() => controller.abort(state.reason));
     }
   } else if (value instanceof AbortSignal) {
     if (value.aborted) {

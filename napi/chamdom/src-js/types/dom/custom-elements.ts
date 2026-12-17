@@ -9,6 +9,7 @@ export interface CustomElementDefinition {
   localName: string;
   constructor: AnyConstructor;
   observedAttributes: string[];
+  observedSet: Set<string>;
   callbacks: Record<string, CustomElementCallback>;
   constructionStack: (number | typeof ALREADY_CONSTRUCTED)[];
   formAssociated: boolean;
@@ -23,6 +24,8 @@ export interface CustomElementRegistryState {
   scoped: boolean;
   documents: Set<number>;
   definitions: CustomElementDefinition[];
+  byName: Map<string, CustomElementDefinition>;
+  byConstructor: Map<AnyConstructor, CustomElementDefinition>;
   running: boolean;
   whenDefined: Map<string, { promise: Promise<unknown>; resolve: (value: unknown) => void }>;
 }
@@ -36,6 +39,7 @@ export interface CustomElementState {
   definition: CustomElementDefinition | null;
   is: string | null;
   reactions: CustomElementReaction[];
+  reactionHead: number;
 }
 
 export type CustomElementRegistry = CustomElementRegistryImpl;

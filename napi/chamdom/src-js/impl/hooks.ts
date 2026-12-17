@@ -112,4 +112,6 @@ export const hooks = {
   declarativeRefresh: (_document: number, _input: string, _meta: boolean): void => {},
   forgetFrames: (_R: Realm): void => {},
   eventHandlerSet: (_target: object, _type: string): void => {},
+  mediaListenersChanged: (_target: Platform): void => {},
+  containerListenersChanged: (_target: Platform): void => {},
 };

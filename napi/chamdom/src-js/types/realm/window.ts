@@ -87,6 +87,7 @@ export interface PreferenceState {
 
 export interface StorageArea {
   map: Map<string, string>;
+  keys?: string[];
   used: number;
   quota: number;
 }

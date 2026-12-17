@@ -23,15 +23,17 @@ import { allowedStep, inputLimits, inputType, isStepAligned, NUMERIC_INPUTS, ste
 import {
   displaySize,
   isMultiple,
-  isOptionSelected,
   optgroupBetween,
   optionsOf,
+  optionSelected,
   optionValue,
   selectedIndex,
   selectOf,
+  settleSelectedness,
 } from './select';
 import { isSubmitButton, submittableElements } from './submission';
 import type { Validity } from '../types/html';
+import type { SyncCache } from '../types/html/forms';
 import type { Realm } from '../types/realm';
 
 export const isCandidateForValidation = (id: number): boolean => {
@@ -312,14 +314,43 @@ const descendantsOf = (root: number): number[] => {
   return result;
 };
 
-export const stateBits = (id: number): number => {
+const defaultSubmitter = (form: number, cache?: SyncCache): number => {
+  const cached = cache?.defaultSubmitters.get(form);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const found = submittableElements(form).find(isSubmitButton) ?? 0;
+  cache?.defaultSubmitters.set(form, found);
+  return found;
+};
+
+const radioGroupHasChecked = (id: number, cache?: SyncCache): boolean => {
+  const name = getAttributeValue(id, 'name');
+  if (name === null || name === '') {
+    return false;
+  }
+  if (cache === undefined) {
+    return radioGroup(id).some(isChecked);
+  }
+  const key = `${formOwner(id)}\0${name}`;
+  const cached = cache.radioChecked.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const checked = radioGroup(id).some(isChecked);
+  cache.radioChecked.set(key, checked);
+  return checked;
+};
+
+export const stateBits = (id: number, cache?: SyncCache): number => {
   let bits = 0;
+  let ownerSelect = 0;
   if (
     isHTML(id, 'input', 'select', 'textarea', 'button', 'fieldset', 'optgroup', 'option') ||
     isFormAssociatedCustomElement(id)
   ) {
-    const select = isHTML(id, 'option') ? selectOf(id) : isHTML(id, 'optgroup') ? selectOf(id, 1) : 0;
-    bits += isDisabled(id) || (select !== 0 && isDisabled(select)) ? STATE.disabled : STATE.enabled;
+    ownerSelect = isHTML(id, 'option') ? selectOf(id) : isHTML(id, 'optgroup') ? selectOf(id, 1) : 0;
+    bits += isDisabled(id) || (ownerSelect !== 0 && isDisabled(ownerSelect)) ? STATE.disabled : STATE.enabled;
   }
   let mutable = false;
   if (isHTML(id, 'input')) {
@@ -330,7 +361,7 @@ export const stateBits = (id: number): number => {
     if (type === 'checkbox' && peekState(id)?.indeterminate === true && getAttributeValue(id, 'switch') === null) {
       bits += STATE.indeterminate;
     }
-    if (type === 'radio' && !isChecked(id) && !radioGroup(id).some(isChecked)) {
+    if (type === 'radio' && !isChecked(id) && !radioGroupHasChecked(id, cache)) {
       bits += STATE.indeterminate;
     }
     if ((type === 'checkbox' || type === 'radio') && getAttributeValue(id, 'checked') !== null) {
@@ -356,7 +387,7 @@ export const stateBits = (id: number): number => {
     }
     if (type === 'submit' || type === 'image') {
       const form = formOwner(id);
-      if (form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
+      if (form !== 0 && defaultSubmitter(form, cache) === id) {
         bits += STATE.default;
       }
     }
@@ -373,7 +404,15 @@ export const stateBits = (id: number): number => {
       bits += STATE.indeterminate;
     }
   } else if (isHTML(id, 'option')) {
-    if (isOptionSelected(id)) {
+    if (ownerSelect !== 0) {
+      if (cache === undefined) {
+        settleSelectedness(ownerSelect);
+      } else if (!cache.settledSelects.has(ownerSelect)) {
+        settleSelectedness(ownerSelect);
+        cache.settledSelects.add(ownerSelect);
+      }
+    }
+    if (optionSelected(id)) {
       bits += STATE.checked;
     }
     if (getAttributeValue(id, 'selected') !== null) {
@@ -381,7 +420,7 @@ export const stateBits = (id: number): number => {
     }
   } else if (isHTML(id, 'button')) {
     const form = formOwner(id);
-    if (buttonType(id) === 'submit' && form !== 0 && submittableElements(form).find(isSubmitButton) === id) {
+    if (buttonType(id) === 'submit' && form !== 0 && defaultSubmitter(form, cache) === id) {
       bits += STATE.default;
     }
   }

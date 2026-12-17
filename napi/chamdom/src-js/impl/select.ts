@@ -10,12 +10,14 @@ import { enableMutationLog } from './observers';
 import {
   bumpAttributeVersion,
   childrenOf,
+  currentAttributeVersion,
   firstChildOf,
   following,
   followingSkippingChildren,
   isInclusiveAncestor,
   kindOf,
   parentOf,
+  treeVersion,
 } from './tree';
 import { controlState, isDisabled, isHTML, peekState } from './forms';
 import type { Realm } from '../types/realm';
@@ -86,10 +88,13 @@ export const optionSelected = (option: number): boolean => {
 const selectednessKey = (select: number, options: number[]): string =>
   `${isMultiple(select)} ${displaySize(select)} ${options.map((option) => (isDisabled(option) ? -option : option)).join(',')}`;
 
-export const runSelectedness = (select: number): void => {
-  const options = optionsOf(select);
-  controlState(select).settled = selectednessKey(select, options);
+export const runSelectedness = (select: number, cachedOptions?: number[]): void => {
+  const options = cachedOptions ?? optionsOf(select);
+  const state = controlState(select);
+  state.settled = selectednessKey(select, options);
   if (isMultiple(select)) {
+    state.settledTree = treeVersion();
+    state.settledAttr = currentAttributeVersion();
     return;
   }
   const selected = options.filter(optionSelected);
@@ -106,12 +111,24 @@ export const runSelectedness = (select: number): void => {
       setSelected(option, option === last);
     }
   }
+  state.settledTree = treeVersion();
+  state.settledAttr = currentAttributeVersion();
 };
 
 export const settleSelectedness = (select: number): void => {
-  if (peekState(select)?.settled !== selectednessKey(select, optionsOf(select))) {
-    runSelectedness(select);
+  const state = peekState(select);
+  const tree = treeVersion();
+  const attr = currentAttributeVersion();
+  if (state !== undefined && state.settledTree === tree && state.settledAttr === attr) {
+    return;
   }
+  const options = optionsOf(select);
+  if (state !== undefined && state.settled === selectednessKey(select, options)) {
+    state.settledTree = tree;
+    state.settledAttr = attr;
+    return;
+  }
+  runSelectedness(select, options);
 };
 
 export const isOptionSelected = (option: number): boolean => {
@@ -335,12 +352,31 @@ export const flushSelectedContent = (R: Realm): void => {
   }
   const roots = insertedRoots.splice(0);
   const seen = new Set<number>();
-  const batches = roots.map((root) =>
-    optionsAndSelectedContents(root).filter((id) => !seen.has(id) && seen.add(id) !== undefined),
-  );
+  const flat: number[] = [];
+  const batches: number[][] = [];
+  for (const root of roots) {
+    const batch: number[] = [];
+    for (const id of optionsAndSelectedContents(root)) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        batch.push(id);
+        flat.push(id);
+      }
+    }
+    batches.push(batch);
+  }
   const changed = new Map<number, boolean>();
   const winners = new Map<number, number>();
-  for (const option of batches.flat()) {
+  const contentsBySelect = new Map<number, number[]>();
+  const getContents = (select: number): number[] => {
+    let list = contentsBySelect.get(select);
+    if (list === undefined) {
+      list = selectedContentsOf(select);
+      contentsBySelect.set(select, list);
+    }
+    return list;
+  };
+  for (const option of flat) {
     const select = isHTML(option, 'option') ? selectOf(option) : 0;
     if (select !== 0 && !isMultiple(select) && optionSelected(option)) {
       winners.set(select, option);
@@ -354,9 +390,11 @@ export const flushSelectedContent = (R: Realm): void => {
       }
     }
   }
-  roots.forEach((root, index) => {
-    const later = roots.slice(index + 1);
-    for (const option of batches[index]) {
+  for (let index = 0; index < roots.length; index++) {
+    const root = roots[index];
+    const batch = batches[index];
+    const presentCache = new Map<number, boolean>();
+    for (const option of batch) {
       const select = isHTML(option, 'option') ? selectOf(option) : 0;
       if (select === 0 || isInclusiveAncestor(root, select)) {
         continue;
@@ -364,13 +402,30 @@ export const flushSelectedContent = (R: Realm): void => {
       if (!changed.has(select)) {
         changed.set(select, selectionChanged(select));
       }
-      const present = selectedContentsOf(select).some((id) => !later.some((other) => isInclusiveAncestor(other, id)));
+      let present = presentCache.get(select);
+      if (present === undefined) {
+        present = false;
+        for (const id of getContents(select)) {
+          let movedLater = false;
+          for (let laterIndex = index + 1; laterIndex < roots.length; laterIndex++) {
+            if (isInclusiveAncestor(roots[laterIndex], id)) {
+              movedLater = true;
+              break;
+            }
+          }
+          if (!movedLater) {
+            present = true;
+            break;
+          }
+        }
+        presentCache.set(select, present);
+      }
       if (present && (changed.get(select) || isOptionSelected(option))) {
         queueSelectUpdate(select);
       }
     }
-  });
-  for (const id of batches.flat()) {
+  }
+  for (const id of flat) {
     if ((read(id, NodeField.KIND) & NodeFlag.CONNECTED) === 0) {
       continue;
     }

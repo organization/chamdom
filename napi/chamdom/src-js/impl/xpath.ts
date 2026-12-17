@@ -1,6 +1,7 @@
 import { IFACE } from '../generated/ids';
 import { domException, typeError } from '../errors';
 import {
+  Namespace,
   NamespaceCode,
   NodeField,
   NodeFlag,
@@ -524,8 +525,15 @@ const axisNodes = (axis: string, node: XNode): XNode[] => {
   switch (axis) {
     case 'self':
       return [node];
-    case 'child':
-      return isAttribute(node) ? [] : [...childrenOf(node)];
+    case 'child': {
+      if (isAttribute(node)) {
+        return [];
+      }
+      for (const child of childrenOf(node)) {
+        result.push(child);
+      }
+      return result;
+    }
     case 'attribute':
       if (isAttribute(node) || kindOf(node) !== NodeType.ELEMENT) {
         return [];
@@ -618,6 +626,19 @@ const axisNodes = (axis: string, node: XNode): XNode[] => {
 
 const REVERSE_AXES = new Set(['ancestor', 'ancestor-or-self', 'preceding', 'preceding-sibling']);
 
+const elementNamespace = (id: number): string | null => {
+  switch (namespaceOf(id)) {
+    case NamespaceCode.HTML:
+      return Namespace.HTML;
+    case NamespaceCode.SVG:
+      return Namespace.SVG;
+    case NamespaceCode.MATHML:
+      return 'http://www.w3.org/1998/Math/MathML';
+    default:
+      return binding.namespaceUri(id);
+  }
+};
+
 const matchesTest = (test: NodeTest, node: XNode, axis: string, context: Context): boolean => {
   const kind = nodeKind(node);
   if (test.kind === 'type') {
@@ -649,7 +670,7 @@ const matchesTest = (test: NodeTest, node: XNode, axis: string, context: Context
     namespace = attribute.namespace;
     local = attribute.localName;
   } else {
-    namespace = binding.namespaceUri(node);
+    namespace = elementNamespace(node);
     local = elementLocalName(node);
   }
   if (test.prefix !== null) {
@@ -666,11 +687,36 @@ const matchesTest = (test: NodeTest, node: XNode, axis: string, context: Context
   return namespace === null && local === test.local;
 };
 
+const hasAncestorIn = (node: XNode, ancestors: Set<number>): boolean => {
+  if (isAttribute(node)) {
+    return false;
+  }
+  for (let parent = parentOf(node); parent !== 0; parent = parentOf(parent)) {
+    if (ancestors.has(parent)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const evaluateSteps = (start: XNode[], steps: Step[], context: Context): XNode[] => {
   let nodes = start;
   for (const step of steps) {
     const next: XNode[] = [];
+    const dedupDescendants = (step.axis === 'descendant' || step.axis === 'descendant-or-self') && nodes.length > 1;
+    let nodeIds: Set<number> | undefined;
+    if (dedupDescendants) {
+      nodeIds = new Set<number>();
+      for (const node of nodes) {
+        if (!isAttribute(node)) {
+          nodeIds.add(node);
+        }
+      }
+    }
     for (const node of nodes) {
+      if (nodeIds !== undefined && hasAncestorIn(node, nodeIds)) {
+        continue;
+      }
       let candidates = axisNodes(step.axis, node).filter((candidate) =>
         matchesTest(step.test, candidate, step.axis, context),
       );
@@ -680,7 +726,9 @@ const evaluateSteps = (start: XNode[], steps: Step[], context: Context): XNode[]
       if (REVERSE_AXES.has(step.axis)) {
         candidates.reverse();
       }
-      next.push(...candidates);
+      for (const candidate of candidates) {
+        next.push(candidate);
+      }
     }
     nodes = sortNodes(next, context);
   }
@@ -698,8 +746,82 @@ const compare = (op: string, left: Value, right: Value): boolean => {
   const leftSet = Array.isArray(left);
   const rightSet = Array.isArray(right);
   if (leftSet && rightSet) {
-    const rightStrings = right.map(stringValue);
-    return left.some((node) => rightStrings.some((text) => compareAtoms(op, stringValue(node), text)));
+    if (left.length === 0 || right.length === 0) {
+      return false;
+    }
+    if (op === '=') {
+      const [smaller, larger] = left.length <= right.length ? [left, right] : [right, left];
+      const set = new Set<string>();
+      for (const node of smaller) {
+        set.add(stringValue(node));
+      }
+      for (const node of larger) {
+        if (set.has(stringValue(node))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (op === '!=') {
+      const first = stringValue(right[0]);
+      for (let i = 1; i < right.length; i++) {
+        if (stringValue(right[i]) !== first) {
+          return true;
+        }
+      }
+      for (const node of left) {
+        if (stringValue(node) !== first) {
+          return true;
+        }
+      }
+      return false;
+    }
+    let minL = Number.POSITIVE_INFINITY;
+    let maxL = Number.NEGATIVE_INFINITY;
+    let hasL = false;
+    for (const node of left) {
+      const value = toNumber(stringValue(node));
+      if (!Number.isNaN(value)) {
+        hasL = true;
+        if (value < minL) {
+          minL = value;
+        }
+        if (value > maxL) {
+          maxL = value;
+        }
+      }
+    }
+    if (!hasL) {
+      return false;
+    }
+    let minR = Number.POSITIVE_INFINITY;
+    let maxR = Number.NEGATIVE_INFINITY;
+    let hasR = false;
+    for (const node of right) {
+      const value = toNumber(stringValue(node));
+      if (!Number.isNaN(value)) {
+        hasR = true;
+        if (value < minR) {
+          minR = value;
+        }
+        if (value > maxR) {
+          maxR = value;
+        }
+      }
+    }
+    if (!hasR) {
+      return false;
+    }
+    switch (op) {
+      case '<':
+        return minL < maxR;
+      case '<=':
+        return minL <= maxR;
+      case '>':
+        return maxL > minR;
+      default:
+        return maxL >= minR;
+    }
   }
   if (leftSet || rightSet) {
     const set = (leftSet ? left : right) as XNode[];
@@ -763,7 +885,7 @@ const nameOf = (node: XNode, part: 'local' | 'namespace' | 'name'): string => {
   const kind = kindOf(node);
   if (kind === NodeType.ELEMENT) {
     if (part === 'namespace') {
-      return binding.namespaceUri(node) ?? '';
+      return elementNamespace(node) ?? '';
     }
     return part === 'local' ? elementLocalName(node) : binding.qualifiedName(node);
   }
@@ -917,8 +1039,13 @@ const evaluate = (expr: Expr, context: Context): Value => {
       const left = evaluate(expr.left, context);
       const right = evaluate(expr.right, context);
       switch (expr.op) {
-        case '|':
-          return sortNodes([...nodeSet(left, context), ...nodeSet(right, context)], context);
+        case '|': {
+          const union = nodeSet(left, context).slice();
+          for (const item of nodeSet(right, context)) {
+            union.push(item);
+          }
+          return sortNodes(union, context);
+        }
         case '+':
           return toNumber(left) + toNumber(right);
         case '-':

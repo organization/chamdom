@@ -11,7 +11,7 @@ import { formAssociatedTreeChanged } from './custom-elements';
 import { slotTreeChanged } from './shadow';
 import { noteTreeChange } from './states';
 import { onDocumentsReleased } from './release';
-import { iteratorPreRemove, type NodeIteratorImpl } from './traversal';
+import { iteratorPreRemove, iteratorRoot, type NodeIteratorImpl } from './traversal';
 import { parentOf, rootOf } from './tree';
 import type { AnyConstructor, Callable } from '../types/common';
 import type { LiveRange, ObserverOptions, ObserverState, RangeHolder, RecordInit, Registration } from '../types/dom';
@@ -79,6 +79,7 @@ export const rangeMoved = (range: LiveRange): void => {
 onDocumentsReleased((documents) => {
   for (const document of documents) {
     ranges.delete(document);
+    iteratorsByDocument.delete(document);
   }
 });
 
@@ -87,6 +88,25 @@ onAdopted((previous) => {
     const range = holder.ref.deref();
     if (range !== undefined) {
       rangeMoved(range);
+    }
+  }
+  const previousIterators = iteratorsByDocument.get(previous);
+  if (previousIterators !== undefined) {
+    for (const holder of Array.from(previousIterators)) {
+      const iterator = holder.ref.deref();
+      if (iterator === undefined) {
+        previousIterators.delete(holder);
+        continue;
+      }
+      const document = ownerDocumentOf(iteratorRoot(iterator));
+      if (document !== holder.document) {
+        previousIterators.delete(holder);
+        holder.document = document;
+        iteratorsOf(document).add(holder);
+      }
+    }
+    if (previousIterators.size === 0) {
+      iteratorsByDocument.delete(previous);
     }
   }
 });
@@ -109,10 +129,35 @@ export const liveRanges = function* (node: number, other = node): Generator<Live
   }
 };
 
-const iterators = new Set<WeakRef<NodeIteratorImpl>>();
+interface IteratorHolder {
+  ref: WeakRef<NodeIteratorImpl>;
+  document: number;
+}
 
-export const registerIterator = (iterator: NodeIteratorImpl): void => {
-  iterators.add(new WeakRef(iterator));
+const iteratorsByDocument = new Map<number, Set<IteratorHolder>>();
+
+const iteratorsOf = (document: number): Set<IteratorHolder> => {
+  let set = iteratorsByDocument.get(document);
+  if (set === undefined) {
+    set = new Set();
+    iteratorsByDocument.set(document, set);
+  }
+  return set;
+};
+
+const iteratorRegistry = new FinalizationRegistry<IteratorHolder>((holder) => {
+  const set = iteratorsByDocument.get(holder.document);
+  set?.delete(holder);
+  if (set?.size === 0) {
+    iteratorsByDocument.delete(holder.document);
+  }
+});
+
+export const registerIterator = (iterator: NodeIteratorImpl, rootId: number): void => {
+  const document = ownerDocumentOf(rootId);
+  const holder: IteratorHolder = { ref: new WeakRef(iterator), document };
+  iteratorsOf(document).add(holder);
+  iteratorRegistry.register(iterator, holder);
 };
 
 const isInclusiveDescendant = (node: number, ancestor: number): boolean => {
@@ -219,12 +264,19 @@ const readLog = (log: Uint32Array, length: number): void => {
         const node = log[i + 1];
         const parent = log[i + 2];
         rangeRemovingSteps(node, parent, log[i + 3]);
-        for (const reference of iterators) {
-          const iterator = reference.deref();
-          if (iterator === undefined) {
-            iterators.delete(reference);
-          } else {
-            iteratorPreRemove(iterator, node, parent, log[i + 4], log[i + 5]);
+        const document = ownerDocumentOf(parent);
+        const docIterators = iteratorsByDocument.get(document);
+        if (docIterators !== undefined) {
+          for (const holder of docIterators) {
+            const iterator = holder.ref.deref();
+            if (iterator === undefined) {
+              docIterators.delete(holder);
+            } else {
+              iteratorPreRemove(iterator, node, parent, log[i + 4], log[i + 5]);
+            }
+          }
+          if (docIterators.size === 0) {
+            iteratorsByDocument.delete(document);
           }
         }
         addTransientObservers(node, parent);

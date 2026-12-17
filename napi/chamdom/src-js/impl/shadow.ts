@@ -154,8 +154,7 @@ const signal = (slot: number): void => {
   queueObserverMicrotask();
 };
 
-const assignSlottables = (slot: number): void => {
-  const slottables = findSlottables(slot);
+const applyAssigned = (slot: number, slottables: number[]): void => {
   const previous = assignedNodes.get(slot) ?? [];
   if (!sameList(previous, slottables)) {
     signal(slot);
@@ -229,9 +228,51 @@ export const refreshSlots = (): void => {
       shadowRoots.delete(root);
       continue;
     }
+    const slots: number[] = [];
     for (let id = following(root, root); id !== 0; id = following(id, root)) {
       if (isSlot(id)) {
-        assignSlottables(id);
+        slots.push(id);
+      }
+    }
+    if (slots.length > 0) {
+      const host = shadowHost(root);
+      if (shadowInfo(root).manual) {
+        for (const slot of slots) {
+          const slottables: number[] = [];
+          for (const slottable of manuallyAssigned(slot)) {
+            if (parentOf(slottable) === host) {
+              slottables.push(slottable);
+            }
+          }
+          applyAssigned(slot, slottables);
+        }
+      } else {
+        const slotByName = new Map<string, number>();
+        for (const slot of slots) {
+          const name = slotName(slot);
+          if (!slotByName.has(name)) {
+            slotByName.set(name, slot);
+          }
+        }
+        const buckets = new Map<number, number[]>();
+        for (const child of childrenOf(host)) {
+          if (!isSlottable(child)) {
+            continue;
+          }
+          const target = slotByName.get(slottableName(child));
+          if (target === undefined) {
+            continue;
+          }
+          let list = buckets.get(target);
+          if (list === undefined) {
+            list = [];
+            buckets.set(target, list);
+          }
+          list.push(child);
+        }
+        for (const slot of slots) {
+          applyAssigned(slot, buckets.get(slot) ?? []);
+        }
       }
     }
   }
@@ -376,15 +417,18 @@ const HTMLSlotElement = {
   },
   assign(_: Realm, self: Platform, ...nodes: object[]): void {
     const slot = idOfSelf(self);
-    const ids = nodes.map((node) => nodeId(node));
+    const unique = new Set(nodes.map((node) => nodeId(node)));
     for (const [other, list] of manualAssignments) {
-      const kept = list.filter((node) => !ids.includes(node));
-      if (other !== slot && kept.length !== list.length) {
+      if (other === slot) {
+        continue;
+      }
+      const kept = list.filter((node) => !unique.has(node));
+      if (kept.length !== list.length) {
         manualAssignments.set(other, kept);
         markRoot(rootOf(other));
       }
     }
-    manualAssignments.set(slot, [...new Set(ids)]);
+    manualAssignments.set(slot, Array.from(unique));
     markRoot(rootOf(slot));
     refreshSlots();
   },

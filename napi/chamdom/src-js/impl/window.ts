@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { IFACE } from '../generated/ids';
 import { domException } from '../errors';
 import { EventTargetImpl, EventTargetStateImpl, StateImpl, type WindowImpl } from '../objects';
-import { Platform, create } from '../platform';
+import { Platform, create, proxyOf } from '../platform';
 import { binding, isHTMLElement } from '../native';
 import { wrap } from '../wrap';
 import { createCollection } from './collections';
@@ -722,6 +722,7 @@ const setStorageItem = (R: Realm, self: Platform, key: string, value: string): v
     throw domException(R, 'QuotaExceededError', `Setting the value of '${key}' exceeded the storage quota.`);
   }
   area.map.set(key, value);
+  area.keys = undefined;
   area.used = used;
   broadcastStorage(self, key, previous ?? null, value);
 };
@@ -731,26 +732,34 @@ const removeStorageItem = (self: Platform, key: string): void => {
   const previous = area.map.get(key);
   if (previous !== undefined) {
     area.map.delete(key);
+    area.keys = undefined;
     area.used -= key.length + previous.length;
     broadcastStorage(self, key, previous, null);
   }
 };
 
+const storageKeys = (self: Platform): string[] => {
+  const area = storageArea(self);
+  return (area.keys ??= Array.from(area.map.keys()));
+};
+
 const Storage = {
   get_length: (_: Realm, self: Platform) => storageMap(self).size,
-  key: (_: Realm, self: Platform, index: number) => [...storageMap(self).keys()][index] ?? null,
+  key: (_: Realm, self: Platform, index: number) => storageKeys(self)[index] ?? null,
   getItem: (_: Realm, self: Platform, key: string) => storageMap(self).get(key) ?? null,
   setItem: setStorageItem,
   removeItem: (_: Realm, self: Platform, key: string) => removeStorageItem(self, key),
   clear(_: Realm, self: Platform): void {
-    if (storageMap(self).size === 0) {
+    const area = storageArea(self);
+    if (area.map.size === 0) {
       return;
     }
-    storageMap(self).clear();
-    storageArea(self).used = 0;
+    area.map.clear();
+    area.keys = undefined;
+    area.used = 0;
     broadcastStorage(self, null, null, null);
   },
-  supportedPropertyNames: (_: Realm, self: Platform) => [...storageMap(self).keys()],
+  supportedPropertyNames: (_: Realm, self: Platform) => storageKeys(self),
   namedGetter: (_: Realm, self: Platform, key: string) => storageMap(self).get(key) ?? null,
   namedSetter: setStorageItem,
   namedDeleter: (_: Realm, self: Platform, key: string) => removeStorageItem(self, key),
@@ -987,11 +996,12 @@ const Window = {
     ]);
     let lists = mediaLists.get(R);
     if (lists === undefined) {
-      lists = { all: [], held: new Set() };
+      lists = { all: new Set(), held: new Set() };
       mediaLists.set(R, lists);
     }
-    lists.all.push(new WeakRef(list));
-    lists.held.add(list);
+    const ref = new WeakRef(list);
+    lists.all.add(ref);
+    mediaListRegistry.register(list, { realm: R, ref });
     return list;
   },
 };
@@ -1032,12 +1042,29 @@ export const scrollWindow = (R: Realm, self: Platform, args: unknown[], relative
   return performScroll(R, data, wrap(windowState(self).document)!, root, behavior, to, position, relative);
 };
 
-const mediaLists = new WeakMap<Realm, { all: WeakRef<object>[]; held: Set<object> }>();
+const mediaLists = new WeakMap<Realm, { all: Set<WeakRef<object>>; held: Set<object> }>();
+
+const mediaListRegistry = new FinalizationRegistry<{ realm: Realm; ref: WeakRef<object> }>(({ realm, ref }) => {
+  mediaLists.get(realm)?.all.delete(ref);
+});
 
 const listens = (target: Platform): boolean =>
   EventTargetImpl.peekListeners(target as EventTargetImpl)
     ?.get('change')
     ?.some((listener) => !listener.removed) === true;
+
+hooks.mediaListenersChanged = (target) => {
+  const lists = mediaLists.get(EventTargetStateImpl.state(mediaState(target).window).realm);
+  if (lists === undefined) {
+    return;
+  }
+  const object = proxyOf(target);
+  if (listens(target)) {
+    lists.held.add(object);
+  } else {
+    lists.held.delete(object);
+  }
+};
 
 export const reportMediaChanges = (R: Realm): void => {
   const lists = mediaLists.get(R);
@@ -1046,9 +1073,12 @@ export const reportMediaChanges = (R: Realm): void => {
   }
   const results = new Map<string, boolean>();
   const changed: [object, MediaQueryListState][] = [];
-  lists.all = lists.all.filter((ref) => ref.deref() !== undefined);
   for (const ref of lists.all) {
-    const list = ref.deref()!;
+    const list = ref.deref();
+    if (list === undefined) {
+      lists.all.delete(ref);
+      continue;
+    }
     const target = Platform.unwrap(list)!;
     if (listens(target)) {
       lists.held.add(list);

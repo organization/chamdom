@@ -20,13 +20,17 @@ const firstChild = (parent: number, ...names: string[]): number => {
   return 0;
 };
 
-const children = (parent: number, ...names: string[]): number[] => {
-  const found: number[] = [];
+const appendChildren = (parent: number, out: number[], ...names: string[]): void => {
   for (let child = firstChildOf(parent); child !== 0; child = nextSiblingOf(child)) {
     if (isHTML(child, ...names)) {
-      found.push(child);
+      out.push(child);
     }
   }
+};
+
+const children = (parent: number, ...names: string[]): number[] => {
+  const found: number[] = [];
+  appendChildren(parent, found, ...names);
   return found;
 };
 
@@ -57,14 +61,20 @@ const tableRows = (table: number): number[] => {
     if (isHTML(child, 'tr')) {
       body.push(child);
     } else if (isHTML(child, 'thead')) {
-      head.push(...children(child, 'tr'));
+      appendChildren(child, head, 'tr');
     } else if (isHTML(child, 'tbody')) {
-      body.push(...children(child, 'tr'));
+      appendChildren(child, body, 'tr');
     } else if (isHTML(child, 'tfoot')) {
-      foot.push(...children(child, 'tr'));
+      appendChildren(child, foot, 'tr');
     }
   }
-  return [...head, ...body, ...foot];
+  for (const row of body) {
+    head.push(row);
+  }
+  for (const row of foot) {
+    head.push(row);
+  }
+  return head;
 };
 
 const collections = new WeakMap<Platform, Record<string, object>>();
@@ -90,10 +100,16 @@ const checkIndex = (R: Realm, index: number, length: number, inclusive: boolean)
   }
 };
 
-const insertChild = (R: Realm, parent: number, name: string, items: number[], index: number): object => {
+const insertChild = (R: Realm, parent: number, name: string, index: number, ...matchNames: string[]): object => {
+  if (index === -1) {
+    const element = create(parent, name);
+    mutations.append(R, element, parent);
+    return wrap(element)!;
+  }
+  const items = children(parent, ...matchNames);
   checkIndex(R, index, items.length, true);
   const element = create(parent, name);
-  if (index === -1 || index === items.length) {
+  if (index === items.length) {
     mutations.append(R, element, parent);
   } else {
     mutations.preInsert(R, element, parent, items[index]);
@@ -188,6 +204,42 @@ const HTMLTableElement = {
     }),
   insertRow(R: Realm, self: Platform, index: number): object {
     const table = idOfSelf(self);
+    if (index === -1) {
+      let lastHead = 0;
+      let lastBody = 0;
+      let lastFoot = 0;
+      let lastTBody = 0;
+      for (let child = firstChildOf(table); child !== 0; child = nextSiblingOf(child)) {
+        if (isHTML(child, 'tr')) {
+          lastBody = table;
+        } else if (isHTML(child, 'thead')) {
+          if (firstChild(child, 'tr') !== 0) {
+            lastHead = child;
+          }
+        } else if (isHTML(child, 'tbody')) {
+          lastTBody = child;
+          if (firstChild(child, 'tr') !== 0) {
+            lastBody = child;
+          }
+        } else if (isHTML(child, 'tfoot')) {
+          if (firstChild(child, 'tr') !== 0) {
+            lastFoot = child;
+          }
+        }
+      }
+      const row = create(table, 'tr');
+      const targetParent = lastFoot || lastBody || lastHead;
+      if (targetParent !== 0) {
+        mutations.append(R, row, targetParent);
+      } else if (lastTBody === 0) {
+        const created = create(table, 'tbody');
+        mutations.append(R, row, created);
+        mutations.append(R, created, table);
+      } else {
+        mutations.append(R, row, lastTBody);
+      }
+      return wrap(row)!;
+    }
     const rows = tableRows(table);
     checkIndex(R, index, rows.length, true);
     const row = create(table, 'tr');
@@ -200,7 +252,7 @@ const HTMLTableElement = {
       } else {
         mutations.append(R, row, body);
       }
-    } else if (index === -1 || index === rows.length) {
+    } else if (index === rows.length) {
       mutations.append(R, row, parentOf(rows.at(-1)!));
     } else {
       mutations.preInsert(R, row, parentOf(rows[index]), rows[index]);
@@ -212,8 +264,7 @@ const HTMLTableElement = {
 
 const HTMLTableSectionElement = {
   get_rows: (R: Realm, self: Platform) => childCollection(R, self, 'tr'),
-  insertRow: (R: Realm, self: Platform, index: number) =>
-    insertChild(R, idOfSelf(self), 'tr', children(idOfSelf(self), 'tr'), index),
+  insertRow: (R: Realm, self: Platform, index: number) => insertChild(R, idOfSelf(self), 'tr', index, 'tr'),
   deleteRow: (R: Realm, self: Platform, index: number) => deleteChild(R, children(idOfSelf(self), 'tr'), index),
 };
 
@@ -238,8 +289,7 @@ const HTMLTableRowElement = {
     return isHTML(parent, 'thead', 'tbody', 'tfoot') ? children(parent, 'tr').indexOf(row) : -1;
   },
   get_cells: (R: Realm, self: Platform) => childCollection(R, self, 'td', 'th'),
-  insertCell: (R: Realm, self: Platform, index: number) =>
-    insertChild(R, idOfSelf(self), 'td', children(idOfSelf(self), 'td', 'th'), index),
+  insertCell: (R: Realm, self: Platform, index: number) => insertChild(R, idOfSelf(self), 'td', index, 'td', 'th'),
   deleteCell: (R: Realm, self: Platform, index: number) => deleteChild(R, children(idOfSelf(self), 'td', 'th'), index),
 };
 

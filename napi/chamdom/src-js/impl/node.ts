@@ -616,16 +616,23 @@ export const ParentNode = {
 };
 
 const queries = new Map<string, CachedQuery>();
+let queriesTree = -1;
+let queriesAttributes = -1;
 
 const cachedQuery = (root: number, selectors: string): CachedQuery | undefined => {
   if (selectors.includes('empty')) {
     return undefined;
   }
-  const key = `${root} ${selectors}`;
   const tree = treeVersion();
   const attributes = nativeAttributeVersion();
+  if (tree !== queriesTree || attributes !== queriesAttributes) {
+    queries.clear();
+    queriesTree = tree;
+    queriesAttributes = attributes;
+  }
+  const key = `${root} ${selectors}`;
   const entry = queries.get(key);
-  if (entry !== undefined && entry.tree === tree && entry.attributes === attributes) {
+  if (entry !== undefined) {
     return entry;
   }
   if (queries.size >= 512) {
@@ -742,9 +749,10 @@ export const Node = {
         data += binding.data(next);
       }
       mutations.replaceData(R, node, length, 0, data);
+      let index = indexOf(node);
       for (let next = nextSiblingOf(node); next !== 0 && kindOf(next) === NodeType.TEXT; next = nextSiblingOf(next)) {
+        index++;
         const parent = parentOf(next);
-        const index = indexOf(next);
         for (const range of liveRanges(node)) {
           if (range.start === next) {
             range.start = node;

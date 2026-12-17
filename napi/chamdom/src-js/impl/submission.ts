@@ -18,6 +18,7 @@ import { following, parentOf } from './tree';
 import { queueTask } from './window';
 import {
   buttonType,
+  filterScope,
   formOwner,
   inputValue,
   isChecked,
@@ -25,7 +26,6 @@ import {
   isHTML,
   isListed,
   peekState,
-  referenceScope,
   setUserValidity,
   textareaValue,
 } from './forms';
@@ -37,7 +37,7 @@ import type { FormEntry as Entry, FormRequest } from '../types/html';
 import type { Realm } from '../types/realm';
 
 export const submittableElements = (form: number): number[] =>
-  [...referenceScope(form)].filter((node) => isListed(node) && formOwner(node) === form);
+  filterScope(form, (node) => isListed(node) && formOwner(node) === form);
 
 export const formMethod = (value: string | null): string => {
   const lowered = asciiLowercase(value ?? '');

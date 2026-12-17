@@ -19,6 +19,7 @@ import { interestParticipants, isInterestSource, isInterestTarget } from './inte
 import { firstChildOf, forEachDescendant, isShadowRootId, kindOf, parentOf, parentOrHost, rootOf } from './tree';
 import { isPickerOpen, selectPickerOf, syncSelectPickers } from './picker';
 import type { Synced } from '../types/css';
+import type { SyncCache } from '../types/html/forms';
 
 const ElementState = {
   ACTIVE: 1,
@@ -371,11 +372,16 @@ export const syncStates = (context: number): void => {
   } else if (previous.target !== 0) {
     targets.add(previous.target);
   }
+  const syncCache: SyncCache = {
+    defaultSubmitters: new Map(),
+    radioChecked: new Map(),
+    settledSelects: new Set(),
+  };
   for (const id of targets) {
     if (kindOf(id) !== NodeType.ELEMENT) {
       continue;
     }
-    let bits = stateBits(id);
+    let bits = stateBits(id, syncCache);
     const readWrite = Math.floor(bits / ElementState.READ_WRITE) % 2 === 1;
     const control = elementLocalName(id) === 'input' || elementLocalName(id) === 'textarea';
     if (!readWrite && !control && isEditingHost(id)) {

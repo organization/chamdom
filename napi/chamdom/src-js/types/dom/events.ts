@@ -6,6 +6,7 @@ export interface PathEntry {
   invocationTarget: object;
   inShadowTree: boolean;
   shadowAdjustedTarget: object | null;
+  effectiveTarget: object | null;
   relatedTarget: object | null;
   rootOfClosedTree: boolean;
   slotInClosedTree: boolean;
@@ -33,9 +34,9 @@ export interface EventHandlerEntry {
 export interface AbortState {
   aborted: boolean;
   reason: unknown;
-  algorithms: (() => void)[];
+  algorithms: Set<() => void>;
   dependent: boolean;
-  sourceSignals: AbortSignalImpl[];
+  sourceSignals: Set<AbortSignalImpl>;
   dependentSignals: Set<WeakRef<AbortSignalImpl>>;
   held: Set<AbortSignalImpl>;
   self?: WeakRef<AbortSignalImpl>;

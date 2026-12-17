@@ -1,13 +1,14 @@
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { linkOriginClean, linkSheetURL } from '../loader';
 import { check, domException } from '../errors';
-import { binding, elementLocalName, isConnected } from '../native';
+import { attributeVersion, binding, elementLocalName, isConnected, treeVersion } from '../native';
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl } from '../objects';
 import { Platform, create } from '../platform';
 import { ownerDocumentOf, tie, wrap } from '../wrap';
 import { baseURL, documentState, parseURL } from './document';
 import { getAttributeValue } from './element';
 import { fire } from './events';
+import { hooks } from './hooks';
 import { idOfSelf } from './node';
 import { syncStates } from './states';
 import { descriptorStyle, escapeIdentifier, fontFaceStyle, ruleStyle } from './style';
@@ -124,7 +125,32 @@ const ruleList = (R: Realm, sheet: number, parent: number, parentRule: object | 
   return tie(create(R, IFACE.CSSRuleList, RuleListImpl, [{ sheet, parent, parentRule, parentSheet }]), parentSheet);
 };
 
-const entries = (sheet: number, parent: number): number[] => binding.sheetRules(sheet, parent);
+let rulesVersion = 0;
+let entryTree = -1;
+let entryAttributes = -1;
+let entryRules = -1;
+const entryCache = new Map<string, number[]>();
+
+const entries = (sheet: number, parent: number): number[] => {
+  const tree = treeVersion();
+  const attributes = attributeVersion();
+  if (tree !== entryTree || attributes !== entryAttributes || rulesVersion !== entryRules) {
+    entryCache.clear();
+    entryTree = tree;
+    entryAttributes = attributes;
+    entryRules = rulesVersion;
+  }
+  const key = `${sheet}:${parent}`;
+  let cached = entryCache.get(key);
+  if (cached === undefined) {
+    cached = binding.sheetRules(sheet, parent);
+    if (entryCache.size >= 2048) {
+      entryCache.clear();
+    }
+    entryCache.set(key, cached);
+  }
+  return cached;
+};
 
 const mediaList = (R: Realm, sheet: number, key: number, read: () => string, owner: object): object => {
   const write = (text: string): void => {
@@ -150,30 +176,45 @@ const insert = (R: Realm, sheet: number, parent: number, text: string, index: nu
   if (result < 0) {
     check(R, result);
   }
+  rulesVersion++;
   return index;
 };
 
-const detach = (parentSheet: object, key: number | undefined): void => {
+const collectChildKeys = (sheet: number, key: number, out: number[] = []): number[] => {
+  const list = entries(sheet, key);
+  for (let index = 0; index < list.length; index += 2) {
+    const child = list[index];
+    out.push(child);
+    collectChildKeys(sheet, child, out);
+  }
+  return out;
+};
+
+const detach = (parentSheet: object, key: number | undefined, children: number[] = []): void => {
   if (key === undefined || key === 0) {
     return;
   }
   const sheet = sheetState(Platform.unwrap(parentSheet)!).sheet;
   const objects = objectsOf(parentSheet);
-  const rule = objects.get(key);
-  if (rule === undefined) {
-    binding.forgetRule(sheet, key);
-    return;
+  for (const item of [key, ...children]) {
+    const rule = objects.get(item);
+    if (rule === undefined) {
+      binding.forgetRule(sheet, item);
+      continue;
+    }
+    ruleState(Platform.unwrap(rule)!).detached = true;
+    objects.delete(item);
+    ruleRegistry.register(rule, { sheet, key: item });
   }
-  ruleState(Platform.unwrap(rule)!).detached = true;
-  objects.delete(key);
-  ruleRegistry.register(rule, { sheet, key });
 };
 
 const remove = (R: Realm, parentSheet: object, parent: number, index: number): void => {
   const sheet = sheetState(Platform.unwrap(parentSheet)!).sheet;
   const key = entries(sheet, parent)[index * 2];
+  const children = key !== undefined && key !== 0 ? collectChildKeys(sheet, key) : [];
   check(R, binding.deleteRule(sheet, parent, index));
-  detach(parentSheet, key);
+  rulesVersion++;
+  detach(parentSheet, key, children);
 };
 
 const ownerRuleOf = (state: SheetState): object | null =>
@@ -298,6 +339,7 @@ const CSSStyleSheet = {
       detach(self, key);
     }
     binding.replaceSheet(state.sheet, text.replace(/@import[^;]*;/gi, ''));
+    rulesVersion++;
   },
   replace(R: Realm, self: Platform, text: string): Promise<object> {
     try {
@@ -358,6 +400,7 @@ const CSSStyleRule = {
   get_selectorText: (_: Realm, self: Platform) => binding.ruleSelector(ruleState(self).sheet, ruleState(self).key),
   set_selectorText: (_: Realm, self: Platform, value: string): void => {
     binding.setRuleSelector(ruleState(self).sheet, ruleState(self).key, value);
+    rulesVersion++;
   },
   get_style: (R: Realm, self: Platform): object => {
     const state = ruleState(self);
@@ -403,6 +446,7 @@ const replaceRule = (R: Realm, self: Platform, text: string): void => {
   }
   insert(R, state.sheet, parent, text, index);
   check(R, binding.deleteRule(state.sheet, parent, index + 1));
+  rulesVersion++;
   const objects = objectsOf(state.parentSheet);
   const object = objects.get(state.key);
   objects.delete(state.key);
@@ -575,9 +619,31 @@ const MediaList = {
   },
 };
 
+let listedTree = -1;
+let listedAttributes = -1;
+const listedCache = new Map<number, ArrayLike<number>>();
+
 const listedSheets = (self: Platform): ArrayLike<number> => {
   const root = StateImpl.state(self as StyleSheetListImpl).document;
-  return isConnected(root) ? binding.documentSheets(root) : [];
+  if (!isConnected(root)) {
+    return [];
+  }
+  const tree = treeVersion();
+  const attributes = attributeVersion();
+  if (tree !== listedTree || attributes !== listedAttributes) {
+    listedCache.clear();
+    listedTree = tree;
+    listedAttributes = attributes;
+  }
+  let cached = listedCache.get(root);
+  if (cached === undefined) {
+    cached = binding.documentSheets(root);
+    if (listedCache.size >= 512) {
+      listedCache.clear();
+    }
+    listedCache.set(root, cached);
+  }
+  return cached;
 };
 
 const StyleSheetList = {
@@ -840,6 +906,22 @@ const ContainerQueryList = {
   get_matches: (_: Realm, self: Platform) => containerMatches(containerState(self)),
 };
 
+const containerEntries = new WeakMap<Platform, { lists: Set<ContainerEntry>; entry: ContainerEntry }>();
+const containerRegistry = new FinalizationRegistry<{ lists: Set<ContainerEntry>; entry: ContainerEntry }>(
+  ({ lists, entry }) => {
+    lists.delete(entry);
+  },
+);
+
+hooks.containerListenersChanged = (target) => {
+  const record = containerEntries.get(target);
+  if (record === undefined) {
+    return;
+  }
+  const list = record.entry.list.deref();
+  record.entry.held = list !== undefined && listened(list) ? list : undefined;
+};
+
 const matchContainer = (R: Realm, self: Platform, query: string): object => {
   const element = idOfSelf(self);
   const state = { element, query: binding.containerQueryText(ownerDocumentOf(element), query), matches: false };
@@ -850,7 +932,10 @@ const matchContainer = (R: Realm, self: Platform, query: string): object => {
     lists = new Set();
     containerLists.set(R, lists);
   }
-  lists.add({ list: new WeakRef(list), held: list });
+  const entry: ContainerEntry = { list: new WeakRef(list), held: undefined };
+  lists.add(entry);
+  containerEntries.set(Platform.unwrap(list)!, { lists, entry });
+  containerRegistry.register(list, { lists, entry });
   return list;
 };
 
@@ -924,6 +1009,7 @@ export const cssomImplementations = {
     get_name: (_: Realm, self: Platform) => ruleNames(self)[0] ?? '',
     set_name(_: Realm, self: Platform, value: string): void {
       binding.setKeyframesName(ruleState(self).sheet, ruleState(self).key, value);
+      rulesVersion++;
     },
     get_cssRules: childRules,
     get_length: (_: Realm, self: Platform) => entries(ruleState(self).sheet, ruleState(self).key).length / 2,
@@ -936,11 +1022,13 @@ export const cssomImplementations = {
     },
     appendRule(_: Realm, self: Platform, rule: string): void {
       binding.appendKeyframe(ruleState(self).sheet, ruleState(self).key, rule);
+      rulesVersion++;
     },
     deleteRule(_: Realm, self: Platform, select: string): void {
       const state = ruleState(self);
       const key = binding.findKeyframe(state.sheet, state.key, select);
       binding.deleteKeyframe(state.sheet, state.key, select);
+      rulesVersion++;
       detach(state.parentSheet, key);
     },
     findRule(R: Realm, self: Platform, select: string): object | null {
@@ -955,6 +1043,7 @@ export const cssomImplementations = {
       if (!binding.setRuleSelector(ruleState(self).sheet, ruleState(self).key, value)) {
         throw domException(R, 'SyntaxError', `'${value}' is not a valid keyframe selector.`);
       }
+      rulesVersion++;
     },
     get_style: CSSStyleRule.get_style,
   },

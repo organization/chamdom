@@ -402,11 +402,29 @@ const attrNodeFor = (
   return attr;
 };
 
-export const attributeList = (
-  id: number,
-): { namespace: string | null; prefix: string | null; localName: string; value: string }[] => {
+interface AttributeEntry {
+  namespace: string | null;
+  prefix: string | null;
+  localName: string;
+  value: string;
+}
+
+const attributeCache = new Map<number, AttributeEntry[]>();
+let attributeCacheVersion = -1;
+
+export const attributeList = (id: number): AttributeEntry[] => {
+  const version = attributeVersion();
+  if (version !== attributeCacheVersion) {
+    attributeCache.clear();
+    attributeCacheVersion = version;
+  } else {
+    const cached = attributeCache.get(id);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
   const flat = binding.attributes(id);
-  const list = [];
+  const list: AttributeEntry[] = [];
   for (let i = 0; i < flat.length; i += 4) {
     list.push({
       namespace: flat[i] === '' ? null : flat[i],
@@ -415,6 +433,10 @@ export const attributeList = (
       value: flat[i + 3],
     });
   }
+  if (attributeCache.size >= 4096) {
+    attributeCache.clear();
+  }
+  attributeCache.set(id, list);
   return list;
 };
 

@@ -13,6 +13,7 @@ import { syncStates } from './states';
 import { inTopLayer } from './top-layer';
 import { baseURL, documentState, originOf, parseURL } from './document';
 import { scheduleFontSync } from './fonts';
+import { onDocumentsReleased } from './release';
 import { highlightRegistry, metrics } from './geometry';
 import { rendersAsDropDown } from './select';
 import { selectPickerOf } from './picker';
@@ -381,9 +382,23 @@ const pseudoElement = (value: string | null | undefined): string | null | undefi
 };
 
 const importURLs = new Map<number, string>();
+const importURLsByDocument = new Map<number, number[]>();
 let importsTree = -1;
 let importsAttributes = -1;
 const importLoads = new Map<number, { count: number; waiters: (() => void)[] }>();
+
+onDocumentsReleased((documents) => {
+  for (const document of documents) {
+    const ids = importURLsByDocument.get(document);
+    if (ids !== undefined) {
+      for (const id of ids) {
+        importURLs.delete(id);
+      }
+      importURLsByDocument.delete(document);
+    }
+    importLoads.delete(document);
+  }
+});
 
 const importURL = (document: number, item: { id: number; url: string; sheet: number; parent: number }): URL | null => {
   let url: URL | null = null;
@@ -392,6 +407,12 @@ const importURL = (document: number, item: { id: number; url: string; sheet: num
   } catch {}
   if (url !== null) {
     importURLs.set(item.id, url.href);
+    let list = importURLsByDocument.get(document);
+    if (list === undefined) {
+      list = [];
+      importURLsByDocument.set(document, list);
+    }
+    list.push(item.id);
   }
   return url;
 };

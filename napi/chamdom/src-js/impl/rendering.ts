@@ -49,7 +49,7 @@ class EntryImpl extends StateImpl<Record<string, unknown>> {}
 const renderings = new WeakMap<Realm, Rendering>();
 
 const refs = new WeakMap<object, WeakRef<object>>();
-const holders = new WeakMap<object, Set<object>>();
+const holders = new WeakMap<object, Map<object, number>>();
 
 const refOf = <T extends object>(observer: T): WeakRef<T> => {
   let ref = refs.get(observer);
@@ -77,17 +77,27 @@ const hold = (observer: object, keep: object | undefined): void => {
   if (keep === undefined) {
     return;
   }
-  let set = holders.get(keep);
-  if (set === undefined) {
-    set = new Set();
-    holders.set(keep, set);
+  let counts = holders.get(keep);
+  if (counts === undefined) {
+    counts = new Map();
+    holders.set(keep, counts);
   }
-  set.add(observer);
+  counts.set(observer, (counts.get(observer) ?? 0) + 1);
 };
 
-const letGo = (observer: object, keep: object | undefined, remaining: Iterable<{ keep: object | undefined }>): void => {
-  if (keep !== undefined && ![...remaining].some((other) => other.keep === keep)) {
-    holders.get(keep)?.delete(observer);
+const letGo = (observer: object, keep: object | undefined): void => {
+  if (keep === undefined) {
+    return;
+  }
+  const counts = holders.get(keep);
+  if (counts === undefined) {
+    return;
+  }
+  const next = (counts.get(observer) ?? 0) - 1;
+  if (next <= 0) {
+    counts.delete(observer);
+  } else {
+    counts.set(observer, next);
   }
 };
 
@@ -404,17 +414,19 @@ const observedSize = (observation: ResizeObservation, measured = boxes(observati
 
 const resizeState = (self: Platform): ResizeState => StateImpl.state(self as ResizeObserverImpl);
 
-const gather = (rendering: Rendering, shallowest: number): void => {
+const gather = (rendering: Rendering, shallowest: number, measuredBoxes: Map<ResizeObservation, Boxes>): void => {
   for (const observer of alive(rendering.resize)) {
     const state = resizeState(observer);
     state.active = [];
     state.skipped = false;
-    for (const observation of state.observations) {
-      const [inline, block] = observedSize(observation);
+    for (const observation of state.observations.values()) {
+      const measured = boxes(observation.target);
+      const [inline, block] = observedSize(observation, measured);
       if (inline === observation.inline && block === observation.block) {
         continue;
       }
       if (depth(observation.target) > shallowest) {
+        measuredBoxes.set(observation, measured);
         state.active.push(observation);
       } else {
         state.skipped = true;
@@ -428,7 +440,8 @@ const size = (R: Realm, inlineSize: number, blockSize: number): object =>
 
 const broadcastResize = (R: Realm, rendering: Rendering): void => {
   let shallowest = -1;
-  gather(rendering, shallowest);
+  const measuredBoxes = new Map<ResizeObservation, Boxes>();
+  gather(rendering, shallowest, measuredBoxes);
   for (;;) {
     const observers = alive(rendering.resize).filter((observer) => resizeState(observer).active.length > 0);
     if (observers.length === 0) {
@@ -441,7 +454,7 @@ const broadcastResize = (R: Realm, rendering: Rendering): void => {
       }
       const state = resizeState(observer);
       const entries = state.active.map((observation) => {
-        const measured = boxes(observation.target);
+        const measured = measuredBoxes.get(observation) ?? boxes(observation.target);
         [observation.inline, observation.block] = observedSize(observation, measured);
         const border = logical(measured.border, measured.vertical);
         const content = logical(measured.content, measured.vertical);
@@ -474,7 +487,8 @@ const broadcastResize = (R: Realm, rendering: Rendering): void => {
       return;
     }
     shallowest = next;
-    gather(rendering, shallowest);
+    measuredBoxes.clear();
+    gather(rendering, shallowest, measuredBoxes);
   }
   if (alive(rendering.resize).some((observer) => resizeState(observer).skipped)) {
     reportException(R, new R.intrinsics.Error('ResizeObserver loop completed with undelivered notifications.'));
@@ -487,7 +501,7 @@ const ResizeObserver = {
       R,
       IFACE.ResizeObserver,
       ResizeObserverImpl,
-      [{ realm: R, callback, observations: [], active: [], skipped: false }],
+      [{ realm: R, callback, observations: new Map(), active: [], skipped: false }],
       newTarget,
     );
   },
@@ -495,32 +509,40 @@ const ResizeObserver = {
     const state = resizeState(self);
     const id = nodeId(target);
     const box = options.box ?? 'content-box';
-    if (state.observations.some((observation) => observation.target === id && observation.box === box)) {
-      return;
+    const existing = state.observations.get(id);
+    if (existing !== undefined) {
+      if (existing.box === box) {
+        return;
+      }
+      existing.box = box;
+      existing.inline = -1;
+      existing.block = -1;
+    } else {
+      const keep = retain(id);
+      state.observations.set(id, { target: id, keep, box, inline: -1, block: -1 });
+      hold(self, keep);
     }
-    state.observations = state.observations.filter((observation) => observation.target !== id);
-    const keep = retain(id);
-    state.observations.push({ target: id, keep, box, inline: -1, block: -1 });
-    hold(self, keep);
     renderingOf(state.realm).resize.add(refOf(self as ResizeObserverImpl));
     scheduleRendering(R);
   },
   unobserve(_: Realm, self: Platform, target: object): void {
     const state = resizeState(self);
     const id = nodeId(target);
-    const removed = state.observations.find((observation) => observation.target === id);
-    state.observations = state.observations.filter((observation) => observation.target !== id);
-    letGo(self, removed?.keep, state.observations);
-    if (state.observations.length === 0) {
+    const removed = state.observations.get(id);
+    if (removed !== undefined) {
+      state.observations.delete(id);
+      letGo(self, removed.keep);
+    }
+    if (state.observations.size === 0) {
       renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl));
     }
   },
   disconnect(_: Realm, self: Platform): void {
     const state = resizeState(self);
-    for (const observation of state.observations) {
-      letGo(self, observation.keep, []);
+    for (const observation of state.observations.values()) {
+      letGo(self, observation.keep);
     }
-    state.observations = [];
+    state.observations.clear();
     state.active = [];
     renderingOf(state.realm).resize.delete(refOf(self as ResizeObserverImpl));
   },
@@ -853,7 +875,7 @@ const IntersectionObserver = {
     const id = nodeId(target);
     const removed = state.targets.get(id);
     state.targets.delete(id);
-    letGo(self, removed?.keep, state.targets.values());
+    letGo(self, removed?.keep);
     if (state.targets.size === 0) {
       renderingOf(state.realm).intersection.delete(refOf(self as IntersectionObserverImpl));
     }
@@ -861,7 +883,7 @@ const IntersectionObserver = {
   disconnect(_: Realm, self: Platform): void {
     const state = intersectionState(self);
     for (const observed of state.targets.values()) {
-      letGo(self, observed.keep, []);
+      letGo(self, observed.keep);
     }
     state.targets.clear();
     state.queue = [];

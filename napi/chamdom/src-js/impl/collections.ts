@@ -112,16 +112,18 @@ export const collectionIds = (state: CollectionState): number[] => {
         ? currentAttributeVersion()
         : 0;
   if (state.ids === null || state.treeVersion !== tree || state.attributeVersion !== attribute) {
-    const ids: number[] = [];
+    let ids: number[];
     if (state.source !== undefined) {
-      ids.push(...state.source());
+      ids = state.source();
     } else if (state.childrenOnly) {
+      ids = [];
       for (let child = firstChildOf(state.root); child !== 0; child = nextSiblingOf(child)) {
         if (isElementId(child) && state.filter(child)) {
           ids.push(child);
         }
       }
     } else {
+      ids = [];
       let root = state.root;
       if (state.treeRoot) {
         for (let parent = parentOf(root); parent !== 0; parent = parentOf(parent)) {
@@ -137,6 +139,7 @@ export const collectionIds = (state: CollectionState): number[] => {
     state.ids = ids;
     state.treeVersion = tree;
     state.attributeVersion = attribute;
+    state.firstByName = undefined;
   }
   return state.ids;
 };
@@ -201,7 +204,26 @@ export const HTMLCollection = {
     if (name === '') {
       return null;
     }
-    const id = collectionIds(collectionState(self)).find((candidate) => namedMatch(candidate, name));
+    const state = collectionState(self);
+    const ids = collectionIds(state);
+    const version = currentAttributeVersion(NAMING_ATTRIBUTES);
+    if (state.firstByName === undefined || state.firstByName.ids !== ids || state.firstByName.version !== version) {
+      const map = new Map<string, number>();
+      for (const candidate of ids) {
+        const own = binding.getAttributeNs(candidate, null, 'id');
+        if (own !== null && own !== '' && !map.has(own)) {
+          map.set(own, candidate);
+        }
+        if (isHTMLElement(candidate)) {
+          const elementName = binding.getAttributeNs(candidate, null, 'name');
+          if (elementName !== null && elementName !== '' && !map.has(elementName)) {
+            map.set(elementName, candidate);
+          }
+        }
+      }
+      state.firstByName = { ids, version, map };
+    }
+    const id = state.firstByName.map.get(name);
     return id === undefined ? null : wrap(id);
   },
   supportedPropertyNames: (_: Realm, self: Platform): string[] => {
