@@ -7,17 +7,17 @@ import vm from 'node:vm';
 
 import * as toughCookie from 'tough-cookie';
 
-import { documentState, syncDocumentBase } from '../impl/document';
+import { documentState, originOf, syncDocumentBase } from '../impl/document';
 import { toBytes } from '../encoding';
 import { fetchWithModes, readBody, resourceHeader } from '../redirects';
 import { binding, isXMLDocument } from '../native';
 import { createDispatch, dispatchFetcher, hasHeader, headerPairs, send, upgrade } from './jsdom-resources';
-import { documentRealms, nodeId } from '../wrap';
+import { documentRealms, nodeId, ownerDocumentOf } from '../wrap';
 import { createWindow } from '../window';
 import { applyCallable, isCallable, nullRecord } from '../schemas';
 import type { ConstructorOptions, Dispatch, JSDOMError } from '../types/compat';
 import type { CookieStore, NetworkFetcher, RequestBody, ResourceFetcher } from '../types/network';
-import type { Realm, WindowOptions } from '../types/realm';
+import type { FileUrlAccess, Realm, WindowOptions } from '../types/realm';
 
 export class CookieJar extends toughCookie.CookieJar {
   constructor(store?: toughCookie.Store | null, options?: toughCookie.CreateCookieJarOptions) {
@@ -112,12 +112,33 @@ const jarStore = (jar: CookieJar): CookieStore => ({
 
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform || 'unknown OS'}) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/30.1.3`;
 
-const resourceDispatch = (resources: ConstructorOptions['resources']): Dispatch => {
+const documentFileOrigin = (document: number): string | undefined => {
+  if (document === 0) {
+    return undefined;
+  }
+  const state = documentState(document);
+  if (state.sandbox !== undefined && !state.sandbox.includes('allow-same-origin')) {
+    return undefined;
+  }
+  return originOf(document);
+};
+
+const resourceDispatch = (
+  resources: ConstructorOptions['resources'],
+  allowFileUrls?: FileUrlAccess,
+  documentUrl?: (element: object | null) => string | undefined,
+): Dispatch => {
   const options = resources === undefined || resources === 'usable' ? {} : resources;
   if (typeof options !== 'object' || options === null) {
     throw new TypeError('resources must be undefined, "usable", or an object');
   }
-  return createDispatch(options.dispatcher, options.userAgent ?? DEFAULT_USER_AGENT, options.interceptors ?? []);
+  return createDispatch(
+    options.dispatcher,
+    options.userAgent ?? DEFAULT_USER_AGENT,
+    options.interceptors ?? [],
+    allowFileUrls,
+    documentUrl,
+  );
 };
 
 const resourceFetcher = (
@@ -210,7 +231,16 @@ export class JSDOM {
     if (!(virtualConsole instanceof VirtualConsole)) {
       throw new TypeError('virtualConsole must be an instance of VirtualConsole');
     }
-    const dispatch = resourceDispatch(options.resources);
+    const dispatch = resourceDispatch(options.resources, options.allowFileUrls, (element) => {
+      if (element !== null) {
+        const id = nodeId(element);
+        if (id !== 0) {
+          return documentFileOrigin(ownerDocumentOf(id));
+        }
+      }
+      const window = this[kWindow];
+      return window === undefined ? url : documentFileOrigin(nodeId(window.document));
+    });
     const cookies = jarStore(cookieJar);
     const runScripts = options.runScripts === undefined ? undefined : String(options.runScripts);
     if (runScripts !== undefined && runScripts !== 'dangerously' && runScripts !== 'outside-only') {
@@ -227,6 +257,7 @@ export class JSDOM {
       console: consoleFor(virtualConsole),
       cookies,
       loadSubresources: options.resources !== undefined,
+      allowFileUrls: options.allowFileUrls,
       storageQuota: options.storageQuota === undefined ? undefined : Number(options.storageQuota),
       fetchResource:
         options.resources === undefined
@@ -364,7 +395,10 @@ export class JSDOM {
       normalized.referrer = new URL(options.referrer).href;
     }
     normalized.cookieJar ??= new CookieJar();
-    const fetcher = dispatchFetcher(resourceDispatch(options.resources ?? 'usable'), jarStore(normalized.cookieJar));
+    const fetcher = dispatchFetcher(
+      resourceDispatch(options.resources ?? 'usable', options.allowFileUrls, () => requested.href),
+      jarStore(normalized.cookieJar),
+    );
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     };

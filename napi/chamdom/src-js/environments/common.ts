@@ -37,6 +37,7 @@ export const createTestWindow = (
     width: options.width,
     height: options.height,
     fonts: options.fonts,
+    allowFileUrls: options.allowFileUrls,
     isolated,
     ...extra,
   });

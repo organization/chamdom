@@ -109,7 +109,7 @@ Design notes for each subsystem live in [docs/design](docs/design).
 
 ## Limitations
 
-Running scripts is not a security boundary. Page scripts run in a `node:vm` context and can reach Node.js (for instance through a function constructor), and `XMLHttpRequest` can read `file:` URLs. Only run pages you trust.
+Running scripts is not a security boundary. Page scripts run in a `node:vm` context and can reach Node.js (for instance through a function constructor). Only run pages you trust.
 
 - Text uses system fonts by default, so metrics differ across machines. `createWindow({ fonts })` accepts `system`, `faces`, and `generic` (and the Vitest and Jest environments take the same option). Using `@chamdom/fonts-liberation` with `fonts: { ...liberation, system: false }`, as the WPT runner does, keeps sizes identical across environments; characters missing from Liberation (such as CJK) draw as missing-glyph boxes.
 - Bun has not been tested. A `wasm32-wasi` fallback build exists and is described in [docs/design/wasm.md](docs/design/wasm.md).

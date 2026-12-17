@@ -34,6 +34,8 @@ export type IntrinsicName =
   | 'BigInt64Array'
   | 'BigUint64Array';
 
+export type FileUrlAccess = boolean | string;
+
 export interface FontOptions {
   system?: boolean;
   faces?: (string | ArrayBuffer | ArrayBufferView)[];
@@ -75,6 +77,7 @@ export interface Realm {
   openSocket: SocketOpener | undefined;
   requests: AbortController;
   loadSubresources: boolean;
+  allowFileUrls: FileUrlAccess | undefined;
   storageQuota: number;
   visual: boolean;
   cookies:
