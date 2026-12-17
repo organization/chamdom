@@ -96,6 +96,7 @@ const HeaderField = {
   ATTRIBUTE_VERSION: 4,
   RESOURCE_COUNT: 5,
   BASE_VERSION: 6,
+  MUTATION_LOG_LEN: 7,
 } as const;
 
 const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
@@ -103,6 +104,10 @@ const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
 
 const header = view(binding.header());
 const pages: Uint32Array[] = [];
+const PAGE_BASE = new Int32Array(32);
+for (let page = 0; page < 32; page++) {
+  PAGE_BASE[page] = ((1 << page) - 1) << 8;
+}
 
 const loadPage = (index: number): Uint32Array => {
   while (pages.length <= index && pages.length < header[HeaderField.PAGE_COUNT]) {
@@ -113,12 +118,12 @@ const loadPage = (index: number): Uint32Array => {
 
 export const read = (id: number, field: number): number => {
   const page = 31 - Math.clz32((id >>> 8) + 1);
-  return (pages[page] ?? loadPage(page))[(id - (((1 << page) - 1) << 8)) * NodeField.COUNT + field];
+  return (pages[page] ?? loadPage(page))[(id - PAGE_BASE[page]) * NodeField.COUNT + field];
 };
 
 export const write = (id: number, field: number, value: number): void => {
   const page = 31 - Math.clz32((id >>> 8) + 1);
-  (pages[page] ?? loadPage(page))[(id - (((1 << page) - 1) << 8)) * NodeField.COUNT + field] = value;
+  (pages[page] ?? loadPage(page))[(id - PAGE_BASE[page]) * NodeField.COUNT + field] = value;
 };
 
 export const treeVersion = (): number => header[HeaderField.TREE_VERSION];
@@ -136,6 +141,8 @@ export const touchAttributes = (): void => {
 export const resourceCount = (): number => header[HeaderField.RESOURCE_COUNT];
 
 export const baseVersion = (): number => header[HeaderField.BASE_VERSION];
+
+export const mutationLogLength = (): number => header[HeaderField.MUTATION_LOG_LEN];
 
 export const nodeType = (id: number): number => read(id, NodeField.KIND) & NodeFlag.TYPE_MASK;
 

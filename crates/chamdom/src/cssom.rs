@@ -1,21 +1,24 @@
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::mem;
 
 use cssparser::Parser;
+use html5ever::{QualName, local_name, ns};
 use selectors::matching::QuirksMode;
 use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::properties::declaration_block::SourcePropertyDeclarationUpdate;
 use style::properties::{
-    AliasId, Importance, LonghandId, NonCustomPropertyId, PropertyDeclarationBlock, PropertyId,
-    ShorthandId, SourcePropertyDeclaration, parse_one_declaration_into, parse_style_attribute,
-    property_counts,
+    AliasId, AllShorthand, Importance, LonghandId, NonCustomPropertyId, PropertyDeclaration,
+    PropertyDeclarationBlock, PropertyId, ShorthandId, SourcePropertyDeclaration,
+    parse_one_declaration_into, parse_style_attribute, property_counts,
 };
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, CssRuleTypes, Origin, UrlExtraData};
 use style_traits::ParsingMode;
 
+use crate::element::Attribute;
 use crate::select::URL_DATA;
 use crate::tree::{NodeId, QuirksMode as DocumentQuirksMode, Tree};
 
@@ -91,15 +94,14 @@ pub(crate) fn push_hint(
     }
 }
 
-pub(crate) fn declaration_set(
-    mut block: PropertyDeclarationBlock,
+fn prepare_declaration(
     name: &str,
     value: &str,
     important: bool,
     quirks: QuirksMode,
     rule_type: CssRuleType,
     url_data: &UrlExtraData,
-) -> Option<PropertyDeclarationBlock> {
+) -> Option<(SourcePropertyDeclaration, Importance)> {
     let id = property(name)?;
     if !id
         .non_custom_id()
@@ -127,6 +129,39 @@ pub(crate) fn declaration_set(
     } else {
         Importance::Normal
     };
+    Some((declarations, importance))
+}
+
+const INLINE_DECL_CACHE_SLOTS: usize = 128;
+
+#[derive(Clone)]
+pub(crate) struct CachedDeclaration {
+    name: String,
+    value: String,
+    quirks: QuirksMode,
+    declarations: Vec<PropertyDeclaration>,
+}
+
+fn cache_slot(name: &str, value: &str, quirks: QuirksMode) -> usize {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    value.hash(&mut hasher);
+    u8::from(matches!(quirks, QuirksMode::Quirks)).hash(&mut hasher);
+    u8::from(matches!(quirks, QuirksMode::LimitedQuirks)).hash(&mut hasher);
+    usize::try_from(hasher.finish()).unwrap_or(0) & (INLINE_DECL_CACHE_SLOTS - 1)
+}
+
+pub(crate) fn declaration_set(
+    mut block: PropertyDeclarationBlock,
+    name: &str,
+    value: &str,
+    important: bool,
+    quirks: QuirksMode,
+    rule_type: CssRuleType,
+    url_data: &UrlExtraData,
+) -> Option<PropertyDeclarationBlock> {
+    let (mut declarations, importance) =
+        prepare_declaration(name, value, important, quirks, rule_type, url_data)?;
     let mut updates = SourcePropertyDeclarationUpdate::default();
     if !block.prepare_for_update(&declarations, importance, &mut updates) {
         return None;
@@ -285,6 +320,114 @@ impl Tree {
             &self.document_base(self.owner_document(context)),
         )?;
         Some(self.keep_inline_style(inline, block))
+    }
+
+    pub fn set_inline_style(
+        &mut self,
+        element: NodeId,
+        name: &str,
+        value: &str,
+        important: bool,
+    ) -> Option<String> {
+        let quirks = self.quirks_for(element);
+        let document = self.owner_document(element);
+        let importance = if important {
+            Importance::Important
+        } else {
+            Importance::Normal
+        };
+        let mut declarations = None;
+        let cacheable = !value.as_bytes().contains(&b'(');
+        let slot = if cacheable {
+            let slot = cache_slot(name, value, quirks);
+            if let Some(Some(entry)) = self.inline_decl_cache.get(slot)
+                && entry.quirks == quirks
+                && entry.name == name
+                && entry.value == value
+            {
+                let mut decls = SourcePropertyDeclaration::default();
+                for decl in &entry.declarations {
+                    decls.declarations.push(decl.clone());
+                }
+                declarations = Some(decls);
+            }
+            Some(slot)
+        } else {
+            None
+        };
+        let mut url_data: Option<UrlExtraData> = None;
+        let mut declarations = if let Some(decls) = declarations {
+            decls
+        } else {
+            let base = url_data.get_or_insert_with(|| self.document_base(document));
+            let (decls, _) =
+                prepare_declaration(name, value, important, quirks, CssRuleType::Style, base)?;
+            if let Some(slot) = slot
+                && matches!(decls.all_shorthand, AllShorthand::NotSet)
+            {
+                if self.inline_decl_cache.is_empty() {
+                    self.inline_decl_cache.resize(INLINE_DECL_CACHE_SLOTS, None);
+                }
+                self.inline_decl_cache[slot] = Some(CachedDeclaration {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                    quirks,
+                    declarations: decls.declarations.to_vec(),
+                });
+            }
+            decls
+        };
+        let css = self.get_attribute_ns(element, None, "style").unwrap_or("");
+        let mut updates = SourcePropertyDeclarationUpdate::default();
+        let cached = self
+            .element(element)
+            .and_then(|record| record.inline_style.as_ref())
+            .filter(|(source, _)| source == css)
+            .map(|(_, block)| block.clone());
+        let mut block = if let Some(existing) = cached {
+            let lock = self.store.style_lock.read();
+            let guard = existing.read_with(&lock);
+            if !guard.prepare_for_update(&declarations, importance, &mut updates) {
+                return None;
+            }
+            guard.clone()
+        } else if css.is_empty() {
+            let parsed = PropertyDeclarationBlock::new();
+            if !parsed.prepare_for_update(&declarations, importance, &mut updates) {
+                return None;
+            }
+            parsed
+        } else {
+            let base = url_data.get_or_insert_with(|| self.document_base(document));
+            let parsed = parse(css, quirks, base);
+            if !parsed.prepare_for_update(&declarations, importance, &mut updates) {
+                return None;
+            }
+            parsed
+        };
+        block.update(declarations.drain(), importance, &mut updates);
+        let text = serialize(&block);
+        let style_ns = ns!();
+        let style_local = local_name!("style");
+        let tracked = self.will_change_attribute(element, &style_ns, &style_local);
+        if self.element(element).is_some() {
+            let wrapped = Arc::new(self.store.style_lock.wrap(block));
+            let record = self.store.element_mut(element);
+            match record.attributes.iter_mut().find(|attribute| {
+                attribute.name.ns == style_ns && attribute.name.local == style_local
+            }) {
+                Some(attribute) => text.clone_into(&mut attribute.value),
+                None => record.attributes.push(Attribute {
+                    name: QualName::new(None, style_ns.clone(), style_local.clone()),
+                    value: text.clone(),
+                }),
+            }
+            record.inline_style = Some((text.clone(), wrapped));
+            self.store
+                .attribute_changed_for(element, &style_ns, &style_local);
+            self.style_changed(tracked);
+        }
+        Some(text)
     }
 
     pub fn style_remove(

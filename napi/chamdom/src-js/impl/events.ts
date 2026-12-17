@@ -2,17 +2,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException, typeError } from '../errors';
-import { NodeField, NodeType, elementLocalName, isHTMLElement, read } from '../native';
+import { NodeField, NodeFlag, NodeType, elementLocalName, isHTMLElement, read } from '../native';
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
-import { Platform, create, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
+import { Platform, create, create1, hasIsolatedRealms, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap';
 import { bodyOf, documentState } from './document';
 import { getAttributeValue } from './element';
 import { hooks } from './hooks';
 import { now } from './rendering';
 import { isShadowIncludingInclusiveAncestor, isShadowRootId, retarget as retargetNode, rootOf } from './tree';
-import { applyCallable, getPrototypeOf, isCallable } from '../schemas';
-import type { AnyConstructor, Listener } from '../types/common';
+import { applyCallable, getPrototypeOf, isCallable, protoMethod } from '../schemas';
+import type { AnyConstructor, Callable, Listener } from '../types/common';
 import type {
   AbortControllerState,
   AbortState,
@@ -42,6 +42,56 @@ export class EventImpl extends StateImpl<EventState> {}
 
 export const eventState = (event: Platform): EventState => StateImpl.state(event as EventImpl);
 
+const EMPTY_TARGET = {};
+const EMPTY_PATH: PathEntry[] = [];
+const pooledPath: PathEntry[] = [];
+const pooledEntries: PathEntry[] = [];
+let dispatchDepth = 0;
+
+const pushPooledEntry = (
+  path: PathEntry[],
+  index: number,
+  usePool: boolean,
+  invocationTarget: object,
+  targetImpl: EventTargetImpl | null,
+  shadowAdjustedTarget: object | null,
+  effectiveTarget: object | null,
+): void => {
+  if (usePool) {
+    let entry = pooledEntries[index];
+    if (entry === undefined) {
+      entry = {
+        invocationTarget,
+        targetImpl,
+        inShadowTree: false,
+        shadowAdjustedTarget,
+        effectiveTarget,
+        relatedTarget: null,
+        rootOfClosedTree: false,
+        slotInClosedTree: false,
+      };
+      pooledEntries[index] = entry;
+    } else {
+      entry.invocationTarget = invocationTarget;
+      entry.targetImpl = targetImpl;
+      entry.shadowAdjustedTarget = shadowAdjustedTarget;
+      entry.effectiveTarget = effectiveTarget;
+    }
+    path[index] = entry;
+  } else {
+    path.push({
+      invocationTarget,
+      targetImpl,
+      inShadowTree: false,
+      shadowAdjustedTarget,
+      effectiveTarget,
+      relatedTarget: null,
+      rootOfClosedTree: false,
+      slotInClosedTree: false,
+    });
+  }
+};
+
 export const createEvent = (
   R: Realm,
   iface: number,
@@ -61,10 +111,10 @@ export const createEvent = (
     flags: EventFlag.INITIALIZED,
     trusted,
     timeStamp: now(R),
-    path: [],
+    path: EMPTY_PATH,
     realm: R,
   };
-  return create(R, iface, EventImpl, [state], newTarget);
+  return create1(R, iface, EventImpl, state, newTarget);
 };
 
 const eventConstructor =
@@ -162,6 +212,9 @@ export const addEventListener = (
     removed: false,
   };
   list.push(listener);
+  if (flags.capture) {
+    EventTargetImpl.adjustCapture(target, 1);
+  }
   if (signal !== null) {
     const algorithm = (): void => removeListener(target, listener);
     listenerAborts.set(listener, [signal, algorithm]);
@@ -185,7 +238,11 @@ const forgetListener = (listener: Listener): void => {
 };
 
 export const removeListener = (target: EventTargetImpl, listener: Listener): void => {
+  const wasRemoved = listener.removed;
   forgetListener(listener);
+  if (!wasRemoved && listener.capture) {
+    EventTargetImpl.adjustCapture(target, -1);
+  }
   const list = EventTargetImpl.peekListeners(target)?.get(listener.type);
   if (list !== undefined) {
     const index = list.indexOf(listener);
@@ -301,16 +358,26 @@ const appendToPath = (
   relatedTarget: object | null,
   slotInClosedTree: boolean,
   anyShadows: boolean,
+  targetImpl?: EventTargetImpl | null,
 ): void => {
-  const id = isNodeObject(invocationTarget) ? nodeId(invocationTarget) : 0;
-  const root = id === 0 ? 0 : rootOf(id);
+  let inShadowTree = false;
+  let rootOfClosedTree = false;
+  if (anyShadows) {
+    const impl = targetImpl !== undefined ? targetImpl : Platform.unwrap(invocationTarget);
+    const id = impl !== null && NodeImpl.isNode(impl) ? NodeImpl.id(impl) : 0;
+    if (id !== 0) {
+      inShadowTree = isShadowRootId(rootOf(id));
+      rootOfClosedTree = isShadowRootId(id) && hooks.shadowMode(id) === 'closed';
+    }
+  }
   event.path.push({
     invocationTarget,
-    inShadowTree: root !== 0 && anyShadows && isShadowRootId(root),
+    targetImpl,
+    inShadowTree,
     shadowAdjustedTarget,
     effectiveTarget,
     relatedTarget,
-    rootOfClosedTree: id !== 0 && isShadowRootId(id) && hooks.shadowMode(id) === 'closed',
+    rootOfClosedTree,
     slotInClosedTree,
   });
 };
@@ -326,23 +393,123 @@ const isDisabledFormControl = (value: object): boolean =>
 export const dispatch = (R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean => {
   const state = eventState(event);
   state.flags |= EventFlag.DISPATCH;
+  const anyShadows = hooks.anyShadowRoots();
+  const iface = Platform.iface(event);
+  const mouse = iface >= IFACE.MouseEvent && iface < END[IFACE.MouseEvent];
+  const stopAtDisabled = state.trusted && mouse && BLOCKED_BY_DISABLED.has(state.type);
+  const isActivationEvent = state.type === 'click' && mouse;
+  let path = state.path;
+
+  if (!anyShadows && state.relatedTarget === null && !stopAtDisabled && !isActivationEvent && !legacyTargetOverride) {
+    const targetImpl = targetOf(target);
+    if (targetImpl !== null && NodeImpl.isNode(targetImpl)) {
+      const id = NodeImpl.id(targetImpl);
+      if (id !== 0) {
+        const usePool = dispatchDepth === 0;
+        const fastPath = usePool ? pooledPath : [];
+        if (usePool) {
+          fastPath.length = 0;
+        }
+        state.path = fastPath;
+        dispatchDepth++;
+        try {
+          let anyCapture = EventTargetImpl.captureCount(targetImpl) > 0;
+          let pathLen = 0;
+          pushPooledEntry(fastPath, pathLen++, usePool, target, targetImpl, target, target);
+          let currentId = id;
+          for (
+            let nextId = read(currentId, NodeField.PARENT);
+            nextId !== 0;
+            nextId = read(currentId, NodeField.PARENT)
+          ) {
+            const wrapped = wrap(nextId)!;
+            const impl =
+              (read(nextId, NodeField.KIND) & NodeFlag.TYPE_MASK) === NodeType.DOCUMENT
+                ? (Platform.unwrap(wrapped) as EventTargetImpl | null)
+                : (wrapped as EventTargetImpl);
+            if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
+              anyCapture = true;
+            }
+            pushPooledEntry(fastPath, pathLen++, usePool, wrapped, impl, null, target);
+            currentId = nextId;
+          }
+          if ((read(currentId, NodeField.KIND) & 0xf) === NodeType.DOCUMENT && state.type !== 'load') {
+            const realm = realmOfNode(currentId);
+            if (realm.document === currentId && realm.window !== undefined) {
+              if (EventTargetImpl.captureCount(realm.window) > 0) {
+                anyCapture = true;
+              }
+              pushPooledEntry(fastPath, pathLen++, usePool, windowObject(realm.window), realm.window, null, target);
+            }
+          }
+          const bubbles = state.init.bubbles === true;
+          const activeDoc =
+            !hasIsolatedRealms() &&
+            R.frame === undefined &&
+            R.window !== undefined &&
+            !EventTargetStateImpl.state(R.window).closed
+              ? R.document
+              : 0;
+          if (anyCapture) {
+            for (let i = pathLen - 1; i >= 0; i--) {
+              state.phase =
+                fastPath[i].shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.CAPTURING_PHASE;
+              invoke(state, event, i, 'capturing', activeDoc);
+            }
+          }
+          for (let i = 0; i < pathLen; i++) {
+            if (fastPath[i].shadowAdjustedTarget !== null) {
+              state.phase = EventPhase.AT_TARGET;
+            } else {
+              if (!bubbles) {
+                continue;
+              }
+              state.phase = EventPhase.BUBBLING_PHASE;
+            }
+            invoke(state, event, i, 'bubbling', activeDoc);
+          }
+          return (state.flags & EventFlag.CANCELED) === 0;
+        } finally {
+          dispatchDepth--;
+          state.phase = EventPhase.NONE;
+          state.currentTarget = null;
+          if (usePool) {
+            for (let i = 0; i < fastPath.length; i++) {
+              const entry = fastPath[i];
+              entry.invocationTarget = EMPTY_TARGET;
+              entry.targetImpl = null;
+              entry.shadowAdjustedTarget = null;
+              entry.effectiveTarget = null;
+            }
+            fastPath.length = 0;
+          }
+          state.path = EMPTY_PATH;
+          state.flags &= ~(EventFlag.DISPATCH | EventFlag.STOP | EventFlag.STOP_IMMEDIATE);
+        }
+      }
+    }
+  }
+
+  if (path === EMPTY_PATH) {
+    path = [];
+    state.path = path;
+  }
+
   const targetOverride = legacyTargetOverride ? hooks.windowDocument(target) : target;
   let activationTarget: object | null = null;
-  let relatedTarget = retarget(state.relatedTarget, target);
+  let relatedTarget = anyShadows ? retarget(state.relatedTarget, target) : state.relatedTarget;
   let clearTargets = false;
-  const stopAtDisabled = state.trusted && BLOCKED_BY_DISABLED.has(state.type) && isMouseEvent(event);
-  const anyShadows = hooks.anyShadowRoots();
   if (
-    (target !== relatedTarget || target === state.relatedTarget || Platform.iface(event) === IFACE.InterestEvent) &&
+    (target !== relatedTarget || target === state.relatedTarget || iface === IFACE.InterestEvent) &&
     !(stopAtDisabled && isDisabledFormControl(target))
   ) {
-    const isActivationEvent = state.type === 'click' && isMouseEvent(event);
     if (isActivationEvent && hasActivationBehavior(target)) {
       activationTarget = target;
     }
     let effectiveTarget: object | null = targetOverride;
     appendToPath(state, target, targetOverride, effectiveTarget, relatedTarget, false, anyShadows);
-    let slottable: object | null = isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null;
+    let slottable: object | null =
+      anyShadows && isNodeObject(target) && hooks.assignedSlot(nodeId(target)) !== 0 ? target : null;
     let slotInClosedTree = false;
     let parent = parentOf(target, state);
     let currentTarget = target;
@@ -358,10 +525,10 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
           slotInClosedTree = true;
         }
       }
-      if (isNodeObject(parent) && hooks.assignedSlot(nodeId(parent)) !== 0) {
+      if (anyShadows && isNodeObject(parent) && hooks.assignedSlot(nodeId(parent)) !== 0) {
         slottable = parent;
       }
-      relatedTarget = retarget(state.relatedTarget, parent);
+      relatedTarget = anyShadows ? retarget(state.relatedTarget, parent) : state.relatedTarget;
       const parentImpl = Platform.unwrap(parent);
       if (
         parentImpl instanceof WindowImpl ||
@@ -389,9 +556,9 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
       slotInClosedTree = false;
     }
     let clearStruct: PathEntry | undefined;
-    for (let i = state.path.length - 1; i >= 0; i--) {
-      if (state.path[i].shadowAdjustedTarget !== null) {
-        clearStruct = state.path[i];
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (path[i].shadowAdjustedTarget !== null) {
+        clearStruct = path[i];
         break;
       }
     }
@@ -404,21 +571,22 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
     if (activationTarget !== null) {
       preActivation = hooks.legacyPreActivation(R, nodeId(activationTarget), event);
     }
-    const activationCandidates: object[] = [];
+    let activationCandidates: object[] | undefined;
     if (isActivationEvent) {
-      for (const entry of state.path) {
+      activationCandidates = [];
+      for (const entry of path) {
         if (state.init.bubbles || entry.shadowAdjustedTarget !== null) {
           activationCandidates.push(entry.invocationTarget);
         }
       }
     }
-    for (let i = state.path.length - 1; i >= 0; i--) {
-      const entry = state.path[i];
+    for (let i = path.length - 1; i >= 0; i--) {
+      const entry = path[i];
       state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.CAPTURING_PHASE;
       invoke(state, event, i, 'capturing');
     }
-    for (let i = 0; i < state.path.length; i++) {
-      const entry = state.path[i];
+    for (let i = 0; i < path.length; i++) {
+      const entry = path[i];
       if (entry.shadowAdjustedTarget !== null) {
         state.phase = EventPhase.AT_TARGET;
       } else {
@@ -431,7 +599,8 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
     }
     state.phase = EventPhase.NONE;
     state.currentTarget = null;
-    state.path = [];
+    path.length = 0;
+    state.path = EMPTY_PATH;
     state.flags &= ~(EventFlag.DISPATCH | EventFlag.STOP | EventFlag.STOP_IMMEDIATE);
     if (clearTargets) {
       state.target = null;
@@ -441,7 +610,7 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
       if (activationTarget !== null) {
         hooks.legacyCanceledActivation(R, nodeId(activationTarget), event, preActivation);
       }
-    } else {
+    } else if (activationCandidates !== undefined) {
       for (const candidate of activationCandidates) {
         if (hasActivationBehavior(candidate) && hooks.activationBehavior(R, nodeId(candidate), event, target)) {
           break;
@@ -452,17 +621,19 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
   }
   state.phase = EventPhase.NONE;
   state.currentTarget = null;
-  state.path = [];
+  path.length = 0;
+  state.path = EMPTY_PATH;
   state.flags &= ~(EventFlag.DISPATCH | EventFlag.STOP | EventFlag.STOP_IMMEDIATE);
   return (state.flags & EventFlag.CANCELED) === 0;
 };
 
-const isMouseEvent = (event: Platform): boolean => {
-  const iface = Platform.iface(event);
-  return iface >= IFACE.MouseEvent && iface < END[IFACE.MouseEvent];
-};
-
-const invoke = (state: EventState, event: Platform, index: number, phase: 'capturing' | 'bubbling'): void => {
+const invoke = (
+  state: EventState,
+  event: Platform,
+  index: number,
+  phase: 'capturing' | 'bubbling',
+  activeDoc = 0,
+): void => {
   const entry = state.path[index];
   state.target = entry.effectiveTarget;
   state.relatedTarget = entry.relatedTarget;
@@ -470,7 +641,8 @@ const invoke = (state: EventState, event: Platform, index: number, phase: 'captu
     return;
   }
   state.currentTarget = entry.invocationTarget;
-  const target = targetOf(entry.invocationTarget);
+  const target =
+    entry.targetImpl !== undefined ? entry.targetImpl : (entry.targetImpl = targetOf(entry.invocationTarget));
   if (target === null) {
     return;
   }
@@ -478,12 +650,16 @@ const invoke = (state: EventState, event: Platform, index: number, phase: 'captu
     ensureAttributeHandler(state.realm, target, state.type);
   }
   const list = EventTargetImpl.peekListeners(target)?.get(state.type);
-  if (
-    (list !== undefined &&
-      list.length > 0 &&
-      innerInvoke(state, event, target, list.slice(), phase, entry.inShadowTree)) ||
-    !state.trusted
-  ) {
+  if (list !== undefined && list.length > 0) {
+    const handled =
+      list.length === 1
+        ? invokeSingle(state, event, target, list[0], phase, entry.inShadowTree, activeDoc)
+        : innerInvoke(state, event, target, list.slice(), phase, entry.inShadowTree, activeDoc);
+    if (handled) {
+      return;
+    }
+  }
+  if (!state.trusted) {
     return;
   }
   const legacy = LEGACY_TYPES[state.type];
@@ -499,7 +675,11 @@ const invoke = (state: EventState, event: Platform, index: number, phase: 'captu
   }
   const original = state.type;
   state.type = legacy;
-  innerInvoke(state, event, target, legacyList.slice(), phase, entry.inShadowTree);
+  if (legacyList.length === 1) {
+    invokeSingle(state, event, target, legacyList[0], phase, entry.inShadowTree, activeDoc);
+  } else {
+    innerInvoke(state, event, target, legacyList.slice(), phase, entry.inShadowTree, activeDoc);
+  }
   state.type = original;
 };
 
@@ -518,6 +698,9 @@ const HANDLER_TYPES: Record<string, string> = {
 };
 
 export const callbackRealm = (callback: object): Realm | undefined => {
+  if (!hasIsolatedRealms()) {
+    return undefined;
+  }
   const proxied = proxyRealms.get(callback);
   if (proxied !== undefined) {
     return proxied;
@@ -548,14 +731,24 @@ const inactiveWindow = (realm: Realm | undefined): boolean => {
 };
 
 export const fromInactiveWindow = (callback: unknown): boolean => {
-  if ((typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
+  if (!hasIsolatedRealms() || (typeof callback !== 'object' && typeof callback !== 'function') || callback === null) {
     return false;
   }
   return inactiveWindow(callbackRealm(callback));
 };
 
-const targetInInactiveWindow = (target: object): boolean => {
-  const impl = Platform.unwrap(target);
+const targetInInactiveWindow = (target: object, eventRealm: Realm, impl: EventTargetImpl | null): boolean => {
+  if (
+    !hasIsolatedRealms() &&
+    eventRealm.frame === undefined &&
+    eventRealm.window !== undefined &&
+    !EventTargetStateImpl.state(eventRealm.window).closed &&
+    impl !== null &&
+    NodeImpl.isNode(impl) &&
+    ownerDocumentOf(NodeImpl.id(impl)) === eventRealm.document
+  ) {
+    return false;
+  }
   if (impl === null || !NodeImpl.isNode(impl)) {
     return inactiveWindow(callbackRealm(target));
   }
@@ -564,12 +757,91 @@ const targetInInactiveWindow = (target: object): boolean => {
   return (documentState(document).browsingContext && realm.document !== document) || inactiveWindow(realm);
 };
 
-const listenerRealm = (callback: object, fallback: Realm): Realm => {
-  try {
-    return callbackRealm(callback) ?? fallback;
-  } catch {
-    return fallback;
+let activeRealms = 0;
+
+export const noteRealmOpened = (): { closed: boolean } => {
+  activeRealms++;
+  return { closed: false };
+};
+
+export const noteRealmClosed = (token: { closed: boolean } | undefined): void => {
+  if (token !== undefined && !token.closed) {
+    token.closed = true;
+    activeRealms--;
   }
+};
+
+const hasMultiRealms = (): boolean => activeRealms > 1 || hasIsolatedRealms();
+
+const fnCall = protoMethod(Function.prototype, 'call');
+const fnBind = protoMethod(Function.prototype, 'bind');
+const callWith1 = applyCallable(fnBind, fnCall, [fnCall]) as (fn: Callable, thisArg: unknown, arg: unknown) => unknown;
+
+const invokeListener = (
+  state: EventState,
+  eventObject: object,
+  target: EventTargetImpl,
+  listener: Listener,
+  invocationTargetInShadowTree: boolean,
+  activeDoc = 0,
+): void => {
+  if (listener.once) {
+    removeListener(target, listener);
+  }
+  if (
+    activeDoc === 0 ||
+    state.realm.document !== activeDoc ||
+    state.realm.window === undefined ||
+    EventTargetStateImpl.state(state.realm.window).closed ||
+    (target !== state.realm.window && (!NodeImpl.isNode(target) || ownerDocumentOf(NodeImpl.id(target)) !== activeDoc))
+  ) {
+    if (targetInInactiveWindow(state.currentTarget as object, state.realm, target)) {
+      return;
+    }
+  }
+  const isolated = hasIsolatedRealms();
+  const cbRealm = isolated ? callbackRealm(listener.callback) : undefined;
+  if (cbRealm !== undefined && inactiveWindow(cbRealm)) {
+    return;
+  }
+  const realm = cbRealm ?? state.realm;
+  const window = realm.window;
+  const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window);
+  const currentEvent = windowState?.currentEvent;
+  if (windowState !== undefined && !invocationTargetInShadowTree) {
+    windowState.currentEvent = eventObject;
+  }
+  if (listener.passive) {
+    state.flags |= EventFlag.PASSIVE;
+  }
+  try {
+    callListener(state.realm, listener.callback, state.currentTarget, eventObject, cbRealm);
+  } catch (error) {
+    reportException(realm, error);
+  }
+  state.flags &= ~EventFlag.PASSIVE;
+  if (windowState !== undefined) {
+    windowState.currentEvent = currentEvent;
+  }
+};
+
+const invokeSingle = (
+  state: EventState,
+  event: Platform,
+  target: EventTargetImpl,
+  listener: Listener,
+  phase: 'capturing' | 'bubbling',
+  invocationTargetInShadowTree: boolean,
+  activeDoc = 0,
+): boolean => {
+  if (listener.removed) {
+    return false;
+  }
+  if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
+    return true;
+  }
+  invokeListener(state, proxyOf(event), target, listener, invocationTargetInShadowTree, activeDoc);
+  return true;
 };
 
 const innerInvoke = (
@@ -579,6 +851,7 @@ const innerInvoke = (
   listeners: Listener[],
   phase: 'capturing' | 'bubbling',
   invocationTargetInShadowTree: boolean,
+  activeDoc = 0,
 ): boolean => {
   let found = false;
   const eventObject = proxyOf(event);
@@ -590,30 +863,7 @@ const innerInvoke = (
     if ((phase === 'capturing' && !listener.capture) || (phase === 'bubbling' && listener.capture)) {
       continue;
     }
-    if (listener.once) {
-      removeListener(target, listener);
-    }
-    if (targetInInactiveWindow(state.currentTarget as object) || fromInactiveWindow(listener.callback)) {
-      continue;
-    }
-    const window = listenerRealm(listener.callback, state.realm).window;
-    const windowState = window === undefined ? undefined : EventTargetStateImpl.state(window);
-    const currentEvent = windowState?.currentEvent;
-    if (windowState !== undefined && !invocationTargetInShadowTree) {
-      windowState.currentEvent = eventObject;
-    }
-    if (listener.passive) {
-      state.flags |= EventFlag.PASSIVE;
-    }
-    try {
-      callUserObject(state.realm, listener.callback, 'handleEvent', state.currentTarget, [eventObject]);
-    } catch (error) {
-      reportException(callbackRealm(listener.callback) ?? state.realm, error);
-    }
-    state.flags &= ~EventFlag.PASSIVE;
-    if (windowState !== undefined) {
-      windowState.currentEvent = currentEvent;
-    }
+    invokeListener(state, eventObject, target, listener, invocationTargetInShadowTree, activeDoc);
     if (state.flags & EventFlag.STOP_IMMEDIATE) {
       break;
     }
@@ -630,13 +880,41 @@ export const withIncumbent = <T>(R: Realm | undefined, steps: () => T): T => {
   }
   incumbents.push(R);
   try {
-    return incumbentJobs.run(R, steps);
+    return hasMultiRealms() ? incumbentJobs.run(R, steps) : steps();
   } finally {
     incumbents.pop();
   }
 };
 
 export const incumbentRealm = (fallback: Realm): Realm => incumbents.at(-1) ?? incumbentJobs.getStore() ?? fallback;
+
+const callListener = (
+  R: Realm,
+  callback: object,
+  thisArg: unknown,
+  eventObject: object,
+  cbRealm: Realm | undefined,
+): unknown => {
+  const realm = cbRealm ?? R;
+  if (isCallable(callback)) {
+    if (!hasMultiRealms()) {
+      incumbents.push(realm);
+      try {
+        return callWith1(callback, thisArg, eventObject);
+      } finally {
+        incumbents.pop();
+      }
+    }
+    return withIncumbent(realm, (): unknown => realm.intrinsics.Reflect.apply(callback, thisArg, [eventObject]));
+  }
+  const method: unknown = realm.intrinsics.Reflect.get(callback, 'handleEvent');
+  if (!isCallable(method)) {
+    throw typeError(realm, 'handleEvent is not a function.');
+  }
+  return withIncumbent(callbackRealm(method) ?? realm, (): unknown =>
+    realm.intrinsics.Reflect.apply(method, callback, [eventObject]),
+  );
+};
 
 export const callUserObject = (
   R: Realm,

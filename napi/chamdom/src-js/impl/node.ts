@@ -675,37 +675,38 @@ export const Node = {
     return wrap(root)!;
   },
   get_parentNode: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id === 0 ? null : wrap(parentOf(id));
+    const id = Platform.id(self);
+    return id === 0 ? null : wrap(read(id, NodeField.PARENT));
   },
   get_parentElement: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    const parent = id === 0 ? 0 : parentOf(id);
+    const id = Platform.id(self);
+    const parent = id === 0 ? 0 : read(id, NodeField.PARENT);
     return parent !== 0 && isElementId(parent) ? wrap(parent) : null;
   },
   hasChildNodes: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id !== 0 && firstChildOf(id) !== 0;
+    const id = Platform.id(self);
+    return id !== 0 && read(id, NodeField.FIRST_CHILD) !== 0;
   },
   get_childNodes(R: Realm, self: Platform): object {
     const extra = NodeImpl.extra(self as NodeImpl);
-    return (extra.childNodes ??= idOfSelf(self) === 0 ? staticNodeList(R, []) : childNodesList(R, idOfSelf(self)));
+    return (extra.childNodes ??=
+      Platform.id(self) === 0 ? staticNodeList(R, []) : childNodesList(R, Platform.id(self)));
   },
   get_firstChild: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id === 0 ? null : wrap(firstChildOf(id));
+    const id = Platform.id(self);
+    return id === 0 ? null : wrap(read(id, NodeField.FIRST_CHILD));
   },
   get_lastChild: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id === 0 ? null : wrap(lastChildOf(id));
+    const id = Platform.id(self);
+    return id === 0 ? null : wrap(read(id, NodeField.LAST_CHILD));
   },
   get_previousSibling: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id === 0 ? null : wrap(previousSiblingOf(id));
+    const id = Platform.id(self);
+    return id === 0 ? null : wrap(read(id, NodeField.PREVIOUS_SIBLING));
   },
   get_nextSibling: (_: Realm, self: Platform) => {
-    const id = idOfSelf(self);
-    return id === 0 ? null : wrap(nextSiblingOf(id));
+    const id = Platform.id(self);
+    return id === 0 ? null : wrap(read(id, NodeField.NEXT_SIBLING));
   },
   get_nodeValue(_: Realm, self: Platform): string | null {
     const id = idOfSelf(self);

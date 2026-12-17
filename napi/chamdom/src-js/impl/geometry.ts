@@ -2,9 +2,9 @@ import { IFACE } from '../generated/ids';
 import { domException } from '../errors';
 import { NamespaceCode, NodeType, binding, elementLocalName, isConnected, namespaceOf } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { Platform, create } from '../platform';
+import { Platform, create, create1 } from '../platform';
 import { serializableInterfaces } from '../structured-clone';
-import { nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap';
+import { documentRealm, nodeId, ownerDocumentOf, peekWrapper, wrap } from '../wrap';
 import { blockingDialog } from './dialog';
 import { bodyOf, sameOriginDomain } from './document';
 import { getAttributeValue } from './element';
@@ -65,7 +65,7 @@ export const rect = (
   height: number,
   iface: number = IFACE.DOMRect,
 ): object => {
-  return create(R, iface, RectImpl, [{ x, y, width, height }]);
+  return create1(R, iface, RectImpl, { x, y, width, height });
 };
 
 const unrestricted = (value: unknown): number => (value === undefined ? 0 : Number(value));
@@ -122,14 +122,25 @@ export const viewOf = (document: number): Viewport | null => hooks.defaultView(d
 const viewport = (document: number): Viewport => viewOf(document) ?? NO_VIEWPORT;
 
 const metricsBuffer = new Float64Array(21);
+const boundingRectBuffer = new Float64Array(4);
+const ZERO_SHIFT = { x: 0, y: 0 };
 
-export const metrics = (id: number, pseudo?: string): Metrics | null => {
+const layoutDisabled = (id: number): boolean => documentRealm(ownerDocumentOf(id))?.layout === false;
+
+const readMetrics = (id: number, pseudo?: string): boolean => {
+  if (layoutDisabled(id)) {
+    return false;
+  }
   syncStates(id);
   loadImports(id);
-  const values = metricsBuffer;
-  if (!binding.layoutMetrics(id, values, pseudo)) {
+  return binding.layoutMetrics(id, metricsBuffer, pseudo);
+};
+
+export const metrics = (id: number, pseudo?: string): Metrics | null => {
+  if (!readMetrics(id, pseudo)) {
     return null;
   }
+  const values = metricsBuffer;
   return {
     x: values[0],
     y: values[1],
@@ -174,6 +185,9 @@ const scrollingElement = (document: number): number => {
 const isViewportElement = (id: number): boolean => id === scrollingElement(ownerDocumentOf(id));
 
 const clientRects = (id: number): number[] => {
+  if (layoutDisabled(id)) {
+    return [];
+  }
   syncStates(id);
   return binding.layoutClientRects(id);
 };
@@ -187,6 +201,12 @@ const storedScroll = (id: number): { top: number; left: number } | undefined => 
 };
 
 export const scrollShift = (id: number): { x: number; y: number } => {
+  if (scrolledElements.size === 0) {
+    const view = viewport(ownerDocumentOf(id));
+    if (view.scrollX === 0 && view.scrollY === 0) {
+      return ZERO_SHIFT;
+    }
+  }
   const shift = { x: 0, y: 0 };
   let fixed = false;
   for (
@@ -290,7 +310,23 @@ export const clientBox = (id: number, insetBorder = false): RectState | null => 
 };
 
 const getBoundingClientRect = (R: Realm, self: Platform): object => {
-  const box = clientBox(idOfSelf(self));
+  const id = idOfSelf(self);
+  if (layoutDisabled(id)) {
+    return rect(R, 0, 0, 0, 0);
+  }
+  syncStates(id);
+  loadImports(id);
+  if (binding.layoutBoundingRect(id, boundingRectBuffer)) {
+    const shift = scrollShift(id);
+    return rect(
+      R,
+      boundingRectBuffer[0] - shift.x,
+      boundingRectBuffer[1] - shift.y,
+      boundingRectBuffer[2],
+      boundingRectBuffer[3],
+    );
+  }
+  const box = svgRect(id);
   return box === null ? rect(R, 0, 0, 0, 0) : rect(R, box.x, box.y, box.width, box.height);
 };
 
@@ -1186,8 +1222,8 @@ const HTMLElement = {
   get_offsetParent: (_: Realm, self: Platform) => wrap(offsetParent(idOfSelf(self))),
   get_offsetTop: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 1),
   get_offsetLeft: (_: Realm, self: Platform) => offsetEdge(idOfSelf(self), 0),
-  get_offsetWidth: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.width ?? 0),
-  get_offsetHeight: (_: Realm, self: Platform) => Math.round(metrics(idOfSelf(self))?.height ?? 0),
+  get_offsetWidth: (_: Realm, self: Platform) => (readMetrics(idOfSelf(self)) ? Math.round(metricsBuffer[2]) : 0),
+  get_offsetHeight: (_: Realm, self: Platform) => (readMetrics(idOfSelf(self)) ? Math.round(metricsBuffer[3]) : 0),
 };
 
 const docId = (self: Platform): number => NodeImpl.id(self as NodeImpl);

@@ -7,7 +7,7 @@ import { getAttributeValue, getHTML } from './element';
 import { fire } from './events';
 import { hooks } from './hooks';
 import { setInnerMarkup } from './parsing';
-import { enableMutationLog, queueObserverMicrotask } from './observers';
+import { queueObserverMicrotask, syncMutationLog } from './observers';
 import { idOfSelf } from './node';
 import {
   bumpAttributeVersion,
@@ -172,9 +172,9 @@ const applyAssigned = (slot: number, slottables: number[]): void => {
 };
 
 const trackRoot = (root: number): void => {
-  enableMutationLog();
   shadowRoots.add(root);
   dirtyRoots.add(root);
+  syncMutationLog();
 };
 
 const markRoot = (root: number): void => {
@@ -226,6 +226,9 @@ export const refreshSlots = (): void => {
     dirtyRoots.delete(root);
     if (!isShadowRootId(root)) {
       shadowRoots.delete(root);
+      if (shadowRoots.size === 0) {
+        syncMutationLog();
+      }
       continue;
     }
     const slots: number[] = [];
@@ -371,7 +374,6 @@ const attachShadow = (R: Realm, self: Platform, init: Record<string, unknown>): 
   if (init.serializable === true) {
     flags |= 16;
   }
-  enableMutationLog();
   const root = check(R, binding.attachShadow(host, flags));
   if (root !== existing) {
     assignRegistry(root);
@@ -477,6 +479,9 @@ export const forgetShadowNodes = (ids: Uint32Array): void => {
     assignedSlots.delete(id);
     assignedNodes.delete(id);
     manualAssignments.delete(id);
+  }
+  if (shadowRoots.size === 0) {
+    syncMutationLog();
   }
   if (manualAssignments.size > 0) {
     const freed = new Set(ids);

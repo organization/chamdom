@@ -14,7 +14,7 @@ import {
   treeVersion,
 } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { Platform, create } from '../platform';
+import { Platform, create, create1 } from '../platform';
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, tie, wrap } from '../wrap';
 import { attrState, createAttr } from './attr';
 import { cachedList, createCollection } from './collections';
@@ -54,14 +54,30 @@ export const orderedSet = (value: string): string[] => {
   return tokens;
 };
 
-const hasOpenSteps = (id: number): boolean =>
-  namespaceOf(id) === NamespaceCode.HTML && (elementLocalName(id) === 'dialog' || elementLocalName(id) === 'details');
+const OLD_VALUE_ATTRIBUTES = new Set([
+  'open',
+  'name',
+  'src',
+  'srcset',
+  'sizes',
+  'crossorigin',
+  'referrerpolicy',
+  'href',
+]);
 
-const wantsOldValue = (id: number): boolean =>
-  hasObservers() ||
-  isCustom(id) ||
-  hasOpenSteps(id) ||
-  (namespaceOf(id) === NamespaceCode.HTML && (elementLocalName(id) === 'img' || elementLocalName(id) === 'track'));
+export const wantsOldValue = (id: number, localName?: string): boolean => {
+  if (hasObservers() || isCustom(id)) {
+    return true;
+  }
+  if (localName !== undefined && !OLD_VALUE_ATTRIBUTES.has(localName)) {
+    return false;
+  }
+  if (namespaceOf(id) !== NamespaceCode.HTML) {
+    return false;
+  }
+  const tag = elementLocalName(id);
+  return tag === 'dialog' || tag === 'details' || tag === 'img' || tag === 'track';
+};
 
 class AttributeCache {
   readonly #ids = new Uint32Array(4096);
@@ -132,6 +148,10 @@ export const getHTML = (id: number, options: GetHTMLOptions): string =>
 
 export const getAttributeValue = (id: number, localName: string): string | null => byLocalName.get(id, localName);
 
+export const setLocalAttributeCache = (id: number, localName: string, value: string | null): void => {
+  byLocalName.set(id, localName, value);
+};
+
 const nonces = new Map<number, string>();
 
 export const nonceAttribute = {
@@ -176,7 +196,7 @@ export const hideNonce = (id: number): void => {
   forEachDescendant(id, hideElementNonce);
 };
 
-const changed = (
+export const notifyAttributeChanged = (
   R: Realm,
   id: number,
   localName: string,
@@ -199,6 +219,8 @@ const changed = (
   hooks.attributeChanged(R, id, localName, namespace, oldValue, value);
 };
 
+const changed = notifyAttributeChanged;
+
 export const setAttributeValue = (
   R: Realm,
   id: number,
@@ -207,7 +229,9 @@ export const setAttributeValue = (
   prefix: string | null = null,
   namespace: string | null = null,
 ): void => {
-  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null;
+  const oldValue = wantsOldValue(id, namespace === null ? localName : undefined)
+    ? binding.getAttributeNs(id, namespace, localName)
+    : null;
   const qualifiedName = prefix === null ? localName : `${prefix}:${localName}`;
   check(R, binding.setAttributeNs(id, namespace, qualifiedName, value));
   if (namespace === null) {
@@ -224,7 +248,9 @@ const replaceAttribute = (
   prefix: string | null,
   namespace: string | null,
 ): void => {
-  const oldValue = wantsOldValue(id) ? binding.getAttributeNs(id, namespace, localName) : null;
+  const oldValue = wantsOldValue(id, namespace === null ? localName : undefined)
+    ? binding.getAttributeNs(id, namespace, localName)
+    : null;
   binding.replaceAttribute(id, namespace, prefix, localName, value);
   if (namespace === null) {
     byLocalName.set(id, localName, value);
@@ -254,9 +280,15 @@ class DOMTokenListImpl extends StateImpl<TokenListState> {}
 
 export const tokenList = (R: Realm, self: Platform, localName: string, supported?: readonly string[]): object => {
   const extra = NodeImpl.extra(self as NodeImpl);
+  if (localName === 'class') {
+    return (extra.classList ??= tie(
+      create1(R, IFACE.DOMTokenList, DOMTokenListImpl, { element: idOfSelf(self), localName, supported }),
+      self,
+    ));
+  }
   const key = `tokenList:${localName}`;
   return (extra[key] ??= tie(
-    create(R, IFACE.DOMTokenList, DOMTokenListImpl, [{ element: idOfSelf(self), localName, supported }]),
+    create1(R, IFACE.DOMTokenList, DOMTokenListImpl, { element: idOfSelf(self), localName, supported }),
     self,
   ));
 };
@@ -270,8 +302,11 @@ const validateToken = (R: Realm, token: string): void => {
   if (token === '') {
     throw domException(R, 'SyntaxError', 'The token must not be empty.');
   }
-  if (/[\t\n\f\r ]/.test(token)) {
-    throw domException(R, 'InvalidCharacterError', 'The token must not contain ASCII whitespace.');
+  for (let i = 0; i < token.length; i++) {
+    const code = token.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 12 || code === 13) {
+      throw domException(R, 'InvalidCharacterError', 'The token must not contain ASCII whitespace.');
+    }
   }
 };
 
@@ -288,9 +323,28 @@ export const DOMTokenList = {
     return tokensOf(tokenState(self))[index] ?? null;
   },
   contains: (_: Realm, self: Platform, token: string) => tokensOf(tokenState(self)).includes(token),
+  add1(R: Realm, self: Platform, token: string): void {
+    validateToken(R, token);
+    const state = tokenState(self);
+    if (state.localName === 'class' && !wantsOldValue(state.element, 'class')) {
+      if (binding.tokenListAdd(state.element, 'class', token)) {
+        changed(R, state.element, 'class', null, null, null);
+      }
+      return;
+    }
+    const set = tokensOf(state);
+    if (!set.includes(token)) {
+      set.push(token);
+    }
+    updateTokens(R, state, set);
+  },
   add(R: Realm, self: Platform, ...tokens: string[]): void {
-    for (const token of tokens) {
-      validateToken(R, token);
+    if (tokens.length === 1) {
+      DOMTokenList.add1(R, self, tokens[0]);
+      return;
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      validateToken(R, tokens[i]);
     }
     const state = tokenState(self);
     const set = tokensOf(state);
@@ -301,9 +355,28 @@ export const DOMTokenList = {
     }
     updateTokens(R, state, set);
   },
+  remove1(R: Realm, self: Platform, token: string): void {
+    validateToken(R, token);
+    const state = tokenState(self);
+    if (state.localName === 'class' && !wantsOldValue(state.element, 'class')) {
+      if (binding.tokenListRemove(state.element, 'class', token)) {
+        changed(R, state.element, 'class', null, null, null);
+      }
+      return;
+    }
+    updateTokens(
+      R,
+      state,
+      tokensOf(state).filter((item) => item !== token),
+    );
+  },
   remove(R: Realm, self: Platform, ...tokens: string[]): void {
-    for (const token of tokens) {
-      validateToken(R, token);
+    if (tokens.length === 1) {
+      DOMTokenList.remove1(R, self, tokens[0]);
+      return;
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      validateToken(R, tokens[i]);
     }
     const state = tokenState(self);
     updateTokens(
@@ -659,9 +732,10 @@ export const Element = {
     binding.getAttributeNs(idOfSelf(self), namespace === '' ? null : namespace, localName),
   setAttribute(R: Realm, self: Platform, qualifiedName: string, value: string): void {
     const id = idOfSelf(self);
-    if (!wantsOldValue(id) && !qualifiedName.includes(':')) {
+    const localName = hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName;
+    if (!qualifiedName.includes(':') && !wantsOldValue(id, localName)) {
       if (check(R, binding.setAttribute(id, qualifiedName, value)) === 0) {
-        changed(R, id, hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName, null, null, value);
+        changed(R, id, localName, null, null, value);
       } else {
         const existing = findByQualifiedName(id, qualifiedName)!;
         changed(R, id, existing.localName, existing.namespace, null, value);

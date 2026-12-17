@@ -1,9 +1,11 @@
+import type { EventTargetImpl } from '../../objects';
 import type { AbortSignalImpl } from '../../impl/events';
 import type { Listener } from '../common';
 import type { Realm } from '../realm';
 
 export interface PathEntry {
   invocationTarget: object;
+  targetImpl?: EventTargetImpl | null;
   inShadowTree: boolean;
   shadowAdjustedTarget: object | null;
   effectiveTarget: object | null;

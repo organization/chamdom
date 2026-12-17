@@ -739,6 +739,16 @@ pub fn remove_attribute_ns(element: u32, namespace: Option<String>, local_name: 
 }
 
 #[napi(catch_unwind)]
+pub fn token_list_add(element: u32, local_name: String, token: String) -> bool {
+    with(|tree| tree.token_list_add(node(element), &local_name, &token))
+}
+
+#[napi(catch_unwind)]
+pub fn token_list_remove(element: u32, local_name: String, token: String) -> bool {
+    with(|tree| tree.token_list_remove(node(element), &local_name, &token))
+}
+
+#[napi(catch_unwind)]
 pub fn toggle_attribute(element: u32, name: String, force: Option<bool>) -> i32 {
     with(|tree| {
         tree.toggle_attribute(node(element), &name, force)
@@ -1115,6 +1125,16 @@ pub fn style_set(
 }
 
 #[napi(catch_unwind)]
+pub fn set_inline_style(
+    element: u32,
+    name: String,
+    value: String,
+    important: bool,
+) -> Option<String> {
+    with(|tree| tree.set_inline_style(node(element), &name, &value, important))
+}
+
+#[napi(catch_unwind)]
 pub fn style_remove(context: u32, inline: u32, css: String, name: String) -> Option<Vec<String>> {
     with(|tree| {
         tree.style_remove(node(context), NodeId::new(inline), &css, &name)
@@ -1166,6 +1186,23 @@ pub fn layout_metrics(
                     .map(|&flag| if flag { 1.0 } else { 0.0 }),
             );
         for (slot, value) in out.iter_mut().zip(values) {
+            *slot = value;
+        }
+        true
+    });
+    write_back(env, &mut buffer)?;
+    Ok(found)
+}
+
+#[napi(catch_unwind)]
+pub fn layout_bounding_rect(env: &Env, element: u32, mut buffer: Float64Array) -> Result<bool> {
+    // SAFETY: JS is blocked on this synchronous call, so nothing else touches the buffer.
+    let out = unsafe { buffer.as_mut() };
+    let found = with(|tree| {
+        let Some(rect) = tree.layout_bounding_rect(node(element)) else {
+            return false;
+        };
+        for (slot, value) in out.iter_mut().zip(rect) {
             *slot = value;
         }
         true

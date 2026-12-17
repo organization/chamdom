@@ -4,7 +4,7 @@ import { StateImpl } from '../objects';
 import { type Platform, create } from '../platform';
 import { nodeId, retain, tie, wrap } from '../wrap';
 import { callUserObject, fromInactiveWindow } from './events';
-import { enableMutationLog, registerIterator } from './observers';
+import { registerIterator } from './observers';
 import {
   firstChildOf,
   isInclusiveAncestor,
@@ -61,7 +61,6 @@ const filterNode = (state: TraversalState, node: number): number => {
 };
 
 export const createNodeIterator = (R: Realm, root: object, whatToShow: number, filter: object | null): object => {
-  enableMutationLog();
   const id = nodeId(root);
   const iterator = tie(
     create(R, IFACE.NodeIterator, NodeIteratorImpl, [

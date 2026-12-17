@@ -4,12 +4,11 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 
 import source, { hash } from './generated/interfaces';
-import { END, PARENT } from './generated/ids';
+import { END } from './generated/ids';
 import { H } from './host';
 import { implementations } from './impl';
 import { contextOptions, scriptOptions } from './modules';
-import { proxyRealms, realmsByPrototype } from './platform';
-import { nullRecord } from './schemas';
+import { noteIsolatedRealm, proxyRealms, realmsByPrototype } from './platform';
 import type { Factory, Realm } from './types/realm';
 
 const INTRINSICS = [
@@ -46,6 +45,8 @@ const INTRINSICS = [
 ] as const;
 
 let script: vm.Script | undefined;
+let sharedFactory: Factory | undefined;
+let sharedIntrinsics: Realm['intrinsics'] | undefined;
 let cacheFile: string | undefined;
 let cacheWritten = false;
 
@@ -97,6 +98,8 @@ const writeCache = (): void => {
   }
 };
 
+const evalThis = (code: string): unknown => vm.runInThisContext(code);
+
 export const createRealm = (isolated: boolean): Realm => {
   const context = isolated
     ? vm.createContext(
@@ -104,14 +107,31 @@ export const createRealm = (isolated: boolean): Realm => {
         contextOptions(() => realm),
       )
     : undefined;
-  const factory = (context === undefined ? compiled().runInThisContext() : compiled().runInContext(context)) as Factory;
-  const global = (context === undefined ? globalThis : vm.runInContext('globalThis', context)) as typeof globalThis;
-  const intrinsics = Object.fromEntries(INTRINSICS.map((name) => [name, global[name]])) as Realm['intrinsics'];
+  if (context !== undefined) {
+    noteIsolatedRealm();
+  }
+  const factory =
+    context === undefined
+      ? (sharedFactory ??= compiled().runInThisContext() as Factory)
+      : (compiled().runInContext(context) as Factory);
+  const intrinsics =
+    context === undefined
+      ? (sharedIntrinsics ??= Object.fromEntries(
+          INTRINSICS.map((name) => [name, globalThis[name]]),
+        ) as Realm['intrinsics'])
+      : (Object.fromEntries(
+          INTRINSICS.map((name) => [name, (vm.runInContext('globalThis', context) as typeof globalThis)[name]]),
+        ) as Realm['intrinsics']);
+  const global = context === undefined ? globalThis : (vm.runInContext('globalThis', context) as typeof globalThis);
   const realm: Realm = {
     classes: [],
     exposed: {},
+    lazyExposed: {},
+    ensureClass: (iface) => realm.classes[iface],
+    materializeAll: () => {},
     unforgeable: {},
     unforgeableDescriptors: {},
+    unforgeableEntries: {},
     legacy: {},
     globalDescriptors: undefined,
     global: (context ?? {}) as Record<PropertyKey, unknown>,
@@ -135,6 +155,8 @@ export const createRealm = (isolated: boolean): Realm => {
     allowFileUrls: undefined,
     storageQuota: 5_000_000,
     visual: true,
+    layout: true,
+    styleAccessorsInstalled: false,
     cookies: undefined,
     onError: undefined,
     onCSSError: undefined,
@@ -142,9 +164,7 @@ export const createRealm = (isolated: boolean): Realm => {
     urlOnlyNavigation: false,
     fonts: undefined,
     evaluate:
-      context === undefined
-        ? (code): unknown => vm.runInThisContext(code)
-        : (code): unknown => vm.runInContext(code, context, scriptOptions(realm)),
+      context === undefined ? evalThis : (code): unknown => vm.runInContext(code, context, scriptOptions(realm)),
     intrinsics,
   };
   const R = realm;
@@ -161,24 +181,11 @@ export const createRealm = (isolated: boolean): Realm => {
     });
   }
   factory(implementations, H, R);
+  if (context !== undefined) {
+    R.materializeAll();
+  }
   if (!cacheWritten) {
     writeCache();
-  }
-  for (let iface = 0; iface < END.length; iface++) {
-    const own = R.unforgeable[iface];
-    const inherited = PARENT[iface] === -1 ? undefined : R.unforgeable[PARENT[iface]];
-    if (inherited !== undefined && iface > PARENT[iface]) {
-      R.unforgeable[iface] =
-        own === undefined
-          ? inherited
-          : Object.defineProperties(nullRecord(), {
-              ...Object.getOwnPropertyDescriptors(inherited),
-              ...Object.getOwnPropertyDescriptors(own),
-            });
-    }
-  }
-  for (const [iface, unforgeable] of Object.entries(R.unforgeable)) {
-    R.unforgeableDescriptors[Number(iface)] = Object.getOwnPropertyDescriptors(unforgeable);
   }
   return R;
 };

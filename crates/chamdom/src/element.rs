@@ -154,6 +154,21 @@ impl ElementRecord {
             .map(split_classes)
             .unwrap_or_default();
     }
+
+    pub(crate) fn refresh_selector_for(&mut self, namespace: &Namespace, local: &LocalName) {
+        if *namespace != ns!() {
+            return;
+        }
+        if *local == local_name!("id") {
+            let id = self.attribute(&ns!(), &local_name!("id"));
+            self.id = id.filter(|id| !id.is_empty()).map(Atom::from);
+        } else if *local == local_name!("class") {
+            self.classes = self
+                .attribute(&ns!(), &local_name!("class"))
+                .map(split_classes)
+                .unwrap_or_default();
+        }
+    }
 }
 
 fn split_classes(classes: &str) -> Vec<Atom> {

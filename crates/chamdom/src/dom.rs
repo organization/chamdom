@@ -482,16 +482,14 @@ impl Tree {
         if self.store.log.is_some() {
             let index = to_u32(self.index(node));
             let link = |node: Option<NodeId>| node.map_or(0, NodeId::get);
-            if let Some(log) = &mut self.store.log {
-                log.extend([
-                    LOG_MOVE_REMOVE,
-                    node.get(),
-                    old_parent.get(),
-                    index,
-                    link(old_previous),
-                    link(old_next),
-                ]);
-            }
+            self.store.push_log(&[
+                LOG_MOVE_REMOVE,
+                node.get(),
+                old_parent.get(),
+                index,
+                link(old_previous),
+                link(old_next),
+            ]);
         }
         self.unlink(node, old_parent);
         self.store.bump_base_version();
@@ -527,9 +525,7 @@ impl Tree {
                 self.store.bump_meta_version(parent);
             }
         }
-        if let Some(log) = &mut self.store.log {
-            log.extend([LOG_MOVED, node.get()]);
-        }
+        self.store.push_log(&[LOG_MOVED, node.get()]);
         self.log_record(old_parent, &[], &[node], old_previous, old_next);
         self.log_record(parent, &[node], &[], previous, child);
         Ok(())
@@ -707,9 +703,7 @@ impl Tree {
             self.store.bump_owners_version(parent);
         }
         self.inserted_node(tracked, node, parent);
-        if let Some(log) = &mut self.store.log {
-            log.extend([LOG_INSERTED, node.get()]);
-        }
+        self.store.push_log(&[LOG_INSERTED, node.get()]);
     }
 
     fn remove_node(&mut self, node: NodeId, suppress: bool) {
@@ -721,16 +715,14 @@ impl Tree {
         if self.store.log.is_some() {
             let index = to_u32(self.index(node));
             let link = |node: Option<NodeId>| node.map_or(0, NodeId::get);
-            if let Some(log) = &mut self.store.log {
-                log.extend([
-                    LOG_REMOVE,
-                    node.get(),
-                    parent.get(),
-                    index,
-                    link(previous),
-                    link(next),
-                ]);
-            }
+            self.store.push_log(&[
+                LOG_REMOVE,
+                node.get(),
+                parent.get(),
+                index,
+                link(previous),
+                link(next),
+            ]);
         }
         let tracked = self.will_remove_node(node, parent);
         self.unlink(node, parent);
@@ -752,9 +744,8 @@ impl Tree {
     fn log_range_insert(&mut self, parent: NodeId, child: NodeId, count: usize) {
         if self.store.log.is_some() {
             let index = to_u32(self.index(child));
-            if let Some(log) = &mut self.store.log {
-                log.extend([LOG_RANGE_INSERT, parent.get(), index, to_u32(count)]);
-            }
+            self.store
+                .push_log(&[LOG_RANGE_INSERT, parent.get(), index, to_u32(count)]);
         }
     }
 
@@ -777,11 +768,13 @@ impl Tree {
             ]);
             log.extend(added.iter().map(|node| node.get()));
             log.extend(removed.iter().map(|node| node.get()));
+            self.store.sync_log_len();
         }
     }
 
     pub fn set_mutation_log(&mut self, enabled: bool) {
         self.store.log = enabled.then(|| self.store.log.take().unwrap_or_default());
+        self.store.sync_log_len();
     }
 
     pub fn drain_mutation_log(&mut self, buffer: &mut [u32]) -> usize {
@@ -792,16 +785,20 @@ impl Tree {
         if length <= buffer.len() {
             buffer[..length].copy_from_slice(log);
             log.clear();
+            self.store.sync_log_len();
         }
         length
     }
 
     pub(crate) fn suspend_mutation_log(&mut self) -> Option<Vec<u32>> {
-        self.store.log.take()
+        let log = self.store.log.take();
+        self.store.sync_log_len();
+        log
     }
 
     pub(crate) fn resume_mutation_log(&mut self, log: Option<Vec<u32>>) {
         self.store.log = log;
+        self.store.sync_log_len();
     }
 
     fn set_connected(&mut self, node: NodeId, connected: bool) {
@@ -916,9 +913,8 @@ impl Tree {
                 ensure_sufficient_stack(|| self.adopt(contents, owner));
             }
         }
-        if let Some(log) = &mut self.store.log {
-            log.extend([LOG_ADOPTED, node.get(), old_document.get()]);
-        }
+        self.store
+            .push_log(&[LOG_ADOPTED, node.get(), old_document.get()]);
     }
 
     fn collect_unreachable(&mut self, root: NodeId, batch: &mut Vec<NodeId>) {
@@ -1025,32 +1021,39 @@ impl Tree {
         } else {
             qualified_name
         };
-        let name = self
+        let existing = self
             .attributes(element)
             .iter()
-            .find(|attribute| attribute.has_qualified_name(qualified_name))
-            .map_or_else(
-                || QualName::new(None, ns!(), LocalName::from(qualified_name)),
-                |attribute| attribute.name.clone(),
-            );
-        let tracked = self.will_change_attribute(element, &name.ns, &name.local);
-        let record = self.store.element_mut(element);
-        let plain = if let Some(attribute) = record
-            .attributes
-            .iter_mut()
-            .find(|attribute| attribute.has_qualified_name(qualified_name))
-        {
-            value.clone_into(&mut attribute.value);
-            attribute.name.ns == ns!() && attribute.name.prefix.is_none()
-        } else {
-            record.attributes.push(Attribute {
-                name: QualName::new(None, ns!(), LocalName::from(qualified_name)),
-                value: value.to_owned(),
+            .enumerate()
+            .find(|(_, attribute)| attribute.has_qualified_name(qualified_name))
+            .map(|(index, attribute)| {
+                (
+                    index,
+                    attribute.name.ns.clone(),
+                    attribute.name.local.clone(),
+                )
             });
-            true
+        let (ns, local, plain) = if let Some((index, ns, local)) = existing {
+            let tracked = self.will_change_attribute(element, &ns, &local);
+            let record = self.store.element_mut(element);
+            let attribute = &mut record.attributes[index];
+            value.clone_into(&mut attribute.value);
+            let plain = attribute.name.ns == ns!() && attribute.name.prefix.is_none();
+            record.refresh_selector_for(&ns, &local);
+            self.store.attribute_changed_for(element, &ns, &local);
+            self.style_changed(tracked);
+            return Ok(plain);
+        } else {
+            (ns!(), LocalName::from(qualified_name), true)
         };
-        record.refresh_selectors();
-        self.store.attribute_changed(element);
+        let tracked = self.will_change_attribute(element, &ns, &local);
+        let record = self.store.element_mut(element);
+        record.attributes.push(Attribute {
+            name: QualName::new(None, ns.clone(), local.clone()),
+            value: value.to_owned(),
+        });
+        record.refresh_selector_for(&ns, &local);
+        self.store.attribute_changed_for(element, &ns, &local);
         self.style_changed(tracked);
         Ok(plain)
     }
@@ -1073,14 +1076,102 @@ impl Tree {
         {
             Some(attribute) => value.clone_into(&mut attribute.value),
             None => record.attributes.push(Attribute {
-                name: QualName::new(prefix, namespace, local),
+                name: QualName::new(prefix, namespace.clone(), local.clone()),
                 value: value.to_owned(),
             }),
         }
-        record.refresh_selectors();
-        self.store.attribute_changed(element);
+        record.refresh_selector_for(&namespace, &local);
+        self.store
+            .attribute_changed_for(element, &namespace, &local);
         self.style_changed(tracked);
         Ok(())
+    }
+
+    pub fn token_list_add(&mut self, element: NodeId, local_name: &str, token: &str) -> bool {
+        if self.element(element).is_none() {
+            return false;
+        }
+        let local = if local_name == "class" {
+            local_name!("class")
+        } else {
+            LocalName::from(local_name)
+        };
+        let ns = ns!();
+        let tracked = self.will_change_attribute(element, &ns, &local);
+        let record = self.store.element_mut(element);
+        if let Some(attribute) = record
+            .attributes
+            .iter_mut()
+            .find(|attribute| attribute.name.ns == ns && attribute.name.local == local)
+        {
+            if attribute.value.is_empty() {
+                token.clone_into(&mut attribute.value);
+            } else if !attribute
+                .value
+                .as_bytes()
+                .iter()
+                .any(|&b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+            {
+                if attribute.value != token {
+                    attribute.value.push(' ');
+                    attribute.value.push_str(token);
+                }
+            } else {
+                let mut seen = Vec::new();
+                for part in attribute.value.split(['\t', '\n', '\x0c', '\r', ' ']) {
+                    if !part.is_empty() && !seen.contains(&part) {
+                        seen.push(part);
+                    }
+                }
+                if !seen.contains(&token) {
+                    seen.push(token);
+                }
+                attribute.value = seen.join(" ");
+            }
+        } else {
+            record.attributes.push(Attribute {
+                name: QualName::new(None, ns.clone(), local.clone()),
+                value: token.to_owned(),
+            });
+        }
+        record.refresh_selector_for(&ns, &local);
+        self.store.attribute_changed_for(element, &ns, &local);
+        self.style_changed(tracked);
+        true
+    }
+
+    pub fn token_list_remove(&mut self, element: NodeId, local_name: &str, token: &str) -> bool {
+        let local = if local_name == "class" {
+            local_name!("class")
+        } else {
+            LocalName::from(local_name)
+        };
+        let ns = ns!();
+        let Some(index) = self
+            .attributes(element)
+            .iter()
+            .position(|attribute| attribute.name.ns == ns && attribute.name.local == local)
+        else {
+            return false;
+        };
+        let tracked = self.will_change_attribute(element, &ns, &local);
+        let record = self.store.element_mut(element);
+        let attribute = &mut record.attributes[index];
+        if attribute.value == token {
+            attribute.value.clear();
+        } else {
+            let mut seen = Vec::new();
+            for part in attribute.value.split(['\t', '\n', '\x0c', '\r', ' ']) {
+                if !part.is_empty() && part != token && !seen.contains(&part) {
+                    seen.push(part);
+                }
+            }
+            attribute.value = seen.join(" ");
+        }
+        record.refresh_selector_for(&ns, &local);
+        self.store.attribute_changed_for(element, &ns, &local);
+        self.style_changed(tracked);
+        true
     }
 
     pub fn replace_attribute(
@@ -1097,6 +1188,8 @@ impl Tree {
             LocalName::from(local),
         );
         let tracked = self.will_change_attribute(element, &name.ns, &name.local);
+        let ns = name.ns.clone();
+        let local = name.local.clone();
         let record = self.store.element_mut(element);
         match record
             .attributes
@@ -1112,8 +1205,8 @@ impl Tree {
                 value: value.to_owned(),
             }),
         }
-        record.refresh_selectors();
-        self.store.attribute_changed(element);
+        record.refresh_selector_for(&ns, &local);
+        self.store.attribute_changed_for(element, &ns, &local);
         self.style_changed(tracked);
     }
 
@@ -1123,26 +1216,26 @@ impl Tree {
         } else {
             std::borrow::Cow::Borrowed(qualified_name)
         };
-        let Some(name) = self
+        let Some((index, ns, local)) = self
             .attributes(element)
             .iter()
-            .find(|attribute| attribute.has_qualified_name(&qualified_name))
-            .map(|attribute| attribute.name.clone())
+            .enumerate()
+            .find(|(_, attribute)| attribute.has_qualified_name(&qualified_name))
+            .map(|(index, attribute)| {
+                (
+                    index,
+                    attribute.name.ns.clone(),
+                    attribute.name.local.clone(),
+                )
+            })
         else {
             return false;
         };
-        let tracked = self.will_change_attribute(element, &name.ns, &name.local);
+        let tracked = self.will_change_attribute(element, &ns, &local);
         let record = self.store.element_mut(element);
-        let Some(index) = record
-            .attributes
-            .iter()
-            .position(|attribute| attribute.has_qualified_name(&qualified_name))
-        else {
-            return false;
-        };
         record.attributes.remove(index);
-        record.refresh_selectors();
-        self.store.attribute_changed(element);
+        record.refresh_selector_for(&ns, &local);
+        self.store.attribute_changed_for(element, &ns, &local);
         self.style_changed(tracked);
         true
     }
@@ -1155,25 +1248,19 @@ impl Tree {
     ) -> bool {
         let namespace = Namespace::from(namespace.unwrap_or_default());
         let local = LocalName::from(local);
-        if !self
+        let Some(index) = self
             .attributes(element)
-            .iter()
-            .any(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
-        {
-            return false;
-        }
-        let tracked = self.will_change_attribute(element, &namespace, &local);
-        let record = self.store.element_mut(element);
-        let Some(index) = record
-            .attributes
             .iter()
             .position(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
         else {
             return false;
         };
+        let tracked = self.will_change_attribute(element, &namespace, &local);
+        let record = self.store.element_mut(element);
         record.attributes.remove(index);
-        record.refresh_selectors();
-        self.store.attribute_changed(element);
+        record.refresh_selector_for(&namespace, &local);
+        self.store
+            .attribute_changed_for(element, &namespace, &local);
         self.style_changed(tracked);
         true
     }

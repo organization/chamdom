@@ -662,7 +662,7 @@ export const loadVisibleImages = (R: Realm): void => {
   }
 };
 
-const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height']);
+export const SOURCE_ATTRIBUTES = new Set(['srcset', 'sizes', 'media', 'type', 'width', 'height']);
 
 const REFERRER_POLICIES = new Set([
   'no-referrer',

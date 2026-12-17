@@ -284,6 +284,8 @@ function $dictionaryBase(value, context) {
   }
 }
 
+const $MISS = Symbol('miss');
+
 function $isArrayIndex(key) {
   if (typeof key !== 'string' || key.length === 0) {
     return false;
@@ -337,6 +339,62 @@ function $legacyHandler(spec) {
     }
     return Reflect.getOwnPropertyDescriptor(target, key);
   };
+  const indexedGet =
+    spec.names === undefined
+      ? (target, key, receiver) => {
+          if (typeof key === 'string' && key.length > 0) {
+            if (
+              key === 'length' &&
+              spec.fastLength !== undefined &&
+              receiver === H.proxyOf(target) &&
+              !$hasOwn(target, 'length') &&
+              $getPrototypeOf(target) === spec.proto
+            ) {
+              return spec.fastLength(target);
+            }
+            const first = key.charCodeAt(0);
+            if (first >= 48 && first <= 57) {
+              const position = Number(key);
+              if (position >>> 0 === position && position !== 4294967295 && `${position}` === key) {
+                if (spec.at !== undefined) {
+                  const value = spec.at(target, position, $MISS);
+                  if (value !== $MISS) {
+                    return value;
+                  }
+                } else if (position < spec.length(target)) {
+                  return spec.item(target, position);
+                }
+                const proto = $getPrototypeOf(target);
+                return proto === null ? undefined : Reflect.get(proto, key, receiver);
+              }
+            }
+            if (
+              spec.fastGet !== undefined &&
+              receiver === H.proxyOf(target) &&
+              !$hasOwn(target, key) &&
+              $getPrototypeOf(target) === spec.proto
+            ) {
+              const value = spec.fastGet(target, key, $MISS);
+              if (value !== $MISS) {
+                return value;
+              }
+            }
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      : undefined;
+  const namedGet =
+    spec.names !== undefined && spec.length === undefined && !spec.overrideBuiltins
+      ? (target, key, receiver) => {
+          if (key in target) {
+            return Reflect.get(target, key, receiver);
+          }
+          if (typeof key === 'string' && spec.names(target).includes(key)) {
+            return spec.named(target, key);
+          }
+          return undefined;
+        }
+      : undefined;
   return {
     getOwnPropertyDescriptor(target, key) {
       return own(target, key, false);
@@ -344,32 +402,59 @@ function $legacyHandler(spec) {
     has(target, key) {
       return own(target, key, false) !== undefined || Reflect.has($getPrototypeOf(target) ?? {}, key);
     },
-    get(target, key, receiver) {
-      const index = $isArrayIndex(key);
-      if (index && spec.length !== undefined) {
-        const position = Number(key);
-        if (position < spec.length(target)) {
-          return spec.item(target, position);
+    get:
+      indexedGet ??
+      namedGet ??
+      ((target, key, receiver) => {
+        const index = $isArrayIndex(key);
+        if (index && spec.length !== undefined) {
+          const position = Number(key);
+          if (spec.at !== undefined) {
+            const value = spec.at(target, position, $MISS);
+            if (value !== $MISS) {
+              return value;
+            }
+          } else if (position < spec.length(target)) {
+            return spec.item(target, position);
+          }
+          if (spec.namedOnly !== true) {
+            const proto = $getPrototypeOf(target);
+            return proto === null ? undefined : Reflect.get(proto, key, receiver);
+          }
         }
-        if (spec.namedOnly !== true) {
+        if (spec.names === undefined && !index) {
+          return Reflect.get(target, key, receiver);
+        }
+        const descriptor = own(target, key, false);
+        if (descriptor === undefined) {
           const proto = $getPrototypeOf(target);
           return proto === null ? undefined : Reflect.get(proto, key, receiver);
         }
-      }
-      if (spec.names === undefined && !index) {
-        return Reflect.get(target, key, receiver);
-      }
-      const descriptor = own(target, key, false);
-      if (descriptor === undefined) {
-        const proto = $getPrototypeOf(target);
-        return proto === null ? undefined : Reflect.get(proto, key, receiver);
-      }
-      if ($hasOwn(descriptor, 'value')) {
-        return descriptor.value;
-      }
-      return descriptor.get === undefined ? undefined : $apply(descriptor.get, receiver, []);
-    },
+        if ($hasOwn(descriptor, 'value')) {
+          return descriptor.value;
+        }
+        return descriptor.get === undefined ? undefined : $apply(descriptor.get, receiver, []);
+      }),
     set(target, key, value, receiver) {
+      if (
+        spec.setItem === undefined &&
+        spec.setNamed === undefined &&
+        spec.names === undefined &&
+        typeof key === 'string'
+      ) {
+        if (
+          spec.fastSet !== undefined &&
+          receiver === H.proxyOf(target) &&
+          !$hasOwn(target, key) &&
+          $getPrototypeOf(target) === spec.proto &&
+          spec.fastSet(target, key, value)
+        ) {
+          return true;
+        }
+        if (!(spec.length !== undefined && $isArrayIndex(key))) {
+          return Reflect.set(target, key, value, receiver);
+        }
+      }
       if (receiver === H.proxyOf(target)) {
         if (spec.setItem !== undefined && $isArrayIndex(key)) {
           spec.setItem(target, Number(key), value);

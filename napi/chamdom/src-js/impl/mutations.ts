@@ -1,7 +1,7 @@
 import { check, domException } from '../errors';
-import { binding, elementLocalName, isConnected, isHTMLElement } from '../native';
+import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, isConnected, localNameOf, read } from '../native';
 import type { Platform } from '../platform';
-import { noteRemoval, ownerDocumentOf, regroup } from '../wrap';
+import { hasDetached, noteRemoval, ownerDocumentOf, regroup } from '../wrap';
 import { attrState } from './attr';
 import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements';
 import { hooks } from './hooks';
@@ -12,8 +12,15 @@ import type { SanitizerConfig } from '../types/dom';
 import type { Realm } from '../types/realm';
 
 const watchMedia = (parent: number): void => {
-  if (isHTMLElement(parent) && (elementLocalName(parent) === 'audio' || elementLocalName(parent) === 'video')) {
-    enableMutationLog();
+  const kind = read(parent, NodeField.KIND);
+  if (
+    (kind & NodeFlag.TYPE_MASK) === NodeType.ELEMENT &&
+    (kind & NodeFlag.NAMESPACE_MASK) >>> NodeFlag.NAMESPACE_SHIFT === NamespaceCode.HTML
+  ) {
+    const name = localNameOf(read(parent, NodeField.NAME));
+    if (name === 'audio' || name === 'video') {
+      enableMutationLog();
+    }
   }
 };
 
@@ -36,16 +43,24 @@ export const forgetInstructionAttributes = (ids: Iterable<number>): void => {
 export const mutations = {
   preInsert(R: Realm, node: number, parent: number, child: number): void {
     watchMedia(parent);
-    noteRemoval(parentOf(node));
+    if (hasDetached()) {
+      noteRemoval(parentOf(node));
+    }
     check(R, binding.insertBefore(parent, node, child));
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   append(R: Realm, node: number, parent: number): void {
     watchMedia(parent);
-    noteRemoval(parentOf(node));
+    if (hasDetached()) {
+      noteRemoval(parentOf(node));
+    }
     check(R, binding.insertBefore(parent, node, 0));
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   ensurePreInsertValidity(R: Realm, node: number, parent: number, child: number): void {
@@ -55,23 +70,35 @@ export const mutations = {
     check(R, binding.ensureReplaceAllValidity(node, parent));
   },
   replaceAll(R: Realm, node: number, parent: number): void {
-    noteRemoval(parent, node === 0 ? 0 : parentOf(node));
+    if (hasDetached()) {
+      noteRemoval(parent, node === 0 ? 0 : parentOf(node));
+    }
     binding.replaceAll(parent, node);
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   replaceChecked(R: Realm, node: number, parent: number, child: number): void {
     watchMedia(parent);
-    noteRemoval(parent, parentOf(node));
+    if (hasDetached()) {
+      noteRemoval(parent, parentOf(node));
+    }
     check(R, binding.replaceChild(parent, node, child));
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   replace(R: Realm, child: number, node: number, parent: number): void {
     watchMedia(parent);
-    noteRemoval(parent, parentOf(node));
+    if (hasDetached()) {
+      noteRemoval(parent, parentOf(node));
+    }
     check(R, binding.replaceChild(parent, node, child));
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   move(R: Realm, node: number, parent: number, child: number): void {
@@ -80,19 +107,25 @@ export const mutations = {
     }
     watchMedia(parent);
     check(R, binding.moveBefore(parent, node, child));
-    regroup(node, parent);
+    if (hasDetached()) {
+      regroup(node, parent);
+    }
     after(R, parent);
   },
   remove(R: Realm, id: number): void {
     const parent = parentOf(id);
     if (parent !== 0) {
-      noteRemoval(parent);
+      if (hasDetached()) {
+        noteRemoval(parent);
+      }
       check(R, binding.removeChild(parent, id));
       after(R, parent);
     }
   },
   replaceAllWithText(R: Realm, id: number, text: string): void {
-    noteRemoval(id);
+    if (hasDetached()) {
+      noteRemoval(id);
+    }
     binding.setTextContent(id, text);
     after(R, id);
   },
@@ -100,7 +133,9 @@ export const mutations = {
     const registry = fragmentRegistry(id);
     watchMedia(id);
     const contents = binding.templateContents(id);
-    noteRemoval(id, contents);
+    if (hasDetached()) {
+      noteRemoval(id, contents);
+    }
     noteMarkup(html);
     if (fragment === 0) {
       binding.setInnerHtml(id, html);
@@ -129,7 +164,9 @@ export const mutations = {
     return fragment;
   },
   adopt(R: Realm, id: number, document: number): void {
-    noteRemoval(parentOf(id));
+    if (hasDetached()) {
+      noteRemoval(parentOf(id));
+    }
     binding.adopt(id, document);
     after(R);
   },
@@ -182,7 +219,9 @@ export const mutations = {
     const parent = parentOf(id);
     if (parent !== 0) {
       check(R, binding.insertBefore(parent, created, nextSiblingOf(id)));
-      regroup(created, parent);
+      if (hasDetached()) {
+        regroup(created, parent);
+      }
       after(R, parent);
       const index = indexOf(id);
       for (const range of liveRanges(id)) {

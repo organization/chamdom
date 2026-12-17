@@ -1,13 +1,20 @@
 import { CSS_PROPERTIES } from '../generated/css';
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException } from '../errors';
-import { attributeVersion, binding, elementLocalName, treeVersion } from '../native';
+import { NodeField, NodeFlag, attributeVersion, binding, elementLocalName, read, treeVersion } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { Platform, create } from '../platform';
+import { Platform, create, create1 } from '../platform';
 import { resourceBody, resourceHeader } from '../redirects';
 import { documentRealm, nodeId, ownerDocumentOf, tie } from '../wrap';
-import { getAttributeValue, setAttributeValue } from './element';
-import { cePop, cePush } from './custom-elements';
+import { hooks } from './hooks';
+import {
+  getAttributeValue,
+  notifyAttributeChanged,
+  setAttributeValue,
+  setLocalAttributeCache,
+  wantsOldValue,
+} from './element';
+import { cePop, cePush, hasCustomElements } from './custom-elements';
 import { asciiLowercase, idOfSelf } from './node';
 import { syncStates } from './states';
 import { inTopLayer } from './top-layer';
@@ -83,9 +90,13 @@ const commit = (R: Realm, state: StyleState, text: string): void => {
   }
 };
 
+const ensureComputed = (state: StyleState): ComputedValues | null =>
+  (state.computed ??= state.computedId === undefined ? null : new ComputedValues(state.computedId, undefined));
+
 const getValue = (state: StyleState, property: string): string => {
-  if (state.computed !== null) {
-    return state.computed.get(canonical(property)) ?? '';
+  const computed = ensureComputed(state);
+  if (computed !== null) {
+    return computed.get(canonical(property)) ?? '';
   }
   const rule = fontFace(state);
   if (rule !== null) {
@@ -121,6 +132,15 @@ const setValue = (R: Realm, state: StyleState, property: string, value: string, 
     binding.setRuleProperty(state.rule.sheet, state.rule.key, propertyName(property), value, priority !== '');
     return;
   }
+  if (state.element !== 0 && !wantsOldValue(state.element, 'style')) {
+    const next = binding.setInlineStyle(state.element, propertyName(property), value, priority !== '');
+    if (next !== null) {
+      state.serialized = { source: next, text: next };
+      setLocalAttributeCache(state.element, 'style', next);
+      notifyAttributeChanged(R, state.element, 'style', null, null, next);
+    }
+    return;
+  }
   const next = binding.styleSet(
     state.context,
     inlineOf(state),
@@ -153,7 +173,7 @@ const styleState = (self: Platform): StyleState => StateImpl.state(self as CSSSt
 export const CSSStyleDeclaration = {
   get_cssText(_: Realm, self: Platform): string {
     const state = styleState(self);
-    if (state.computed !== null) {
+    if (state.computedId !== undefined || state.computed !== null) {
       return '';
     }
     const source = sourceOf(state);
@@ -172,19 +192,58 @@ export const CSSStyleDeclaration = {
   },
   get_length(_: Realm, self: Platform): number {
     const state = styleState(self);
-    return state.computed !== null ? state.computed.size : namesOf(state).length;
+    const computed = ensureComputed(state);
+    return computed !== null ? computed.size : namesOf(state).length;
   },
   item(_: Realm, self: Platform, index: number): string {
     const state = styleState(self);
-    return (state.computed !== null ? state.computed.keys() : namesOf(state))[index] ?? '';
+    const computed = ensureComputed(state);
+    return (computed !== null ? computed.keys() : namesOf(state))[index] ?? '';
   },
   indexedGetter(R: Realm, self: Platform, index: number): string {
     return CSSStyleDeclaration.item(R, self, index);
   },
+  fastGet(_: Realm, self: Platform, key: string, miss: symbol): unknown {
+    const state = styleState(self);
+    if (state.computedId !== undefined) {
+      const canon = simpleCssMap.get(key);
+      if (canon !== undefined) {
+        return getSimpleComputed(state.computedId, canon);
+      }
+    }
+    return miss;
+  },
+  fastSet(R: Realm, self: Platform, key: string, value: unknown): boolean {
+    const prop = allCssMap.get(key);
+    if (prop === undefined) {
+      return false;
+    }
+    let text: string;
+    if (typeof value === 'string') {
+      text = value;
+    } else {
+      try {
+        text = value === null ? '' : `${value as string}`;
+      } catch (error) {
+        throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error;
+      }
+    }
+    if (hasCustomElements()) {
+      cePush();
+      try {
+        setValue(R, styleState(self), prop, text, '');
+      } finally {
+        cePop();
+      }
+    } else {
+      setValue(R, styleState(self), prop, text, '');
+    }
+    return true;
+  },
   getPropertyValue: (_: Realm, self: Platform, property: string) => getValue(styleState(self), property),
   getPropertyPriority(_: Realm, self: Platform, property: string): string {
     const state = styleState(self);
-    if (state.computed !== null || fontFace(state) !== null) {
+    if (state.computedId !== undefined || state.computed !== null || fontFace(state) !== null) {
       return '';
     }
     return (
@@ -210,7 +269,7 @@ export const inlineStyle = (R: Realm, self: Platform): object => {
   const extra = NodeImpl.extra(self as NodeImpl);
   const id = idOfSelf(self);
   return (extra.style ??= tie(
-    createStyle(R, [{ element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null }]),
+    createStyle(R, { element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null }),
     self,
   ));
 };
@@ -254,9 +313,15 @@ export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors);
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
   tie(
-    createStyle(R, [
-      { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
-    ]),
+    createStyle(R, {
+      element: 0,
+      readonly: false,
+      text: '',
+      names: null,
+      computed: null,
+      context,
+      rule: { sheet, key },
+    }),
     owner,
   );
 
@@ -305,38 +370,74 @@ const attributesOf = (name: string): string[] => {
   return attributes;
 };
 
-let accessorList: [attribute: string, name: string][] | undefined;
+let accessorList: [attribute: string, name: string, canonical: string, simple: boolean][] | undefined;
+const simpleCssMap = new Map<string, string>();
+const allCssMap = new Map<string, string>();
 
-const accessors = (): [string, string][] =>
-  (accessorList ??= [...supportedProperties()].flatMap((name) =>
-    attributesOf(name).map((attribute): [string, string] => [attribute, name]),
-  ));
+const accessors = (): [string, string, string, boolean][] => {
+  if (accessorList === undefined) {
+    accessorList = [...supportedProperties()].flatMap((name) => {
+      const canon = canonical(name);
+      const simple =
+        !NON_SIMPLE_COMPUTED.has(canon) && !MAPPED.test(canon) && !USED_SIZES.has(canon) && !LAYOUT_RESOLVED.has(canon);
+      return attributesOf(name).map((attribute): [string, string, string, boolean] => [attribute, name, canon, simple]);
+    });
+    for (const [attribute, name, canon, simple] of accessorList) {
+      if (!allCssMap.has(attribute)) {
+        allCssMap.set(attribute, name);
+      }
+      if (simple && !simpleCssMap.has(attribute)) {
+        simpleCssMap.set(attribute, canon);
+      }
+    }
+  }
+  return accessorList;
+};
 
-const accessorsInstalled = new WeakSet<Realm>();
+const dictionaryKey = Symbol('dictionary');
 
-const createStyle = (R: Realm, args: unknown[]): object => {
-  if (!accessorsInstalled.has(R)) {
-    accessorsInstalled.add(R);
+const createStyle = (R: Realm, state: StyleState): object => {
+  if (R.styleAccessorsInstalled !== true) {
+    R.styleAccessorsInstalled = true;
     installPropertyAccessors(R);
   }
-  return create(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, args);
+  return create1(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, state);
 };
 
 const installPropertyAccessors = (R: Realm): void => {
-  const prototype = R.classes[IFACE.CSSStyleProperties]?.prototype as object | undefined;
+  const prototype = (R.classes[IFACE.CSSStyleProperties] ?? R.ensureClass(IFACE.CSSStyleProperties))?.prototype as
+    | Record<PropertyKey, unknown>
+    | undefined;
   if (prototype === undefined) {
     return;
   }
-  for (const [attribute, name] of accessors()) {
+  const list = accessors();
+  prototype[dictionaryKey] = 0;
+  delete prototype[dictionaryKey];
+  for (const [attribute, name, canon, simple] of list) {
     if (!Object.hasOwn(prototype, attribute)) {
       Object.defineProperty(prototype, attribute, {
-        get(this: object) {
-          const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
-          if (target === null) {
-            throw new R.intrinsics.TypeError('Illegal invocation');
-          }
-          return getValue(styleState(target), name);
-        },
+        get: simple
+          ? function (this: object) {
+              const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
+              if (target === null) {
+                throw new R.intrinsics.TypeError('Illegal invocation');
+              }
+              const state = styleState(target);
+              if (state.computedId !== undefined) {
+                return getSimpleComputed(state.computedId, canon);
+              }
+              return state.computed !== null && state.computed.isSimple()
+                ? getSimpleComputed(state.computed.id(), canon)
+                : getValue(state, name);
+            }
+          : function (this: object) {
+              const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
+              if (target === null) {
+                throw new R.intrinsics.TypeError('Illegal invocation');
+              }
+              return getValue(styleState(target), name);
+            },
         set(this: object, value: unknown) {
           const target = Platform.target(this, IFACE.CSSStyleDeclaration, END[IFACE.CSSStyleDeclaration]);
           if (target === null) {
@@ -348,11 +449,15 @@ const installPropertyAccessors = (R: Realm): void => {
           } catch (error) {
             throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error;
           }
-          cePush();
-          try {
+          if (hasCustomElements()) {
+            cePush();
+            try {
+              setValue(R, styleState(target), name, text, '');
+            } finally {
+              cePop();
+            }
+          } else {
             setValue(R, styleState(target), name, text, '');
-          } finally {
-            cePop();
           }
         },
         enumerable: true,
@@ -594,11 +699,13 @@ const sides = ([top, right, bottom, left]: string[]): string => {
   return right === top ? top : `${top} ${right}`;
 };
 
+const NON_SIMPLE_COMPUTED = new Set(['overlay', 'padding', 'margin', 'min-width', 'min-height']);
+
 const hasStyle = (id: number): boolean => {
   const document = ownerDocumentOf(id);
   const frame = documentRealm(document)?.frame;
   return (
-    binding.inFlatTree(id) &&
+    (hooks.anyShadowRoots() ? binding.inFlatTree(id) : (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0) &&
     documentState(document).browsingContext &&
     (frame === undefined || binding.isBeingRendered(frame.element))
   );
@@ -643,36 +750,94 @@ const usedSize = (id: number, name: string, pseudo?: string): string | null => {
   return `${Number(value.toFixed(4))}px`;
 };
 
-const computedCache = new Map<string, Map<string, string>>();
+const simpleComputedCache = new Map<string, Map<number, string>>();
+const pseudoComputedCache = new Map<string, Map<string, string>>();
+let simpleComputedCount = 0;
 let cachedTree = -1;
 let cachedAttributes = -1;
+
+const invalidateComputedCache = (): void => {
+  const tree = treeVersion();
+  const attributes = attributeVersion();
+  if (
+    cachedTree !== tree ||
+    cachedAttributes !== attributes ||
+    simpleComputedCount > 16_384 ||
+    pseudoComputedCache.size > 4096
+  ) {
+    simpleComputedCache.clear();
+    simpleComputedCount = 0;
+    pseudoComputedCache.clear();
+    cachedTree = tree;
+    cachedAttributes = attributes;
+  }
+};
+
+const getSimpleComputed = (id: number, name: string): string => {
+  syncStates(id);
+  loadImports(id);
+  invalidateComputedCache();
+  let byElement = simpleComputedCache.get(name);
+  let value = byElement?.get(id);
+  if (value === undefined) {
+    value = hasStyle(id) ? (binding.computedValue(id, name) ?? '') : '';
+    if (byElement === undefined) {
+      byElement = new Map<number, string>();
+      simpleComputedCache.set(name, byElement);
+    }
+    byElement.set(id, value);
+    simpleComputedCount++;
+  }
+  return value;
+};
 
 export type { ComputedValues };
 
 class ComputedValues {
   readonly #id: number;
   readonly #pseudo: string | null | undefined;
-  readonly #key: string;
+  readonly #key: string | undefined;
   #names: { tree: number; attributes: number; list: string[] } | null = null;
 
   constructor(id: number, pseudo: string | null | undefined) {
     this.#id = id;
     this.#pseudo = pseudo;
-    this.#key = pseudo === undefined ? `${id}` : `${id}${pseudo}`;
+    this.#key = pseudo === undefined || pseudo === null ? undefined : `${id}${pseudo}`;
+  }
+
+  id(): number {
+    return this.#id;
+  }
+
+  isSimple(): boolean {
+    return this.#pseudo === undefined;
   }
 
   get(name: string): string | undefined {
     syncStates(this.#id);
     loadImports(this.#id);
-    if (cachedTree !== treeVersion() || cachedAttributes !== attributeVersion() || computedCache.size > 4096) {
-      computedCache.clear();
-      cachedTree = treeVersion();
-      cachedAttributes = attributeVersion();
+    invalidateComputedCache();
+    if (this.#pseudo === undefined) {
+      let byElement = simpleComputedCache.get(name);
+      let value = byElement?.get(this.#id);
+      if (value === undefined) {
+        value = this.#compute(name);
+        if (value !== undefined) {
+          if (byElement === undefined) {
+            byElement = new Map<number, string>();
+            simpleComputedCache.set(name, byElement);
+          }
+          byElement.set(this.#id, value);
+          simpleComputedCount++;
+        }
+      }
+      return value;
     }
-    let values = computedCache.get(this.#key);
+    const key = this.#key ?? `${this.#id}${this.#pseudo}`;
+    let values = pseudoComputedCache.get(key);
     if (values === undefined) {
       values = new Map();
-      computedCache.set(this.#key, values);
+      pseudoComputedCache.set(key, values);
     }
     let value = values.get(name);
     if (value === undefined) {
@@ -738,23 +903,33 @@ class ComputedValues {
 
 export const computedStyle = (R: Realm, element: object, pseudo?: string | null): object => {
   const id = nodeId(element);
+  if (pseudo === undefined || pseudo === null || !pseudo.startsWith(':')) {
+    return createStyle(R, {
+      element: 0,
+      readonly: true,
+      text: '',
+      names: null,
+      computed: null,
+      computedId: id,
+      context: id,
+      rule: null,
+    });
+  }
   const name = pseudoElement(pseudo);
   const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id);
   if (name === '::picker(select)' && !missing) {
     syncStates(id);
   }
   const picker = name === '::picker(select)' && !missing ? selectPickerOf(id) : 0;
-  return createStyle(R, [
-    {
-      element: 0,
-      readonly: true,
-      text: '',
-      names: null,
-      computed: picker === 0 ? new ComputedValues(id, missing ? null : name) : new ComputedValues(picker, undefined),
-      context: nodeId(element),
-      rule: null,
-    },
-  ]);
+  return createStyle(R, {
+    element: 0,
+    readonly: true,
+    text: '',
+    names: null,
+    computed: picker === 0 ? new ComputedValues(id, missing ? null : name) : new ComputedValues(picker, undefined),
+    context: id,
+    rule: null,
+  });
 };
 
 export const escapeIdentifier = (identifier: string): string => {

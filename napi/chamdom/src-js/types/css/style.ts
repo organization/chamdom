@@ -7,6 +7,7 @@ export interface StyleState {
   names: { source: string; list: string[] } | null;
   serialized?: { source: string; text: string };
   computed: ComputedValues | null;
+  computedId?: number;
   context: number;
   rule: { sheet: number; key: number; fontFace?: true } | null;
 }

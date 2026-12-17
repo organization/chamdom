@@ -1,8 +1,8 @@
 import { IFACE } from '../generated/ids';
 import { typeError } from '../errors';
-import { NodeField, NodeFlag, binding, read } from '../native';
+import { NodeField, NodeFlag, binding, mutationLogLength, read } from '../native';
 import { StateImpl } from '../objects';
-import { type Platform, create, proxyOf } from '../platform';
+import { type Platform, create1, proxyOf } from '../platform';
 import {
   documentRealm,
   nodeId,
@@ -20,7 +20,7 @@ import { reportException } from './events';
 import { hooks } from './hooks';
 import { formAssociatedTreeChanged } from './custom-elements';
 import { slotTreeChanged } from './shadow';
-import { noteTreeChange } from './states';
+import { hasStateSync, noteTreeChange } from './states';
 import { onDocumentsReleased } from './release';
 import { iteratorPreRemove, iteratorRoot, type NodeIteratorImpl } from './traversal';
 import { parentOf, rootOf } from './tree';
@@ -39,11 +39,26 @@ const MutationLogKind = {
 } as const;
 
 let logging = false;
+let permanentLogging = false;
+
+export const syncMutationLog = (): void => {
+  const needed =
+    permanentLogging ||
+    observedTargets > 0 ||
+    ranges.size > 0 ||
+    iteratorsByDocument.size > 0 ||
+    hooks.anyShadowRoots() ||
+    hasStateSync();
+  if (needed !== logging) {
+    logging = needed;
+    binding.setMutationLog(needed);
+  }
+};
 
 export const enableMutationLog = (): void => {
-  if (!logging) {
-    logging = true;
-    binding.setMutationLog(true);
+  if (!permanentLogging) {
+    permanentLogging = true;
+    syncMutationLog();
   }
 };
 
@@ -63,16 +78,17 @@ const forgetHolder = (holder: RangeHolder): void => {
   set?.delete(holder);
   if (set?.size === 0) {
     ranges.delete(holder.document);
+    syncMutationLog();
   }
 };
 
 const rangeRegistry = new FinalizationRegistry<RangeHolder>(forgetHolder);
 
 export const registerRange = (range: LiveRange): void => {
-  enableMutationLog();
   const holder: RangeHolder = { ref: new WeakRef(range), document: ownerDocumentOf(range.start) };
   range.holder = holder;
   rangesOf(holder.document).add(holder);
+  syncMutationLog();
   rangeRegistry.register(range, holder);
 };
 
@@ -92,6 +108,7 @@ onDocumentsReleased((documents) => {
     ranges.delete(document);
     iteratorsByDocument.delete(document);
   }
+  syncMutationLog();
 });
 
 onAdopted((previous) => {
@@ -161,6 +178,7 @@ const iteratorRegistry = new FinalizationRegistry<IteratorHolder>((holder) => {
   set?.delete(holder);
   if (set?.size === 0) {
     iteratorsByDocument.delete(holder.document);
+    syncMutationLog();
   }
 });
 
@@ -168,6 +186,7 @@ export const registerIterator = (iterator: NodeIteratorImpl, rootId: number): vo
   const document = ownerDocumentOf(rootId);
   const holder: IteratorHolder = { ref: new WeakRef(iterator), document };
   iteratorsOf(document).add(holder);
+  syncMutationLog();
   iteratorRegistry.register(iterator, holder);
 };
 
@@ -237,7 +256,7 @@ const drainLog = (): [Uint32Array, number] => {
 
 export const processMutationLog = (): void => {
   syncAdopted();
-  if (!logging) {
+  if (!logging || mutationLogLength() === 0) {
     return;
   }
   const [log, length] = drainLog();
@@ -253,12 +272,16 @@ export const processMutationLog = (): void => {
   }
 };
 
-const logIds = (log: Uint32Array, start: number, count: number): number[] => {
-  const ids: number[] = [];
-  for (let i = start; i < start + count; i++) {
-    ids.push(log[i]);
+const EMPTY_NODES: object[] = [];
+
+const wrapIds = (ids: number[] | undefined): object[] => {
+  if (ids === undefined || ids.length === 0) {
+    return EMPTY_NODES;
   }
-  return ids;
+  if (ids.length === 1) {
+    return [wrap(ids[0])!];
+  }
+  return ids.map((id) => wrap(id)!);
 };
 
 const readLog = (log: Uint32Array, length: number): void => {
@@ -323,7 +346,7 @@ const readLog = (log: Uint32Array, length: number): void => {
         const removed = log[i + 5];
         const start = i + 6;
         if (observedTargets > 0) {
-          queueTreeRecord(target, logIds(log, start, added), logIds(log, start + added, removed), previous, next);
+          queueTreeRecordFromLog(target, log, start, added, removed, previous, next);
         }
         i = start + added + removed;
         break;
@@ -352,6 +375,7 @@ const releaseRealmRegistrations =
   () => {
     observedTargets -= counter.count;
     counter.count = 0;
+    syncMutationLog();
   };
 
 const ensureRegistrations = (R: Realm): RealmRegistrations => {
@@ -421,14 +445,118 @@ class MutationRecordImpl extends StateImpl<{
   oldValue: string | null;
 }> {}
 
+const wrapLogSlice = (log: Uint32Array, start: number, count: number): object[] => {
+  if (count === 0) {
+    return EMPTY_NODES;
+  }
+  if (count === 1) {
+    return [wrap(log[start])!];
+  }
+  const nodes: object[] = Array.from({ length: count });
+  for (let i = 0; i < count; i++) {
+    nodes[i] = wrap(log[start + i])!;
+  }
+  return nodes;
+};
+
+const queueTreeRecordFromLog = (
+  targetId: number,
+  log: Uint32Array,
+  start: number,
+  addedCount: number,
+  removedCount: number,
+  previousId: number,
+  nextId: number,
+): void => {
+  const entry = peekRegistrations(targetId);
+  if (entry === undefined || entry.nodes.size === 0) {
+    return;
+  }
+  let firstObserver: MutationObserverImpl | null = null;
+  let interested: Set<MutationObserverImpl> | null = null;
+  for (let node = targetId; node !== 0; node = parentOf(node)) {
+    const registrationsForNode = entry.nodes.get(node);
+    if (registrationsForNode === undefined) {
+      continue;
+    }
+    for (let i = 0; i < registrationsForNode.length; i++) {
+      const registered = registrationsForNode[i];
+      if ((node !== targetId && !registered.options.subtree) || !registered.options.childList) {
+        continue;
+      }
+      const observer = registered.observer;
+      if (firstObserver === null) {
+        firstObserver = observer;
+      } else if (interested !== null) {
+        interested.add(observer);
+      } else if (observer !== firstObserver) {
+        interested = new Set([firstObserver, observer]);
+      }
+    }
+  }
+  if (firstObserver === null) {
+    return;
+  }
+  const target = wrap(targetId)!;
+  const added = wrapLogSlice(log, start, addedCount);
+  const removed = wrapLogSlice(log, start + addedCount, removedCount);
+  const previous = wrap(previousId);
+  const next = wrap(nextId);
+  if (interested === null) {
+    const state = observerState(firstObserver);
+    const R = state.realm;
+    const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
+      realm: R,
+      type: 'childList',
+      target,
+      added,
+      removed,
+      previous,
+      next,
+      name: null,
+      namespace: null,
+      oldValue: null,
+    });
+    state.queue.push(record);
+    pending.add(firstObserver);
+  } else {
+    for (const observer of interested) {
+      const state = observerState(observer);
+      const R = state.realm;
+      const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
+        realm: R,
+        type: 'childList',
+        target,
+        added,
+        removed,
+        previous,
+        next,
+        name: null,
+        namespace: null,
+        oldValue: null,
+      });
+      state.queue.push(record);
+      pending.add(observer);
+    }
+  }
+  queueObserverMicrotask();
+};
+
 const queueRecord = (init: RecordInit): void => {
   const entry = peekRegistrations(init.target);
   if (entry === undefined || entry.nodes.size === 0) {
     return;
   }
-  const interested = new Map<MutationObserverImpl, string | null>();
+  let firstObserver: MutationObserverImpl | null = null;
+  let firstOldValue: string | null = null;
+  let interested: Map<MutationObserverImpl, string | null> | null = null;
   for (let node = init.target; node !== 0; node = parentOf(node)) {
-    for (const registered of entry.nodes.get(node) ?? []) {
+    const registrationsForNode = entry.nodes.get(node);
+    if (registrationsForNode === undefined) {
+      continue;
+    }
+    for (let i = 0; i < registrationsForNode.length; i++) {
+      const registered = registrationsForNode[i];
       const options = registered.options;
       if (node !== init.target && !options.subtree) {
         continue;
@@ -443,52 +571,88 @@ const queueRecord = (init: RecordInit): void => {
         ) {
           continue;
         }
-      }
-      if (init.type === 'characterData' && !options.characterData) {
-        continue;
-      }
-      if (init.type === 'childList' && !options.childList) {
+      } else if (init.type === 'characterData') {
+        if (!options.characterData) {
+          continue;
+        }
+      } else if (!options.childList) {
         continue;
       }
       const observer = registered.observer;
-      if (!interested.has(observer)) {
-        interested.set(observer, null);
-      }
-      if (
+      const old =
         (init.type === 'attributes' && options.attributeOldValue) ||
         (init.type === 'characterData' && options.characterDataOldValue)
-      ) {
-        interested.set(observer, init.oldValue ?? null);
+          ? (init.oldValue ?? null)
+          : null;
+      if (firstObserver === null) {
+        firstObserver = observer;
+        firstOldValue = old;
+      } else if (interested !== null) {
+        if (!interested.has(observer)) {
+          interested.set(observer, old);
+        } else if (old !== null) {
+          interested.set(observer, old);
+        }
+      } else if (observer === firstObserver) {
+        if (old !== null) {
+          firstOldValue = old;
+        }
+      } else {
+        interested = new Map<MutationObserverImpl, string | null>([
+          [firstObserver, firstOldValue],
+          [observer, old],
+        ]);
       }
     }
   }
-  for (const [observer, oldValue] of interested) {
-    const state = observerState(observer);
+  if (firstObserver === null) {
+    return;
+  }
+  const target = wrap(init.target)!;
+  const added = wrapIds(init.added);
+  const removed = wrapIds(init.removed);
+  const previous = wrap(init.previous ?? 0);
+  const next = wrap(init.next ?? 0);
+  const name = init.name ?? null;
+  const namespace = init.namespace ?? null;
+  if (interested === null) {
+    const state = observerState(firstObserver);
     const R = state.realm;
-    const record = create(R, IFACE.MutationRecord, MutationRecordImpl, [
-      {
+    const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
+      realm: R,
+      type: init.type,
+      target,
+      added,
+      removed,
+      previous,
+      next,
+      name,
+      namespace,
+      oldValue: firstOldValue,
+    });
+    state.queue.push(record);
+    pending.add(firstObserver);
+  } else {
+    for (const [observer, oldValue] of interested) {
+      const state = observerState(observer);
+      const R = state.realm;
+      const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
         realm: R,
         type: init.type,
-        target: wrap(init.target)!,
-        added: (init.added ?? []).map((id) => wrap(id)!),
-        removed: (init.removed ?? []).map((id) => wrap(id)!),
-        previous: wrap(init.previous ?? 0),
-        next: wrap(init.next ?? 0),
-        name: init.name ?? null,
-        namespace: init.namespace ?? null,
+        target,
+        added,
+        removed,
+        previous,
+        next,
+        name,
+        namespace,
         oldValue,
-      },
-    ]);
-    state.queue.push(record);
-    pending.add(observer);
+      });
+      state.queue.push(record);
+      pending.add(observer);
+    }
   }
-  if (interested.size > 0) {
-    queueObserverMicrotask();
-  }
-};
-
-const queueTreeRecord = (target: number, added: number[], removed: number[], previous: number, next: number): void => {
-  queueRecord({ type: 'childList', target, added, removed, previous, next });
+  queueObserverMicrotask();
 };
 
 export const queueAttributeRecord = (
@@ -553,28 +717,29 @@ const notifyObservers = (): void => {
     dropRegistrations(observer, (registered) => registered.observer !== observer || registered.source === null);
     if (records.length > 0) {
       const object = proxyOf(observer);
+      const list = state.realm.context === undefined ? records : state.realm.intrinsics.Array.from(records);
       try {
-        Reflect.apply(state.callback, object, [state.realm.intrinsics.Array.from(records), object]);
+        Reflect.apply(state.callback, object, [list, object]);
       } catch (error) {
         reportException(state.realm, error);
       }
     }
   }
+  syncMutationLog();
   hooks.fireSlotChanges(signalSet);
 };
 
 export const MutationObserver = {
   construct(R: Realm, newTarget: AnyConstructor, callback: Callable): object {
-    return create(
+    return create1(
       R,
       IFACE.MutationObserver,
       MutationObserverImpl,
-      [{ realm: R, callback, queue: [], nodes: new Map(), order: created++ }],
+      { realm: R, callback, queue: [], nodes: new Map(), order: created++ },
       newTarget,
     );
   },
   observe(R: Realm, self: Platform, target: object, init: Partial<ObserverOptions>): void {
-    enableMutationLog();
     const options = { ...init };
     if (
       (options.attributeOldValue !== undefined || options.attributeFilter !== undefined) &&
@@ -638,11 +803,13 @@ export const MutationObserver = {
       list.push({ observer, options: normalized, source: null });
       state.nodes.set(id, new WeakRef(realm));
     }
+    syncMutationLog();
   },
   disconnect(_: Realm, self: Platform): void {
     const observer = self as MutationObserverImpl;
     dropRegistrations(observer, (registered) => registered.observer !== observer);
     observerState(observer).queue.length = 0;
+    syncMutationLog();
   },
   takeRecords: (_: Realm, self: Platform) => observerState(self).queue.splice(0),
 };
@@ -691,4 +858,5 @@ export const forgetObservedNodes = (ids: Uint32Array, realms?: ReadonlySet<Realm
       }
     }
   }
+  syncMutationLog();
 };

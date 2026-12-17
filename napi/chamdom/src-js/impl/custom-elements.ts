@@ -97,6 +97,8 @@ let backupHead = 0;
 let processingBackup = false;
 let anyDefinitions = false;
 
+export const hasCustomElements = (): boolean => anyDefinitions || registriesInUse;
+
 const isConnected = (id: number): boolean => (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0;
 
 const elementState = (id: number): ElementState => {
@@ -792,7 +794,7 @@ const isHTMLElementObject = (value: object): boolean => {
 };
 
 export const htmlConstructor = (R: Realm, newTarget: AnyConstructor, iface: number): object => {
-  if (newTarget === R.classes[iface]) {
+  if (newTarget === (R.classes[iface] ?? R.ensureClass(iface))) {
     throw typeError(R, 'Illegal constructor');
   }
   const registry = activeConstructors.has(newTarget)
@@ -816,7 +818,8 @@ export const htmlConstructor = (R: Realm, newTarget: AnyConstructor, iface: numb
   let prototype = R.intrinsics.Reflect.get(newTarget, 'prototype') as unknown;
   if (!isObject(prototype)) {
     const fallback = Object.getPrototypeOf(Reflect.construct(Object, [], newTarget)) as object;
-    prototype = (realmsByPrototype.get(fallback) ?? R).classes[iface].prototype;
+    const owner = realmsByPrototype.get(fallback) ?? R;
+    prototype = (owner.classes[iface] ?? owner.ensureClass(iface)).prototype;
   }
   if (definition.constructionStack.length === 0) {
     const id = check(R, binding.createElement(R.document, definition.localName));

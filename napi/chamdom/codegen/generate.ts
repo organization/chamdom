@@ -529,8 +529,22 @@ const ceWrap = (member: { extAttrs: W.ExtendedAttribute[] }, body: string): stri
     ? body
     : `H.cePush()\n    try {\n      ${body}\n    } finally {\n      H.cePop()\n    }`;
 
+const isGlobal = (iface: Interface): boolean => extAttr(iface, 'Global') !== undefined;
+
+const globalReceiverInterfaces = new Set<number>();
+for (const item of model.order) {
+  if (isGlobal(item)) {
+    for (let current: Interface | undefined = item; current !== undefined;) {
+      globalReceiverInterfaces.add(current.index);
+      current = current.inheritance === null ? undefined : model.interfaces.get(current.inheritance);
+    }
+  }
+}
+
+const acceptsGlobalThis = (iface: Interface): boolean => globalReceiverInterfaces.has(iface.index);
+
 const receiver = (iface: Interface, name: string, lenient: boolean): string => {
-  const value = 'this ?? R.global';
+  const value = acceptsGlobalThis(iface) ? 'this ?? R.global' : 'this';
   if (lenient) {
     return `const self = H.target(${value}, ${iface.index}, ${iface.end})
     if (self === null) return undefined`;
@@ -756,8 +770,24 @@ const legacyHandler = (iface: Interface): string => {
       ? call
       : `{\n      H.cePush()\n      try {\n        return ${call}\n      } finally {\n        H.cePop()\n      }\n    }`;
   if (indexed !== undefined) {
-    entries.push(`length: (t) => I.${ownerOf(iface, indexed)}.get_length(R, t)`);
+    const owner = ownerOf(iface, indexed);
+    entries.push(`length: (t) => I.${owner}.get_length(R, t)`);
     entries.push(`item: (t, i) => ${implName(indexed, 'indexedGetter')}(R, t, i)`);
+    entries.push(
+      `at: typeof I.${owner}.indexedAt === 'function' ? (t, i, m) => I.${owner}.indexedAt(R, t, i, m) : undefined`,
+    );
+    if (named === undefined) {
+      entries.push('proto: P');
+      entries.push(
+        `fastLength: typeof I.${owner}.fastLength === 'function' ? (t) => I.${owner}.fastLength(R, t) : undefined`,
+      );
+      entries.push(
+        `fastGet: typeof I.${owner}.fastGet === 'function' ? (t, k, m) => I.${owner}.fastGet(R, t, k, m) : undefined`,
+      );
+      entries.push(
+        `fastSet: typeof I.${owner}.fastSet === 'function' ? (t, k, v) => I.${owner}.fastSet(R, t, k, v) : undefined`,
+      );
+    }
   }
   if (named !== undefined) {
     entries.push(`named: (t, k) => ${implName(named, 'namedGetter')}(R, t, k)`);
@@ -806,8 +836,6 @@ const legacyHandler = (iface: Interface): string => {
   ];
   return `if (${conditions.join(' && ')}) R.legacy[${iface.index}] = $legacyHandler({ ${entries.join(', ')} })`;
 };
-
-const isGlobal = (iface: Interface): boolean => extAttr(iface, 'Global') !== undefined;
 
 const emitInterface = (iface: Interface): string => {
   const parent = iface.inheritance === null ? undefined : model.interfaces.get(iface.inheritance);
@@ -949,16 +977,42 @@ const emitInterface = (iface: Interface): string => {
         lines.push('  } }.toJSON)');
         continue;
       }
-      const { params, body } = operationBody(iface, member.name, overloads, (_, args) =>
-        isStatic
-          ? `${impl}.${implName}(R${args === '' ? '' : `, ${args}`})`
-          : `${impl}[${json(implName)}](R, self${args === '' ? '' : `, ${args}`})`,
-      );
-      const destination = isStatic ? 'X' : unforgeableMember ? 'U' : target;
-      const prefix = isStatic ? '' : `${receiver(iface, member.name, false)}\n    `;
       const rejects = overloads.every(
         (operation) => operation.idlType !== null && resolve(operation.idlType).generic === 'Promise',
       );
+      const singleVariadic =
+        !isStatic &&
+        !rejects &&
+        overloads.length === 1 &&
+        overloads[0].arguments.length === 1 &&
+        overloads[0].arguments[0].variadic;
+      const { params, body } = singleVariadic
+        ? (() => {
+            const operation = overloads[0];
+            const argument = operation.arguments[0];
+            const context = json(`Failed to execute '${member.name}' on '${iface.name}': parameter 1`);
+            const oneMethod = `${implName}1`;
+            const convertedOne = convert(argument.idlType, 'arguments[0]', context, argument.extAttrs);
+            const convertedLoop = convert(argument.idlType, 'arguments[i]', context, argument.extAttrs);
+            return {
+              params: '',
+              body: [
+                `if (arguments.length === 1 && typeof ${impl}[${json(oneMethod)}] === 'function') {`,
+                `  return ${returns(operation.idlType, `${impl}[${json(oneMethod)}](R, self, ${convertedOne})`)}`,
+                `}`,
+                `const a0 = []`,
+                `for (let i = 0; i < arguments.length; i++) a0.push(${convertedLoop})`,
+                `return ${returns(operation.idlType, `${impl}[${json(implName)}](R, self, ...a0)`)}`,
+              ].join('\n    '),
+            };
+          })()
+        : operationBody(iface, member.name, overloads, (_, args) =>
+            isStatic
+              ? `${impl}.${implName}(R${args === '' ? '' : `, ${args}`})`
+              : `${impl}[${json(implName)}](R, self${args === '' ? '' : `, ${args}`})`,
+          );
+      const destination = isStatic ? 'X' : unforgeableMember ? 'U' : target;
+      const prefix = isStatic ? '' : `${receiver(iface, member.name, false)}\n    `;
       lines.push(
         `  if (typeof ${impl}[${json(implName)}] === 'function') $method(${destination}, ${json(member.name)}, { ${json(member.name)}(${params}) {`,
       );
@@ -1036,8 +1090,26 @@ const emitInterface = (iface: Interface): string => {
     lines.push('  }');
   }
   lines.push(`  R.exposed[${json(iface.name)}] = X`);
+  lines.push('  return X');
   lines.push('}');
-  return lines.join('\n');
+  const lazyLines = [
+    `B[${iface.index}] = () => {`,
+    ...lines.slice(1, -1),
+    '}',
+    `if (avail[${iface.index}] === 1) {`,
+    `  L[${json(iface.name)}] = () => ensure(${iface.index})`,
+  ];
+  for (const attribute of iface.extAttrs.filter((item) => item.name === 'LegacyFactoryFunction')) {
+    if (attribute.rhs?.type !== 'identifier') {
+      continue;
+    }
+    const factory = attribute.rhs.value;
+    lazyLines.push(
+      `  if (${impl}.factory_${factory} !== undefined) L[${json(factory)}] = () => (ensure(${iface.index}), R.exposed[${json(factory)}])`,
+    );
+  }
+  lazyLines.push('}');
+  return lazyLines.join('\n');
 };
 
 const hasHTMLConstructor = (iface: Interface): boolean => {
@@ -1099,7 +1171,7 @@ const emitAttribute = (iface: Interface, member: W.AttributeMemberType, destinat
       if (!$isObject(target)) throw new TypeError(${json(`${iface.name}.${name} is not an object.`)})
       Reflect.set(target, ${json(putForwards.rhs.value)}, v)`;
   } else if (extAttr(member, 'Replaceable') !== undefined) {
-    readonlySetter = `$defineProperty(this ?? R.global, ${key}, { value: v, writable: true, enumerable: true, configurable: true })`;
+    readonlySetter = `$defineProperty(${acceptsGlobalThis(iface) ? 'this ?? R.global' : 'this'}, ${key}, { value: v, writable: true, enumerable: true, configurable: true })`;
   } else if (extAttr(member, 'LegacyLenientSetter') !== undefined) {
     readonlySetter = '';
   }
@@ -1156,7 +1228,7 @@ const emitAttribute = (iface: Interface, member: W.AttributeMemberType, destinat
 const emitIterable = (iface: Interface, member: W.IterableDeclarationMemberType): string[] => {
   const impl = `I.${iface.name}`;
   const lines: string[] = [];
-  const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
+  const check = `const self = $t(${acceptsGlobalThis(iface) ? 'this ?? R.global' : 'this'}, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
   if (member.idlType.length === 1 && findSpecial(iface, 'getter', 'index') !== undefined) {
     lines.push(`  $method(P, $iterator, $ArrayPrototype.values)`);
     lines.push(`  $method(P, 'entries', $ArrayPrototype.entries)`);
@@ -1214,7 +1286,7 @@ const declarationMethods = (
 
 const emitSetlike = (iface: Interface, member: W.DeclarationMemberType): string[] => {
   const impl = `I.${iface.name}`;
-  const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
+  const check = `const self = $t(${acceptsGlobalThis(iface) ? 'this ?? R.global' : 'this'}, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
   const element = member.idlType[0];
   const lines = ['  {'];
   lines.push(`    const backing = ${impl}.backingSet`);
@@ -1252,7 +1324,7 @@ const emitSetlike = (iface: Interface, member: W.DeclarationMemberType): string[
 
 const emitMaplike = (iface: Interface, member: W.DeclarationMemberType): string[] => {
   const impl = `I.${iface.name}`;
-  const check = `const self = $t(this ?? R.global, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
+  const check = `const self = $t(${acceptsGlobalThis(iface) ? 'this ?? R.global' : 'this'}, ${iface.index}, ${iface.end}, ${json(iface.name)})`;
   const [keyType, valueType] = member.idlType;
   if (keyType === undefined || valueType === undefined) {
     throw new Error(`maplike on ${iface.name} missing key/value type`);
@@ -1302,13 +1374,13 @@ const emitCallbackInterfaceObjects = (): string => {
     if (constants.length === 0) {
       continue;
     }
-    lines.push('{');
+    lines.push(`L[${json(name)}] = () => R.exposed[${json(name)}] ??= (() => {`);
     lines.push(`  const X = { ${name}() { throw new TypeError('Illegal constructor') } }[${json(name)}]`);
     for (const constant of constants) {
       lines.push(`  $constant(X, ${json(constant.name)}, ${defaultValue(constant.value, constant.idlType)})`);
     }
-    lines.push(`  R.exposed[${json(name)}] = X`);
-    lines.push('}');
+    lines.push('  return X');
+    lines.push('})()');
   }
   return lines.join('\n');
 };
@@ -1318,7 +1390,7 @@ const emitNamespaces = (): string => {
   for (const [name, members] of model.namespaces) {
     const impl = `I.${name}`;
     const pseudo = { name, index: -1, end: -1 } as unknown as Interface;
-    lines.push(`if (${impl} !== undefined) {`);
+    lines.push(`if (${impl} !== undefined) L[${json(name)}] = () => R.exposed[${json(name)}] ??= (() => {`);
     lines.push('  const N = {}');
     lines.push(`  $defineProperty(N, $toStringTag, { value: ${json(name)}, configurable: true })`);
     const byName = new Map<string, W.OperationMemberType[]>();
@@ -1347,8 +1419,8 @@ const emitNamespaces = (): string => {
         );
       }
     }
-    lines.push(`  R.exposed[${json(name)}] = N`);
-    lines.push('}');
+    lines.push('  return N');
+    lines.push('})()');
   }
   return lines.join('\n');
 };
@@ -1357,13 +1429,64 @@ const body = model.order.map(emitInterface).join('\n');
 const callbackObjects = emitCallbackInterfaceObjects();
 const helperSources = [...helpers].filter(([key]) => key.endsWith('#source')).map(([, source]) => source);
 const prelude = readFileSync(new URL('./prelude.js', import.meta.url), 'utf8');
+const parentIndices = model.order.map((iface) =>
+  iface.inheritance === null ? -1 : model.interfaces.get(iface.inheritance)!.index,
+);
+const windowIndex = model.interfaces.get('Window')!.index;
 const script = `(function (I, H, R) {
 ${prelude}
 ${helperSources.join('\n')}
 const C = R.classes
+const L = R.lazyExposed
+const P = ${json(parentIndices)}
+const INAMES = ${json(model.order.map((iface) => iface.name))}
+const avail = new Uint8Array(P.length)
+for (let i = 0; i < P.length; i++) {
+  let ok = 1
+  for (let cur = i; cur !== -1; cur = P[cur]) {
+    if (I[INAMES[cur]] === undefined) { ok = 0; break }
+  }
+  avail[i] = ok
+}
+const B = new Array(P.length)
+const ensure = (index) => {
+  const existing = C[index]
+  if (existing !== undefined) return existing
+  const build = B[index]
+  if (build === undefined || avail[index] === 0) return undefined
+  B[index] = undefined
+  const parent = P[index]
+  if (parent !== -1 && ensure(parent) === undefined) return undefined
+  const cls = C[index] = build()
+  const own = R.unforgeable[index]
+  const inherited = parent === -1 ? undefined : R.unforgeable[parent]
+  if (inherited !== undefined) {
+    R.unforgeable[index] = own === undefined
+      ? inherited
+      : Object.defineProperties(Object.create(null), {
+          ...Object.getOwnPropertyDescriptors(inherited),
+          ...Object.getOwnPropertyDescriptors(own),
+        })
+  }
+  const unforgeable = R.unforgeable[index]
+  if (unforgeable !== undefined) {
+    const descriptors = Object.getOwnPropertyDescriptors(unforgeable)
+    R.unforgeableDescriptors[index] = descriptors
+    R.unforgeableEntries[index] = Object.entries(descriptors)
+  }
+  return cls
+}
 ${body}
 ${callbackObjects}
 ${emitNamespaces()}
+R.ensureClass = ensure
+R.materializeAll = () => {
+  for (let i = 0; i < B.length; i++) ensure(i)
+  for (const [name, get] of Object.entries(L)) {
+    if (R.exposed[name] === undefined) R.exposed[name] = get()
+  }
+}
+ensure(${windowIndex})
 return R
 })`;
 
