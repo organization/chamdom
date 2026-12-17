@@ -137,7 +137,7 @@ export const addEventListener = (
 ): void => {
   ensureAttributeHandler(R, target, type);
   const flags = listenerFlags(options);
-  const signal = flags.signal === null ? null : (Platform.unwrap(flags.signal as object) as AbortSignalImpl);
+  const signal = flags.signal === null ? null : resolveAbortSignal(R, flags.signal as object);
   if (signal !== null && abortState(signal).aborted) {
     return;
   }
@@ -1284,6 +1284,63 @@ const TouchList = {
 
 const NON_BLOCKING_TYPES = new Set(['touchstart', 'touchmove', 'wheel', 'mousewheel']);
 
+const HostAbortSignal = globalThis.AbortSignal;
+
+const hostBridges = new WeakMap<Realm, WeakMap<globalThis.AbortSignal, WeakRef<AbortSignalImpl>>>();
+
+const hostBridgeRegistry = new FinalizationRegistry<{
+  signal: WeakRef<globalThis.AbortSignal>;
+  onAbort: () => void;
+}>(({ signal, onAbort }) => {
+  signal.deref()?.removeEventListener('abort', onAbort);
+});
+
+const attachHostBridge = (hostSignal: globalThis.AbortSignal, bridged: AbortSignalImpl): void => {
+  const targetRef = new WeakRef(bridged);
+  const hostRef = new WeakRef(hostSignal);
+  const onAbort = (): void => {
+    const target = targetRef.deref();
+    if (target !== undefined) {
+      hostBridgeRegistry.unregister(target);
+      signalAbort(abortState(target).realm, target, hostRef.deref()?.reason);
+    }
+  };
+  hostSignal.addEventListener('abort', onAbort, { once: true });
+  hostBridgeRegistry.register(bridged, { signal: hostRef, onAbort }, bridged);
+};
+
+export const resolveAbortSignal = (R: Realm, value: object): AbortSignalImpl => {
+  const unwrapped = Platform.unwrap(value);
+  if (unwrapped !== null && Platform.iface(unwrapped) === IFACE.AbortSignal) {
+    return unwrapped as AbortSignalImpl;
+  }
+  if (HostAbortSignal !== undefined && value instanceof HostAbortSignal) {
+    let bySignal = hostBridges.get(R);
+    if (bySignal === undefined) {
+      bySignal = new WeakMap();
+      hostBridges.set(R, bySignal);
+    }
+    const existing = bySignal.get(value)?.deref();
+    if (existing !== undefined) {
+      if (value.aborted && !abortState(existing).aborted) {
+        signalAbort(R, existing, value.reason);
+      }
+      return existing;
+    }
+    const bridged = createAbortSignal(R);
+    bySignal.set(value, new WeakRef(bridged));
+    if (value.aborted) {
+      const state = abortState(bridged);
+      state.aborted = true;
+      state.reason = value.reason;
+    } else {
+      attachHostBridge(value, bridged);
+    }
+    return bridged;
+  }
+  throw typeError(R, "Value is not of type 'AbortSignal'.");
+};
+
 export const dropCancelableIfPassive = (event: Platform, target: object): void => {
   const state = eventState(event);
   if (!NON_BLOCKING_TYPES.has(state.type) || !state.init.cancelable) {
@@ -1455,7 +1512,7 @@ const AbortSignal = {
   static_any: (R: Realm, signals: object[]): object =>
     createDependentAbortSignal(
       R,
-      signals.map((signal) => Platform.unwrap(signal) as AbortSignalImpl),
+      signals.map((signal) => resolveAbortSignal(R, signal)),
     ),
   get_aborted: (_: Realm, self: Platform) => abortState(self).aborted,
   get_reason: (_: Realm, self: Platform) => abortState(self).reason,

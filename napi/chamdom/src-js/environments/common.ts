@@ -3,7 +3,12 @@ import { getProperty } from '../schemas';
 import type { EnvironmentOptions } from '../types/compat';
 import type { WindowOptions } from '../types/realm';
 
+const HostAbortController = globalThis.AbortController;
+const HostAbortSignal = globalThis.AbortSignal;
+
 const HOST_GLOBALS = [
+  'AbortController',
+  'AbortSignal',
   'BroadcastChannel',
   'FormData',
   'Headers',
@@ -24,6 +29,10 @@ const HOST_GLOBALS = [
 ];
 
 const NETWORK_GLOBALS = new Set(['Headers', 'Request', 'Response', 'fetch']);
+const HOST_OVERRIDES: Record<string, unknown> = {
+  AbortController: HostAbortController,
+  AbortSignal: HostAbortSignal,
+};
 
 export const createTestWindow = (
   options: EnvironmentOptions,
@@ -44,6 +53,11 @@ export const createTestWindow = (
   for (const name of HOST_GLOBALS) {
     if (NETWORK_GLOBALS.has(name)) {
       defineLazy(window, name, () => getProperty(globalThis, name));
+    } else if (Object.hasOwn(HOST_OVERRIDES, name)) {
+      const value = HOST_OVERRIDES[name];
+      if (value !== undefined) {
+        Object.defineProperty(window, name, { value, writable: true, enumerable: false, configurable: true });
+      }
     } else {
       const value = getProperty(globalThis, name);
       if (value !== undefined && !(name in window)) {
