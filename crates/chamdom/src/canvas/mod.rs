@@ -702,12 +702,12 @@ impl Bitmap {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn overlap(
+fn overlap_rows(
     (canvas_width, canvas_height): (u16, u16),
     (x, y): (i64, i64),
     (left, top, width, height): (i64, i64, i64, i64),
     stride: u32,
-) -> impl Iterator<Item = (usize, usize)> {
+) -> impl Iterator<Item = (usize, usize, usize)> {
     let canvas_width = i64::from(canvas_width);
     let columns = left.max(x.saturating_neg())
         ..left
@@ -717,12 +717,15 @@ fn overlap(
         ..top
             .saturating_add(height)
             .min(i64::from(canvas_height).saturating_sub(y));
+    let count = usize::try_from(columns.end - columns.start).unwrap_or(0);
     let stride = i64::from(stride);
-    rows.flat_map(move |row| {
-        columns.clone().map(move |column| {
+    (0..usize::from(count > 0)).flat_map(move |_| {
+        let col_start = columns.start;
+        rows.clone().map(move |row| {
             (
-                (row * stride + column) as usize,
-                ((y + row) * canvas_width + x + column) as usize,
+                (row * stride + col_start) as usize,
+                ((y + row) * canvas_width + x + col_start) as usize,
+                count,
             )
         })
     })
@@ -818,13 +821,9 @@ impl Context2D {
 
     fn force_opaque(&mut self) {
         if let Some(float) = &mut self.float {
-            for pixel in float {
-                pixel[3] = 1.0;
-            }
+            crate::simd::force_opaque_f32(float.as_flattened_mut());
         } else {
-            for pixel in self.bitmap.data_mut() {
-                pixel.a = 255;
-            }
+            crate::simd::force_opaque_rgba8_bytes(self.bitmap.data_as_u8_slice_mut());
         }
         self.blank = false;
     }
@@ -1663,29 +1662,45 @@ impl Context2D {
     fn read_float(&mut self, origin: (i64, i64), width: u32, profile: &Profile, out: &mut [f32]) {
         self.flush();
         let conversion = profile::Conversion::new(&self.profile, profile);
-        let out = out.as_chunks_mut::<4>().0;
-        out.fill([0.0; 4]);
-        for (target, source) in self.read_overlap(origin, width, out.len()) {
-            let [red, green, blue, alpha] = match &self.float {
-                Some(float) => image::unpremultiply_f32(float[source]),
-                None => image::unpremultiply(self.bitmap.data()[source])
-                    .map(|channel| f32::from(channel) / 255.0),
-            };
-            let [red, green, blue] = conversion
-                .as_ref()
-                .map_or([red, green, blue], |conversion| {
-                    conversion.rgb_f32([red, green, blue])
-                });
-            out[target] = [red, green, blue, alpha];
+        let pixel_count = out.len() / 4;
+        out[..pixel_count * 4].fill(0.0);
+        let mut rgba_buf = [0_u8; 1024];
+        for (target, source, count) in self.read_overlap_rows(origin, width, pixel_count) {
+            let (dst_s, dst_e) = (target * 4, (target + count) * 4);
+            let (src_s, src_e) = (source * 4, (source + count) * 4);
+            if let Some(float) = &self.float {
+                crate::simd::unpremultiply_rgba_f32(
+                    &float.as_flattened()[src_s..src_e],
+                    &mut out[dst_s..dst_e],
+                );
+            } else {
+                let src_bytes = &self.bitmap.data_as_u8_slice()[src_s..src_e];
+                for (src_chunk, dst_chunk) in src_bytes
+                    .chunks(1024)
+                    .zip(out[dst_s..dst_e].chunks_mut(1024))
+                {
+                    let len = src_chunk.len();
+                    crate::simd::unpremultiply_rgba8_bytes(src_chunk, &mut rgba_buf[..len]);
+                    crate::simd::u8_to_f32_norm(&rgba_buf[..len], dst_chunk);
+                }
+            }
+            if let Some(conversion) = &conversion {
+                for pixel in out[dst_s..dst_e].as_chunks_mut::<4>().0 {
+                    let [red, green, blue] = conversion.rgb_f32([pixel[0], pixel[1], pixel[2]]);
+                    pixel[0] = red;
+                    pixel[1] = green;
+                    pixel[2] = blue;
+                }
+            }
         }
     }
 
-    fn read_overlap(
+    fn read_overlap_rows(
         &self,
         origin: (i64, i64),
         width: u32,
         pixels: usize,
-    ) -> impl Iterator<Item = (usize, usize)> + use<> {
+    ) -> impl Iterator<Item = (usize, usize, usize)> + use<> {
         let rows = pixels.checked_div(width as usize).unwrap_or(0);
         let area = (
             0,
@@ -1693,7 +1708,7 @@ impl Context2D {
             i64::from(width),
             i64::try_from(rows).unwrap_or(i64::MAX),
         );
-        overlap((self.width, self.height), origin, area, width)
+        overlap_rows((self.width, self.height), origin, area, width)
     }
 
     pub fn get_image_data_f32(
@@ -1716,16 +1731,20 @@ impl Context2D {
         if self.float.is_some() {
             let mut float = vec![0.0; out.len()];
             self.read_float(origin, width, profile, &mut float);
-            for (target, value) in out.iter_mut().zip(float) {
-                *target = color::channel(value);
-            }
+            crate::simd::f32_to_u8_clamped(&float, out);
             return;
         }
         self.flush();
-        let pixels = out.as_chunks_mut::<4>().0;
-        pixels.fill([0; 4]);
-        for (target, source) in self.read_overlap(origin, width, pixels.len()) {
-            pixels[target] = image::unpremultiply(self.bitmap.data()[source]);
+        let pixel_count = out.len() / 4;
+        out[..pixel_count * 4].fill(0);
+        let src_bytes = self.bitmap.data_as_u8_slice();
+        for (target, source, count) in self.read_overlap_rows(origin, width, pixel_count) {
+            let (dst_s, dst_e) = (target * 4, (target + count) * 4);
+            let (src_s, src_e) = (source * 4, (source + count) * 4);
+            crate::simd::unpremultiply_rgba8_bytes(
+                &src_bytes[src_s..src_e],
+                &mut out[dst_s..dst_e],
+            );
         }
         if let Some(conversion) = profile::Conversion::new(&self.profile, profile) {
             conversion.rgba(out);
@@ -1742,21 +1761,68 @@ impl Context2D {
     ) {
         self.flush();
         let conversion = profile::Conversion::new(profile, &self.profile);
-        let data = data.as_chunks::<4>().0;
-        for (source, target) in overlap((self.width, self.height), origin, dirty, data_width) {
-            let Some(&[red, green, blue, alpha]) = data.get(source) else {
+        let data_pixels = data.len() / 4;
+        let mut float_buf = [0.0_f32; 1024];
+        let mut u8_buf = [0_u8; 1024];
+        for (source, target, count) in
+            overlap_rows((self.width, self.height), origin, dirty, data_width)
+        {
+            let usable = count.min(data_pixels.saturating_sub(source));
+            if usable == 0 {
                 continue;
-            };
-            let [red, green, blue] = conversion
-                .as_ref()
-                .map_or([red, green, blue], |conversion| {
-                    conversion.rgb_f32([red, green, blue])
-                });
-            match &mut self.float {
-                Some(float) => float[target] = image::premultiply_f32([red, green, blue, alpha]),
-                None => {
-                    self.bitmap.data_mut()[target] =
-                        image::premultiply([red, green, blue, alpha].map(color::channel));
+            }
+            let (src_s, src_e) = (source * 4, (source + usable) * 4);
+            let (dst_s, dst_e) = (target * 4, (target + usable) * 4);
+            match (&conversion, &mut self.float) {
+                (None, Some(float)) => {
+                    crate::simd::premultiply_rgba_f32(
+                        &data[src_s..src_e],
+                        &mut float.as_flattened_mut()[dst_s..dst_e],
+                    );
+                }
+                (Some(conversion), Some(float)) => {
+                    for (src_px, dst_px) in data[src_s..src_e]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(&mut float[target..target + usable])
+                    {
+                        let [red, green, blue] =
+                            conversion.rgb_f32([src_px[0], src_px[1], src_px[2]]);
+                        *dst_px = image::premultiply_f32([red, green, blue, src_px[3]]);
+                    }
+                }
+                (None, None) => {
+                    let dst_bytes = &mut self.bitmap.data_as_u8_slice_mut()[dst_s..dst_e];
+                    for (src_chunk, dst_chunk) in data[src_s..src_e]
+                        .chunks(1024)
+                        .zip(dst_bytes.chunks_mut(1024))
+                    {
+                        let len = src_chunk.len();
+                        crate::simd::f32_to_u8_clamped(src_chunk, &mut u8_buf[..len]);
+                        crate::simd::premultiply_rgba8_bytes(&u8_buf[..len], dst_chunk);
+                    }
+                }
+                (Some(conversion), None) => {
+                    let dst_bytes = &mut self.bitmap.data_as_u8_slice_mut()[dst_s..dst_e];
+                    for (src_chunk, dst_chunk) in data[src_s..src_e]
+                        .chunks(1024)
+                        .zip(dst_bytes.chunks_mut(1024))
+                    {
+                        let len = src_chunk.len();
+                        for (src_px, tmp_px) in src_chunk
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(float_buf[..len].as_chunks_mut::<4>().0)
+                        {
+                            let [red, green, blue] =
+                                conversion.rgb_f32([src_px[0], src_px[1], src_px[2]]);
+                            *tmp_px = [red, green, blue, src_px[3]];
+                        }
+                        crate::simd::f32_to_u8_clamped(&float_buf[..len], &mut u8_buf[..len]);
+                        crate::simd::premultiply_rgba8_bytes(&u8_buf[..len], dst_chunk);
+                    }
                 }
             }
         }
@@ -1772,24 +1838,41 @@ impl Context2D {
         dirty: (i64, i64, i64, i64),
     ) {
         if self.float.is_some() {
-            let float: Vec<f32> = data.iter().map(|&value| f32::from(value) / 255.0).collect();
+            let mut float = vec![0.0_f32; data.len()];
+            crate::simd::u8_to_f32_norm(data, &mut float);
             self.put_image_data_f32(&float, data_width, profile, origin, dirty);
             return;
         }
         self.flush();
         let conversion = profile::Conversion::new(profile, &self.profile);
-        let data = data.as_chunks::<4>().0;
-        let pixels = self.bitmap.data_mut();
-        for (source, target) in overlap((self.width, self.height), origin, dirty, data_width) {
-            let Some(&[red, green, blue, alpha]) = data.get(source) else {
+        let data_pixels = data.len() / 4;
+        let pixels_bytes = self.bitmap.data_as_u8_slice_mut();
+        let mut conv_buf = [0_u8; 1024];
+        for (source, target, count) in
+            overlap_rows((self.width, self.height), origin, dirty, data_width)
+        {
+            let usable = count.min(data_pixels.saturating_sub(source));
+            if usable == 0 {
                 continue;
-            };
-            let [red, green, blue] = conversion
-                .as_ref()
-                .map_or([red, green, blue], |conversion| {
-                    conversion.rgb([red, green, blue])
-                });
-            pixels[target] = image::premultiply([red, green, blue, alpha]);
+            }
+            let (src_s, src_e) = (source * 4, (source + usable) * 4);
+            let (dst_s, dst_e) = (target * 4, (target + usable) * 4);
+            if let Some(conversion) = &conversion {
+                for (src_chunk, dst_chunk) in data[src_s..src_e]
+                    .chunks(1024)
+                    .zip(pixels_bytes[dst_s..dst_e].chunks_mut(1024))
+                {
+                    let len = src_chunk.len();
+                    conv_buf[..len].copy_from_slice(src_chunk);
+                    conversion.rgba(&mut conv_buf[..len]);
+                    crate::simd::premultiply_rgba8_bytes(&conv_buf[..len], dst_chunk);
+                }
+            } else {
+                crate::simd::premultiply_rgba8_bytes(
+                    &data[src_s..src_e],
+                    &mut pixels_bytes[dst_s..dst_e],
+                );
+            }
         }
         self.written();
     }

@@ -212,7 +212,15 @@ impl Locator {
         let source = self.source.borrow();
         let text = &source[tag.start.byte..tag.end.byte];
         let bytes = text.as_bytes();
-        let at = |index: usize| text[..index].chars().fold(tag.start, Position::advance);
+        let mut cursor_byte = 0_usize;
+        let mut cursor_pos = tag.start;
+        let mut at = |index: usize| {
+            cursor_pos = text[cursor_byte..index]
+                .chars()
+                .fold(cursor_pos, Position::advance);
+            cursor_byte = index;
+            cursor_pos
+        };
         let byte = |index: usize| bytes.get(index).copied().unwrap_or(b'>');
         let mut index = 1;
         while !matches!(
@@ -262,11 +270,13 @@ impl Locator {
                 index = next;
             }
             if !attributes.iter().any(|(existing, _)| *existing == name) {
+                let start_pos = at(start);
+                let end_pos = at(index);
                 attributes.push((
                     name,
                     Span {
-                        start: at(start),
-                        end: at(index),
+                        start: start_pos,
+                        end: end_pos,
                     },
                 ));
             }
@@ -854,7 +864,7 @@ impl TreeSink for Sink {
                         .element(parent)
                         .is_some_and(|element| element.name.local == local_name!("script"))
                 {
-                    let newlines = text.bytes().filter(|&byte| byte == b'\n').count() as u64;
+                    let newlines = crate::simd::count_byte(text.as_bytes(), b'\n') as u64;
                     let line = self.line.get().saturating_sub(newlines).max(1);
                     tree.script_lines
                         .insert(parent, u32::try_from(line).unwrap_or(u32::MAX));

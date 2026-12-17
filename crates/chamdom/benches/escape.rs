@@ -37,6 +37,22 @@ fn simd_positions(haystack: &[u8], finder: &MemchrN) -> usize {
     finder.iter(haystack).sum()
 }
 
+fn fearless_positions_4(haystack: &[u8], set: [u8; 4]) -> usize {
+    let mut sum = 0;
+    chamdom::simd::for_each_in_4(haystack, set, |offset| {
+        sum += offset;
+    });
+    sum
+}
+
+fn fearless_positions_5(haystack: &[u8], set: [u8; 5]) -> usize {
+    let mut sum = 0;
+    chamdom::simd::for_each_in_5(haystack, set, |offset| {
+        sum += offset;
+    });
+    sum
+}
+
 #[divan::bench(args = LENGTHS)]
 fn text_scalar(bencher: Bencher, len: usize) {
     let haystack = haystack(PROSE, len);
@@ -47,6 +63,12 @@ fn text_scalar(bencher: Bencher, len: usize) {
 fn text_memchr_n(bencher: Bencher, len: usize) {
     let haystack = haystack(PROSE, len);
     bencher.bench(|| simd_positions(black_box(&haystack), &TEXT));
+}
+
+#[divan::bench(args = LENGTHS)]
+fn text_fearless_simd(bencher: Bencher, len: usize) {
+    let haystack = haystack(PROSE, len);
+    bencher.bench(|| fearless_positions_4(black_box(&haystack), [b'&', b'<', b'>', 0xC2]));
 }
 
 #[divan::bench(args = LENGTHS)]
@@ -62,6 +84,12 @@ fn attribute_memchr_n(bencher: Bencher, len: usize) {
 }
 
 #[divan::bench(args = LENGTHS)]
+fn attribute_fearless_simd(bencher: Bencher, len: usize) {
+    let haystack = haystack(CLASSES, len);
+    bencher.bench(|| fearless_positions_5(black_box(&haystack), [b'&', b'<', b'>', b'"', 0xC2]));
+}
+
+#[divan::bench(args = LENGTHS)]
 fn whitespace_scalar(bencher: Bencher, len: usize) {
     let haystack = haystack(CLASSES, len);
     bencher.bench(|| scalar_positions(black_box(&haystack), WHITESPACE_SET));
@@ -71,4 +99,10 @@ fn whitespace_scalar(bencher: Bencher, len: usize) {
 fn whitespace_memchr_n(bencher: Bencher, len: usize) {
     let haystack = haystack(CLASSES, len);
     bencher.bench(|| simd_positions(black_box(&haystack), &WHITESPACE));
+}
+
+#[divan::bench(args = LENGTHS)]
+fn whitespace_fearless_simd(bencher: Bencher, len: usize) {
+    let haystack = haystack(CLASSES, len);
+    bencher.bench(|| fearless_positions_5(black_box(&haystack), *b"\t\n\x0C\r "));
 }

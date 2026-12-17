@@ -20,6 +20,7 @@ mod select;
 mod serialize;
 mod shadow;
 mod sheets;
+pub mod simd;
 mod styling;
 mod tree;
 mod xml;

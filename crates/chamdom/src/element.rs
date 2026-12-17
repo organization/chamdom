@@ -148,7 +148,16 @@ impl ElementRecord {
         self.id = id.filter(|id| !id.is_empty()).map(Atom::from);
         self.classes = self
             .attribute(&ns!(), &local_name!("class"))
-            .map(|classes| classes.split_ascii_whitespace().map(Atom::from).collect())
+            .map(split_classes)
             .unwrap_or_default();
     }
+}
+
+fn split_classes(classes: &str) -> Vec<Atom> {
+    if classes.len() < 16 {
+        return classes.split_ascii_whitespace().map(Atom::from).collect();
+    }
+    let mut out = Vec::new();
+    crate::simd::split_ascii_whitespace(classes, |token| out.push(Atom::from(token)));
+    out
 }

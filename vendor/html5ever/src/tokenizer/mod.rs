@@ -39,6 +39,7 @@ use crate::{Attribute, LocalName, QualName, SmallCharSet};
 
 mod char_ref;
 mod interface;
+mod simd;
 pub mod states;
 
 /// The result of invoking the tokenizer once.
@@ -327,6 +328,92 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // this.
             _ => d,
         }
+    }
+
+    fn pop_except_from_simd(
+        &self,
+        input: &BufferQueue,
+        set: SmallCharSet,
+        scan: impl FnOnce(&[u8]) -> (usize, u64),
+    ) -> Option<SetResult> {
+        if self.opts.exact_errors || self.reconsume.get() || self.ignore_lf.get() {
+            return self.get_char(input).map(FromSet);
+        }
+
+        let front_buffer = input.peek_front_chunk_mut()?;
+        let (consumed, newlines) = scan(front_buffer.as_bytes());
+        if consumed == 0 {
+            drop(front_buffer);
+            return self.pop_except_from(input, set);
+        }
+
+        let mut front_buffer = front_buffer;
+        debug_assert!(front_buffer.is_char_boundary(consumed));
+        // SAFETY: `consumed <= front_buffer.len()` and every stop byte scanned by `scan` is
+        // ASCII (`< 0x80`), so `consumed` always lies on a valid UTF-8 character boundary.
+        let chunk = unsafe { front_buffer.unsafe_subtendril(0, consumed as u32) };
+        // SAFETY: Same invariant as above; removing `0..consumed` leaves valid UTF-8.
+        unsafe { front_buffer.unsafe_pop_front(consumed as u32) };
+        if front_buffer.is_empty() {
+            drop(front_buffer);
+            input.pop_front();
+        }
+        if newlines != 0 {
+            self.current_line.set(self.current_line.get() + newlines);
+        }
+        Some(NotFromSet(chunk))
+    }
+
+    fn consume_name_simd(&self, input: &BufferQueue, target: &RefCell<StrTendril>, scan: fn(&[u8]) -> usize) -> bool {
+        if self.opts.exact_errors || self.reconsume.get() || self.ignore_lf.get() {
+            return false;
+        }
+        let Some(mut front_buffer) = input.peek_front_chunk_mut() else {
+            return false;
+        };
+        let consumed = scan(front_buffer.as_bytes());
+        if consumed == 0 {
+            return false;
+        }
+        target.borrow_mut().push_slice(&front_buffer[..consumed]);
+        debug_assert!(front_buffer.is_char_boundary(consumed));
+        // SAFETY: `consumed <= front_buffer.len()` and `scan` only stops at ASCII bytes,
+        // so `consumed` lies on a valid UTF-8 character boundary.
+        unsafe { front_buffer.unsafe_pop_front(consumed as u32) };
+        if front_buffer.is_empty() {
+            drop(front_buffer);
+            input.pop_front();
+        }
+        true
+    }
+
+    fn consume_comment_simd(&self, input: &BufferQueue) -> bool {
+        if self.opts.exact_errors || self.reconsume.get() || self.ignore_lf.get() {
+            return false;
+        }
+        let Some(mut front_buffer) = input.peek_front_chunk_mut() else {
+            return false;
+        };
+        let (consumed, newlines) =
+            simd::scan_until_4(front_buffer.as_bytes(), b'<', b'-', b'\r', b'\0');
+        if consumed == 0 {
+            return false;
+        }
+        self.current_comment
+            .borrow_mut()
+            .push_slice(&front_buffer[..consumed]);
+        debug_assert!(front_buffer.is_char_boundary(consumed));
+        // SAFETY: `consumed <= front_buffer.len()` and `scan_until_4` only stops at ASCII bytes,
+        // so `consumed` lies on a valid UTF-8 character boundary.
+        unsafe { front_buffer.unsafe_pop_front(consumed as u32) };
+        if front_buffer.is_empty() {
+            drop(front_buffer);
+            input.pop_front();
+        }
+        if newlines != 0 {
+            self.current_line.set(self.current_line.get() + newlines);
+        }
+        true
     }
 
     // Check if the next characters are an ASCII case-insensitive match.  See
@@ -728,52 +815,9 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             states::Data => loop {
                 // Step 1. Consume the next input character:
                 let set = small_char_set!('\r' '\0' '&' '<' '\n');
-
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
-                let set_result = if !(self.opts.exact_errors
-                    || self.reconsume.get()
-                    || self.ignore_lf.get())
-                    && Self::is_supported_simd_feature_detected()
-                {
-                    let front_buffer = input.peek_front_chunk_mut();
-                    let Some(mut front_buffer) = front_buffer else {
-                        return ProcessResult::Suspend;
-                    };
-
-                    // Special case: The fast path is not worth taking if the first character is already in the set,
-                    // which is fairly common
-                    let first_char = front_buffer
-                        .chars()
-                        .next()
-                        .expect("Input buffers are never empty");
-
-                    if matches!(first_char, '\r' | '\0' | '&' | '<' | '\n') {
-                        drop(front_buffer);
-                        self.pop_except_from(input, set)
-                    } else {
-                        // SAFETY:
-                        // This CPU is guaranteed to support SIMD due to the is_supported_simd_feature_detected check above
-                        let result = unsafe { self.data_state_simd_fast_path(&mut front_buffer) };
-
-                        if front_buffer.is_empty() {
-                            drop(front_buffer);
-                            input.pop_front();
-                        }
-
-                        result
-                    }
-                } else {
-                    self.pop_except_from(input, set)
-                };
-
-                #[cfg(not(any(
-                    target_arch = "x86",
-                    target_arch = "x86_64",
-                    target_arch = "aarch64"
-                )))]
-                let set_result = self.pop_except_from(input, set);
-
-                let Some(set_result) = set_result else {
+                let Some(set_result) = self.pop_except_from_simd(input, set, |bytes| {
+                    simd::scan_until_4(bytes, b'<', b'&', b'\r', b'\0')
+                }) else {
                     return ProcessResult::Suspend;
                 };
                 match set_result {
@@ -804,9 +848,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#rcdata-state
             states::RawData(Rcdata) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\0' '&' '<' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '&' '<' '\n'),
+                    |bytes| simd::scan_until_4(bytes, b'<', b'&', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -835,9 +881,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#rawtext-state
             states::RawData(Rawtext) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\0' '<' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '<' '\n'),
+                    |bytes| simd::scan_until_3(bytes, b'<', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -864,9 +912,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#script-data-state
             states::RawData(ScriptData) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\0' '<' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '<' '\n'),
+                    |bytes| simd::scan_until_3(bytes, b'<', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -893,8 +943,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#plaintext-state
             states::Plaintext => loop {
                 // Consume the next input character:
-                let Some(set_result) = self.pop_except_from(input, small_char_set!('\r' '\0' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '\n'),
+                    |bytes| simd::scan_until_2(bytes, b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -988,6 +1041,9 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
 
             // https://html.spec.whatwg.org/#tag-name-state
             states::TagName => loop {
+                if self.consume_name_simd(input, &self.current_tag_name, simd::scan_tag_name) {
+                    continue;
+                }
                 // Consume the next input character:
                 match get_char!(self, input) {
                     // ↪ U+0009 CHARACTER TABULATION (tab)
@@ -1238,9 +1294,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#script-data-double-escaped-state
             states::RawData(ScriptDataEscaped(DoubleEscaped)) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\0' '-' '<' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '-' '<' '\n'),
+                    |bytes| simd::scan_until_4(bytes, b'<', b'-', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -1314,9 +1372,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#script-data-escaped-state
             states::RawData(ScriptDataEscaped(Escaped)) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\0' '-' '<' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\0' '-' '<' '\n'),
+                    |bytes| simd::scan_until_4(bytes, b'<', b'-', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -1520,6 +1580,9 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
 
             // https://html.spec.whatwg.org/#attribute-name-state
             states::AttributeName => loop {
+                if self.consume_name_simd(input, &self.current_attr_name, simd::scan_attr_name) {
+                    continue;
+                }
                 // Consume the next input character:
                 match get_char!(self, input) {
                     // ↪ U+0009 CHARACTER TABULATION (tab)
@@ -1674,9 +1737,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#attribute-value-(double-quoted)-state
             states::AttributeValue(DoubleQuoted) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '"' '&' '\0' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '"' '&' '\0' '\n'),
+                    |bytes| simd::scan_until_4(bytes, b'"', b'&', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -1709,9 +1774,11 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#attribute-value-(single-quoted)-state
             states::AttributeValue(SingleQuoted) => loop {
                 // Consume the next input character:
-                let Some(set_result) =
-                    self.pop_except_from(input, small_char_set!('\r' '\'' '&' '\0' '\n'))
-                else {
+                let Some(set_result) = self.pop_except_from_simd(
+                    input,
+                    small_char_set!('\r' '\'' '&' '\0' '\n'),
+                    |bytes| simd::scan_until_4(bytes, b'\'', b'&', b'\r', b'\0'),
+                ) else {
                     return ProcessResult::Suspend;
                 };
 
@@ -1744,9 +1811,10 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             // https://html.spec.whatwg.org/#attribute-value-(unquoted)-state
             states::AttributeValue(Unquoted) => loop {
                 // Consume the next input character:
-                let Some(set_result) = self.pop_except_from(
+                let Some(set_result) = self.pop_except_from_simd(
                     input,
                     small_char_set!('\r' '\t' '\n' '\x0C' ' ' '&' '>' '\0'),
+                    simd::scan_unquoted_attr,
                 ) else {
                     return ProcessResult::Suspend;
                 };
@@ -1974,6 +2042,9 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
 
             // https://html.spec.whatwg.org/#comment-state
             states::Comment => loop {
+                if self.consume_comment_simd(input) {
+                    continue;
+                }
                 // Consume the next input character:
                 match get_char!(self, input) {
                     // ↪ U+003C LESS-THAN SIGN (<)
@@ -2883,225 +2954,6 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
                 go!(self: push_temp ']'; push_temp ']'; to State::CdataSection)
             },
         }
-    }
-
-    /// Checks for supported SIMD feature, which is now either SSE2 for x86/x86_64 or NEON for aarch64.
-    fn is_supported_simd_feature_detected() -> bool {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            is_x86_feature_detected!("sse2")
-        }
-
-        #[cfg(target_arch = "aarch64")]
-        {
-            std::arch::is_aarch64_feature_detected!("neon")
-        }
-
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
-        false
-    }
-
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
-    /// Implements the [data state] with SIMD instructions.
-    /// Calls SSE2- or NEON-specific function for chunks and processes any remaining bytes.
-    ///
-    /// The algorithm implemented is the naive SIMD approach described [here].
-    ///
-    /// ### SAFETY:
-    /// Calling this function on a CPU that supports neither SSE2 nor NEON causes undefined behaviour.
-    ///
-    /// [data state]: https://html.spec.whatwg.org/#data-state
-    /// [here]: https://lemire.me/blog/2024/06/08/scan-html-faster-with-simd-instructions-chrome-edition/
-    unsafe fn data_state_simd_fast_path(&self, input: &mut StrTendril) -> Option<SetResult> {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        let (mut i, mut n_newlines) = self.data_state_sse2_fast_path(input);
-
-        #[cfg(target_arch = "aarch64")]
-        let (mut i, mut n_newlines) = self.data_state_neon_fast_path(input);
-
-        // Process any remaining bytes (less than STRIDE)
-        while let Some(c) = input.as_bytes().get(i) {
-            if matches!(*c, b'<' | b'&' | b'\r' | b'\0') {
-                break;
-            }
-            if *c == b'\n' {
-                n_newlines += 1;
-            }
-
-            i += 1;
-        }
-
-        let set_result = if i == 0 {
-            let first_char = input.pop_front_char().unwrap();
-            debug_assert!(matches!(first_char, '<' | '&' | '\r' | '\0'));
-
-            // FIXME: Passing a bogus input queue is only relevant when c is \n, which can never happen in this case.
-            // Still, it would be nice to not have to do that.
-            // The same is true for the unwrap call.
-            let preprocessed_char = self
-                .get_preprocessed_char(first_char, &BufferQueue::default())
-                .unwrap();
-            SetResult::FromSet(preprocessed_char)
-        } else {
-            debug_assert!(
-                input.len() >= i,
-                "Trying to remove {:?} bytes from a tendril that is only {:?} bytes long",
-                i,
-                input.len()
-            );
-            let consumed_chunk = input.unsafe_subtendril(0, i as u32);
-            input.unsafe_pop_front(i as u32);
-            SetResult::NotFromSet(consumed_chunk)
-        };
-
-        self.current_line.set(self.current_line.get() + n_newlines);
-
-        Some(set_result)
-    }
-
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    #[target_feature(enable = "sse2")]
-    /// Implements the [data state] with SSE2 instructions for x86/x86_64.
-    /// Returns a pair of the number of bytes processed and the number of newlines found.
-    ///
-    /// ### SAFETY:
-    /// Calling this function on a CPU that does not support NEON causes undefined behaviour.
-    ///
-    /// [data state]: https://html.spec.whatwg.org/#data-state
-    unsafe fn data_state_sse2_fast_path(&self, input: &mut StrTendril) -> (usize, u64) {
-        #[cfg(target_arch = "x86")]
-        use std::arch::x86::{
-            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
-            _mm_set1_epi8,
-        };
-        #[cfg(target_arch = "x86_64")]
-        use std::arch::x86_64::{
-            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
-            _mm_set1_epi8,
-        };
-
-        debug_assert!(!input.is_empty());
-
-        let quote_mask = _mm_set1_epi8('<' as i8);
-        let escape_mask = _mm_set1_epi8('&' as i8);
-        let carriage_return_mask = _mm_set1_epi8('\r' as i8);
-        let zero_mask = _mm_set1_epi8('\0' as i8);
-        let newline_mask = _mm_set1_epi8('\n' as i8);
-
-        let raw_bytes: &[u8] = input.as_bytes();
-        let start = raw_bytes.as_ptr();
-
-        const STRIDE: usize = 16;
-        let mut i = 0;
-        let mut n_newlines = 0;
-        while i + STRIDE <= raw_bytes.len() {
-            // Load a 16 byte chunk from the input
-            let data = _mm_loadu_si128(start.add(i) as *const __m128i);
-
-            // Compare the chunk against each mask
-            let quotes = _mm_cmpeq_epi8(data, quote_mask);
-            let escapes = _mm_cmpeq_epi8(data, escape_mask);
-            let carriage_returns = _mm_cmpeq_epi8(data, carriage_return_mask);
-            let zeros = _mm_cmpeq_epi8(data, zero_mask);
-            let newlines = _mm_cmpeq_epi8(data, newline_mask);
-
-            // Combine all test results and create a bitmask from them.
-            // Each bit in the mask will be 1 if the character at the bit position is in the set and 0 otherwise.
-            let test_result = _mm_or_si128(
-                _mm_or_si128(quotes, zeros),
-                _mm_or_si128(escapes, carriage_returns),
-            );
-            let bitmask = _mm_movemask_epi8(test_result);
-            let newline_mask = _mm_movemask_epi8(newlines);
-
-            if (bitmask != 0) {
-                // We have reached one of the characters that cause the state machine to transition
-                let position = if cfg!(target_endian = "little") {
-                    bitmask.trailing_zeros() as usize
-                } else {
-                    bitmask.leading_zeros() as usize
-                };
-
-                n_newlines += (newline_mask & ((1 << position) - 1)).count_ones() as u64;
-                i += position;
-                break;
-            } else {
-                n_newlines += newline_mask.count_ones() as u64;
-            }
-
-            i += STRIDE;
-        }
-
-        (i, n_newlines)
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    #[target_feature(enable = "neon")]
-    /// Implements the [data state] with NEON SIMD instructions for AArch64.
-    /// Returns a pair of the number of bytes processed and the number of newlines found.
-    ///
-    /// ### SAFETY:
-    /// Calling this function on a CPU that does not support NEON causes undefined behaviour.
-    ///
-    /// [data state]: https://html.spec.whatwg.org/#data-state
-    unsafe fn data_state_neon_fast_path(&self, input: &mut StrTendril) -> (usize, u64) {
-        use std::arch::aarch64::{vceqq_u8, vdupq_n_u8, vld1q_u8, vmaxvq_u8, vorrq_u8};
-
-        debug_assert!(!input.is_empty());
-
-        let quote_mask = vdupq_n_u8(b'<');
-        let escape_mask = vdupq_n_u8(b'&');
-        let carriage_return_mask = vdupq_n_u8(b'\r');
-        let zero_mask = vdupq_n_u8(b'\0');
-        let newline_mask = vdupq_n_u8(b'\n');
-
-        let raw_bytes: &[u8] = input.as_bytes();
-        let start = raw_bytes.as_ptr();
-
-        const STRIDE: usize = 16;
-        let mut i = 0;
-        let mut n_newlines = 0;
-        while i + STRIDE <= raw_bytes.len() {
-            // Load a 16 byte chunk from the input
-            let data = vld1q_u8(start.add(i));
-
-            // Compare the chunk against each mask
-            let quotes = vceqq_u8(data, quote_mask);
-            let escapes = vceqq_u8(data, escape_mask);
-            let carriage_returns = vceqq_u8(data, carriage_return_mask);
-            let zeros = vceqq_u8(data, zero_mask);
-            let newlines = vceqq_u8(data, newline_mask);
-
-            // Combine all test results and create a bitmask from them.
-            // Each bit in the mask will be 1 if the character at the bit position is in the set and 0 otherwise.
-            let test_result =
-                vorrq_u8(vorrq_u8(quotes, zeros), vorrq_u8(escapes, carriage_returns));
-            let bitmask = vmaxvq_u8(test_result);
-            let newline_mask = vmaxvq_u8(newlines);
-            if bitmask != 0 {
-                // We have reached one of the characters that cause the state machine to transition
-                let chunk_bytes = std::slice::from_raw_parts(start.add(i), STRIDE);
-                let position = chunk_bytes
-                    .iter()
-                    .position(|&b| matches!(b, b'<' | b'&' | b'\r' | b'\0'))
-                    .unwrap();
-
-                n_newlines += chunk_bytes[..position]
-                    .iter()
-                    .filter(|&&b| b == b'\n')
-                    .count() as u64;
-
-                i += position;
-                break;
-            } else if newline_mask != 0 {
-                let chunk_bytes = std::slice::from_raw_parts(start.add(i), STRIDE);
-                n_newlines += chunk_bytes.iter().filter(|&&b| b == b'\n').count() as u64;
-            }
-
-            i += STRIDE;
-        }
-
-        (i, n_newlines)
     }
 }
 

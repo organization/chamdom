@@ -699,7 +699,10 @@ impl<'a> TElement for ElementRef<'a> {
     }
 
     fn get_attr(&self, name: &style::LocalName, namespace: &style::Namespace) -> Option<String> {
-        if namespace.0.is_empty() && self.is_html_element_in_html_document() {
+        if namespace.0.is_empty()
+            && self.is_html_element_in_html_document()
+            && crate::simd::has_ascii_uppercase(name.0.as_bytes())
+        {
             return self
                 .0
                 .attribute(&namespace.0, &name.0.to_ascii_lowercase())

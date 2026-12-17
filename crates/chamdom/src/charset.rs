@@ -116,7 +116,7 @@ fn raw_kind(name: &LocalName) -> Option<RawKind> {
 }
 
 fn content_charset(value: &str) -> Option<&str> {
-    let lower = value.to_ascii_lowercase();
+    let lower = crate::simd::ascii_lowercase_cow(value);
     let bytes = value.as_bytes();
     let skip = |mut index: usize| {
         while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {

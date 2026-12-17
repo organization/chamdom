@@ -8,6 +8,7 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 
 use super::profile::{CmykProfile, Conversion, Profile};
+use crate::simd;
 
 const MAX_SIDE: usize = 16_384;
 
@@ -40,8 +41,17 @@ impl Bitmap {
         profile: Arc<Profile>,
     ) -> Option<Self> {
         let mut pixmap = Pixmap::new(width, height);
-        for (target, &source) in pixmap.data_mut().iter_mut().zip(&pixels) {
-            *target = premultiply(unpremultiply_f32(source).map(super::color::channel));
+        let mut unpremul = [0.0_f32; 1024];
+        let mut rgba = [0_u8; 1024];
+        for (src_chunk, dst_chunk) in pixels
+            .as_flattened()
+            .chunks(1024)
+            .zip(pixmap.data_as_u8_slice_mut().chunks_mut(1024))
+        {
+            let len = src_chunk.len();
+            simd::unpremultiply_rgba_f32(src_chunk, &mut unpremul[..len]);
+            simd::f32_to_u8_clamped(&unpremul[..len], &mut rgba[..len]);
+            simd::premultiply_rgba8_bytes(&rgba[..len], dst_chunk);
         }
         Some(Self {
             pixmap: Arc::new(pixmap),
@@ -51,26 +61,16 @@ impl Bitmap {
     }
 
     pub fn float_in(&self, profile: &Profile) -> FloatPixmap {
-        let pixels: Vec<[f32; 4]> = match &self.float {
-            Some(float) => float.data().to_vec(),
-            None => self
-                .pixmap
-                .data()
-                .iter()
-                .map(|pixel| [pixel.r, pixel.g, pixel.b, pixel.a].map(|c| f32::from(c) / 255.0))
-                .collect(),
+        let mut pixels: Vec<[f32; 4]> = if let Some(float) = &self.float {
+            float.data().to_vec()
+        } else {
+            let mut out = vec![[0.0_f32; 4]; self.pixmap.data().len()];
+            simd::u8_to_f32_norm(self.pixmap.data_as_u8_slice(), out.as_flattened_mut());
+            out
         };
-        let pixels = match Conversion::new(&self.profile, profile) {
-            Some(conversion) => pixels
-                .into_iter()
-                .map(|pixel| {
-                    let [red, green, blue, alpha] = unpremultiply_f32(pixel);
-                    let [red, green, blue] = conversion.rgb_f32([red, green, blue]);
-                    premultiply_f32([red, green, blue, alpha])
-                })
-                .collect(),
-            None => pixels,
-        };
+        if let Some(conversion) = Conversion::new(&self.profile, profile) {
+            conversion.convert_premul_f32_slice(pixels.as_flattened_mut());
+        }
         FloatPixmap::new(self.pixmap.width(), self.pixmap.height(), pixels)
             .expect("the pixel count matches the bitmap size")
     }
@@ -108,15 +108,14 @@ pub fn unpremultiply_f32([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
 }
 
 pub fn from_rgba_f32(width: usize, height: usize, rgba: &[f32]) -> Option<Vec<[f32; 4]>> {
-    if rgba.len() < width.checked_mul(height)?.checked_mul(4)? {
+    let count = width.checked_mul(height)?;
+    let floats = count.checked_mul(4)?;
+    if rgba.len() < floats {
         return None;
     }
-    Some(
-        rgba.as_chunks::<4>().0[..width * height]
-            .iter()
-            .map(|&pixel| premultiply_f32(pixel))
-            .collect(),
-    )
+    let mut out = vec![[0.0_f32; 4]; count];
+    simd::premultiply_rgba_f32(&rgba[..floats], out.as_flattened_mut());
+    Some(out)
 }
 
 pub fn unpremultiply(pixel: PremulRgba8) -> [u8; 4] {
@@ -131,13 +130,12 @@ pub fn unpremultiply(pixel: PremulRgba8) -> [u8; 4] {
 
 pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<Pixmap> {
     let (width, height) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
-    if rgba.len() < usize::from(width) * usize::from(height) * 4 {
+    let count = usize::from(width) * usize::from(height);
+    if rgba.len() < count * 4 {
         return None;
     }
     let mut pixmap = Pixmap::new(width, height);
-    for (pixel, source) in pixmap.data_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
-        *pixel = premultiply(*source);
-    }
+    simd::premultiply_rgba8_bytes(&rgba[..count * 4], pixmap.data_as_u8_slice_mut());
     Some(pixmap)
 }
 
@@ -187,20 +185,26 @@ fn orient(pixmap: Pixmap, exif: Option<&[u8]>) -> Pixmap {
         Pixmap::new(width, height)
     };
     let (w, h) = (usize::from(width), usize::from(height));
-    let columns = usize::from(oriented.width());
+    let (out_w, out_h) = (
+        usize::from(oriented.width()),
+        usize::from(oriented.height()),
+    );
     let source = pixmap.data();
-    for (index, pixel) in oriented.data_mut().iter_mut().enumerate() {
-        let (x, y) = (index % columns, index / columns);
-        let (source_x, source_y) = match orientation {
-            2 => (w - 1 - x, y),
-            3 => (w - 1 - x, h - 1 - y),
-            4 => (x, h - 1 - y),
-            5 => (y, x),
-            6 => (y, h - 1 - x),
-            7 => (w - 1 - y, h - 1 - x),
-            _ => (w - 1 - y, x),
-        };
-        *pixel = source[source_y * w + source_x];
+    let dest = oriented.data_mut();
+    for y in 0..out_h {
+        let dst_row = &mut dest[y * out_w..(y + 1) * out_w];
+        for (x, pixel) in dst_row.iter_mut().enumerate() {
+            let (source_x, source_y) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            *pixel = source[source_y * w + source_x];
+        }
     }
     oriented
 }
@@ -223,20 +227,32 @@ fn png_cicp(bytes: &[u8]) -> Option<Arc<Profile>> {
     }
 }
 
+#[allow(clippy::cast_possible_truncation)]
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0_u32; 256];
+    let mut index = 0_usize;
+    while index < 256 {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+};
+
 fn crc32(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-            (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
-        })
+        (crc >> 8) ^ CRC32_TABLE[usize::from(u8::try_from(crc & 0xff).unwrap_or(0) ^ byte)]
     })
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn encode_png16(rgba: &[f32], width: u16, height: u16, profile: &Profile) -> Vec<u8> {
-    let samples: Vec<u8> = rgba
-        .iter()
-        .flat_map(|value| ((value.clamp(0.0, 1.0) * 65535.0).round() as u16).to_be_bytes())
-        .collect();
+    let mut samples = vec![0_u8; rgba.len() * 2];
+    simd::f32_to_u16_be(rgba, &mut samples);
     encode(
         &samples,
         width,
@@ -291,19 +307,9 @@ fn encode(
 fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Vec<u8>> {
     Some(match colorspace {
         ColorSpace::RGBA => samples.to_vec(),
-        ColorSpace::RGB => samples
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|[r, g, b]| [*r, *g, *b, 255])
-            .collect(),
-        ColorSpace::Luma => samples.iter().flat_map(|&l| [l, l, l, 255]).collect(),
-        ColorSpace::LumaA => samples
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|[l, a]| [*l, *l, *l, *a])
-            .collect(),
+        ColorSpace::RGB => simd::expand_rgb_to_rgba8(samples),
+        ColorSpace::Luma => simd::expand_luma_to_rgba8(samples),
+        ColorSpace::LumaA => simd::expand_lumaa_to_rgba8(samples),
         _ => return None,
     })
 }
@@ -330,11 +336,9 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
         .is_none_or(|orientation| orientation == 1);
     if decoder.depth() == Some(zune_core::bit_depth::BitDepth::Sixteen) && oriented {
         let mut wide = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options());
-        if let Ok(zune_core::result::DecodingResult::U16(samples)) = wide.decode() {
-            let samples: Vec<f32> = samples
-                .iter()
-                .map(|&value| f32::from(value) / 65535.0)
-                .collect();
+        if let Ok(zune_core::result::DecodingResult::U16(raw_samples)) = wide.decode() {
+            let mut samples = vec![0.0_f32; raw_samples.len()];
+            simd::u16_to_f32_norm(&raw_samples, &mut samples);
             if let Some(rgba) = expand_f32(&samples, colorspace)
                 && let Some(pixels) = from_rgba_f32(width, height, &rgba)
                 && let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height))
@@ -353,19 +357,9 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
 fn expand_f32(samples: &[f32], colorspace: ColorSpace) -> Option<Vec<f32>> {
     Some(match colorspace {
         ColorSpace::RGBA => samples.to_vec(),
-        ColorSpace::RGB => samples
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|[r, g, b]| [*r, *g, *b, 1.0])
-            .collect(),
-        ColorSpace::Luma => samples.iter().flat_map(|&l| [l, l, l, 1.0]).collect(),
-        ColorSpace::LumaA => samples
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|[l, a]| [*l, *l, *l, *a])
-            .collect(),
+        ColorSpace::RGB => simd::expand_rgb_to_rgba_f32(samples),
+        ColorSpace::Luma => simd::expand_luma_to_rgba_f32(samples),
+        ColorSpace::LumaA => simd::expand_lumaa_to_rgba_f32(samples),
         _ => return None,
     })
 }
