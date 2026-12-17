@@ -935,6 +935,14 @@ const align = (position: string, start: number, size: number, current: number, c
       return start + size - client;
     case 'center':
       return start + (size - client) / 2;
+    case 'center-if-needed': {
+      const before = start < current;
+      const after = start + size > current + client;
+      if ((before && after) || (!before && !after)) {
+        return current;
+      }
+      return start + (size - client) / 2;
+    }
     case 'nearest': {
       const before = start < current;
       const after = start + size > current + client;

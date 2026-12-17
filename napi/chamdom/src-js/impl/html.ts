@@ -607,9 +607,13 @@ export const HTMLElement = {
   },
   focus: (R: Realm, self: Platform, options: unknown): void => {
     const id = idOfSelf(self);
-    focus(R, id, options);
-    if ((options as { preventScroll?: boolean } | null | undefined)?.preventScroll !== true && containsFocus(id)) {
-      scrollIntoView(R, id, { block: 'center', inline: 'center' });
+    const updated = focus(R, id, options);
+    if (
+      updated &&
+      (options as { preventScroll?: boolean } | null | undefined)?.preventScroll !== true &&
+      containsFocus(id)
+    ) {
+      scrollIntoView(R, id, { block: 'center-if-needed', inline: 'center-if-needed' });
     }
   },
   blur: (R: Realm, self: Platform): void => {
