@@ -401,7 +401,10 @@ export const pinDocument = (document: number): void => {
 
 export const retain = (id: number): object | undefined => {
   const document = ownerDocumentOf(id);
-  return pinned[document] === true ? (wrap(id) ?? undefined) : groupOf(document);
+  if (pinned[document] === true) {
+    return ((read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 ? wrap(document) : wrap(id)) ?? undefined;
+  }
+  return groupOf(document);
 };
 
 const detached = new Map<number, WeakRef<Detached>>();

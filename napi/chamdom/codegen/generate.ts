@@ -1464,7 +1464,9 @@ const prelude = readFileSync(new URL('./prelude.js', import.meta.url), 'utf8');
 const parentIndices = model.order.map((iface) =>
   iface.inheritance === null ? -1 : model.interfaces.get(iface.inheritance)!.index,
 );
-const windowIndex = model.interfaces.get('Window')!.index;
+const eagerInterfaces = ['Window', 'Document', 'HTMLBodyElement', 'NodeList'].map(
+  (name) => model.interfaces.get(name)!.index,
+);
 const script = `(function (I, H, R) {
 ${prelude}
 ${helperSources.join('\n')}
@@ -1518,7 +1520,7 @@ R.materializeAll = () => {
     if (R.exposed[name] === undefined) R.exposed[name] = get()
   }
 }
-ensure(${windowIndex})
+${eagerInterfaces.map((index) => `ensure(${index})`).join('\n')}
 return R
 })`;
 
