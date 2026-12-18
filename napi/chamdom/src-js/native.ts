@@ -144,6 +144,20 @@ export const baseVersion = (): number => header[HeaderField.BASE_VERSION];
 
 export const mutationLogLength = (): number => header[HeaderField.MUTATION_LOG_LEN];
 
+export const INLINE_LOG_CAP = 64;
+
+export const drainInlineMutationLog = (target: Uint32Array): number => {
+  const len = header[HeaderField.MUTATION_LOG_LEN];
+  if (len === 0 || len > INLINE_LOG_CAP) {
+    return len;
+  }
+  for (let i = 0; i < len; i++) {
+    target[i] = header[8 + i];
+  }
+  header[HeaderField.MUTATION_LOG_LEN] = 0;
+  return len;
+};
+
 export const nodeType = (id: number): number => read(id, NodeField.KIND) & NodeFlag.TYPE_MASK;
 
 export const namespaceOf = (id: number): number =>

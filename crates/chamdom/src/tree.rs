@@ -176,6 +176,10 @@ impl Header {
     pub const COUNT: usize = 8;
 }
 
+pub const INLINE_LOG_OFFSET: usize = Header::COUNT;
+pub const INLINE_LOG_CAP: usize = 64;
+pub const HEADER_WORDS: usize = INLINE_LOG_OFFSET + INLINE_LOG_CAP;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DomError {
     HierarchyRequest,
@@ -427,7 +431,7 @@ impl Tree {
         crate::styling::enable_preferences();
         let mut store = StoreBox::new(Store {
             root: NonNull::dangling(),
-            header: allocate(Header::COUNT),
+            header: allocate(HEADER_WORDS),
             pages: Vec::new(),
             allocate,
             next_slot: 1,
@@ -942,16 +946,46 @@ impl Store {
         std::mem::take(&mut self.adopted)
     }
 
-    pub(crate) fn sync_log_len(&self) {
-        let len = self.log.as_ref().map_or(0, Vec::len);
+    pub(crate) fn set_mutation_log_len(&self, len: usize) {
         self.header[Header::MutationLogLen as usize].store(to_u32(len), Relaxed);
     }
 
+    pub(crate) fn inline_log_at(&self, idx: usize) -> u32 {
+        self.header[INLINE_LOG_OFFSET + idx].load(Relaxed)
+    }
+
+    pub(crate) fn set_inline_log_at(&self, idx: usize, value: u32) {
+        self.header[INLINE_LOG_OFFSET + idx].store(value, Relaxed);
+    }
+
     pub(crate) fn push_log(&mut self, entries: &[u32]) {
-        if let Some(log) = &mut self.log {
-            log.extend_from_slice(entries);
-            self.header[Header::MutationLogLen as usize].store(to_u32(log.len()), Relaxed);
+        if entries.is_empty() || self.log.is_none() {
+            return;
         }
+        let cur = self.header_value(Header::MutationLogLen) as usize;
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        if cur == 0 {
+            log.clear();
+        }
+        if cur <= INLINE_LOG_CAP && cur + entries.len() <= INLINE_LOG_CAP {
+            for (idx, &entry) in entries.iter().enumerate() {
+                self.header[INLINE_LOG_OFFSET + cur + idx].store(entry, Relaxed);
+            }
+            self.header[Header::MutationLogLen as usize]
+                .store(to_u32(cur + entries.len()), Relaxed);
+            return;
+        }
+        if cur <= INLINE_LOG_CAP {
+            log.clear();
+            log.reserve(cur + entries.len());
+            for idx in 0..cur {
+                log.push(self.header[INLINE_LOG_OFFSET + idx].load(Relaxed));
+            }
+        }
+        log.extend_from_slice(entries);
+        self.header[Header::MutationLogLen as usize].store(to_u32(log.len()), Relaxed);
     }
 
     pub(crate) fn header_value(&self, field: Header) -> u32 {
@@ -1025,6 +1059,10 @@ impl Store {
         namespace: &Namespace,
         local: &LocalName,
     ) {
+        if *namespace == ns!() && *local == local_name!("class") {
+            self.bump_attribute_version(element);
+            return;
+        }
         let connected = self.is_connected(element);
         if *namespace == ns!() {
             if (*local == local_name!("dir") || &**local == "headingoffset")

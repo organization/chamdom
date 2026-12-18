@@ -1,8 +1,8 @@
 import { IFACE } from '../generated/ids';
 import { typeError } from '../errors';
-import { NodeField, NodeFlag, binding, mutationLogLength, read } from '../native';
+import { INLINE_LOG_CAP, NodeField, NodeFlag, binding, drainInlineMutationLog, read } from '../native';
 import { StateImpl } from '../objects';
-import { type Platform, create1, proxyOf } from '../platform';
+import { type Platform, create1, createPlain1, proxyOf } from '../platform';
 import {
   documentRealm,
   nodeId,
@@ -40,6 +40,8 @@ const MutationLogKind = {
 
 let logging = false;
 let permanentLogging = false;
+
+export const isMutationLogActive = (): boolean => logging;
 
 export const syncMutationLog = (): void => {
   const needed =
@@ -203,6 +205,9 @@ const isInclusiveDescendant = (node: number, ancestor: number): boolean => {
 };
 
 const rangeRemovingSteps = (node: number, parent: number, index: number): void => {
+  if (ranges.size === 0) {
+    return;
+  }
   for (const range of liveRanges(parent, node)) {
     if (isInclusiveDescendant(range.start, node)) {
       range.start = parent;
@@ -222,6 +227,9 @@ const rangeRemovingSteps = (node: number, parent: number, index: number): void =
 };
 
 const rangeInsertSteps = (parent: number, index: number, count: number): void => {
+  if (ranges.size === 0) {
+    return;
+  }
   for (const range of liveRanges(parent)) {
     if (range.start === parent && range.startOffset > index) {
       range.startOffset += count;
@@ -233,12 +241,17 @@ const rangeInsertSteps = (parent: number, index: number, count: number): void =>
 };
 
 const treeChanged = (node: number, parent: number): void => {
-  noteTreeChange(node, parent);
-  slotTreeChanged(node, parent);
+  if (hasStateSync()) {
+    noteTreeChange(node, parent);
+  }
+  if (hooks.anyShadowRoots()) {
+    slotTreeChanged(node, parent);
+  }
   formAssociatedTreeChanged(node, parent);
 };
 
 let logBuffer = new Uint32Array(1024);
+const inlineLogBuffer = new Uint32Array(INLINE_LOG_CAP);
 let draining = false;
 
 const drainLog = (): [Uint32Array, number] => {
@@ -256,10 +269,15 @@ const drainLog = (): [Uint32Array, number] => {
 
 export const processMutationLog = (): void => {
   syncAdopted();
-  if (!logging || mutationLogLength() === 0) {
+  if (!logging) {
     return;
   }
-  const [log, length] = drainLog();
+  const inlineBuf = draining ? new Uint32Array(INLINE_LOG_CAP) : inlineLogBuffer;
+  const inlineLen = drainInlineMutationLog(inlineBuf);
+  if (inlineLen === 0) {
+    return;
+  }
+  const [log, length] = inlineLen <= INLINE_LOG_CAP ? [inlineBuf, inlineLen] : drainLog();
   if (length === 0) {
     return;
   }
@@ -436,8 +454,10 @@ class MutationRecordImpl extends StateImpl<{
   realm: Realm;
   type: string;
   target: object;
-  added: object[] | object;
-  removed: object[] | object;
+  added: object | object[] | null;
+  addedList?: object;
+  removed: object | object[] | null;
+  removedList?: object;
   previous: object | null;
   next: object | null;
   name: string | null;
@@ -498,14 +518,19 @@ const queueTreeRecordFromLog = (
     return;
   }
   const target = wrap(targetId)!;
-  const added = wrapLogSlice(log, start, addedCount);
-  const removed = wrapLogSlice(log, start + addedCount, removedCount);
-  const previous = wrap(previousId);
-  const next = wrap(nextId);
+  const added = addedCount === 0 ? null : addedCount === 1 ? wrap(log[start])! : wrapLogSlice(log, start, addedCount);
+  const removed =
+    removedCount === 0
+      ? null
+      : removedCount === 1
+        ? wrap(log[start + addedCount])!
+        : wrapLogSlice(log, start + addedCount, removedCount);
+  const previous = previousId === 0 ? null : wrap(previousId);
+  const next = nextId === 0 ? null : wrap(nextId);
   if (interested === null) {
     const state = observerState(firstObserver);
     const R = state.realm;
-    const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
+    const record = createPlain1(R, IFACE.MutationRecord, MutationRecordImpl, {
       realm: R,
       type: 'childList',
       target,
@@ -523,7 +548,7 @@ const queueTreeRecordFromLog = (
     for (const observer of interested) {
       const state = observerState(observer);
       const R = state.realm;
-      const record = create1(R, IFACE.MutationRecord, MutationRecordImpl, {
+      const record = createPlain1(R, IFACE.MutationRecord, MutationRecordImpl, {
         realm: R,
         type: 'childList',
         target,
@@ -818,11 +843,23 @@ const recordState = (self: Platform) => StateImpl.state(self as MutationRecordIm
 
 const recordNodes = (self: Platform, key: 'added' | 'removed'): object => {
   const state = recordState(self);
-  const nodes = state[key];
-  if (Array.isArray(nodes)) {
-    state[key] = tie(staticNodeList(state.realm, nodes.map(nodeId)), nodes);
+  const cachedKey = key === 'added' ? 'addedList' : 'removedList';
+  const existing = state[cachedKey];
+  if (existing !== undefined) {
+    return existing;
   }
-  return state[key];
+  const value = state[key];
+  let ids: number[];
+  if (value === null) {
+    ids = [];
+  } else if (Array.isArray(value)) {
+    ids = value.map(nodeId);
+  } else {
+    ids = [nodeId(value)];
+  }
+  const list = tie(staticNodeList(state.realm, ids), value ?? EMPTY_NODES);
+  state[cachedKey] = list;
+  return list;
 };
 
 export const MutationRecord = {

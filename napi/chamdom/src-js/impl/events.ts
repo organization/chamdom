@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException, typeError } from '../errors';
-import { NodeField, NodeFlag, NodeType, elementLocalName, isHTMLElement, read } from '../native';
+import { NodeField, NodeType, elementLocalName, isHTMLElement, read, treeVersion } from '../native';
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
 import { Platform, create, create1, hasIsolatedRealms, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap';
@@ -390,7 +390,13 @@ const BLOCKED_BY_DISABLED = new Set(['mousedown', 'mouseup', 'click', 'dblclick'
 const isDisabledFormControl = (value: object): boolean =>
   isNodeObject(value) && hooks.disabledFormControl(nodeId(value));
 
-export const dispatch = (R: Realm, event: Platform, target: object, legacyTargetOverride = false): boolean => {
+export const dispatch = (
+  R: Realm,
+  event: Platform,
+  target: object,
+  legacyTargetOverride = false,
+  knownTargetImpl?: EventTargetImpl,
+): boolean => {
   const state = eventState(event);
   state.flags |= EventFlag.DISPATCH;
   const anyShadows = hooks.anyShadowRoots();
@@ -401,7 +407,7 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
   let path = state.path;
 
   if (!anyShadows && state.relatedTarget === null && !stopAtDisabled && !isActivationEvent && !legacyTargetOverride) {
-    const targetImpl = targetOf(target);
+    const targetImpl = knownTargetImpl ?? targetOf(target);
     if (targetImpl !== null && NodeImpl.isNode(targetImpl)) {
       const id = NodeImpl.id(targetImpl);
       if (id !== 0) {
@@ -423,10 +429,7 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
             nextId = read(currentId, NodeField.PARENT)
           ) {
             const wrapped = wrap(nextId)!;
-            const impl =
-              (read(nextId, NodeField.KIND) & NodeFlag.TYPE_MASK) === NodeType.DOCUMENT
-                ? (Platform.unwrap(wrapped) as EventTargetImpl | null)
-                : (wrapped as EventTargetImpl);
+            const impl = Platform.unwrap(wrapped) as EventTargetImpl | null;
             if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
               anyCapture = true;
             }
@@ -443,11 +446,17 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
             }
           }
           const bubbles = state.init.bubbles === true;
-          const activeDoc =
-            !hasIsolatedRealms() &&
+          const windowImpl = R.window;
+          const windowState = windowImpl === undefined ? undefined : EventTargetStateImpl.state(windowImpl);
+          const fastRealm =
+            !hasMultiRealms() &&
             R.frame === undefined &&
-            R.window !== undefined &&
-            !EventTargetStateImpl.state(R.window).closed
+            windowState !== undefined &&
+            !windowState.closed &&
+            ownerDocumentOf(id) === R.document;
+          const activeDoc = fastRealm
+            ? R.document
+            : !hasIsolatedRealms() && R.frame === undefined && windowState !== undefined && !windowState.closed
               ? R.document
               : 0;
           if (anyCapture) {
@@ -457,16 +466,75 @@ export const dispatch = (R: Realm, event: Platform, target: object, legacyTarget
               invoke(state, event, i, 'capturing', activeDoc);
             }
           }
-          for (let i = 0; i < pathLen; i++) {
-            if (fastPath[i].shadowAdjustedTarget !== null) {
-              state.phase = EventPhase.AT_TARGET;
-            } else {
-              if (!bubbles) {
+          if (fastRealm && !state.realm.runScripts && windowState !== undefined) {
+            const startTree = treeVersion();
+            const eventObject = proxyOf(event);
+            const type = state.type;
+            const trusted = state.trusted;
+            for (let i = 0; i < pathLen; i++) {
+              const entry = fastPath[i];
+              if (entry.shadowAdjustedTarget !== null) {
+                state.phase = EventPhase.AT_TARGET;
+              } else {
+                if (!bubbles) {
+                  continue;
+                }
+                state.phase = EventPhase.BUBBLING_PHASE;
+              }
+              state.target = target;
+              state.relatedTarget = null;
+              if ((state.flags & EventFlag.STOP) !== 0) {
                 continue;
               }
-              state.phase = EventPhase.BUBBLING_PHASE;
+              state.currentTarget = entry.invocationTarget;
+              const impl = entry.targetImpl;
+              const list =
+                impl === undefined || impl === null ? undefined : EventTargetImpl.peekListeners(impl)?.get(type);
+              if (list === undefined || list.length === 0) {
+                if (trusted && LEGACY_TYPES[type] !== undefined) {
+                  invoke(state, event, i, 'bubbling', activeDoc);
+                }
+                continue;
+              }
+              if (list.length === 1) {
+                const listener = list[0];
+                if (
+                  !listener.removed &&
+                  !listener.capture &&
+                  !listener.once &&
+                  !listener.passive &&
+                  !windowState.closed &&
+                  treeVersion() === startTree &&
+                  typeof listener.callback === 'function'
+                ) {
+                  const prevEvent = windowState.currentEvent;
+                  windowState.currentEvent = eventObject;
+                  incumbents.push(R);
+                  try {
+                    callWith1(listener.callback as Callable, entry.invocationTarget, eventObject);
+                  } catch (error) {
+                    reportException(R, error);
+                  } finally {
+                    incumbents.pop();
+                    windowState.currentEvent = prevEvent;
+                  }
+                  continue;
+                }
+              }
+              invoke(state, event, i, 'bubbling', activeDoc);
             }
-            invoke(state, event, i, 'bubbling', activeDoc);
+          } else {
+            for (let i = 0; i < pathLen; i++) {
+              if (fastPath[i].shadowAdjustedTarget !== null) {
+                state.phase = EventPhase.AT_TARGET;
+              } else {
+                if (!bubbles) {
+                  continue;
+                }
+                state.phase = EventPhase.BUBBLING_PHASE;
+              }
+              invoke(state, event, i, 'bubbling', activeDoc);
+            }
           }
           return (state.flags & EventFlag.CANCELED) === 0;
         } finally {
@@ -1831,7 +1899,7 @@ const EventTarget = {
       throw domException(R, 'InvalidStateError', 'The event is already being dispatched or was not initialized.');
     }
     state.trusted = false;
-    return dispatch(R, impl, objectOf(self));
+    return dispatch(R, impl, objectOf(self), false, self);
   },
   getEventHandler,
   setEventHandler,

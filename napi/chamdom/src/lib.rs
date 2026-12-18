@@ -691,7 +691,7 @@ pub fn get_attribute_ns(
 pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
     with(
         |tree| match tree.set_attribute(node(element), &name, &value) {
-            Ok(plain) => i32::from(!plain),
+            Ok(status) => i32::from(status),
             Err(error) => code(error),
         },
     )
@@ -746,6 +746,16 @@ pub fn token_list_add(element: u32, local_name: String, token: String) -> bool {
 #[napi(catch_unwind)]
 pub fn token_list_remove(element: u32, local_name: String, token: String) -> bool {
     with(|tree| tree.token_list_remove(node(element), &local_name, &token))
+}
+
+#[napi(catch_unwind)]
+pub fn class_list_add(element: u32, token: String) -> u32 {
+    with(|tree| tree.class_list_add(node(element), &token))
+}
+
+#[napi(catch_unwind)]
+pub fn class_list_remove(element: u32, token: String) -> u32 {
+    with(|tree| tree.class_list_remove(node(element), &token))
 }
 
 #[napi(catch_unwind)]

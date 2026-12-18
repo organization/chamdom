@@ -21,8 +21,9 @@ export class NodeListImpl extends StateImpl<NodeListState> {}
 
 const listIds = (state: NodeListState): number[] => {
   if (state.parent !== 0) {
-    const version = childVersionOf(state.parent);
-    if (state.ids !== null && state.version === version) {
+    const tv = treeVersion();
+    if (state.ids !== null && (state.treeVersion === tv || state.version === childVersionOf(state.parent))) {
+      state.treeVersion = tv;
       return state.ids;
     }
     const ids: number[] = [];
@@ -30,7 +31,8 @@ const listIds = (state: NodeListState): number[] => {
       ids.push(child);
     }
     state.ids = ids;
-    state.version = version;
+    state.version = childVersionOf(state.parent);
+    state.treeVersion = tv;
     return ids;
   }
   return state.collection === undefined ? state.ids! : collectionIds(state.collection);
@@ -77,19 +79,24 @@ export const NodeList = {
   },
   indexedAt(_: Realm, self: Platform, index: number, miss: symbol): unknown {
     const state = nodeListState(self);
+    const tv = treeVersion();
     const ids =
-      state.parent !== 0 && state.ids !== null && state.version === childVersionOf(state.parent)
+      state.parent !== 0 &&
+      state.ids !== null &&
+      (state.treeVersion === tv || state.version === childVersionOf(state.parent))
         ? state.ids
         : listIds(state);
     return index < ids.length ? wrap(ids[index]) : miss;
   },
-  fastLength(_: Realm, self: Platform): number {
+  get_length(_: Realm, self: Platform): number {
     const state = nodeListState(self);
-    return state.parent !== 0 && state.ids !== null && state.version === childVersionOf(state.parent)
+    const tv = treeVersion();
+    return state.parent !== 0 &&
+      state.ids !== null &&
+      (state.treeVersion === tv || state.version === childVersionOf(state.parent))
       ? state.ids.length
       : listIds(state).length;
   },
-  get_length: (_: Realm, self: Platform) => listIds(nodeListState(self)).length,
 };
 
 export class HTMLCollectionImpl extends StateImpl<CollectionState> {}
@@ -209,7 +216,6 @@ export const namedMatch = (id: number, name: string): boolean =>
 
 export const HTMLCollection = {
   get_length: (_: Realm, self: Platform) => collectionIds(collectionState(self)).length,
-  fastLength: (_: Realm, self: Platform) => collectionIds(collectionState(self)).length,
   item(_: Realm, self: Platform, index: number): object | null {
     const ids = collectionIds(collectionState(self));
     return index < ids.length ? wrap(ids[index]) : null;
