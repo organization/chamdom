@@ -1096,7 +1096,9 @@ const releaseDocuments = (documents: number[]): void => {
   }
   const released = binding.releaseDocuments(documents);
   for (const id of released) {
-    documentStates[id] = undefined;
+    if (documentStates[id] !== undefined) {
+      documentStates[id] = undefined;
+    }
   }
   forgetReleased(released);
   forgetModal(documents);

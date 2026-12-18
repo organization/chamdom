@@ -702,6 +702,19 @@ impl Animations {
         nodes
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+            && self.before_change.0.is_empty()
+            && self.after_change.is_empty()
+            && self.completed.is_empty()
+            && self.effects.is_empty()
+            && self.css.is_empty()
+            && self.transitions.is_empty()
+            && self.records.is_empty()
+            && self.documents.is_empty()
+            && self.timelines.is_empty()
+    }
+
     pub fn has_style_state(&self) -> bool {
         !self.before_change.0.is_empty()
             || !self.after_change.is_empty()
