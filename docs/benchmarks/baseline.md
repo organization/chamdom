@@ -23,14 +23,14 @@ Median of 10 fresh processes.
 
 | Benchmark    | chamdom | linkedom | happy-dom | jsdom    |
 | ------------ | ------- | -------- | --------- | -------- |
-| `import`     | 34.5 ms | 28.2 ms  | 75.3 ms   | 147.8 ms |
-| First window | 4.4 ms  | 0.8 ms   | 2.9 ms    | 23.5 ms  |
+| `import`     | 39.2 ms | 31.6 ms  | 85.7 ms   | 168.7 ms |
+| First window | 6.1 ms  | 0.9 ms   | 3.4 ms    | 27.1 ms  |
 
 ## Parsing and serialization
 
 | Benchmark                       | chamdom  | linkedom  | happy-dom | jsdom     |
 | ------------------------------- | -------- | --------- | --------- | --------- |
-| parse 50 KB article             | 1.50 ms  | 2.40 ms   | 6.67 ms   | 18.13 ms  |
+| parse 50 KB article             | 1.84 ms  | 2.49 ms   | 7.21 ms   | 19.24 ms  |
 | parse 2000-row table            | 10.54 ms | 22.63 ms  | 84.59 ms  | 107.77 ms |
 | serialize article (`outerHTML`) | 97.89 µs | 355.00 µs | 633.67 µs | 687.87 µs |
 
@@ -40,10 +40,10 @@ On the 50 KB article.
 
 | Benchmark                                            | chamdom   | linkedom                                            | happy-dom | jsdom     |
 | ---------------------------------------------------- | --------- | --------------------------------------------------- | --------- | --------- |
-| `querySelectorAll('a')`                              | 19.60 µs  | 149.20 µs                                           | 5.10 µs   | 82.24 µs  |
-| `querySelectorAll('[role~=listitem]')`               | 20.39 µs  | 215.23 µs                                           | 5.06 µs   | 1.02 ms   |
-| `querySelectorAll('li:nth-child(2n+1)')`             | 21.00 µs  | 218.73 µs                                           | 4.73 µs   | 117.40 µs |
-| `querySelector('#section-20 .button--primary')` x100 | 19.49 µs  | 5.94 ms                                             | 7.55 µs   | 252.47 µs |
+| `querySelectorAll('a')`                              | 274 ns    | 219.47 µs                                           | 8.01 µs   | 127.44 µs |
+| `querySelectorAll('[role~=listitem]')`               | 306 ns    | 313.60 µs                                           | 8.28 µs   | 1.27 ms   |
+| `querySelectorAll('li:nth-child(2n+1)')`             | 36.49 µs  | 289.24 µs                                           | 8.26 µs   | 172.85 µs |
+| `querySelector('#section-20 .button--primary')` x100 | 25.18 µs  | 6.67 ms                                             | 10.82 µs  | 295.11 µs |
 | `getAllByRole(body, 'button')`                       | 634.36 µs | fails (`window.getComputedStyle is not a function`) | 352.87 µs | 3.80 ms   |
 
 ## Mutations
@@ -60,7 +60,7 @@ On the 50 KB article.
 | Benchmark                                                  | chamdom   | linkedom  | happy-dom | jsdom     |
 | ---------------------------------------------------------- | --------- | --------- | --------- | --------- |
 | walk article with `childNodes`                             | 372.21 µs | 212.08 µs | 424.43 µs | 750.70 µs |
-| `body.textContent`                                         | 39.61 µs  | 99.94 µs  | 38.09 µs  | 207.58 µs |
+| `body.textContent`                                         | 14.39 µs  | 108.79 µs | 314.14 µs | 305.01 µs |
 | dispatch bubbling click x1000 (listener on every ancestor) | 1.76 ms   | 1.23 ms   | 4.99 ms   | 2.17 ms   |
 
 ## Tiny calls
@@ -109,5 +109,5 @@ On the 50 KB article.
 - chamdom keeps the tree in Rust memory that the JS heap does not count, so the large-document table also reports RSS growth: process memory after the three parses and a forced GC, minus memory before them. It also counts freed memory that the allocator has not returned to the OS.
 - With Node's default heap limit, the first baseline run crashed with an out-of-memory error while parsing the 11.4 MB document repeatedly. The crash happened after the linkedom measurement, in happy-dom's turn. The large document now runs in its own script with a larger heap.
 - happy-dom and chamdom cache query results and drop them when the DOM changes. linkedom and jsdom do not cache results. chamdom also caches `Element.matches` results, which `getAllByRole` calls with many role selectors on every element.
-- The collection before every iteration makes repeated calls slower than in a warm loop, and lazy interface materialization can add one-time setup to mitata's first calibration sample so `baseline.ts` runs fewer iterations per GC. In `bench:check`, which enforces at least 150 ms of CPU time per measurement, `querySelectorAll('a')` took 0.3 µs in chamdom; in a separate check without `gc('inner')`, repeated `querySelectorAll('a')` took about 225 ns in chamdom.
+- The collection before every iteration makes repeated calls slower than in a warm loop. happy-dom holds its cached query results only through weak references, so each collection empties its cache. In a separate check without `gc('inner')`, a repeated `querySelectorAll('a')` took about 225 ns in chamdom.
 - Memory for an 18000-node tree built with DOM calls is in `docs/design/boundary.md`.

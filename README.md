@@ -40,7 +40,7 @@ Selected benchmarks from [docs/benchmarks/baseline.md](docs/benchmarks/baseline.
 
 | Workload                               | chamdom       | linkedom                      | happy-dom           | jsdom           |
 | -------------------------------------- | ------------- | ----------------------------- | ------------------- | --------------- |
-| `import`                               | 34.5 ms       | 28.2 ms                       | 75.3 ms             | 147.8 ms        |
+| `import`                               | 39.2 ms       | 31.6 ms                       | 85.7 ms             | 168.7 ms        |
 | Parse 2,000-row table                  | 10.54 ms      | 22.63 ms                      | 84.59 ms            | 107.77 ms       |
 | Serialize article (`outerHTML`)        | 97.89 µs      | 355.00 µs                     | 633.67 µs           | 687.87 µs       |
 | `getAllByRole(body, 'button')`         | 634.36 µs     | fails (no `getComputedStyle`) | 352.87 µs           | 3.80 ms         |
