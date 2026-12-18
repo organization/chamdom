@@ -18,13 +18,13 @@ Each library's own tests run against the compat module through a hook in `suites
 
 ## Results
 
-Recorded on 2026-12-15:
+Recorded on 2026-12-19:
 
-| Suite                         | Passed        | Failed         | Notes                     |
-| ----------------------------- | ------------- | -------------- | ------------------------- |
-| jsdom `test/api`              | 630           | 4              |                           |
-| linkedom                      | 99 assertions | 111 assertions | 19 of 41 files stop early |
-| happy-dom `GlobalRegistrator` | 4             | 5              |                           |
+| Suite                         | Passed         | Failed         | Notes                     |
+| ----------------------------- | -------------- | -------------- | ------------------------- |
+| jsdom `test/api` (30.1.3)     | 624            | 10             |                           |
+| linkedom                      | 294 assertions | 159 assertions | 19 of 41 files stop early |
+| happy-dom `GlobalRegistrator` | 4              | 5              |                           |
 
 ## Resource loading options
 
@@ -75,6 +75,6 @@ A window opened by `window.open()` or a link with `target=_blank` gets the opene
 
 ## Known gaps
 
-- jsdom: `beforeParse` runs after the document is parsed unless scripts run or `includeNodeLocations` is set. Two tests expect an iframe or frame without a `resources` option to have a document with no elements, where chamdom gives it `html`, `head` and `body`. One test expects images not to load when the canvas package is missing, while chamdom decodes images itself.
+- jsdom: six `file:` URL tests require `allowFileUrls: true` because `file:` documents block `file:` subresources by default. `beforeParse` runs after the document is parsed unless scripts run or `includeNodeLocations` is set. Two tests expect an iframe or frame without a `resources` option to have a document with no elements, where chamdom gives it `html`, `head` and `body`. One test expects images not to load when the canvas package is missing, while chamdom decodes images itself.
 - linkedom: most failing files require linkedom's internal modules or rely on linkedom-only behavior, such as `document.createDocumentType`, parsing without implied `html`, `head` and `body`, and details of its JSON format.
 - happy-dom: one test expects a computed color of `'green'` where chamdom and browsers return `'rgb(0, 128, 0)'`. That test never unregisters, so the four tests after it fail.

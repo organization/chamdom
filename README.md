@@ -24,29 +24,29 @@ Tests migrated from jsdom may surface failures where they previously relied on m
 
 ## Status and benchmarks
 
-As of 2026-12-18, 235,593 of 237,311 web platform test subtests pass across 9,501 test files (796 non-WebSocket files have failures, compared to 6,975 in jsdom).
+As of 2026-12-19, 235,594 of 237,311 web platform test subtests pass across 9,501 test files (794 non-WebSocket files have failures, compared to 6,975 in jsdom).
 
-Third-party test suites (recorded 2026-12-15):
+Third-party test suites (recorded 2026-12-19):
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
-| `user-event`          | 515 of 520 pass     |
+| `user-event`          | 577 of 582 pass     |
 | `dom-testing-library` | 652 of 657 pass     |
 | `jest-dom`            | 312 of 316 pass     |
 | React Testing Library | 248 pass, 3 skipped |
-| jsdom `test/api`      | 630 of 634 pass     |
+| jsdom `test/api`      | 624 of 634 pass     |
 
 Selected benchmarks from [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md) (Apple M5 Pro, Node 26.15.0, fat-LTO release build):
 
 | Workload                               | chamdom       | linkedom                      | happy-dom           | jsdom           |
 | -------------------------------------- | ------------- | ----------------------------- | ------------------- | --------------- |
-| `import`                               | 39.2 ms       | 31.6 ms                       | 85.7 ms             | 168.7 ms        |
-| Parse 2,000-row table                  | 10.54 ms      | 22.63 ms                      | 84.59 ms            | 107.77 ms       |
-| Serialize article (`outerHTML`)        | 97.89 µs      | 355.00 µs                     | 633.67 µs           | 687.87 µs       |
-| `getAllByRole(body, 'button')`         | 634.36 µs     | fails (no `getComputedStyle`) | 352.87 µs           | 3.80 ms         |
-| Toggle class + `getComputedStyle` x100 | 550.90 µs     | fails (no `getComputedStyle`) | 18.25 ms            | 7.92 ms         |
-| Parse 11.4 MB document                 | 142 ms        | 357 ms                        | 1,110 ms            | 1,141 ms        |
-| 11.4 MB document heap / RSS growth     | 3 MB / 138 MB | 199 MB / 264 MB               | 1,690 MB / 5,472 MB | 467 MB / 510 MB |
+| `import`                               | 34.3 ms       | 28.1 ms                       | 74.7 ms             | 148.2 ms        |
+| Parse 2,000-row table                  | 5.59 ms       | 22.99 ms                      | 84.91 ms            | 108.72 ms       |
+| Serialize article (`outerHTML`)        | 35.29 µs      | 364.86 µs                     | 654.49 µs           | 699.30 µs       |
+| `getAllByRole(body, 'button')`         | 635.40 µs     | fails (no `getComputedStyle`) | 380.84 µs           | 3.84 ms         |
+| Toggle class + `getComputedStyle` x100 | 557.37 µs     | fails (no `getComputedStyle`) | 18.47 ms            | 8.21 ms         |
+| Parse 11.4 MB document                 | 60 ms         | 349 ms                        | 1,088 ms            | 1,150 ms        |
+| 11.4 MB document heap / RSS growth     | 3 MB / 202 MB | 199 MB / 264 MB               | 1,690 MB / 5,474 MB | 467 MB / 527 MB |
 
 linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingClientRect` and `offsetHeight`, whereas chamdom computes box layout incrementally with taffy and Parley (or skips it when `createWindow({ layout: false })` is passed). chamdom is faster than jsdom on all 21 non-layout workloads including event dispatch, while linkedom and happy-dom are faster on some lightweight DOM mutation, traversal, and cached query workloads. See [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md) for all workloads.
 

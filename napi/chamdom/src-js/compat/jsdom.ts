@@ -11,7 +11,15 @@ import { documentState, originOf, syncDocumentBase } from '../impl/document';
 import { toBytes } from '../encoding';
 import { fetchWithModes, readBody, resourceHeader } from '../redirects';
 import { binding, isXMLDocument } from '../native';
-import { createDispatch, dispatchFetcher, hasHeader, headerPairs, send, upgrade } from './jsdom-resources';
+import {
+  createDispatch,
+  dispatchFetcher,
+  hasHeader,
+  headerPairs,
+  requestInterceptor,
+  send,
+  upgrade,
+} from './jsdom-resources';
 import { documentRealm, nodeId, ownerDocumentOf } from '../wrap';
 import { closeChamdomWindow, createWindow } from '../window';
 import { applyCallable, isCallable, nullRecord } from '../schemas';
@@ -430,4 +438,5 @@ export class JSDOM {
   }
 }
 
+export { requestInterceptor, toughCookie };
 export type { ConstructorOptions } from '../types/compat';

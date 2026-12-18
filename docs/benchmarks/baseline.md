@@ -15,7 +15,7 @@
 - `baseline.ts` asks mitata to collect garbage before every iteration (`gc('inner')`). With `--expose-gc` this is a real garbage collection, and it runs outside the measured time.
 - Every benchmark and script ran three times, and the tables show the median. A run was thrown away and repeated if other processes pushed CPU use up while it ran, or if mitata measured the CPU clock below 4.1 GHz.
 - Compare libraries within one table, not against older versions of this file.
-- Recorded on 2026-12-18 on the release build of chamdom (fat LTO).
+- Recorded on 2026-12-19 on the release build of chamdom (fat LTO).
 
 ## Startup
 
@@ -23,16 +23,16 @@ Median of 10 fresh processes.
 
 | Benchmark    | chamdom | linkedom | happy-dom | jsdom    |
 | ------------ | ------- | -------- | --------- | -------- |
-| `import`     | 39.2 ms | 31.6 ms  | 85.7 ms   | 168.7 ms |
-| First window | 6.1 ms  | 0.9 ms   | 3.4 ms    | 27.1 ms  |
+| `import`     | 34.3 ms | 28.1 ms  | 74.7 ms   | 148.2 ms |
+| First window | 6.4 ms  | 0.8 ms   | 2.9 ms    | 23.6 ms  |
 
 ## Parsing and serialization
 
 | Benchmark                       | chamdom  | linkedom  | happy-dom | jsdom     |
 | ------------------------------- | -------- | --------- | --------- | --------- |
-| parse 50 KB article             | 1.84 ms  | 2.49 ms   | 7.21 ms   | 19.24 ms  |
-| parse 2000-row table            | 10.54 ms | 22.63 ms  | 84.59 ms  | 107.77 ms |
-| serialize article (`outerHTML`) | 97.89 µs | 355.00 µs | 633.67 µs | 687.87 µs |
+| parse 50 KB article             | 1.33 ms  | 2.39 ms   | 6.84 ms   | 18.27 ms  |
+| parse 2000-row table            | 5.59 ms  | 22.99 ms  | 84.91 ms  | 108.72 ms |
+| serialize article (`outerHTML`) | 35.29 µs | 364.86 µs | 654.49 µs | 699.30 µs |
 
 ## Queries
 
@@ -40,28 +40,28 @@ On the 50 KB article.
 
 | Benchmark                                            | chamdom   | linkedom                                            | happy-dom | jsdom     |
 | ---------------------------------------------------- | --------- | --------------------------------------------------- | --------- | --------- |
-| `querySelectorAll('a')`                              | 274 ns    | 219.47 µs                                           | 8.01 µs   | 127.44 µs |
-| `querySelectorAll('[role~=listitem]')`               | 306 ns    | 313.60 µs                                           | 8.28 µs   | 1.27 ms   |
-| `querySelectorAll('li:nth-child(2n+1)')`             | 36.49 µs  | 289.24 µs                                           | 8.26 µs   | 172.85 µs |
-| `querySelector('#section-20 .button--primary')` x100 | 25.18 µs  | 6.67 ms                                             | 10.82 µs  | 295.11 µs |
-| `getAllByRole(body, 'button')`                       | 634.36 µs | fails (`window.getComputedStyle is not a function`) | 352.87 µs | 3.80 ms   |
+| `querySelectorAll('a')`                              | 194 ns    | 163.97 µs                                           | 5.49 µs   | 91.72 µs  |
+| `querySelectorAll('[role~=listitem]')`               | 199 ns    | 236.14 µs                                           | 5.25 µs   | 1.07 ms   |
+| `querySelectorAll('li:nth-child(2n+1)')`             | 20.22 µs  | 224.56 µs                                           | 5.46 µs   | 130.41 µs |
+| `querySelector('#section-20 .button--primary')` x100 | 5.56 µs   | 6.06 ms                                             | 7.97 µs   | 258.43 µs |
+| `getAllByRole(body, 'button')`                       | 635.40 µs | fails (`window.getComputedStyle is not a function`) | 380.84 µs | 3.84 ms   |
 
 ## Mutations
 
 | Benchmark                                                         | chamdom   | linkedom  | happy-dom | jsdom   |
 | ----------------------------------------------------------------- | --------- | --------- | --------- | ------- |
-| `createElement` + `appendChild` x1000                             | 499.72 µs | 428.80 µs | 1.26 ms   | 1.61 ms |
-| remove 3714 divs                                                  | 379.43 µs | 75.31 µs  | 8.37 ms   | 2.62 ms |
-| `setAttribute`, `classList.add`/`remove`, and `style.color` x1000 | 787.76 µs | 422.87 µs | 5.57 ms   | 1.60 ms |
-| `MutationObserver` over 1000 appends                              | 962.31 µs | 576.84 µs | 1.84 ms   | 2.09 ms |
+| `createElement` + `appendChild` x1000                             | 506.48 µs | 437.21 µs | 1.25 ms   | 1.62 ms |
+| remove 3714 divs                                                  | 388.37 µs | 77.22 µs  | 8.19 ms   | 2.65 ms |
+| `setAttribute`, `classList.add`/`remove`, and `style.color` x1000 | 762.02 µs | 439.70 µs | 5.51 ms   | 1.61 ms |
+| `MutationObserver` over 1000 appends                              | 1.01 ms   | 607.14 µs | 1.86 ms   | 2.11 ms |
 
 ## Traversal and events
 
 | Benchmark                                                  | chamdom   | linkedom  | happy-dom | jsdom     |
 | ---------------------------------------------------------- | --------- | --------- | --------- | --------- |
-| walk article with `childNodes`                             | 372.21 µs | 212.08 µs | 424.43 µs | 750.70 µs |
-| `body.textContent`                                         | 14.39 µs  | 108.79 µs | 314.14 µs | 305.01 µs |
-| dispatch bubbling click x1000 (listener on every ancestor) | 1.76 ms   | 1.23 ms   | 4.99 ms   | 2.17 ms   |
+| walk article with `childNodes`                             | 281.31 µs | 220.08 µs | 462.17 µs | 770.72 µs |
+| `body.textContent`                                         | 111 ns    | 88.95 µs  | 38.51 µs  | 226.09 µs |
+| dispatch bubbling click x1000 (listener on every ancestor) | 1.79 ms   | 1.22 ms   | 5.09 ms   | 2.25 ms   |
 
 ## Tiny calls
 
@@ -69,9 +69,9 @@ On one element.
 
 | Benchmark                   | chamdom | linkedom | happy-dom | jsdom    |
 | --------------------------- | ------- | -------- | --------- | -------- |
-| `element.id` getter x1M     | 4.88 ms | 8.49 ms  | 33.58 ms  | 19.28 ms |
-| `firstChild` x1M            | 6.20 ms | 4.72 ms  | 1.30 ms   | 15.95 ms |
-| `getAttribute('class')` x1M | 6.92 ms | 76.44 ms | 33.17 ms  | 48.09 ms |
+| `element.id` getter x1M     | 5.06 ms | 8.72 ms  | 32.13 ms  | 19.43 ms |
+| `firstChild` x1M            | 6.45 ms | 4.78 ms  | 1.29 ms   | 16.30 ms |
+| `getAttribute('class')` x1M | 7.03 ms | 74.45 ms | 32.80 ms  | 43.71 ms |
 
 ## Style and layout
 
@@ -79,11 +79,11 @@ On the 50 KB article.
 
 | Benchmark                                   | chamdom   | linkedom                      | happy-dom | jsdom     |
 | ------------------------------------------- | --------- | ----------------------------- | --------- | --------- |
-| `getComputedStyle(li).color` for every `li` | 69.39 µs  | fails (no `getComputedStyle`) | 100.88 µs | 129.30 µs |
-| toggle a class + `getComputedStyle` x100    | 550.90 µs | fails (no `getComputedStyle`) | 18.25 ms  | 7.92 ms   |
-| `getBoundingClientRect` for every button    | 77.52 µs  | 184 ns                        | 1.06 µs   | 1.39 µs   |
-| set paragraph text + `offsetHeight` x100    | 13.58 ms  | 22.20 µs                      | 143.01 µs | 318.07 µs |
-| `style.cssText` write + read x1000          | 1.24 ms   | 637.56 µs                     | 10.22 ms  | 20.00 ms  |
+| `getComputedStyle(li).color` for every `li` | 75.86 µs  | fails (no `getComputedStyle`) | 98.51 µs  | 135.42 µs |
+| toggle a class + `getComputedStyle` x100    | 557.37 µs | fails (no `getComputedStyle`) | 18.47 ms  | 8.21 ms   |
+| `getBoundingClientRect` for every button    | 78.39 µs  | 185 ns                        | 1.11 µs   | 1.38 µs   |
+| set paragraph text + `offsetHeight` x100    | 13.60 ms  | 22.75 µs                      | 145.19 µs | 324.00 µs |
+| `style.cssText` write + read x1000          | 1.23 ms   | 645.57 µs                     | 10.18 ms  | 20.05 ms  |
 
 ## Large document
 
@@ -91,9 +91,9 @@ On the 50 KB article.
 
 | Benchmark   | chamdom | linkedom | happy-dom | jsdom   |
 | ----------- | ------- | -------- | --------- | ------- |
-| Parse time  | 142 ms  | 357 ms   | 1110 ms   | 1141 ms |
+| Parse time  | 60 ms   | 349 ms   | 1088 ms   | 1150 ms |
 | Heap growth | 3 MB    | 199 MB   | 1690 MB   | 467 MB  |
-| RSS growth  | 138 MB  | 264 MB   | 5472 MB   | 510 MB  |
+| RSS growth  | 202 MB  | 264 MB   | 5474 MB   | 527 MB  |
 
 ## Slowdown check
 
@@ -109,5 +109,5 @@ On the 50 KB article.
 - chamdom keeps the tree in Rust memory that the JS heap does not count, so the large-document table also reports RSS growth: process memory after the three parses and a forced GC, minus memory before them. It also counts freed memory that the allocator has not returned to the OS.
 - With Node's default heap limit, the first baseline run crashed with an out-of-memory error while parsing the 11.4 MB document repeatedly. The crash happened after the linkedom measurement, in happy-dom's turn. The large document now runs in its own script with a larger heap.
 - happy-dom and chamdom cache query results and drop them when the DOM changes. linkedom and jsdom do not cache results. chamdom also caches `Element.matches` results, which `getAllByRole` calls with many role selectors on every element.
-- The collection before every iteration makes repeated calls slower than in a warm loop. happy-dom holds its cached query results only through weak references, so each collection empties its cache. In a separate check without `gc('inner')`, a repeated `querySelectorAll('a')` took about 225 ns in chamdom.
+- The collection before every iteration makes repeated calls slower than in a warm loop. happy-dom holds its cached query results only through weak references, so each collection empties its cache. In a separate check without `gc('inner')`, a repeated `querySelectorAll('a')` took about 192 ns in chamdom.
 - Memory for an 18000-node tree built with DOM calls is in `docs/design/boundary.md`.
