@@ -370,6 +370,9 @@ impl Tree {
     }
 
     pub(crate) fn tracked_document(&mut self, node: NodeId) -> Option<NodeId> {
+        if self.styles.is_empty() {
+            return None;
+        }
         let document = self.owner_document(node);
         let versions = self.style_versions(document);
         let style = self.styles.get_mut(&document)?;

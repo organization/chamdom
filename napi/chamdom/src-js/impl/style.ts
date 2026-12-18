@@ -3,11 +3,12 @@ import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException } from '../errors';
 import { NodeField, NodeFlag, attributeVersion, binding, elementLocalName, read, treeVersion } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { Platform, create, create1 } from '../platform';
+import { Platform, create, createProxied1 } from '../platform';
 import { resourceBody, resourceHeader } from '../redirects';
 import { documentRealm, nodeId, ownerDocumentOf, tie } from '../wrap';
 import { hooks } from './hooks';
 import {
+  currentStyleAttrVersion,
   getAttributeValue,
   notifyAttributeChanged,
   setAttributeValue,
@@ -15,8 +16,9 @@ import {
   wantsOldValue,
 } from './element';
 import { cePop, cePush, hasCustomElements } from './custom-elements';
+import { hasObservers } from './observers';
 import { asciiLowercase, idOfSelf } from './node';
-import { syncStates } from './states';
+import { isSyncCurrent, syncStates } from './states';
 import { inTopLayer } from './top-layer';
 import { baseURL, documentState, originOf, parseURL } from './document';
 import { scheduleFontSync } from './fonts';
@@ -78,6 +80,7 @@ const namesOf = (state: StyleState): string[] => {
 };
 
 const commit = (R: Realm, state: StyleState, text: string): void => {
+  state.inlineVersion = -1;
   if (state.rule?.fontFace === true) {
     binding.setFontFaceText(state.rule.sheet, state.rule.key, text);
   } else if (state.rule !== null) {
@@ -133,11 +136,27 @@ const setValue = (R: Realm, state: StyleState, property: string, value: string, 
     return;
   }
   if (state.element !== 0 && !wantsOldValue(state.element, 'style')) {
-    const next = binding.setInlineStyle(state.element, propertyName(property), value, priority !== '');
+    const prop = propertyName(property);
+    if (
+      !value.includes('(') &&
+      state.inlineVersion === currentStyleAttrVersion() &&
+      state.lastProp === prop &&
+      state.lastValue === value &&
+      state.lastPriority === priority
+    ) {
+      return;
+    }
+    const next = binding.setInlineStyle(state.element, prop, value, priority !== '');
     if (next !== null) {
       state.serialized = { source: next, text: next };
       setLocalAttributeCache(state.element, 'style', next);
       notifyAttributeChanged(R, state.element, 'style', null, null, next);
+      if (!value.includes('(')) {
+        state.inlineVersion = currentStyleAttrVersion();
+        state.lastProp = prop;
+        state.lastValue = value;
+        state.lastPriority = priority;
+      }
     }
     return;
   }
@@ -156,6 +175,7 @@ const setValue = (R: Realm, state: StyleState, property: string, value: string, 
 
 const removeValue = (R: Realm, state: StyleState, property: string): string => {
   checkWritable(R, state);
+  state.inlineVersion = -1;
   const rule = fontFace(state);
   if (rule !== null) {
     return binding.removeFontFaceDescriptor(rule.sheet, rule.key, asciiLowercase(property));
@@ -218,6 +238,23 @@ export const CSSStyleDeclaration = {
     if (prop === undefined) {
       return false;
     }
+    const state = styleState(self);
+    if (
+      typeof value === 'string' &&
+      state.element !== 0 &&
+      state.rule === null &&
+      !state.readonly &&
+      value !== '' &&
+      !value.includes('(') &&
+      !hasObservers() &&
+      !hasCustomElements() &&
+      state.inlineVersion === currentStyleAttrVersion() &&
+      state.lastProp === prop &&
+      state.lastValue === value &&
+      state.lastPriority === ''
+    ) {
+      return true;
+    }
     let text: string;
     if (typeof value === 'string') {
       text = value;
@@ -231,12 +268,12 @@ export const CSSStyleDeclaration = {
     if (hasCustomElements()) {
       cePush();
       try {
-        setValue(R, styleState(self), prop, text, '');
+        setValue(R, state, prop, text, '');
       } finally {
         cePop();
       }
     } else {
-      setValue(R, styleState(self), prop, text, '');
+      setValue(R, state, prop, text, '');
     }
     return true;
   },
@@ -401,7 +438,7 @@ const createStyle = (R: Realm, state: StyleState): object => {
     R.styleAccessorsInstalled = true;
     installPropertyAccessors(R);
   }
-  return create1(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, state);
+  return createProxied1(R, IFACE.CSSStyleProperties, CSSStyleDeclarationImpl, state);
 };
 
 const installPropertyAccessors = (R: Realm): void => {
@@ -756,6 +793,10 @@ let simpleComputedCount = 0;
 let cachedTree = -1;
 let cachedAttributes = -1;
 
+let lastSimpleName: string | undefined;
+let lastSimpleMap: Map<number, string> | undefined;
+let cachedEpoch = 0;
+
 const invalidateComputedCache = (): void => {
   const tree = treeVersion();
   const attributes = attributeVersion();
@@ -767,6 +808,8 @@ const invalidateComputedCache = (): void => {
   ) {
     simpleComputedCache.clear();
     simpleComputedCount = 0;
+    lastSimpleName = undefined;
+    lastSimpleMap = undefined;
     pseudoComputedCache.clear();
     cachedTree = tree;
     cachedAttributes = attributes;
@@ -774,10 +817,29 @@ const invalidateComputedCache = (): void => {
 };
 
 const getSimpleComputed = (id: number, name: string): string => {
+  const tree = treeVersion();
+  const attributes = attributeVersion();
+  if (
+    tree === cachedTree &&
+    attributes === cachedAttributes &&
+    importsTree === tree &&
+    importsAttributes === attributes &&
+    cachedEpoch !== 0 &&
+    cachedEpoch === isSyncCurrent(tree)
+  ) {
+    const byElement = name === lastSimpleName ? lastSimpleMap : simpleComputedCache.get(name);
+    const cached = byElement?.get(id);
+    if (cached !== undefined) {
+      lastSimpleName = name;
+      lastSimpleMap = byElement;
+      return cached;
+    }
+  }
   syncStates(id);
   loadImports(id);
   invalidateComputedCache();
-  let byElement = simpleComputedCache.get(name);
+  cachedEpoch = isSyncCurrent(tree);
+  let byElement = name === lastSimpleName ? lastSimpleMap : simpleComputedCache.get(name);
   let value = byElement?.get(id);
   if (value === undefined) {
     value = hasStyle(id) ? (binding.computedValue(id, name) ?? '') : '';
@@ -788,6 +850,8 @@ const getSimpleComputed = (id: number, name: string): string => {
     byElement.set(id, value);
     simpleComputedCount++;
   }
+  lastSimpleName = name;
+  lastSimpleMap = byElement;
   return value;
 };
 
@@ -902,7 +966,8 @@ class ComputedValues {
 }
 
 export const computedStyle = (R: Realm, element: object, pseudo?: string | null): object => {
-  const id = nodeId(element);
+  const fastId = Platform.targetId(element, IFACE.Element, END[IFACE.Element]);
+  const id = fastId >= 0 ? fastId : nodeId(element);
   if (pseudo === undefined || pseudo === null || !pseudo.startsWith(':')) {
     return createStyle(R, {
       element: 0,

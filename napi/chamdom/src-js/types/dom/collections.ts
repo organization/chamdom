@@ -1,6 +1,7 @@
 export interface NodeListState {
   parent: number;
   version: number;
+  treeVersion?: number;
   ids: number[] | null;
   collection?: CollectionState;
 }

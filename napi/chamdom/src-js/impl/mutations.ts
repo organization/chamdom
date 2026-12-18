@@ -6,12 +6,21 @@ import { attrState } from './attr';
 import { fragmentRegistry, parsed, parsedWithRegistry } from './custom-elements';
 import { hooks } from './hooks';
 import { noteMarkup } from './dialog';
-import { enableMutationLog, liveRanges, processMutationLog, queueCharacterDataRecord } from './observers';
+import {
+  enableMutationLog,
+  isMutationLogActive,
+  liveRanges,
+  processMutationLog,
+  queueCharacterDataRecord,
+} from './observers';
 import { indexOf, nextSiblingOf, parentOf } from './tree';
 import type { SanitizerConfig } from '../types/dom';
 import type { Realm } from '../types/realm';
 
 const watchMedia = (parent: number): void => {
+  if (isMutationLogActive()) {
+    return;
+  }
   const kind = read(parent, NodeField.KIND);
   if (
     (kind & NodeFlag.TYPE_MASK) === NodeType.ELEMENT &&

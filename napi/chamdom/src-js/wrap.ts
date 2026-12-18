@@ -13,7 +13,7 @@ import {
   write,
 } from './native';
 import { NodeImpl } from './objects';
-import { Platform, create1 } from './platform';
+import { Platform, create1, createPlain1 } from './platform';
 import type { Detached, Group, Held, PinnedDoc, RealmHeld } from './types/common';
 import type { Realm } from './types/realm';
 
@@ -327,7 +327,6 @@ const ensurePinnedDoc = (R: Realm, document: number): PinnedDoc => {
       document,
       base: document,
       wrappers: makeHoleyArray(),
-      strongIds: new Set(),
       strongCreated: 0,
       strongLive: 0,
       liveAtSweep: 0,
@@ -345,7 +344,6 @@ const storePinned = (id: number, object: object, document = ownerDocumentOf(id))
       if (setDocWrapper(doc, id, object)) {
         doc.strongLive++;
       }
-      doc.strongIds.add(id);
       setHot(doc);
       return;
     }
@@ -398,7 +396,6 @@ export const pinDocument = (document: number): void => {
     if (setDocWrapper(doc, id, object)) {
       doc.strongLive++;
     }
-    doc.strongIds.add(id);
   }
 };
 
@@ -525,8 +522,21 @@ const sweep = (doc: PinnedDoc): void => {
   doc.strongCreated = 0;
   const roots = new Map<number, number>();
   const rootOf = (id: number): number => {
-    const path: number[] = [];
-    let node = id;
+    const first = upward(id);
+    if (first === 0) {
+      return id;
+    }
+    const cached = roots.get(first);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const second = upward(first);
+    if (second === 0) {
+      roots.set(first, first);
+      return first;
+    }
+    const path: number[] = [first];
+    let node = second;
     let root = roots.get(node);
     while (root === undefined) {
       path.push(node);
@@ -543,20 +553,27 @@ const sweep = (doc: PinnedDoc): void => {
     }
     return root;
   };
-  for (const id of doc.strongIds) {
-    const object = getDocWrapper(doc, id);
-    if (object === undefined) {
-      doc.strongIds.delete(id);
-      continue;
-    }
+  const moveDetached = (id: number, object: object): boolean => {
     const kind = read(id, NodeField.KIND);
     if ((kind & NodeFlag.CONNECTED) !== 0 || (kind & 0xf) === NodeType.DOCUMENT) {
-      continue;
+      return false;
     }
-    doc.strongIds.delete(id);
-    deleteDocWrapper(doc, id);
     doc.strongLive--;
     placeDetached(id, object, rootOf(id));
+    return true;
+  };
+  for (let slot = 0, len = doc.wrappers.length; slot < len; slot++) {
+    const object = doc.wrappers[slot];
+    if (object !== undefined && moveDetached(doc.base + slot, object)) {
+      doc.wrappers[slot] = undefined;
+    }
+  }
+  if (doc.overflow !== undefined) {
+    for (const [id, object] of doc.overflow) {
+      if (moveDetached(id, object)) {
+        doc.overflow.delete(id);
+      }
+    }
   }
   let members = 0;
   for (const ref of Array.from(detached.values())) {
@@ -651,6 +668,9 @@ export const regroup = (node: number, parent: number): void => {
     regroupSubtree(fragment ? parent : node);
     return;
   }
+  if (!fragment && (kind & NodeFlag.GROUP_ROOT) === 0) {
+    return;
+  }
   if (!fragment && (kind & NodeFlag.GROUP_ROOT) !== 0) {
     write(node, NodeField.KIND, kind & ~NodeFlag.GROUP_ROOT);
   }
@@ -716,7 +736,6 @@ export const registerWrapper = (id: number, object: object, document = ownerDocu
       if (setDocWrapper(doc, id, object)) {
         doc.strongLive++;
       }
-      doc.strongIds.add(id);
       if (++doc.strongCreated > Math.max(32_768, doc.liveAtSweep * 2)) {
         sweep(doc);
       }
@@ -751,7 +770,6 @@ export const syncAdopted = (): void => {
       object = previousWrapper ?? leave(id);
       if (previousWrapper !== undefined && previousDoc !== undefined) {
         deleteDocWrapper(previousDoc, id);
-        previousDoc.strongIds.delete(id);
         previousDoc.strongLive--;
       }
       if (hotWrappers[(id - hotBase) >>> 0] !== undefined) {
@@ -783,7 +801,6 @@ export const forgetReleased = (ids: Uint32Array): void => {
     if (owner !== 0 && pinned[owner] === true) {
       const ownerDoc = peekPinnedDoc(owner);
       if (ownerDoc !== undefined && deleteDocWrapper(ownerDoc, id)) {
-        ownerDoc.strongIds.delete(id);
         ownerDoc.strongLive--;
       }
     }
@@ -791,7 +808,6 @@ export const forgetReleased = (ids: Uint32Array): void => {
     if (selfDoc !== undefined) {
       selfDoc.wrappers.length = 0;
       selfDoc.overflow?.clear();
-      selfDoc.strongIds.clear();
       selfDoc.strongLive = 0;
       pinnedDocs[id] = undefined;
     } else if (pinnedDocs[id] !== undefined) {
@@ -851,7 +867,10 @@ export const wrapNewElement = (R: Realm, document: number, id: number, iface: nu
   while ((R.classes[target] ?? R.ensureClass(target)) === undefined) {
     target = PARENT_INTERFACE[target];
   }
-  const object = create1(R, target, NodeImpl, id);
+  const object =
+    R.legacy[target] === undefined && R.unforgeableEntries[target] === undefined
+      ? createPlain1(R, target, NodeImpl, id)
+      : create1(R, target, NodeImpl, id);
   registerWrapper(id, object, document);
   return object;
 };

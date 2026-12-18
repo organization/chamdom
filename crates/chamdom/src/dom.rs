@@ -7,7 +7,9 @@ use crate::names::{
     NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
     is_valid_doctype_name, is_valid_element_local_name, is_xml_name, validate_and_extract,
 };
-use crate::tree::{Doctype, DomError, Field, Flags, NodeId, NodeType, Store, Tree, to_u32};
+use crate::tree::{
+    Doctype, DomError, Field, Flags, Header, INLINE_LOG_CAP, NodeId, NodeType, Store, Tree, to_u32,
+};
 
 pub const LOG_RANGE_INSERT: u32 = 1;
 pub const LOG_REMOVE: u32 = 2;
@@ -757,48 +759,118 @@ impl Tree {
         previous: Option<NodeId>,
         next: Option<NodeId>,
     ) {
-        if let Some(log) = &mut self.store.log {
-            log.extend([
-                LOG_RECORD,
-                target.get(),
-                previous.map_or(0, NodeId::get),
-                next.map_or(0, NodeId::get),
-                to_u32(added.len()),
-                to_u32(removed.len()),
-            ]);
-            log.extend(added.iter().map(|node| node.get()));
-            log.extend(removed.iter().map(|node| node.get()));
-            self.store.sync_log_len();
+        if self.store.log.is_none() {
+            return;
+        }
+        let header = [
+            LOG_RECORD,
+            target.get(),
+            previous.map_or(0, NodeId::get),
+            next.map_or(0, NodeId::get),
+            to_u32(added.len()),
+            to_u32(removed.len()),
+        ];
+        if added.len() <= 1 && removed.len() <= 1 {
+            let mut buf = [0u32; 8];
+            buf[..6].copy_from_slice(&header);
+            let mut len = 6;
+            if let Some(&node) = added.first() {
+                buf[len] = node.get();
+                len += 1;
+            }
+            if let Some(&node) = removed.first() {
+                buf[len] = node.get();
+                len += 1;
+            }
+            self.store.push_log(&buf[..len]);
+            return;
+        }
+        self.store.push_log(&header);
+        for &node in added {
+            self.store.push_log(&[node.get()]);
+        }
+        for &node in removed {
+            self.store.push_log(&[node.get()]);
         }
     }
 
     pub fn set_mutation_log(&mut self, enabled: bool) {
-        self.store.log = enabled.then(|| self.store.log.take().unwrap_or_default());
-        self.store.sync_log_len();
+        if !enabled {
+            self.store.log = None;
+            self.store.set_mutation_log_len(0);
+        } else if self.store.log.is_none() {
+            self.store.log = Some(Vec::new());
+            self.store.set_mutation_log_len(0);
+        }
     }
 
     pub fn drain_mutation_log(&mut self, buffer: &mut [u32]) -> usize {
-        let Some(log) = self.store.log.as_mut() else {
+        if self.store.log.is_none() {
+            return 0;
+        }
+        let cur = self.store.header_value(Header::MutationLogLen) as usize;
+        if cur == 0 {
+            if let Some(log) = &mut self.store.log {
+                log.clear();
+            }
+            return 0;
+        }
+        if cur <= INLINE_LOG_CAP {
+            if cur <= buffer.len() {
+                for (idx, dst) in buffer[..cur].iter_mut().enumerate() {
+                    *dst = self.store.inline_log_at(idx);
+                }
+                self.store.set_mutation_log_len(0);
+                if let Some(log) = &mut self.store.log {
+                    log.clear();
+                }
+            }
+            return cur;
+        }
+        let Some(log) = &mut self.store.log else {
             return 0;
         };
         let length = log.len();
         if length <= buffer.len() {
             buffer[..length].copy_from_slice(log);
             log.clear();
-            self.store.sync_log_len();
+            self.store.set_mutation_log_len(0);
         }
         length
     }
 
     pub(crate) fn suspend_mutation_log(&mut self) -> Option<Vec<u32>> {
-        let log = self.store.log.take();
-        self.store.sync_log_len();
-        log
+        let mut log = self.store.log.take()?;
+        let cur = self.store.header_value(Header::MutationLogLen) as usize;
+        if cur == 0 {
+            log.clear();
+        } else if cur <= INLINE_LOG_CAP {
+            log.clear();
+            log.extend((0..cur).map(|idx| self.store.inline_log_at(idx)));
+        }
+        self.store.set_mutation_log_len(0);
+        Some(log)
     }
 
     pub(crate) fn resume_mutation_log(&mut self, log: Option<Vec<u32>>) {
-        self.store.log = log;
-        self.store.sync_log_len();
+        let Some(mut vec) = log else {
+            self.store.log = None;
+            self.store.set_mutation_log_len(0);
+            return;
+        };
+        if vec.len() <= INLINE_LOG_CAP {
+            let len = vec.len();
+            for (idx, &val) in vec.iter().enumerate() {
+                self.store.set_inline_log_at(idx, val);
+            }
+            vec.clear();
+            self.store.set_mutation_log_len(len);
+            self.store.log = Some(vec);
+        } else {
+            let len = vec.len();
+            self.store.set_mutation_log_len(len);
+            self.store.log = Some(vec);
+        }
     }
 
     fn set_connected(&mut self, node: NodeId, connected: bool) {
@@ -1010,7 +1082,7 @@ impl Tree {
         element: NodeId,
         qualified_name: &str,
         value: &str,
-    ) -> Result<bool, DomError> {
+    ) -> Result<u8, DomError> {
         if !is_valid_attribute_local_name(qualified_name) {
             return Err(DomError::InvalidCharacter);
         }
@@ -1031,20 +1103,24 @@ impl Tree {
                     index,
                     attribute.name.ns.clone(),
                     attribute.name.local.clone(),
+                    attribute.name.ns == ns!() && attribute.name.prefix.is_none(),
+                    attribute.value == value,
                 )
             });
-        let (ns, local, plain) = if let Some((index, ns, local)) = existing {
+        let (ns, local, status) = if let Some((index, ns, local, plain, same)) = existing {
+            if same {
+                return Ok(if plain { 2 } else { 1 });
+            }
             let tracked = self.will_change_attribute(element, &ns, &local);
             let record = self.store.element_mut(element);
             let attribute = &mut record.attributes[index];
             value.clone_into(&mut attribute.value);
-            let plain = attribute.name.ns == ns!() && attribute.name.prefix.is_none();
             record.refresh_selector_for(&ns, &local);
             self.store.attribute_changed_for(element, &ns, &local);
             self.style_changed(tracked);
-            return Ok(plain);
+            return Ok(u8::from(!plain));
         } else {
-            (ns!(), LocalName::from(qualified_name), true)
+            (ns!(), LocalName::from(qualified_name), 0u8)
         };
         let tracked = self.will_change_attribute(element, &ns, &local);
         let record = self.store.element_mut(element);
@@ -1055,7 +1131,7 @@ impl Tree {
         record.refresh_selector_for(&ns, &local);
         self.store.attribute_changed_for(element, &ns, &local);
         self.style_changed(tracked);
-        Ok(plain)
+        Ok(status)
     }
 
     pub fn set_attribute_ns(
@@ -1088,22 +1164,28 @@ impl Tree {
     }
 
     pub fn token_list_add(&mut self, element: NodeId, local_name: &str, token: &str) -> bool {
-        if self.element(element).is_none() {
-            return false;
-        }
         let local = if local_name == "class" {
             local_name!("class")
         } else {
             LocalName::from(local_name)
         };
         let ns = ns!();
+        let existing = match self.element(element) {
+            Some(record) => record
+                .attributes
+                .iter()
+                .enumerate()
+                .find(|(_, attribute)| attribute.name.ns == ns && attribute.name.local == local)
+                .map(|(index, attribute)| (index, attribute.value == token)),
+            None => return false,
+        };
+        if let Some((_, true)) = existing {
+            return true;
+        }
         let tracked = self.will_change_attribute(element, &ns, &local);
         let record = self.store.element_mut(element);
-        if let Some(attribute) = record
-            .attributes
-            .iter_mut()
-            .find(|attribute| attribute.name.ns == ns && attribute.name.local == local)
-        {
+        if let Some((index, _)) = existing {
+            let attribute = &mut record.attributes[index];
             if attribute.value.is_empty() {
                 token.clone_into(&mut attribute.value);
             } else if !attribute
@@ -1147,13 +1229,27 @@ impl Tree {
             LocalName::from(local_name)
         };
         let ns = ns!();
-        let Some(index) = self
+        let Some((index, unchanged)) = self
             .attributes(element)
             .iter()
-            .position(|attribute| attribute.name.ns == ns && attribute.name.local == local)
+            .enumerate()
+            .find(|(_, attribute)| attribute.name.ns == ns && attribute.name.local == local)
+            .map(|(index, attribute)| {
+                let same = attribute.value.is_empty()
+                    || (!attribute
+                        .value
+                        .as_bytes()
+                        .iter()
+                        .any(|&b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+                        && attribute.value != token);
+                (index, same)
+            })
         else {
             return false;
         };
+        if unchanged {
+            return true;
+        }
         let tracked = self.will_change_attribute(element, &ns, &local);
         let record = self.store.element_mut(element);
         let attribute = &mut record.attributes[index];
@@ -1172,6 +1268,34 @@ impl Tree {
         self.store.attribute_changed_for(element, &ns, &local);
         self.style_changed(tracked);
         true
+    }
+
+    pub fn class_list_add(&mut self, element: NodeId, token: &str) -> u32 {
+        if token.is_empty() {
+            return 2;
+        }
+        if token
+            .as_bytes()
+            .iter()
+            .any(|&b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+        {
+            return 3;
+        }
+        u32::from(self.token_list_add(element, "class", token))
+    }
+
+    pub fn class_list_remove(&mut self, element: NodeId, token: &str) -> u32 {
+        if token.is_empty() {
+            return 2;
+        }
+        if token
+            .as_bytes()
+            .iter()
+            .any(|&b| matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '))
+        {
+            return 3;
+        }
+        u32::from(self.token_list_remove(element, "class", token))
     }
 
     pub fn replace_attribute(

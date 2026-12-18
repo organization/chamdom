@@ -1,6 +1,16 @@
 import { IFACE, NAMES } from '../generated/ids';
 import { DOMExceptionImpl } from '../errors';
-import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import {
+  NamespaceCode,
+  NodeField,
+  NodeFlag,
+  NodeType,
+  binding,
+  elementLocalName,
+  localNameOf,
+  namespaceOf,
+  read,
+} from '../native';
 import { forgetInstructionAttributes, mutations } from './mutations';
 import { enumeratedAttribute, reflect } from './reflect';
 import { EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
@@ -958,9 +968,30 @@ for (const group of [
 
 hooks.htmlConstructor = htmlConstructor;
 hooks.insertedFromLog = (node) => {
-  if ((read(node, NodeField.KIND) & NodeFlag.CONNECTED) !== 0) {
+  const kind = read(node, NodeField.KIND);
+  const isConnected = (kind & NodeFlag.CONNECTED) !== 0;
+  if (isConnected) {
     connected(node);
     hideNonce(node);
+  } else if ((kind & NodeFlag.TYPE_MASK) === NodeType.ELEMENT && read(node, NodeField.FIRST_CHILD) === 0) {
+    const tag = localNameOf(read(node, NodeField.NAME));
+    if (tag === 'option' || tag === 'selectedcontent') {
+      selectedContentInserted(node);
+    } else if (tag === 'input') {
+      radiosInserted(node);
+    } else if (tag === 'dialog' || tag === 'details') {
+      noteInsertedNode(node);
+    } else if (tag === 'img' || tag === 'source') {
+      pictureChildInserted(node);
+    }
+    const parent = read(node, NodeField.PARENT);
+    if (parent !== 0 && (read(parent, NodeField.KIND) & NodeFlag.TYPE_MASK) === NodeType.ELEMENT) {
+      const parentTag = localNameOf(read(parent, NodeField.NAME));
+      if (parentTag === 'audio' || parentTag === 'video') {
+        mediaChildInserted(node);
+      }
+    }
+    return;
   }
   selectedContentInserted(node);
   radiosInserted(node);

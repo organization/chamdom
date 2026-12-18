@@ -65,10 +65,19 @@ export const htmlUppercasedQualifiedName = (id: number): string => {
 };
 
 export const asciiUppercase = (value: string): string => value.replace(/[a-z]+/g, (match) => match.toUpperCase());
-const UPPERCASE = /[A-Z]/;
+
+export const hasAsciiUpper = (value: string): boolean => {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      return true;
+    }
+  }
+  return false;
+};
 
 export const asciiLowercase = (value: string): string =>
-  UPPERCASE.test(value) ? value.replace(/[A-Z]+/g, (match) => match.toLowerCase()) : value;
+  hasAsciiUpper(value) ? value.replace(/[A-Z]+/g, (match) => match.toLowerCase()) : value;
 
 export const nodeName = (self: Platform): string => {
   const id = idOfSelf(self);
@@ -654,6 +663,7 @@ export const Node = {
     const id = idOfSelf(self);
     return id !== 0 && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0;
   },
+  get_isConnected_id: (id: number) => id !== 0 && (read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0,
   get_ownerDocument(_: Realm, self: Platform): object | null {
     const id = idOfSelf(self);
     if (id === 0) {
@@ -678,8 +688,13 @@ export const Node = {
     const id = Platform.id(self);
     return id === 0 ? null : wrap(read(id, NodeField.PARENT));
   },
+  get_parentNode_id: (id: number) => (id === 0 ? null : wrap(read(id, NodeField.PARENT))),
   get_parentElement: (_: Realm, self: Platform) => {
     const id = Platform.id(self);
+    const parent = id === 0 ? 0 : read(id, NodeField.PARENT);
+    return parent !== 0 && isElementId(parent) ? wrap(parent) : null;
+  },
+  get_parentElement_id: (id: number) => {
     const parent = id === 0 ? 0 : read(id, NodeField.PARENT);
     return parent !== 0 && isElementId(parent) ? wrap(parent) : null;
   },
@@ -696,18 +711,22 @@ export const Node = {
     const id = Platform.id(self);
     return id === 0 ? null : wrap(read(id, NodeField.FIRST_CHILD));
   },
+  get_firstChild_id: (id: number) => (id === 0 ? null : wrap(read(id, NodeField.FIRST_CHILD))),
   get_lastChild: (_: Realm, self: Platform) => {
     const id = Platform.id(self);
     return id === 0 ? null : wrap(read(id, NodeField.LAST_CHILD));
   },
+  get_lastChild_id: (id: number) => (id === 0 ? null : wrap(read(id, NodeField.LAST_CHILD))),
   get_previousSibling: (_: Realm, self: Platform) => {
     const id = Platform.id(self);
     return id === 0 ? null : wrap(read(id, NodeField.PREVIOUS_SIBLING));
   },
+  get_previousSibling_id: (id: number) => (id === 0 ? null : wrap(read(id, NodeField.PREVIOUS_SIBLING))),
   get_nextSibling: (_: Realm, self: Platform) => {
     const id = Platform.id(self);
     return id === 0 ? null : wrap(read(id, NodeField.NEXT_SIBLING));
   },
+  get_nextSibling_id: (id: number) => (id === 0 ? null : wrap(read(id, NodeField.NEXT_SIBLING))),
   get_nodeValue(_: Realm, self: Platform): string | null {
     const id = idOfSelf(self);
     if (id === 0) {

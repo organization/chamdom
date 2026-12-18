@@ -779,9 +779,6 @@ const legacyHandler = (iface: Interface): string => {
     if (named === undefined) {
       entries.push('proto: P');
       entries.push(
-        `fastLength: typeof I.${owner}.fastLength === 'function' ? (t) => I.${owner}.fastLength(R, t) : undefined`,
-      );
-      entries.push(
         `fastGet: typeof I.${owner}.fastGet === 'function' ? (t, k, m) => I.${owner}.fastGet(R, t, k, m) : undefined`,
       );
       entries.push(
@@ -1204,24 +1201,59 @@ const emitAttribute = (iface: Interface, member: W.AttributeMemberType, destinat
     );
     return lines;
   }
-  if (reflected === undefined) {
-    accessor(`${implGet} !== undefined`, callGet, member.readonly ? readonlySetter : callSet);
-    return lines;
-  }
-  const setter = member.readonly
+  const idGet = `${implGet}_id`;
+  const fastGetEligible =
+    !isStatic &&
+    !lenient &&
+    !acceptsGlobalThis(iface) &&
+    !isEventHandler &&
+    returns(member.idlType, '_') === '_' &&
+    /^[A-Za-z_$][\w$]*$/.test(name);
+  const fastSetter = member.readonly
     ? readonlySetter
-    : reflected.set === ''
+    : reflected === undefined || reflected.set === ''
       ? callSet
       : `if (${implSet} !== undefined) {\n      ${callSet}\n      } else {\n      ${reflected.set}\n      }`;
-  if (reflected.get === '') {
-    accessor(`${implGet} !== undefined`, callGet, setter);
+  const emitDefaultAccessor = (): void => {
+    if (reflected === undefined) {
+      accessor(`${implGet} !== undefined`, callGet, member.readonly ? readonlySetter : callSet);
+      return;
+    }
+    const setter = member.readonly
+      ? readonlySetter
+      : reflected.set === ''
+        ? callSet
+        : `if (${implSet} !== undefined) {\n      ${callSet}\n      } else {\n      ${reflected.set}\n      }`;
+    if (reflected.get === '') {
+      accessor(`${implGet} !== undefined`, callGet, setter);
+      return;
+    }
+    lines.push(`  if (${implGet} !== undefined) {`);
+    accessor('true', callGet, setter);
+    lines.push('  } else {');
+    accessor('true', `return ${reflected.get}`, setter);
+    lines.push('  }');
+  };
+  if (fastGetEligible) {
+    lines.push(`  if (${idGet} !== undefined) {`);
+    lines.push(`    $accessor(${destination}, ${key}, {`);
+    lines.push(`      get ${key}() {`);
+    lines.push(
+      `      const id = $tid(this, ${iface.index}, ${iface.end}, ${json(`${iface.name}.${name}`)})\n      return ${idGet}(id)`,
+    );
+    lines.push('      },');
+    if (fastSetter !== undefined) {
+      lines.push(`      set ${key}(v) {`);
+      lines.push(`      ${self}${ceWrap(member, fastSetter)}`);
+      lines.push('      },');
+    }
+    lines.push('    })');
+    lines.push('  } else {');
+    emitDefaultAccessor();
+    lines.push('  }');
     return lines;
   }
-  lines.push(`  if (${implGet} !== undefined) {`);
-  accessor('true', callGet, setter);
-  lines.push('  } else {');
-  accessor('true', `return ${reflected.get}`, setter);
-  lines.push('  }');
+  emitDefaultAccessor();
   return lines;
 };
 

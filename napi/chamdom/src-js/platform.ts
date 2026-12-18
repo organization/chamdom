@@ -4,7 +4,34 @@ import { getOwnDescriptor } from './schemas';
 import type { AnyConstructor } from './types/common';
 import type { Realm } from './types/realm';
 
-const proxied = new WeakMap<object, Platform>();
+const idFromSlot = (slot: number): number => (slot <= 0x7fffffff ? slot >>> 10 : (slot - (slot & 1023)) / 1024);
+
+class ReturnValue {
+  constructor(value: object) {
+    return value;
+  }
+}
+
+class ProxyTarget extends ReturnValue {
+  #target: Platform;
+
+  constructor(proxy: object, target: Platform) {
+    super(proxy);
+    this.#target = target;
+  }
+
+  static get(value: object): Platform | undefined {
+    return #target in value ? value.#target : undefined;
+  }
+
+  static has(value: object): boolean {
+    return #target in value;
+  }
+
+  static stamp(proxy: object, target: Platform): object {
+    return new ProxyTarget(proxy, target);
+  }
+}
 
 export const realmsByPrototype = new WeakMap<object, Realm>();
 export const proxyRealms = new WeakMap<object, Realm>();
@@ -43,8 +70,25 @@ export class Platform {
     return Platform.targetOfProxy(value, start, end);
   }
 
+  static targetId(this: void, value: unknown, start: number, end: number): number {
+    if (typeof value === 'object' && value !== null) {
+      if (#slot in value) {
+        const slot = value.#slot;
+        const iface = slot & 1023;
+        return iface >= start && iface < end ? idFromSlot(slot) : -1;
+      }
+      const target = ProxyTarget.get(value);
+      if (target !== undefined) {
+        const slot = target.#slot;
+        const iface = slot & 1023;
+        return iface >= start && iface < end ? idFromSlot(slot) : -1;
+      }
+    }
+    return -1;
+  }
+
   static targetOfProxy(value: object, start: number, end: number): Platform | null {
-    const target = proxied.get(value);
+    const target = value === hintProxy ? hintTarget : ProxyTarget.get(value);
     if (target === undefined) {
       return null;
     }
@@ -56,7 +100,7 @@ export class Platform {
     if (#slot in value) {
       return value;
     }
-    return proxied.get(value) ?? null;
+    return value === hintProxy ? hintTarget! : (ProxyTarget.get(value) ?? null);
   }
 
   static iface(value: Platform): number {
@@ -64,8 +108,7 @@ export class Platform {
   }
 
   static id(value: Platform): number {
-    const slot = value.#slot;
-    return (slot - (slot & 1023)) / 1024;
+    return idFromSlot(value.#slot);
   }
 
   static isNode(value: unknown): boolean {
@@ -85,9 +128,31 @@ export class Platform {
   }
 
   static is(value: unknown): value is Platform {
-    return typeof value === 'object' && value !== null && (#slot in value || proxied.has(value));
+    return (
+      ((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+      (#slot in value || ProxyTarget.has(value))
+    );
   }
 }
+
+let hintProxy: object | undefined;
+let hintTarget: Platform | undefined;
+
+export const reflectGetProxy = (target: Platform, key: PropertyKey, receiver: object): unknown => {
+  if (receiver !== Platform.proxyOf(target)) {
+    return Reflect.get(target, key, receiver);
+  }
+  const prevProxy = hintProxy;
+  const prevTarget = hintTarget;
+  hintProxy = receiver;
+  hintTarget = target;
+  try {
+    return Reflect.get(target, key, receiver);
+  } finally {
+    hintProxy = prevProxy;
+    hintTarget = prevTarget;
+  }
+};
 
 export const targetOf = (value: unknown, start: number, end: number): Platform | null =>
   Platform.target(value, start, end);
@@ -95,7 +160,7 @@ export const targetOf = (value: unknown, start: number, end: number): Platform |
 export const proxyOf = (target: Platform): object => Platform.proxyOf(target);
 
 export const registerProxy = (proxy: object, target: Platform): void => {
-  proxied.set(proxy, target);
+  ProxyTarget.stamp(proxy, target);
   Platform.setProxy(target, proxy);
 };
 
@@ -155,6 +220,41 @@ export const create1 = <T extends Platform>(
   const target = Reflect.construct(Impl, args2, newTarget ?? fallback) as T;
   args2[1] = undefined;
   return finishCreate(R, iface, target);
+};
+
+export const createPlain1 = <T extends Platform>(
+  R: Realm,
+  iface: number,
+  Impl: new (iface: number, arg: never) => T,
+  arg: unknown,
+  newTarget?: AnyConstructor,
+): T => {
+  const fallback = R.classes[iface] ?? R.ensureClass(iface);
+  args2[0] = iface;
+  args2[1] = arg;
+  const target = Reflect.construct(Impl, args2, newTarget ?? fallback) as T;
+  args2[1] = undefined;
+  return target;
+};
+
+export const createProxied1 = <T extends Platform>(
+  R: Realm,
+  iface: number,
+  Impl: new (iface: number, arg: never) => T,
+  arg: unknown,
+): T => {
+  const fallback = R.classes[iface] ?? R.ensureClass(iface);
+  args2[0] = iface;
+  args2[1] = arg;
+  const target = Reflect.construct(Impl, args2, fallback) as T;
+  args2[1] = undefined;
+  if (R.unforgeableEntries[iface] !== undefined) {
+    return finishCreate(R, iface, target);
+  }
+  const proxy = new Proxy(target, R.legacy[iface]);
+  ProxyTarget.stamp(proxy, target);
+  Platform.setProxy(target, proxy);
+  return proxy as unknown as T;
 };
 
 const getter = (prototype: object, key: PropertyKey): ((this: unknown) => unknown) =>

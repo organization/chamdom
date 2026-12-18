@@ -24,12 +24,13 @@ import { parseMarkupFragment, setInnerMarkup } from './parsing';
 import { mutations } from './mutations';
 import { enableMutationLog, hasObservers, queueAttributeRecord } from './observers';
 import { syncStates } from './states';
-import { attributeChanged, isCustom, registryAttributeRoots } from './custom-elements';
+import { attributeChanged, hasCustomElements, isCustom, registryAttributeRoots } from './custom-elements';
 import { slotAttributeChanged } from './shadow';
 import {
   ChildNode,
   ParentNode,
   asciiLowercase,
+  hasAsciiUpper,
   htmlUppercasedQualifiedName,
   idOfSelf,
   qualifiedNameOf,
@@ -79,40 +80,52 @@ export const wantsOldValue = (id: number, localName?: string): boolean => {
   return tag === 'dialog' || tag === 'details' || tag === 'img' || tag === 'track';
 };
 
-class AttributeCache {
-  readonly #ids = new Uint32Array(4096);
-  readonly #versions = new Uint32Array(4096);
-  readonly #names: (string | undefined)[] = Array.from({ length: 4096 });
-  readonly #values: (string | null)[] = Array.from({ length: 4096 }, () => null);
-  readonly #load: (id: number, name: string) => string | null;
+const ID_HASH_OFFSET = 'id'.length * 7 + 'id'.charCodeAt(0);
 
-  constructor(load: (id: number, name: string) => string | null) {
-    this.#load = load;
-  }
+const createAttributeCache = (load: (id: number, name: string) => string | null) => {
+  const ids = new Uint32Array(4096);
+  const versions = new Uint32Array(4096);
+  const names: (string | undefined)[] = Array.from({ length: 4096 });
+  const values: (string | null)[] = Array.from({ length: 4096 }, () => null);
 
-  static #slot(id: number, name: string): number {
-    return (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095;
-  }
+  const set = (id: number, name: string, value: string | null): void => {
+    const slot = (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095;
+    ids[slot] = id;
+    versions[slot] = attributeVersion() + 1;
+    names[slot] = name;
+    values[slot] = value;
+  };
 
-  get(id: number, name: string): string | null {
+  const get = (id: number, name: string): string | null => {
     const version = attributeVersion() + 1;
-    const slot = AttributeCache.#slot(id, name);
-    if (this.#ids[slot] === id && this.#versions[slot] === version && this.#names[slot] === name) {
-      return this.#values[slot];
+    const slot = (Math.imul(id, 31) + name.length * 7 + name.charCodeAt(0)) & 4095;
+    if (ids[slot] === id && versions[slot] === version && names[slot] === name) {
+      return values[slot];
     }
-    const value = this.#load(id, name);
-    this.set(id, name, value);
+    const value = load(id, name);
+    ids[slot] = id;
+    versions[slot] = version;
+    names[slot] = name;
+    values[slot] = value;
     return value;
-  }
+  };
 
-  set(id: number, name: string, value: string | null): void {
-    const slot = AttributeCache.#slot(id, name);
-    this.#ids[slot] = id;
-    this.#versions[slot] = attributeVersion() + 1;
-    this.#names[slot] = name;
-    this.#values[slot] = value;
-  }
-}
+  const getId = (id: number): string | null => {
+    const version = attributeVersion() + 1;
+    const slot = (Math.imul(id, 31) + ID_HASH_OFFSET) & 4095;
+    if (ids[slot] === id && versions[slot] === version && names[slot] === 'id') {
+      return values[slot];
+    }
+    const value = load(id, 'id');
+    ids[slot] = id;
+    versions[slot] = version;
+    names[slot] = 'id';
+    values[slot] = value;
+    return value;
+  };
+
+  return { get, set, getId };
+};
 
 const matchResults = new Map<string, Map<number, boolean>>();
 let matchVersions = [-1, -1];
@@ -135,8 +148,8 @@ const matchesFor = (selectors: string): Map<number, boolean> => {
   return results;
 };
 
-const byLocalName = new AttributeCache((id, name) => binding.getAttributeNs(id, null, name));
-const byQualifiedName = new AttributeCache((id, name) => binding.getAttribute(id, name));
+const byLocalName = createAttributeCache((id, name) => binding.getAttributeNs(id, null, name));
+const byQualifiedName = createAttributeCache((id, name) => binding.getAttribute(id, name));
 
 export const getHTML = (id: number, options: GetHTMLOptions): string =>
   binding.getHtml(
@@ -196,6 +209,10 @@ export const hideNonce = (id: number): void => {
   forEachDescendant(id, hideElementNonce);
 };
 
+let styleAttrVersion = 0;
+
+export const currentStyleAttrVersion = (): number => styleAttrVersion;
+
 export const notifyAttributeChanged = (
   R: Realm,
   id: number,
@@ -205,14 +222,21 @@ export const notifyAttributeChanged = (
   value: string | null,
 ): void => {
   bumpAttributeVersion(localName);
+  if (namespace === null && localName === 'style') {
+    styleAttrVersion++;
+  }
   if (localName === 'nonce' && namespace === null) {
     nonces.delete(id);
     if (value !== null && value !== '') {
       enableMutationLog();
     }
   }
-  queueAttributeRecord(id, localName, namespace, oldValue);
-  attributeChanged(id, localName, namespace, oldValue, value);
+  if (hasObservers()) {
+    queueAttributeRecord(id, localName, namespace, oldValue);
+  }
+  if (hasCustomElements()) {
+    attributeChanged(id, localName, namespace, oldValue, value);
+  }
   if (namespace === null && (localName === 'slot' || localName === 'name')) {
     slotAttributeChanged(id, localName);
   }
@@ -298,6 +322,23 @@ const tokenState = (self: Platform): TokenListState => StateImpl.state(self as D
 const tokensOf = (state: TokenListState): string[] =>
   orderedSet(getAttributeValue(state.element, state.localName) ?? '');
 
+const checkClassListStatus = (R: Realm, status: number): boolean => {
+  if (status === 2) {
+    throw domException(R, 'SyntaxError', 'The token must not be empty.');
+  }
+  if (status === 3) {
+    throw domException(R, 'InvalidCharacterError', 'The token must not contain ASCII whitespace.');
+  }
+  return status === 1;
+};
+
+const updateTokens = (R: Realm, state: TokenListState, tokens: string[]): void => {
+  if (getAttributeValue(state.element, state.localName) === null && tokens.length === 0) {
+    return;
+  }
+  setAttributeValue(R, state.element, state.localName, tokens.join(' '));
+};
+
 const validateToken = (R: Realm, token: string): void => {
   if (token === '') {
     throw domException(R, 'SyntaxError', 'The token must not be empty.');
@@ -310,13 +351,6 @@ const validateToken = (R: Realm, token: string): void => {
   }
 };
 
-const updateTokens = (R: Realm, state: TokenListState, tokens: string[]): void => {
-  if (getAttributeValue(state.element, state.localName) === null && tokens.length === 0) {
-    return;
-  }
-  setAttributeValue(R, state.element, state.localName, tokens.join(' '));
-};
-
 export const DOMTokenList = {
   get_length: (_: Realm, self: Platform) => tokensOf(tokenState(self)).length,
   item(_: Realm, self: Platform, index: number): string | null {
@@ -324,14 +358,14 @@ export const DOMTokenList = {
   },
   contains: (_: Realm, self: Platform, token: string) => tokensOf(tokenState(self)).includes(token),
   add1(R: Realm, self: Platform, token: string): void {
-    validateToken(R, token);
     const state = tokenState(self);
     if (state.localName === 'class' && !wantsOldValue(state.element, 'class')) {
-      if (binding.tokenListAdd(state.element, 'class', token)) {
+      if (checkClassListStatus(R, binding.classListAdd(state.element, token))) {
         changed(R, state.element, 'class', null, null, null);
       }
       return;
     }
+    validateToken(R, token);
     const set = tokensOf(state);
     if (!set.includes(token)) {
       set.push(token);
@@ -356,14 +390,14 @@ export const DOMTokenList = {
     updateTokens(R, state, set);
   },
   remove1(R: Realm, self: Platform, token: string): void {
-    validateToken(R, token);
     const state = tokenState(self);
     if (state.localName === 'class' && !wantsOldValue(state.element, 'class')) {
-      if (binding.tokenListRemove(state.element, 'class', token)) {
+      if (checkClassListStatus(R, binding.classListRemove(state.element, token))) {
         changed(R, state.element, 'class', null, null, null);
       }
       return;
     }
+    validateToken(R, token);
     updateTokens(
       R,
       state,
@@ -715,8 +749,10 @@ export const Element = {
   get_localName: (_: Realm, self: Platform) => elementLocalName(idOfSelf(self)),
   get_tagName: (_: Realm, self: Platform) => htmlUppercasedQualifiedName(idOfSelf(self)),
   get_id: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'id') ?? '',
+  get_id_id: (id: number) => byLocalName.getId(id) ?? '',
   set_id: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'id', value),
   get_className: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'class') ?? '',
+  get_className_id: (id: number) => byLocalName.get(id, 'class') ?? '',
   set_className: (R: Realm, self: Platform, value: string) => setAttributeValue(R, idOfSelf(self), 'class', value),
   get_classList: (R: Realm, self: Platform) => tokenList(R, self, 'class'),
   get_slot: (_: Realm, self: Platform) => getAttributeValue(idOfSelf(self), 'slot') ?? '',
@@ -732,9 +768,29 @@ export const Element = {
     binding.getAttributeNs(idOfSelf(self), namespace === '' ? null : namespace, localName),
   setAttribute(R: Realm, self: Platform, qualifiedName: string, value: string): void {
     const id = idOfSelf(self);
+    if (
+      !hasObservers() &&
+      !hasCustomElements() &&
+      !qualifiedName.includes(':') &&
+      !OLD_VALUE_ATTRIBUTES.has(qualifiedName) &&
+      !hasAsciiUpper(qualifiedName)
+    ) {
+      const status = check(R, binding.setAttribute(id, qualifiedName, value));
+      if (status === 2) {
+        return;
+      }
+      if (status === 0) {
+        changed(R, id, qualifiedName, null, null, value);
+      } else {
+        const existing = findByQualifiedName(id, qualifiedName)!;
+        changed(R, id, existing.localName, existing.namespace, null, value);
+      }
+      return;
+    }
     const localName = hasHTMLNames(id) ? asciiLowercase(qualifiedName) : qualifiedName;
     if (!qualifiedName.includes(':') && !wantsOldValue(id, localName)) {
-      if (check(R, binding.setAttribute(id, qualifiedName, value)) === 0) {
+      const status = check(R, binding.setAttribute(id, qualifiedName, value));
+      if (status === 0 || status === 2) {
         changed(R, id, localName, null, null, value);
       } else {
         const existing = findByQualifiedName(id, qualifiedName)!;

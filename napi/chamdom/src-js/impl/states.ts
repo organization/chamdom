@@ -336,6 +336,19 @@ const pointedChain = (node: number): Set<number> => {
   return chain;
 };
 
+let syncEpoch = 1;
+
+export const isSyncCurrent = (tree: number): number =>
+  !hooks.anyShadowRoots() &&
+  lastRoot !== 0 &&
+  lastTree === tree &&
+  lastChanges === stateChanges &&
+  lastForms === formStatesVersion() &&
+  lastFocus === focusVersion() &&
+  lastModal === modalVersion()
+    ? syncEpoch
+    : 0;
+
 export const syncStates = (context: number): void => {
   const root =
     (read(context, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 && !hooks.anyShadowRoots()
@@ -357,6 +370,9 @@ export const syncStates = (context: number): void => {
   }
   const previous = synced.get(root);
   if (current(previous)) {
+    if (lastRoot !== root) {
+      syncEpoch++;
+    }
     lastRoot = root;
     lastTree = tree;
     lastChanges = stateChanges;
@@ -518,6 +534,9 @@ export const syncStates = (context: number): void => {
     modal: syncedModal,
     targets: updated,
   });
+  if (lastRoot !== root) {
+    syncEpoch++;
+  }
   lastRoot = root;
   lastTree = syncedTree;
   lastChanges = stateChanges;

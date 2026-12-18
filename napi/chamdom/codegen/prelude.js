@@ -62,6 +62,14 @@ function $t(value, start, end, label) {
   return target;
 }
 
+function $tid(value, start, end, label) {
+  const id = H.targetId(value, start, end);
+  if (id < 0) {
+    throw $illegal(label);
+  }
+  return id;
+}
+
 function $arity(name, required, actual) {
   return new TypeError(`Failed to execute '${name}': ${required} argument(s) required, but only ${actual} present.`);
 }
@@ -343,19 +351,13 @@ function $legacyHandler(spec) {
     spec.names === undefined
       ? (target, key, receiver) => {
           if (typeof key === 'string' && key.length > 0) {
-            if (
-              key === 'length' &&
-              spec.fastLength !== undefined &&
-              receiver === H.proxyOf(target) &&
-              !$hasOwn(target, 'length') &&
-              $getPrototypeOf(target) === spec.proto
-            ) {
-              return spec.fastLength(target);
-            }
             const first = key.charCodeAt(0);
             if (first >= 48 && first <= 57) {
-              const position = Number(key);
-              if (position >>> 0 === position && position !== 4294967295 && `${position}` === key) {
+              const position = key.length === 1 ? first - 48 : Number(key);
+              if (
+                key.length === 1 ||
+                (position >>> 0 === position && position !== 4294967295 && `${position}` === key)
+              ) {
                 if (spec.at !== undefined) {
                   const value = spec.at(target, position, $MISS);
                   if (value !== $MISS) {
@@ -380,14 +382,15 @@ function $legacyHandler(spec) {
               }
             }
           }
-          return Reflect.get(target, key, receiver);
+          return H.reflectGetProxy(target, key, receiver);
         }
       : undefined;
   const namedGet =
     spec.names !== undefined && spec.length === undefined && !spec.overrideBuiltins
       ? (target, key, receiver) => {
-          if (key in target) {
-            return Reflect.get(target, key, receiver);
+          const value = Reflect.get(target, key, receiver);
+          if (value !== undefined || key in target) {
+            return value;
           }
           if (typeof key === 'string' && spec.names(target).includes(key)) {
             return spec.named(target, key);

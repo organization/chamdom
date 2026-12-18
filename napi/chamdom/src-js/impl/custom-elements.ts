@@ -124,7 +124,8 @@ const setDefined = (id: number, defined: boolean): void => {
   touchAttributes();
 };
 
-export const isCustom = (id: number): boolean => peekNodeData(id)?.elementStates.get(id)?.state === 'custom';
+export const isCustom = (id: number): boolean =>
+  anyDefinitions && peekNodeData(id)?.elementStates.get(id)?.state === 'custom';
 
 export const registryFor = (R: Realm): CustomElementRegistryImpl => {
   const data = dataOf(R);
