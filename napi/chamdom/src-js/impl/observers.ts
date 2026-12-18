@@ -18,7 +18,7 @@ import {
 import { staticNodeList } from './collections';
 import { reportException } from './events';
 import { hooks } from './hooks';
-import { formAssociatedTreeChanged } from './custom-elements';
+import { formAssociatedTreeChanged, hasCustomElements, migrateRealmData } from './custom-elements';
 import { slotTreeChanged } from './shadow';
 import { hasStateSync, noteTreeChange } from './states';
 import { onDocumentsReleased } from './release';
@@ -303,6 +303,34 @@ const wrapIds = (ids: number[] | undefined): object[] => {
 };
 
 const readLog = (log: Uint32Array, length: number): void => {
+  if (hasCustomElements()) {
+    let j = 0;
+    while (j < length) {
+      switch (log[j]) {
+        case MutationLogKind.RANGE_INSERT:
+          j += 4;
+          break;
+        case MutationLogKind.REMOVE:
+        case MutationLogKind.MOVE_REMOVE:
+          j += 6;
+          break;
+        case MutationLogKind.MOVED:
+        case MutationLogKind.INSERTED:
+          j += 2;
+          break;
+        case MutationLogKind.ADOPTED:
+          migrateRealmData(log[j + 1], log[j + 2]);
+          j += 3;
+          break;
+        case MutationLogKind.RECORD:
+          j += 6 + log[j + 4] + log[j + 5];
+          break;
+        default:
+          j = length;
+          break;
+      }
+    }
+  }
   let i = 0;
   while (i < length) {
     switch (log[i]) {

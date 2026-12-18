@@ -977,7 +977,7 @@ const callListener = (
   }
   const method: unknown = realm.intrinsics.Reflect.get(callback, 'handleEvent');
   if (!isCallable(method)) {
-    throw typeError(realm, 'handleEvent is not a function.');
+    throw typeError(R, 'handleEvent is not a function.');
   }
   return withIncumbent(callbackRealm(method) ?? realm, (): unknown =>
     realm.intrinsics.Reflect.apply(method, callback, [eventObject]),
