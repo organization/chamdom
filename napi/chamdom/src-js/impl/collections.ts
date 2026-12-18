@@ -2,7 +2,7 @@ import { IFACE } from '../generated/ids';
 import { binding, isHTMLElement } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
 import { type Platform, create1, createProxied1 } from '../platform';
-import { tie, wrap } from '../wrap';
+import { retain, tie, wrap } from '../wrap';
 import {
   childVersionOf,
   currentAttributeVersion,
@@ -42,7 +42,13 @@ export const childNodesList = (R: Realm, parent: number): object =>
   tie(createProxied1(R, IFACE.NodeList, NodeListImpl, { parent, version: -1, ids: null }), parent);
 
 export const staticNodeList = (R: Realm, ids: number[]): object =>
-  tie(createProxied1(R, IFACE.NodeList, NodeListImpl, { parent: 0, version: 0, ids }), ids[0] ?? 0);
+  createProxied1(
+    R,
+    IFACE.NodeList,
+    NodeListImpl,
+    { parent: 0, version: 0, ids },
+    ids.length > 0 ? retain(ids[0]) : undefined,
+  );
 
 export const liveNodeList = (R: Realm, iface: number, source: () => number[]): object =>
   create1(R, iface, NodeListImpl, {

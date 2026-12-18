@@ -6,7 +6,7 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
-use crate::element::{Attribute, has_registry_attribute};
+use crate::element::{AttrValue, Attribute, has_registry_attribute};
 use crate::ensure_sufficient_stack;
 use crate::names::is_xml_name;
 use crate::tree::{DomError, Flags, NodeId, NodeType, Tree};
@@ -198,7 +198,7 @@ impl Tree {
             let attribute_prefix = key.prefix().map(|prefix| Prefix::from(prefix.as_ref()));
             attributes.push(Attribute {
                 name: QualName::new(attribute_prefix, attribute_namespace, attribute_local),
-                value,
+                value: AttrValue::from(value),
             });
         }
         let script =
@@ -521,16 +521,16 @@ impl XmlSerializer<'_> {
                     && &*attribute.name.local == "xmlns"
                     && default_namespace.is_none()
                 {
-                    default_namespace = Some(attribute.value.clone());
+                    default_namespace = Some(attribute.value.as_str().to_owned());
                 }
                 continue;
             }
             if attribute.name.prefix.is_none() {
-                default_namespace = Some(attribute.value.clone());
+                default_namespace = Some(attribute.value.as_str().to_owned());
                 continue;
             }
             let prefix = attribute.name.local.to_string();
-            let namespace = attribute.value.clone();
+            let namespace = attribute.value.as_str().to_owned();
             if namespace == XML_NAMESPACE || has_prefix(map, &namespace, &prefix) {
                 continue;
             }
@@ -718,7 +718,7 @@ impl XmlSerializer<'_> {
                         || (attribute_prefix.is_some()
                             && local_prefixes
                                 .get(&local)
-                                .is_some_and(|value| value != &attribute.value))
+                                .is_some_and(|value| value.as_str() != attribute.value.as_str()))
                     {
                         continue;
                     }

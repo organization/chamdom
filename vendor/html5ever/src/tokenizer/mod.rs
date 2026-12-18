@@ -239,6 +239,222 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
         self.run(input)
     }
 
+    /// Feed a complete input document slice into the tokenizer using SIMD 64-byte scanning.
+    pub fn feed_str_all(&self, html: &str) {
+        if html.is_empty() {
+            return;
+        }
+        if self.opts.exact_errors
+            || self.opts.profile
+            || self.state.get() != states::Data
+            || html.len() > u32::MAX as usize
+        {
+            let input = BufferQueue::default();
+            input.push_back(StrTendril::from(html));
+            while !input.is_empty() {
+                let _ = self.feed(&input);
+            }
+            return;
+        }
+
+        let source = StrTendril::from(html);
+        let bytes = source.as_bytes();
+        let len = bytes.len();
+        let src_ptr = source.as_ptr() as usize;
+        let fallback = BufferQueue::default();
+
+        let mut pos = 0usize;
+        if self.discard_bom.get() {
+            self.discard_bom.set(false);
+            if bytes.starts_with(b"\xEF\xBB\xBF") {
+                pos = 3;
+            }
+        }
+
+        let mut last_start_tag: Option<LocalName> = None;
+        let mut block_base = usize::MAX;
+        let mut block_struct = 0_u64;
+        let mut block_nl = 0_u64;
+
+        while pos < len {
+            let text_start = pos;
+            let mut cursor = pos;
+            let mut newlines = 0_u64;
+            let hit_pos = loop {
+                if cursor >= len {
+                    break len;
+                }
+                let cur_block = cursor & !63;
+                if cur_block != block_base {
+                    if cur_block + 64 <= len {
+                        let block: &[u8; 64] = bytes[cur_block..cur_block + 64]
+                            .try_into()
+                            .expect("64-byte block");
+                        let (sm, nm) = simd::scan_data_block_64(block);
+                        block_base = cur_block;
+                        block_struct = sm;
+                        block_nl = nm;
+                    } else {
+                        while cursor < len {
+                            let b = bytes[cursor];
+                            if matches!(b, b'<' | b'&' | b'\r' | b'\0') {
+                                break;
+                            }
+                            if b == b'\n' {
+                                newlines += 1;
+                            }
+                            cursor += 1;
+                        }
+                        break cursor;
+                    }
+                }
+                let bit = cursor - block_base;
+                let rem_struct = block_struct >> bit;
+                let rem_nl = block_nl >> bit;
+                if rem_struct != 0 {
+                    let off = rem_struct.trailing_zeros() as usize;
+                    newlines += u64::from((rem_nl & simd::mask_before(off)).count_ones());
+                    break cursor + off;
+                }
+                newlines += u64::from(rem_nl.count_ones());
+                cursor = block_base + 64;
+            };
+
+            if hit_pos > text_start {
+                if newlines != 0 {
+                    self.current_line.set(self.current_line.get() + newlines);
+                }
+                // SAFETY: `text_start` and `hit_pos` both lie on ASCII / UTF-8 boundaries inside `source`.
+                let chunk = unsafe {
+                    source.unsafe_subtendril(text_start as u32, (hit_pos - text_start) as u32)
+                };
+                self.emit_chars(chunk);
+            }
+
+            if hit_pos >= len {
+                break;
+            }
+
+            let byte = bytes[hit_pos];
+            if byte == b'<' {
+                if let Some((tag, end_pos, tag_nl)) =
+                    try_parse_fast_tag(bytes, &source, hit_pos)
+                {
+                    if tag_nl != 0 {
+                        self.current_line.set(self.current_line.get() + tag_nl);
+                    }
+                    let start_tag_name = if tag.kind == StartTag {
+                        Some(tag.name.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(name) = start_tag_name {
+                        last_start_tag = Some(name);
+                    }
+                    pos = end_pos;
+                    match self.process_token(TagToken(tag)) {
+                        TokenSinkResult::Continue => continue,
+                        TokenSinkResult::Script(_) => {
+                            self.state.set(states::Data);
+                            continue;
+                        }
+                        TokenSinkResult::RawData(kind) => {
+                            if let Some(name) = last_start_tag.take() {
+                                *self.last_start_tag_name.borrow_mut() = Some(name);
+                            }
+                            self.state.set(states::RawData(kind));
+                            pos = self.run_fast_fallback(&source, &fallback, pos, src_ptr, len);
+                            block_base = usize::MAX;
+                            continue;
+                        }
+                        TokenSinkResult::Plaintext => {
+                            if let Some(name) = last_start_tag.take() {
+                                *self.last_start_tag_name.borrow_mut() = Some(name);
+                            }
+                            self.state.set(states::Plaintext);
+                            pos = self.run_fast_fallback(&source, &fallback, pos, src_ptr, len);
+                            block_base = usize::MAX;
+                            continue;
+                        }
+                        TokenSinkResult::EncodingIndicator(_) => continue,
+                    }
+                }
+            } else if byte == b'&' {
+                let tail = &bytes[hit_pos..];
+                let entity: Option<(&str, usize)> = if tail.starts_with(b"&amp;") {
+                    Some(("&", 5))
+                } else if tail.starts_with(b"&lt;") {
+                    Some(("<", 4))
+                } else if tail.starts_with(b"&gt;") {
+                    Some((">", 4))
+                } else if tail.starts_with(b"&quot;") {
+                    Some(("\"", 6))
+                } else if tail.starts_with(b"&nbsp;") {
+                    Some(("\u{00A0}", 6))
+                } else {
+                    None
+                };
+                if let Some((text, skip)) = entity {
+                    self.emit_chars(StrTendril::from_slice(text));
+                    pos = hit_pos + skip;
+                    continue;
+                }
+            }
+
+            if let Some(name) = last_start_tag.take() {
+                *self.last_start_tag_name.borrow_mut() = Some(name);
+            }
+            pos = self.run_fast_fallback(&source, &fallback, hit_pos, src_ptr, len);
+            block_base = usize::MAX;
+        }
+
+        if let Some(name) = last_start_tag {
+            *self.last_start_tag_name.borrow_mut() = Some(name);
+        }
+    }
+
+    fn run_fast_fallback(
+        &self,
+        source: &StrTendril,
+        fallback: &BufferQueue,
+        pos: usize,
+        src_ptr: usize,
+        len: usize,
+    ) -> usize {
+        if pos >= len {
+            return len;
+        }
+        // SAFETY: `pos < len` and `pos` lies on a valid UTF-8 boundary (ASCII stop byte or resume offset).
+        fallback.push_back(unsafe { source.unsafe_subtendril(pos as u32, (len - pos) as u32) });
+        loop {
+            match self.step(fallback) {
+                ProcessResult::Continue | ProcessResult::Script(_) => {
+                    if self.state.get() == states::Data
+                        && !self.reconsume.get()
+                        && !self.ignore_lf.get()
+                        && self.char_ref_tokenizer.borrow().is_none()
+                    {
+                        if fallback.is_empty() {
+                            return len;
+                        }
+                        if let Some(front) = fallback.peek_front_chunk_mut() {
+                            let front_ptr = front.as_ptr() as usize;
+                            let front_len = front.len();
+                            if front_ptr >= src_ptr && front_ptr + front_len == src_ptr + len {
+                                let new_pos = front_ptr - src_ptr;
+                                drop(front);
+                                fallback.pop_front();
+                                return new_pos;
+                            }
+                        }
+                    }
+                }
+                ProcessResult::Suspend => return len,
+                ProcessResult::EncodingIndicator(_) => {}
+            }
+        }
+    }
+
     pub fn set_plaintext_state(&self) {
         self.state.set(states::Plaintext);
     }
@@ -2954,6 +3170,218 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
                 go!(self: push_temp ']'; push_temp ']'; to State::CdataSection)
             },
         }
+    }
+}
+
+#[inline(always)]
+fn is_fast_tag_byte(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+}
+
+#[inline(always)]
+fn is_fast_attr_byte(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b':')
+}
+
+#[inline(always)]
+fn is_html_ascii_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0C')
+}
+
+#[inline(always)]
+fn skip_fast_ws(bytes: &[u8], pos: &mut usize, newlines: &mut u64) -> bool {
+    let start = *pos;
+    while *pos < bytes.len() && is_html_ascii_ws(bytes[*pos]) {
+        if bytes[*pos] == b'\n' {
+            *newlines += 1;
+        }
+        *pos += 1;
+    }
+    *pos > start
+}
+
+fn try_parse_fast_tag(
+    bytes: &[u8],
+    source: &StrTendril,
+    lt_pos: usize,
+) -> Option<(Tag, usize, u64)> {
+    let len = bytes.len();
+    let mut p = lt_pos + 1;
+    if p >= len {
+        return None;
+    }
+    if bytes[p] == b'/' {
+        p += 1;
+        if p >= len || !bytes[p].is_ascii_lowercase() {
+            return None;
+        }
+        let name_start = p;
+        p += 1;
+        while p < len && is_fast_tag_byte(bytes[p]) {
+            p += 1;
+        }
+        if p >= len || bytes[p] != b'>' {
+            return None;
+        }
+        // SAFETY: `bytes[name_start..p]` contains only ASCII lowercase/digits/`-`.
+        let name = LocalName::from(unsafe { std::str::from_utf8_unchecked(&bytes[name_start..p]) });
+        return Some((
+            Tag {
+                kind: EndTag,
+                name,
+                self_closing: false,
+                attrs: Vec::new(),
+                had_duplicate_attributes: false,
+            },
+            p + 1,
+            0,
+        ));
+    }
+
+    if !bytes[p].is_ascii_lowercase() {
+        return None;
+    }
+    let name_start = p;
+    p += 1;
+    while p < len && is_fast_tag_byte(bytes[p]) {
+        p += 1;
+    }
+    if p >= len {
+        return None;
+    }
+    // SAFETY: `bytes[name_start..p]` contains only ASCII lowercase/digits/`-`.
+    let name = LocalName::from(unsafe { std::str::from_utf8_unchecked(&bytes[name_start..p]) });
+
+    if bytes[p] == b'>' {
+        return Some((
+            Tag {
+                kind: StartTag,
+                name,
+                self_closing: false,
+                attrs: Vec::new(),
+                had_duplicate_attributes: false,
+            },
+            p + 1,
+            0,
+        ));
+    }
+    if bytes[p] == b'/' {
+        if p + 1 < len && bytes[p + 1] == b'>' {
+            return Some((
+                Tag {
+                    kind: StartTag,
+                    name,
+                    self_closing: true,
+                    attrs: Vec::new(),
+                    had_duplicate_attributes: false,
+                },
+                p + 2,
+                0,
+            ));
+        }
+        return None;
+    }
+
+    let mut tag_newlines = 0_u64;
+    if !skip_fast_ws(bytes, &mut p, &mut tag_newlines) {
+        return None;
+    }
+
+    let mut attrs: Vec<Attribute> = Vec::new();
+    let mut had_duplicate = false;
+    loop {
+        if p >= len {
+            return None;
+        }
+        let b = bytes[p];
+        if b == b'>' {
+            return Some((
+                Tag {
+                    kind: StartTag,
+                    name,
+                    self_closing: false,
+                    attrs,
+                    had_duplicate_attributes: had_duplicate,
+                },
+                p + 1,
+                tag_newlines,
+            ));
+        }
+        if b == b'/' {
+            if p + 1 < len && bytes[p + 1] == b'>' {
+                return Some((
+                    Tag {
+                        kind: StartTag,
+                        name,
+                        self_closing: true,
+                        attrs,
+                        had_duplicate_attributes: had_duplicate,
+                    },
+                    p + 2,
+                    tag_newlines,
+                ));
+            }
+            return None;
+        }
+        if !is_fast_attr_byte(b) {
+            return None;
+        }
+        let aname_start = p;
+        p += 1;
+        while p < len && is_fast_attr_byte(bytes[p]) {
+            p += 1;
+        }
+        if p >= len {
+            return None;
+        }
+        // SAFETY: `bytes[aname_start..p]` contains only ASCII `[a-z0-9_:-]`.
+        let attr_name =
+            LocalName::from(unsafe { std::str::from_utf8_unchecked(&bytes[aname_start..p]) });
+
+        let skipped_ws = skip_fast_ws(bytes, &mut p, &mut tag_newlines);
+        if p >= len {
+            return None;
+        }
+        let value = if bytes[p] == b'=' {
+            p += 1;
+            skip_fast_ws(bytes, &mut p, &mut tag_newlines);
+            if p >= len || (bytes[p] != b'"' && bytes[p] != b'\'') {
+                return None;
+            }
+            let quote = bytes[p];
+            p += 1;
+            let (val_len, val_nl, ok) = simd::scan_quoted_attr_value(&bytes[p..], quote);
+            if !ok {
+                return None;
+            }
+            tag_newlines += val_nl;
+            let vstart = p;
+            p += val_len + 1;
+            if p >= len || (!is_html_ascii_ws(bytes[p]) && bytes[p] != b'/' && bytes[p] != b'>') {
+                return None;
+            }
+            if val_len == 0 {
+                StrTendril::new()
+            } else {
+                // SAFETY: `vstart` and `vstart + val_len` sit on ASCII quote byte boundaries inside `source`.
+                unsafe { source.unsafe_subtendril(vstart as u32, val_len as u32) }
+            }
+        } else {
+            if !skipped_ws && bytes[p] != b'/' && bytes[p] != b'>' {
+                return None;
+            }
+            StrTendril::new()
+        };
+
+        if attrs.iter().any(|existing| existing.name.local == attr_name) {
+            had_duplicate = true;
+        } else {
+            attrs.push(Attribute {
+                name: QualName::new(None, ns!(), attr_name),
+                value,
+            });
+        }
+        skip_fast_ws(bytes, &mut p, &mut tag_newlines);
     }
 }
 

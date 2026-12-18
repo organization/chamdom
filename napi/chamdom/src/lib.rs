@@ -261,6 +261,30 @@ pub fn parse_html(
     })
 }
 
+#[napi(catch_unwind)]
+pub fn parse_html_bytes(
+    env: &Env,
+    html: Uint8Array,
+    scripting: bool,
+    allow_shadow_roots: Option<bool>,
+) -> u32 {
+    let bytes = html.as_ref();
+    let raw = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let text = String::from_utf8_lossy(raw);
+    with(|tree| {
+        let document = tree
+            .parse_html_document_with(&text, scripting, None, allow_shadow_roots != Some(false))
+            .get();
+        sync_external_memory(*env, tree);
+        document
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn parsed_shadow_roots(root: u32) -> Vec<u32> {
+    with(|tree| tree.parsed_shadow_roots(node(root)))
+}
+
 #[napi(object)]
 pub struct SanitizerNameInput {
     pub name: String,
@@ -902,7 +926,7 @@ pub fn attributes(element: u32) -> Vec<String> {
                         .map(ToString::to_string)
                         .unwrap_or_default(),
                     attribute.name.local.to_string(),
-                    attribute.value.clone(),
+                    attribute.value.to_string(),
                 ]
             })
             .collect()

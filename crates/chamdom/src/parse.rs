@@ -37,6 +37,7 @@ struct Sink {
     patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
     ending: Cell<bool>,
+    bulk: bool,
     instruction: RefCell<Option<(String, String)>>,
     created: Cell<Option<NodeId>>,
 }
@@ -474,6 +475,7 @@ impl Sink {
             patches: RefCell::default(),
             question: Cell::new(false),
             ending: Cell::new(false),
+            bulk: false,
             instruction: RefCell::default(),
             created: Cell::new(None),
         }
@@ -715,6 +717,77 @@ impl Sink {
             location.span.end = end;
         }
     }
+
+    fn create_bulk_element(
+        &self,
+        name: QualName,
+        attributes: Vec<ParserAttribute>,
+        mathml_integration_point: bool,
+    ) -> NodeId {
+        let is_html = name.ns == ns!(html);
+        let script = name.local == local_name!("script") && (is_html || name.ns == ns!(svg));
+        let mut watched_open = is_html
+            && (name.local == local_name!("dialog") || name.local == local_name!("details"));
+        let mut has_is = false;
+        let mut has_dir = false;
+        let mut has_heading_offset = false;
+        let mut null_registry = false;
+        let mut id = None;
+        let parsed_attrs: Vec<Attribute> = attributes
+            .into_iter()
+            .map(|attribute| {
+                if attribute.name.ns == ns!() {
+                    if attribute.name.local == local_name!("id") {
+                        let val = &*attribute.value;
+                        if !val.is_empty() {
+                            id = Some(style::Atom::from(val));
+                        }
+                    } else if is_html && attribute.name.local == local_name!("dir") {
+                        has_dir = true;
+                    } else if is_html && &*attribute.name.local == "headingoffset" {
+                        has_heading_offset = true;
+                    } else if &*attribute.name.local == "is" {
+                        has_is = true;
+                    } else if &*attribute.name.local == "customelementregistry" {
+                        null_registry = true;
+                    } else if &*attribute.name.local == "autofocus" {
+                        watched_open = true;
+                    }
+                }
+                Attribute {
+                    name: attribute.name,
+                    value: attribute.value.into(),
+                }
+            })
+            .collect();
+        let mut tree = self.tree();
+        let element = tree.create_element_parsed(
+            self.document,
+            name,
+            parsed_attrs,
+            has_is,
+            has_dir,
+            has_heading_offset,
+            id,
+        );
+        self.created.set(Some(element));
+        if script && !self.run_scripts {
+            tree.store.set_flag(element, Flags::SCRIPT_STARTED, true);
+        }
+        if null_registry {
+            tree.store.set_flag(element, Flags::NULL_REGISTRY, true);
+        }
+        if watched_open {
+            tree.store
+                .set_flag(self.document, Flags::WATCHED_OPEN, true);
+        }
+        if mathml_integration_point {
+            self.annotation_xml_integration_points
+                .borrow_mut()
+                .insert(element);
+        }
+        element
+    }
 }
 
 impl TreeSink for Sink {
@@ -748,6 +821,13 @@ impl TreeSink for Sink {
         attributes: Vec<ParserAttribute>,
         flags: ElementFlags,
     ) -> NodeId {
+        if self.bulk {
+            return self.create_bulk_element(
+                name,
+                attributes,
+                flags.mathml_annotation_xml_integration_point,
+            );
+        }
         let template = self.template_sanitizer();
         let sanitizers: Vec<&Sanitizer> =
             self.sanitizer.iter().chain(template.as_deref()).collect();
@@ -779,6 +859,11 @@ impl TreeSink for Sink {
             name.local == local_name!("script") && (name.ns == ns!(html) || name.ns == ns!(svg));
         let local = name.local.clone();
         let null_registry = has_registry_attribute(&attributes);
+        let watched_open = (name.ns == ns!(html)
+            && (name.local == local_name!("dialog") || name.local == local_name!("details")))
+            || attributes.iter().any(|attribute| {
+                attribute.name.ns == ns!() && &*attribute.name.local == "autofocus"
+            });
         let element = self.tree().create_element(self.document, name, attributes);
         self.created.set(Some(element));
         if script && !self.run_scripts {
@@ -790,6 +875,11 @@ impl TreeSink for Sink {
             self.tree()
                 .store
                 .set_flag(element, Flags::NULL_REGISTRY, true);
+        }
+        if watched_open {
+            self.tree()
+                .store
+                .set_flag(self.document, Flags::WATCHED_OPEN, true);
         }
         if action != SanitizerAction::Keep {
             self.actions.borrow_mut().insert(element, action);
@@ -850,6 +940,66 @@ impl TreeSink for Sink {
     }
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
+        if self.bulk && self.patches.borrow().is_empty() && self.redirects.borrow().is_empty() {
+            let mut tree = self.tree();
+            let parent = *parent;
+            let parent_type = tree.node_type(parent);
+            match child {
+                NodeOrText::AppendText(text) => {
+                    if parent_type == NodeType::Document {
+                        return;
+                    }
+                    let last = tree.last_child(parent);
+                    if last.is_none()
+                        && tree
+                            .element(parent)
+                            .is_some_and(|element| element.name.local == local_name!("script"))
+                    {
+                        let newlines = crate::simd::count_byte(text.as_bytes(), b'\n') as u64;
+                        let line = self.line.get().saturating_sub(newlines).max(1);
+                        tree.script_lines
+                            .insert(parent, u32::try_from(line).unwrap_or(u32::MAX));
+                    }
+                    if let Some(previous) =
+                        last.filter(|&previous| tree.node_type(previous) == NodeType::Text)
+                    {
+                        tree.store.append_text_data(previous, &text);
+                    } else {
+                        let document = tree.owner_document(parent);
+                        let node = tree.create_text_in_slab(document, &text);
+                        tree.append_parsed_text(node, parent);
+                    }
+                    return;
+                }
+                NodeOrText::AppendNode(node) => {
+                    let is_patch_template = tree.is_html_element(node, &local_name!("template"))
+                        && tree.element(node).is_some_and(|el| {
+                            el.attribute(&ns!(), &LocalName::from("for")).is_some()
+                        });
+                    if !is_patch_template && self.actions.borrow().is_empty() {
+                        let node_type = tree.node_type(node);
+                        let valid = if parent_type != NodeType::Document
+                            && node != parent
+                            && !matches!(node_type, NodeType::Document | NodeType::DocumentType)
+                            && tree.first_child(node).is_none()
+                            && tree.parent(node).is_none()
+                            && tree.element(node).is_none_or(|el| {
+                                el.shadow_root.is_none() && el.template_contents.is_none()
+                            }) {
+                            true
+                        } else {
+                            tree.ensure_pre_insert_validity(node, parent, None).is_ok()
+                        };
+                        if !valid {
+                            return;
+                        }
+                        tree.inherit_registry(parent, node);
+                        tree.append_parsed_node(node, parent, true);
+                        return;
+                    }
+                }
+            }
+        }
         let (parent, before) = self.adjusted(*parent, None);
         if before.is_some_and(|before| self.tree().parent(before) != Some(parent)) {
             return;
@@ -1256,11 +1406,7 @@ fn options(scripting: bool) -> ParseOpts {
 
 fn run_parser(builder: TreeBuilder<NodeId, Sink>, options: TokenizerOpts, html: &str) {
     let tokenizer = Tokenizer::new(Recorder { builder }, options);
-    let input = BufferQueue::default();
-    input.push_back(StrTendril::from(html));
-    while !input.is_empty() {
-        let _ = tokenizer.feed(&input);
-    }
+    tokenizer.feed_str_all(html);
     tokenizer.sink.builder.sink.ending.set(true);
     tokenizer.end();
 }
@@ -1284,7 +1430,12 @@ impl Tree {
         let log = self.suspend_mutation_log();
         let document = self.create_document(false);
         self.store.document_mut(document).declarative_shadow_roots = allow_shadow_roots;
+        let bulk = sanitizer.is_none();
+        if bulk && html.len() >= 4096 {
+            self.store.reserve_for_parse(document, html.len());
+        }
         let mut sink = Sink::new(self, document, allow_shadow_roots);
+        sink.bulk = bulk;
         sink.sanitizer = sanitizer;
         let options = options(scripting);
         run_parser(
@@ -1292,6 +1443,9 @@ impl Tree {
             options.tokenizer,
             html,
         );
+        if bulk {
+            self.store.bump_tree_version(document);
+        }
         self.resume_mutation_log(log);
         document
     }

@@ -1,7 +1,7 @@
 import { type Blob as HostBlob, Buffer } from 'node:buffer';
 import { IFACE } from './generated/ids';
-import { decode, streamingEncoding, textDecoder, toBytes } from './encoding';
-import { openElementsParsed } from './impl/dialog';
+import { decode, decodeWithEncoding, sniffHtmlEncoding, streamingEncoding, textDecoder, toBytes } from './encoding';
+import { openElementsParsedInDocument } from './impl/dialog';
 import {
   baseURL,
   documentState,
@@ -351,24 +351,42 @@ const openWindow = (
   const contentType = (options.contentType ?? 'text/html').split(';')[0].trim().toLowerCase();
   const xml = XML_TYPES.test(contentType);
   const bytes = toBytes(options.html);
-  const { text: html, encoding } =
-    bytes === undefined
-      ? { text: typeof options.html === 'string' ? options.html : '', encoding: 'UTF-8' }
-      : decode(bytes, options.contentType ?? '', xml);
   let document: number;
+  let encoding = 'UTF-8';
+  let streamingHtml = '';
   if (xml) {
-    const parsed = binding.parseXml(html);
+    const decoded =
+      bytes === undefined
+        ? { text: typeof options.html === 'string' ? options.html : '', encoding: 'UTF-8' }
+        : decode(bytes, options.contentType ?? '', true);
+    encoding = decoded.encoding;
+    const parsed = binding.parseXml(decoded.text);
     if (typeof parsed !== 'number') {
       throw new SyntaxError(`XML parsing error: ${parsed}`);
     }
     document = parsed;
+  } else if (streaming) {
+    if (bytes === undefined) {
+      streamingHtml = typeof options.html === 'string' ? options.html : '';
+    } else {
+      const decoded = decode(bytes, options.contentType ?? '', false);
+      streamingHtml = decoded.text;
+      encoding = decoded.encoding;
+    }
+    document = binding.createDocument(false);
+  } else if (bytes !== undefined) {
+    encoding = sniffHtmlEncoding(bytes, options.contentType ?? '');
+    document =
+      encoding === 'UTF-8'
+        ? binding.parseHtmlBytes(bytes, false)
+        : binding.parseHtml(decodeWithEncoding(bytes, encoding), false);
   } else {
-    document = streaming ? binding.createDocument(false) : binding.parseHtml(html, false);
+    document = binding.parseHtml(typeof options.html === 'string' ? options.html : '', false);
   }
   binding.setScripting(document, runScripts && (frame === undefined || frameAllowsScripts(frame.element)));
   binding.setDeclarativeShadowRoots(document, true);
   if (streaming && !xml) {
-    startParser(document, html, runScripts, locations);
+    startParser(document, streamingHtml, runScripts, locations);
   } else if (!xml) {
     hooks.registerParsedShadowRoots(document);
   }
@@ -439,7 +457,7 @@ const openWindow = (
     trackRejections();
   }
   if (!streaming && !xml) {
-    openElementsParsed(document, html);
+    openElementsParsedInDocument(document);
   }
   installNamedProperties(R);
   // HACK: switches the global to dictionary properties before it gets a thousand members, as the generated
