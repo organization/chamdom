@@ -24,7 +24,9 @@ Tests migrated from jsdom may surface failures where they previously relied on m
 
 ## Status and benchmarks
 
-As of 2026-12-15, 235,573 of 237,311 web platform test subtests pass across 9,501 test files (806 non-WebSocket files have failures, compared to 6,975 in jsdom).
+As of 2026-12-18, 235,593 of 237,311 web platform test subtests pass across 9,501 test files (796 non-WebSocket files have failures, compared to 6,975 in jsdom).
+
+Third-party test suites (recorded 2026-12-15):
 
 | Suite                 | Result              |
 | --------------------- | ------------------- |
@@ -38,15 +40,15 @@ Selected benchmarks from [docs/benchmarks/baseline.md](https://github.com/organi
 
 | Workload                               | chamdom       | linkedom                      | happy-dom           | jsdom           |
 | -------------------------------------- | ------------- | ----------------------------- | ------------------- | --------------- |
-| `import`                               | 34.1 ms       | 28.5 ms                       | 82.5 ms             | 153.0 ms        |
-| Parse 2,000-row table                  | 13.72 ms      | 23.65 ms                      | 89.20 ms            | 112.54 ms       |
-| Serialize article (`outerHTML`)        | 103.71 µs     | 357.53 µs                     | 692.79 µs           | 687.43 µs       |
-| `getAllByRole(body, 'button')`         | 964.73 µs     | fails (no `getComputedStyle`) | 482.98 µs           | 4.39 ms         |
-| Toggle class + `getComputedStyle` x100 | 755.04 µs     | fails (no `getComputedStyle`) | 19.69 ms            | 9.48 ms         |
-| Parse 11.4 MB document                 | 144 ms        | 373 ms                        | 1,162 ms            | 1,185 ms        |
-| 11.4 MB document heap / RSS growth     | 3 MB / 142 MB | 199 MB / 277 MB               | 1,690 MB / 5,471 MB | 467 MB / 516 MB |
+| `import`                               | 34.5 ms       | 28.2 ms                       | 75.3 ms             | 147.8 ms        |
+| Parse 2,000-row table                  | 10.54 ms      | 22.63 ms                      | 84.59 ms            | 107.77 ms       |
+| Serialize article (`outerHTML`)        | 97.89 µs      | 355.00 µs                     | 633.67 µs           | 687.87 µs       |
+| `getAllByRole(body, 'button')`         | 634.36 µs     | fails (no `getComputedStyle`) | 352.87 µs           | 3.80 ms         |
+| Toggle class + `getComputedStyle` x100 | 550.90 µs     | fails (no `getComputedStyle`) | 18.25 ms            | 7.92 ms         |
+| Parse 11.4 MB document                 | 142 ms        | 357 ms                        | 1,110 ms            | 1,141 ms        |
+| 11.4 MB document heap / RSS growth     | 3 MB / 138 MB | 199 MB / 264 MB               | 1,690 MB / 5,472 MB | 467 MB / 510 MB |
 
-linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingClientRect` and `offsetHeight`, whereas chamdom computes box layout incrementally with taffy and Parley. See [docs/benchmarks/baseline.md](https://github.com/organization/chamdom/blob/main/docs/benchmarks/baseline.md) for all workloads, including cases such as event dispatch where chamdom is slower.
+linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingClientRect` and `offsetHeight`, whereas chamdom computes box layout incrementally with taffy and Parley (or skips it when `createWindow({ layout: false })` is passed). chamdom is faster than jsdom on all 21 non-layout workloads including event dispatch, while linkedom and happy-dom are faster on some lightweight DOM mutation, traversal, and cached query workloads. See [docs/benchmarks/baseline.md](https://github.com/organization/chamdom/blob/main/docs/benchmarks/baseline.md) for all workloads.
 
 ## Usage
 
@@ -72,7 +74,7 @@ closeWindow(window);
 
 Unreachable windows with no active timers or sockets are reclaimed when collected by GC. For immediate disposal, pass an `AbortSignal` via `createWindow({ signal })`, use `using window = createWindow(...)` (`Symbol.dispose`), or call `closeWindow(window)`.
 
-`createWindow` also accepts options for running scripts, loading subresources, cookies, storage, and fonts. See [docs/design/compat.md](https://github.com/organization/chamdom/blob/main/docs/design/compat.md#resource-loading-options) for the full list.
+`createWindow` also accepts options for running scripts, loading subresources, cookies, storage, fonts, and disabling layout (`layout: false`). See [docs/design/compat.md](https://github.com/organization/chamdom/blob/main/docs/design/compat.md#resource-loading-options) for the full list.
 
 ### Test environments
 
