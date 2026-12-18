@@ -97,6 +97,7 @@ const HeaderField = {
   RESOURCE_COUNT: 5,
   BASE_VERSION: 6,
   MUTATION_LOG_LEN: 7,
+  DATA_VERSION: 8,
 } as const;
 
 const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
@@ -144,6 +145,9 @@ export const baseVersion = (): number => header[HeaderField.BASE_VERSION];
 
 export const mutationLogLength = (): number => header[HeaderField.MUTATION_LOG_LEN];
 
+export const dataVersion = (): number => header[HeaderField.DATA_VERSION];
+
+const INLINE_LOG_OFFSET = 9;
 export const INLINE_LOG_CAP = 64;
 
 export const drainInlineMutationLog = (target: Uint32Array): number => {
@@ -152,7 +156,7 @@ export const drainInlineMutationLog = (target: Uint32Array): number => {
     return len;
   }
   for (let i = 0; i < len; i++) {
-    target[i] = header[8 + i];
+    target[i] = header[INLINE_LOG_OFFSET + i];
   }
   header[HeaderField.MUTATION_LOG_LEN] = 0;
   return len;

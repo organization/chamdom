@@ -307,6 +307,7 @@ function $isArrayIndex(key) {
 }
 
 function $legacyHandler(spec) {
+  let clean = spec.hasUnforgeable !== true;
   const shadowed = (target, key) => {
     if ($hasOwn(target, key)) {
       return true;
@@ -353,13 +354,25 @@ function $legacyHandler(spec) {
           if (typeof key === 'string' && key.length > 0) {
             const first = key.charCodeAt(0);
             if (first >= 48 && first <= 57) {
-              const position = key.length === 1 ? first - 48 : Number(key);
-              if (
-                key.length === 1 ||
-                (position >>> 0 === position && position !== 4294967295 && `${position}` === key)
-              ) {
+              let position = -1;
+              if (key.length === 1) {
+                position = first - 48;
+              } else if (key.length === 2) {
+                if (first >= 49) {
+                  const second = key.charCodeAt(1);
+                  if (second >= 48 && second <= 57) {
+                    position = (first - 48) * 10 + (second - 48);
+                  }
+                }
+              } else {
+                const parsed = Number(key);
+                if (parsed >>> 0 === parsed && parsed !== 4294967295 && `${parsed}` === key) {
+                  position = parsed;
+                }
+              }
+              if (position >= 0) {
                 if (spec.at !== undefined) {
-                  const value = spec.at(target, position, $MISS);
+                  const value = spec.at(R, target, position, $MISS);
                   if (value !== $MISS) {
                     return value;
                   }
@@ -372,11 +385,11 @@ function $legacyHandler(spec) {
             }
             if (
               spec.fastGet !== undefined &&
+              (spec.protoState === undefined || spec.protoState.clean) &&
               receiver === H.proxyOf(target) &&
-              !$hasOwn(target, key) &&
-              $getPrototypeOf(target) === spec.proto
+              (clean || (!$hasOwn(target, key) && $getPrototypeOf(target) === spec.proto))
             ) {
-              const value = spec.fastGet(target, key, $MISS);
+              const value = spec.fastGet(R, target, key, $MISS);
               if (value !== $MISS) {
                 return value;
               }
@@ -413,7 +426,7 @@ function $legacyHandler(spec) {
         if (index && spec.length !== undefined) {
           const position = Number(key);
           if (spec.at !== undefined) {
-            const value = spec.at(target, position, $MISS);
+            const value = spec.at(R, target, position, $MISS);
             if (value !== $MISS) {
               return value;
             }
@@ -448,13 +461,13 @@ function $legacyHandler(spec) {
         if (
           spec.fastSet !== undefined &&
           receiver === H.proxyOf(target) &&
-          !$hasOwn(target, key) &&
-          $getPrototypeOf(target) === spec.proto &&
-          spec.fastSet(target, key, value)
+          (clean || (!$hasOwn(target, key) && $getPrototypeOf(target) === spec.proto)) &&
+          spec.fastSet(R, target, key, value)
         ) {
           return true;
         }
         if (!(spec.length !== undefined && $isArrayIndex(key))) {
+          clean = false;
           return Reflect.set(target, key, value, receiver);
         }
       }
@@ -483,8 +496,10 @@ function $legacyHandler(spec) {
           if (existing.get !== undefined || existing.set !== undefined || !existing.writable) {
             return false;
           }
+          clean = false;
           return Reflect.defineProperty(receiver, key, { value });
         }
+        clean = false;
         return Reflect.defineProperty(receiver, key, { value, writable: true, enumerable: true, configurable: true });
       } else if (descriptor.set !== undefined) {
         $apply(descriptor.set, receiver, [value]);
@@ -492,6 +507,7 @@ function $legacyHandler(spec) {
       } else {
         return false;
       }
+      clean = false;
       return Reflect.defineProperty(receiver, key, { value, writable: true, enumerable: true, configurable: true });
     },
     defineProperty(target, key, descriptor) {
@@ -519,6 +535,7 @@ function $legacyHandler(spec) {
           return false;
         }
       }
+      clean = false;
       return Reflect.defineProperty(target, key, descriptor);
     },
     deleteProperty(target, key) {
@@ -553,6 +570,10 @@ function $legacyHandler(spec) {
         keys.add(key);
       }
       return Array.from(keys);
+    },
+    setPrototypeOf(target, proto) {
+      clean = false;
+      return Reflect.setPrototypeOf(target, proto);
     },
     preventExtensions() {
       return false;

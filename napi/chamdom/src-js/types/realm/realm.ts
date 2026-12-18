@@ -86,6 +86,10 @@ export interface Realm {
   visual: boolean;
   layout: boolean;
   styleAccessorsInstalled?: boolean;
+  textCacheId: number;
+  textCacheTree: number;
+  textCacheData: number;
+  textCacheValue: string | null;
   activeToken?: { closed: boolean };
   cookies:
     | { get(url: string, http?: boolean): string; set(url: string, value: string, http?: boolean): void }

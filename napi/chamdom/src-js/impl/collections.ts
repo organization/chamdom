@@ -1,7 +1,7 @@
 import { IFACE } from '../generated/ids';
 import { binding, isHTMLElement } from '../native';
 import { NodeImpl, StateImpl } from '../objects';
-import { type Platform, create1 } from '../platform';
+import { type Platform, create1, createProxied1 } from '../platform';
 import { tie, wrap } from '../wrap';
 import {
   childVersionOf,
@@ -39,10 +39,10 @@ const listIds = (state: NodeListState): number[] => {
 };
 
 export const childNodesList = (R: Realm, parent: number): object =>
-  tie(create1(R, IFACE.NodeList, NodeListImpl, { parent, version: -1, ids: null }), parent);
+  tie(createProxied1(R, IFACE.NodeList, NodeListImpl, { parent, version: -1, ids: null }), parent);
 
 export const staticNodeList = (R: Realm, ids: number[]): object =>
-  tie(create1(R, IFACE.NodeList, NodeListImpl, { parent: 0, version: 0, ids }), ids[0] ?? 0);
+  tie(createProxied1(R, IFACE.NodeList, NodeListImpl, { parent: 0, version: 0, ids }), ids[0] ?? 0);
 
 export const liveNodeList = (R: Realm, iface: number, source: () => number[]): object =>
   create1(R, iface, NodeListImpl, {
@@ -72,6 +72,17 @@ export const nodeListIds = (self: Platform): number[] => listIds(nodeListState(s
 
 const nodeListState = (self: Platform): NodeListState => StateImpl.state(self as NodeListImpl);
 
+const cachedListIds = (state: NodeListState): number[] => {
+  if (state.parent !== 0 && state.ids !== null) {
+    const tv = treeVersion();
+    if (state.version === childVersionOf(state.parent)) {
+      state.treeVersion = tv;
+      return state.ids;
+    }
+  }
+  return listIds(state);
+};
+
 export const NodeList = {
   item(_: Realm, self: Platform, index: number): object | null {
     const ids = listIds(nodeListState(self));
@@ -79,23 +90,26 @@ export const NodeList = {
   },
   indexedAt(_: Realm, self: Platform, index: number, miss: symbol): unknown {
     const state = nodeListState(self);
-    const tv = treeVersion();
     const ids =
-      state.parent !== 0 &&
-      state.ids !== null &&
-      (state.treeVersion === tv || state.version === childVersionOf(state.parent))
+      state.parent !== 0 && state.ids !== null && state.treeVersion === treeVersion()
         ? state.ids
-        : listIds(state);
+        : cachedListIds(state);
     return index < ids.length ? wrap(ids[index]) : miss;
   },
   get_length(_: Realm, self: Platform): number {
     const state = nodeListState(self);
-    const tv = treeVersion();
-    return state.parent !== 0 &&
-      state.ids !== null &&
-      (state.treeVersion === tv || state.version === childVersionOf(state.parent))
-      ? state.ids.length
-      : listIds(state).length;
+    return (
+      state.parent !== 0 && state.ids !== null && state.treeVersion === treeVersion() ? state.ids : cachedListIds(state)
+    ).length;
+  },
+  fastGet(_: Realm, self: Platform, key: string, miss: symbol): unknown {
+    if (key !== 'length') {
+      return miss;
+    }
+    const state = nodeListState(self);
+    return (
+      state.parent !== 0 && state.ids !== null && state.treeVersion === treeVersion() ? state.ids : cachedListIds(state)
+    ).length;
   },
 };
 

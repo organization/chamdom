@@ -1,6 +1,6 @@
-use html5ever::{LocalName, local_name, ns};
+use html5ever::{LocalName, QualName, local_name, ns};
 
-use crate::element::{Attribute, qualified_name};
+use crate::element::{Attribute, ElementRecord};
 use crate::escape::{escape_attribute, escape_text};
 use crate::shadow::{ShadowRootMode, SlotAssignment};
 use crate::tree::{NodeId, NodeType, Tree};
@@ -43,6 +43,33 @@ const RAW_TEXT: [LocalName; 7] = [
     local_name!("plaintext"),
 ];
 
+fn is_void_name(name: &QualName) -> bool {
+    name.ns == ns!(html) && VOID.contains(&name.local)
+}
+
+fn is_raw_text_name(name: &QualName, scripting: bool) -> bool {
+    name.ns == ns!(html)
+        && (RAW_TEXT.contains(&name.local) || (name.local == local_name!("noscript") && scripting))
+}
+
+fn push_tag_name(name: &QualName, out: &mut String) {
+    if matches!(name.ns, ns!(html) | ns!(svg) | ns!(mathml)) {
+        out.push_str(&name.local);
+    } else if let Some(prefix) = &name.prefix {
+        out.push_str(prefix);
+        out.push(':');
+        out.push_str(&name.local);
+    } else {
+        out.push_str(&name.local);
+    }
+}
+
+fn push_close_tag(name: &QualName, out: &mut String) {
+    out.push_str("</");
+    push_tag_name(name, out);
+    out.push('>');
+}
+
 impl Tree {
     pub fn inner_html(&self, node: NodeId) -> String {
         self.get_html(node, false, &[], &[])
@@ -60,7 +87,11 @@ impl Tree {
             roots,
             registry_roots,
         };
-        let mut out = String::new();
+        let mut out = String::with_capacity(if self.first_child(self.container(node)).is_some() {
+            4096
+        } else {
+            64
+        });
         if !self.serializes_as_void(node) {
             if serializable || !roots.is_empty() {
                 self.serialize_shadow_root(node, shadows, &mut out);
@@ -71,15 +102,18 @@ impl Tree {
     }
 
     pub fn outer_html(&self, node: NodeId) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(if self.first_child(node).is_some() {
+            4096
+        } else {
+            64
+        });
         self.serialize_node(node, &mut out);
         out
     }
 
     fn serializes_as_void(&self, node: NodeId) -> bool {
-        self.element(node).is_some_and(|element| {
-            element.name.ns == ns!(html) && VOID.contains(&element.name.local)
-        })
+        self.element(node)
+            .is_some_and(|element| is_void_name(&element.name))
     }
 
     fn container(&self, node: NodeId) -> NodeId {
@@ -89,11 +123,25 @@ impl Tree {
     }
 
     fn serialize_node(&self, node: NodeId, out: &mut String) {
-        self.open(node, out);
-        if self.node_type(node) == NodeType::Element && !self.serializes_as_void(node) {
-            self.serialize_children(node, ShadowRoots::default(), out);
-            self.close(node, out);
+        let kind = self.node_type(node);
+        if kind == NodeType::Element {
+            let element = self.element(node).expect("an element");
+            self.write_open_element(node, element, out);
+            if !is_void_name(&element.name) {
+                self.serialize_children(node, ShadowRoots::default(), out);
+                push_close_tag(&element.name, out);
+            }
+            return;
         }
+        let raw = matches!(kind, NodeType::Text | NodeType::CDataSection)
+            && self
+                .parent(node)
+                .and_then(|parent| self.element(parent))
+                .is_some_and(|parent| {
+                    let scripting = self.document(self.owner_document(node)).scripting;
+                    is_raw_text_name(&parent.name, scripting)
+                });
+        self.write_non_element(node, kind, raw, out);
     }
 
     fn serialize_shadow_root(&self, host: NodeId, shadows: ShadowRoots, out: &mut String) {
@@ -134,25 +182,39 @@ impl Tree {
     }
 
     fn serialize_children(&self, root: NodeId, shadows: ShadowRoots, out: &mut String) {
-        let mut open_elements = Vec::new();
+        let scripting = self.document(self.owner_document(root)).scripting;
+        let mut raw = self
+            .element(root)
+            .is_some_and(|el| is_raw_text_name(&el.name, scripting));
+        let mut open_elements: Vec<(NodeId, &QualName, bool)> = Vec::new();
         let mut next = self.first_child(self.container(root));
         loop {
             if let Some(node) = next {
-                self.open(node, out);
-                if self.node_type(node) == NodeType::Element && !self.serializes_as_void(node) {
-                    if shadows.serializable || !shadows.roots.is_empty() {
-                        self.serialize_shadow_root(node, shadows, out);
+                let kind = self.node_type(node);
+                if kind == NodeType::Element {
+                    let element = self.element(node).expect("an element");
+                    self.write_open_element(node, element, out);
+                    if !is_void_name(&element.name) {
+                        if shadows.serializable || !shadows.roots.is_empty() {
+                            self.serialize_shadow_root(node, shadows, out);
+                        }
+                        let container = element.template_contents.unwrap_or(node);
+                        if let Some(child) = self.first_child(container) {
+                            open_elements.push((node, &element.name, raw));
+                            raw = element.template_contents.is_none()
+                                && is_raw_text_name(&element.name, scripting);
+                            next = Some(child);
+                            continue;
+                        }
+                        push_close_tag(&element.name, out);
                     }
-                    if let Some(child) = self.first_child(self.container(node)) {
-                        open_elements.push(node);
-                        next = Some(child);
-                        continue;
-                    }
-                    self.close(node, out);
+                } else {
+                    self.write_non_element(node, kind, raw, out);
                 }
                 next = self.next_sibling(node);
-            } else if let Some(element) = open_elements.pop() {
-                self.close(element, out);
+            } else if let Some((element, name, prev_raw)) = open_elements.pop() {
+                push_close_tag(name, out);
+                raw = prev_raw;
                 next = self.next_sibling(element);
             } else {
                 return;
@@ -160,48 +222,34 @@ impl Tree {
         }
     }
 
-    fn tag_name(&self, element: NodeId) -> String {
-        let name = self.qualified_name(element);
-        if matches!(name.ns, ns!(html) | ns!(svg) | ns!(mathml)) {
-            name.local.to_string()
-        } else {
-            qualified_name(name)
+    fn write_open_element(&self, node: NodeId, element: &ElementRecord, out: &mut String) {
+        out.push('<');
+        push_tag_name(&element.name, out);
+        if !self.is_values.is_empty()
+            && let Some(is) = self.is_values.get(&node)
+            && !element
+                .attributes
+                .iter()
+                .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "is")
+        {
+            out.push_str(" is=\"");
+            escape_attribute(out, is);
+            out.push('"');
         }
+        for attribute in &element.attributes {
+            out.push(' ');
+            push_attribute_name(attribute, out);
+            out.push_str("=\"");
+            escape_attribute(out, &attribute.value);
+            out.push('"');
+        }
+        out.push('>');
     }
 
-    fn open(&self, node: NodeId, out: &mut String) {
-        match self.node_type(node) {
-            NodeType::Element => {
-                out.push('<');
-                out.push_str(&self.tag_name(node));
-                if let Some(is) = self.is_values.get(&node)
-                    && !self.attributes(node).iter().any(|attribute| {
-                        attribute.name.ns == ns!() && &*attribute.name.local == "is"
-                    })
-                {
-                    out.push_str(" is=\"");
-                    escape_attribute(out, is);
-                    out.push('"');
-                }
-                for attribute in self.attributes(node) {
-                    out.push(' ');
-                    push_attribute_name(attribute, out);
-                    out.push_str("=\"");
-                    escape_attribute(out, &attribute.value);
-                    out.push('"');
-                }
-                out.push('>');
-            }
+    fn write_non_element(&self, node: NodeId, kind: NodeType, raw: bool, out: &mut String) {
+        match kind {
+            NodeType::Element => unreachable!(),
             NodeType::Text | NodeType::CDataSection => {
-                let raw = self
-                    .parent(node)
-                    .and_then(|parent| self.element(parent))
-                    .is_some_and(|parent| {
-                        parent.name.ns == ns!(html)
-                            && (RAW_TEXT.contains(&parent.name.local)
-                                || (parent.name.local == local_name!("noscript")
-                                    && self.document(self.owner_document(node)).scripting))
-                    });
                 if raw {
                     out.push_str(self.data(node));
                 } else {
@@ -230,12 +278,6 @@ impl Tree {
             }
         }
     }
-
-    fn close(&self, element: NodeId, out: &mut String) {
-        out.push_str("</");
-        out.push_str(&self.tag_name(element));
-        out.push('>');
-    }
 }
 
 fn push_attribute_name(attribute: &Attribute, out: &mut String) {
@@ -255,6 +297,14 @@ fn push_attribute_name(attribute: &Attribute, out: &mut String) {
             out.push_str("xlink:");
             out.push_str(&name.local);
         }
-        _ => out.push_str(&attribute.qualified_name()),
+        _ => {
+            if let Some(prefix) = &name.prefix {
+                out.push_str(prefix);
+                out.push(':');
+                out.push_str(&name.local);
+            } else {
+                out.push_str(&name.local);
+            }
+        }
     }
 }

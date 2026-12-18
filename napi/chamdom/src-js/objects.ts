@@ -37,6 +37,7 @@ export class EventTargetImpl extends Platform {
 
 export class NodeImpl extends EventTargetImpl {
   #extra: NodeExtra | undefined;
+  #childNodes: object | undefined;
 
   constructor(iface: number, id: number) {
     super(iface, id);
@@ -48,6 +49,15 @@ export class NodeImpl extends EventTargetImpl {
 
   static extra(node: NodeImpl): NodeExtra {
     return (node.#extra ??= {});
+  }
+
+  static childNodes(node: NodeImpl): object | undefined {
+    return node.#childNodes;
+  }
+
+  static setChildNodes(node: NodeImpl, list: object): object {
+    node.#childNodes = list;
+    return list;
   }
 
   static isNode(value: unknown): value is NodeImpl {
