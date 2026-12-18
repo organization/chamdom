@@ -618,7 +618,7 @@ export const ParentNode = {
     }
     const entry = cachedQuery(root, selectors);
     if (entry?.all !== undefined) {
-      return staticNodeList(R, entry.all.slice());
+      return staticNodeList(R, entry.all);
     }
     const result = binding.querySelectorAll(root, selectors);
     if (result === null) {
@@ -629,7 +629,7 @@ export const ParentNode = {
       entry.all = ids;
       entry.first = ids[0] ?? 0;
     }
-    return staticNodeList(R, ids.slice());
+    return staticNodeList(R, ids);
   },
   getElementById(_: Realm, self: Platform, elementId: string): object | null {
     return wrap(binding.elementById(idOfSelf(self), elementId));
@@ -639,28 +639,43 @@ export const ParentNode = {
 const queries = new Map<string, CachedQuery>();
 let queriesTree = -1;
 let queriesAttributes = -1;
+let lastQueryRoot = 0;
+let lastQuerySelector = '';
+let lastQueryEntry: CachedQuery | undefined;
 
 const cachedQuery = (root: number, selectors: string): CachedQuery | undefined => {
-  if (selectors.includes('empty')) {
-    return undefined;
-  }
   const tree = treeVersion();
   const attributes = nativeAttributeVersion();
   if (tree !== queriesTree || attributes !== queriesAttributes) {
     queries.clear();
     queriesTree = tree;
     queriesAttributes = attributes;
+    lastQueryRoot = 0;
+    lastQueryEntry = undefined;
+  } else if (root === lastQueryRoot && selectors === lastQuerySelector) {
+    return lastQueryEntry;
+  }
+  if (selectors.includes('empty')) {
+    return undefined;
   }
   const key = `${root} ${selectors}`;
   const entry = queries.get(key);
   if (entry !== undefined) {
+    lastQueryRoot = root;
+    lastQuerySelector = selectors;
+    lastQueryEntry = entry;
     return entry;
   }
   if (queries.size >= 512) {
     queries.clear();
+    lastQueryRoot = 0;
+    lastQueryEntry = undefined;
   }
   const created: CachedQuery = { tree, attributes };
   queries.set(key, created);
+  lastQueryRoot = root;
+  lastQuerySelector = selectors;
+  lastQueryEntry = created;
   return created;
 };
 

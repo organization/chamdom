@@ -1,7 +1,7 @@
 use html5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
 use style::Atom;
 
-use crate::element::{Attribute, ElementRecord};
+use crate::element::{AttrValue, Attribute, ElementRecord};
 use crate::ensure_sufficient_stack;
 use crate::names::{
     NameContext, NamespaceKind, is_valid_attribute_local_name, is_valid_custom_element_name,
@@ -107,6 +107,54 @@ impl Tree {
         name: QualName,
         attributes: Vec<Attribute>,
     ) -> NodeId {
+        let not_defined = name.ns == ns!(html)
+            && (is_valid_custom_element_name(&name.local)
+                || attributes
+                    .iter()
+                    .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "is"));
+        let mut has_dir = false;
+        let mut has_heading_offset = false;
+        if name.ns == ns!(html) {
+            for attribute in &attributes {
+                if attribute.name.ns == ns!() {
+                    if attribute.name.local == local_name!("dir") {
+                        has_dir = true;
+                    } else if &*attribute.name.local == "headingoffset" {
+                        has_heading_offset = true;
+                    }
+                }
+            }
+        }
+        let id = attributes
+            .iter()
+            .find(|attribute| {
+                attribute.name.ns == ns!() && attribute.name.local == local_name!("id")
+            })
+            .map(|attribute| attribute.value.as_str())
+            .filter(|id| !id.is_empty())
+            .map(Atom::from);
+        self.create_element_parsed(
+            document,
+            name,
+            attributes,
+            not_defined,
+            has_dir,
+            has_heading_offset,
+            id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_element_parsed(
+        &mut self,
+        document: NodeId,
+        name: QualName,
+        attributes: Vec<Attribute>,
+        has_is: bool,
+        has_dir: bool,
+        has_heading_offset: bool,
+        id: Option<Atom>,
+    ) -> NodeId {
         let namespace = NamespaceKind::of(&name.ns) as u32;
         let prefixed = if name.prefix.is_some() {
             Flags::PREFIXED
@@ -114,19 +162,22 @@ impl Tree {
             0
         };
         let is_template = name.ns == ns!(html) && name.local == local_name!("template");
-        let not_defined = name.ns == ns!(html)
-            && (is_valid_custom_element_name(&name.local)
-                || attributes
-                    .iter()
-                    .any(|attribute| attribute.name.ns == ns!() && &*attribute.name.local == "is"));
+        let not_defined =
+            name.ns == ns!(html) && (has_is || is_valid_custom_element_name(&name.local));
         let kind = NodeType::Element as u32
             | namespace << Flags::NAMESPACE_SHIFT
             | prefixed
             | if not_defined { Flags::NOT_DEFINED } else { 0 };
-        let element = self.store.allocate(kind, Some(document));
         let name_id = self.store.names.intern(&name.local);
-        let data = self.store.store_element(element, name, attributes);
-        self.store.set(element, Field::Name, name_id);
+        let element = self.store.allocate_with(kind, Some(document), name_id, 0);
+        let data = self.store.store_element_parsed(
+            element,
+            name,
+            attributes,
+            has_dir,
+            has_heading_offset,
+            id,
+        );
         self.store.set(element, Field::Data, data);
         if is_template {
             let owner = self.template_owner(document);
@@ -160,6 +211,12 @@ impl Tree {
 
     pub fn create_text(&mut self, document: NodeId, data: &str) -> NodeId {
         self.create_character_data(document, NodeType::Text, data)
+    }
+
+    pub(crate) fn create_text_in_slab(&mut self, document: NodeId, data: &str) -> NodeId {
+        let index = self.store.store_text_in_slab(document, data);
+        self.store
+            .allocate_with(NodeType::Text as u32, Some(document), 0, index)
     }
 
     pub fn create_comment(&mut self, document: NodeId, data: &str) -> NodeId {
@@ -573,6 +630,97 @@ impl Tree {
             None => self.store.set_link(parent, Field::LastChild, Some(node)),
         }
         self.store.bump_tree_version(parent);
+    }
+
+    fn link_parsed_last(&mut self, node: NodeId, parent: NodeId) {
+        let previous = self.last_child(parent);
+        self.store.set_link(node, Field::Parent, Some(parent));
+        self.store.set_link(node, Field::PreviousSibling, previous);
+        self.store.set_link(node, Field::NextSibling, None);
+        match previous {
+            Some(previous) => self
+                .store
+                .set_link(previous, Field::NextSibling, Some(node)),
+            None => self.store.set_link(parent, Field::FirstChild, Some(node)),
+        }
+        self.store.set_link(parent, Field::LastChild, Some(node));
+    }
+
+    pub(crate) fn append_parsed_text(&mut self, node: NodeId, parent: NodeId) {
+        if self.store.log.is_some()
+            || self.parent(node).is_some()
+            || self.owner_document(node) != self.owner_document(parent)
+            || self.tracked_document(parent).is_some()
+        {
+            self.insert(node, parent, None);
+            return;
+        }
+        self.children_changed(parent, true);
+        self.link_parsed_last(node, parent);
+        if self.is_connected(parent) {
+            self.store.set_flag(node, Flags::CONNECTED, true);
+        }
+    }
+
+    pub(crate) fn append_parsed_node(&mut self, node: NodeId, parent: NodeId, bulk: bool) {
+        if !bulk
+            || self.store.log.is_some()
+            || self.parent(node).is_some()
+            || self.first_child(node).is_some()
+            || self.owner_document(node) != self.owner_document(parent)
+            || self.node_type(node) == NodeType::DocumentFragment
+            || self.tracked_document(parent).is_some()
+            || self
+                .element(node)
+                .is_some_and(|el| el.shadow_root.is_some() || el.template_contents.is_some())
+        {
+            self.insert(node, parent, None);
+            return;
+        }
+        self.children_changed(parent, true);
+        self.link_parsed_last(node, parent);
+        if self.is_connected(parent) {
+            self.store.set_flag(node, Flags::CONNECTED, true);
+            if let Some(element) = self.store.element(node) {
+                let is_frame = Store::is_frame_record(element);
+                let is_resource = Store::is_resource_record(element);
+                let is_base =
+                    element.name.ns == ns!(html) && element.name.local == local_name!("base");
+                let owns_sheet = Store::owns_sheet_record(element);
+                let is_meta = (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
+                    && element.name.local == local_name!("meta");
+                let is_drawable = Store::is_drawable_canvas_record(element);
+                let keys = [
+                    element.id.clone(),
+                    element
+                        .attribute(&ns!(), &local_name!("name"))
+                        .filter(|name| !name.is_empty())
+                        .map(Atom::from),
+                ];
+                if is_frame {
+                    self.store.bump_frames_version();
+                    self.store.connected_frames.insert(node);
+                }
+                if is_resource {
+                    self.store.record_resource(node);
+                }
+                if is_base {
+                    self.store.bump_base_version();
+                }
+                if owns_sheet {
+                    self.store.bump_owners_version(node);
+                }
+                if is_meta {
+                    self.store.bump_meta_version(node);
+                }
+                if is_drawable {
+                    self.store.drawable_canvases.insert(node);
+                }
+                if keys != [None, None] {
+                    self.store.index_named_keys(node, keys);
+                }
+            }
+        }
     }
 
     pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), DomError> {
@@ -1114,7 +1262,7 @@ impl Tree {
             let tracked = self.will_change_attribute(element, &ns, &local);
             let record = self.store.element_mut(element);
             let attribute = &mut record.attributes[index];
-            value.clone_into(&mut attribute.value);
+            attribute.value.set(value);
             record.refresh_selector_for(&ns, &local);
             self.store.attribute_changed_for(element, &ns, &local);
             self.style_changed(tracked);
@@ -1126,7 +1274,7 @@ impl Tree {
         let record = self.store.element_mut(element);
         record.attributes.push(Attribute {
             name: QualName::new(None, ns.clone(), local.clone()),
-            value: value.to_owned(),
+            value: AttrValue::from(value),
         });
         record.refresh_selector_for(&ns, &local);
         self.store.attribute_changed_for(element, &ns, &local);
@@ -1150,10 +1298,10 @@ impl Tree {
             .iter_mut()
             .find(|attribute| attribute.name.ns == namespace && attribute.name.local == local)
         {
-            Some(attribute) => value.clone_into(&mut attribute.value),
+            Some(attribute) => attribute.value.set(value),
             None => record.attributes.push(Attribute {
                 name: QualName::new(prefix, namespace.clone(), local.clone()),
-                value: value.to_owned(),
+                value: AttrValue::from(value),
             }),
         }
         record.refresh_selector_for(&namespace, &local);
@@ -1187,7 +1335,7 @@ impl Tree {
         if let Some((index, _)) = existing {
             let attribute = &mut record.attributes[index];
             if attribute.value.is_empty() {
-                token.clone_into(&mut attribute.value);
+                attribute.value.set(token);
             } else if !attribute
                 .value
                 .as_bytes()
@@ -1208,12 +1356,12 @@ impl Tree {
                 if !seen.contains(&token) {
                     seen.push(token);
                 }
-                attribute.value = seen.join(" ");
+                attribute.value = AttrValue::from(seen.join(" "));
             }
         } else {
             record.attributes.push(Attribute {
                 name: QualName::new(None, ns.clone(), local.clone()),
-                value: token.to_owned(),
+                value: AttrValue::from(token),
             });
         }
         record.refresh_selector_for(&ns, &local);
@@ -1262,7 +1410,7 @@ impl Tree {
                     seen.push(part);
                 }
             }
-            attribute.value = seen.join(" ");
+            attribute.value = AttrValue::from(seen.join(" "));
         }
         record.refresh_selector_for(&ns, &local);
         self.store.attribute_changed_for(element, &ns, &local);
@@ -1322,11 +1470,11 @@ impl Tree {
         {
             Some(attribute) => {
                 attribute.name = name;
-                value.clone_into(&mut attribute.value);
+                attribute.value.set(value);
             }
             None => record.attributes.push(Attribute {
                 name,
-                value: value.to_owned(),
+                value: AttrValue::from(value),
             }),
         }
         record.refresh_selector_for(&ns, &local);

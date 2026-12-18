@@ -81,7 +81,7 @@ const xmlDeclarationEncoding = (bytes: Uint8Array): string | undefined => {
   return encoding?.startsWith('UTF-16') ? 'UTF-8' : encoding;
 };
 
-const prescan = (bytes: Uint8Array): string | undefined => {
+const prescanSlice = (bytes: Uint8Array): string | undefined => {
   if (startsWith(bytes, 0, [0x3c, 0, 0x3f, 0, 0x78, 0])) {
     return 'UTF-16LE';
   }
@@ -95,6 +95,9 @@ const prescan = (bytes: Uint8Array): string | undefined => {
   }
   return xmlDeclarationEncoding(bytes);
 };
+
+const prescan = (bytes: Uint8Array): string | undefined =>
+  bytes.length > 1024 ? (prescanSlice(bytes.subarray(0, 1024)) ?? prescanSlice(bytes)) : prescanSlice(bytes);
 
 export const toBytes = (input: unknown): Uint8Array | undefined => {
   if (input instanceof Uint8Array) {
@@ -128,21 +131,39 @@ export const streamingEncoding = (head: Uint8Array, contentType: string): string
   return encoding === 'replacement' ? undefined : encoding;
 };
 
+export const sniffHtmlEncoding = (bytes: Uint8Array, contentType: string, parentEncoding?: string): string => {
+  const transport = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(contentType)?.[1];
+  return (
+    bomEncoding(bytes) ??
+    (transport === undefined ? undefined : encodingName(transport)) ??
+    prescan(bytes) ??
+    (parentEncoding?.startsWith('UTF-16') === false ? parentEncoding : 'windows-1252')
+  );
+};
+
+export const decodeWithEncoding = (bytes: Uint8Array, encoding: string): string => {
+  if (encoding === 'replacement') {
+    return bytes.length === 0 ? '' : '\uFFFD';
+  }
+  return textDecoder(encoding).decode(bytes);
+};
+
 export const decode = (
   bytes: Uint8Array,
   contentType: string,
   xml: boolean,
   parentEncoding?: string,
 ): { text: string; encoding: string } => {
+  if (!xml) {
+    const encoding = sniffHtmlEncoding(bytes, contentType, parentEncoding);
+    return { text: decodeWithEncoding(bytes, encoding), encoding };
+  }
   const transport = /;\s*charset\s*=\s*"?([^";]+)"?/i.exec(contentType)?.[1];
   const encoding =
     bomEncoding(bytes) ??
     (transport === undefined ? undefined : encodingName(transport)) ??
-    (xml
-      ? (xmlUTF16(bytes) ?? prescanXML(new TextDecoder('windows-1252').decode(bytes.subarray(0, 1024))) ?? 'UTF-8')
-      : (prescan(bytes) ?? (parentEncoding?.startsWith('UTF-16') === false ? parentEncoding : 'windows-1252')));
-  if (encoding === 'replacement') {
-    return { text: bytes.length === 0 ? '' : '\uFFFD', encoding };
-  }
-  return { text: textDecoder(encoding).decode(bytes), encoding };
+    xmlUTF16(bytes) ??
+    prescanXML(new TextDecoder('windows-1252').decode(bytes.subarray(0, 1024))) ??
+    'UTF-8';
+  return { text: decodeWithEncoding(bytes, encoding), encoding };
 };

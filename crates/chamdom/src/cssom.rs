@@ -18,7 +18,7 @@ use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, CssRuleTypes, Origin, UrlExtraData};
 use style_traits::ParsingMode;
 
-use crate::element::Attribute;
+use crate::element::{AttrValue, Attribute};
 use crate::select::URL_DATA;
 use crate::tree::{NodeId, QuirksMode as DocumentQuirksMode, Tree};
 
@@ -416,10 +416,10 @@ impl Tree {
             match record.attributes.iter_mut().find(|attribute| {
                 attribute.name.ns == style_ns && attribute.name.local == style_local
             }) {
-                Some(attribute) => text.clone_into(&mut attribute.value),
+                Some(attribute) => attribute.value.set(&text),
                 None => record.attributes.push(Attribute {
                     name: QualName::new(None, style_ns.clone(), style_local.clone()),
-                    value: text.clone(),
+                    value: AttrValue::from(text.as_str()),
                 }),
             }
             record.inline_style = Some((text.clone(), wrapped));

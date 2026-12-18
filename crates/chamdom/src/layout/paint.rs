@@ -515,7 +515,10 @@ fn svg_attributes(tree: &Tree, element: NodeId) -> HashMap<String, String> {
     if let Some(record) = tree.element(element) {
         for attribute in &record.attributes {
             if attribute.name.ns == ns!() {
-                map.insert(attribute.name.local.to_string(), attribute.value.clone());
+                map.insert(
+                    attribute.name.local.to_string(),
+                    attribute.value.as_str().to_owned(),
+                );
             }
         }
         if let Some(href) = record
@@ -524,7 +527,7 @@ fn svg_attributes(tree: &Tree, element: NodeId) -> HashMap<String, String> {
             .find(|attribute| attribute.name.ns == ns!(xlink) && &*attribute.name.local == "href")
         {
             map.entry("href".to_owned())
-                .or_insert_with(|| href.value.clone());
+                .or_insert_with(|| href.value.as_str().to_owned());
         }
     }
     map

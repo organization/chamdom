@@ -242,12 +242,16 @@ export const createProxied1 = <T extends Platform>(
   iface: number,
   Impl: new (iface: number, arg: never) => T,
   arg: unknown,
+  keep?: object,
 ): T => {
   const fallback = R.classes[iface] ?? R.ensureClass(iface);
   args2[0] = iface;
   args2[1] = arg;
   const target = Reflect.construct(Impl, args2, fallback) as T;
   args2[1] = undefined;
+  if (keep !== undefined) {
+    Platform.keep(target, keep);
+  }
   if (R.unforgeableEntries[iface] !== undefined) {
     return finishCreate(R, iface, target);
   }

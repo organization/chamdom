@@ -158,6 +158,7 @@ impl Flags {
     pub const GROUP_ROOT: u32 = 1 << 13;
     pub const NULL_REGISTRY: u32 = 1 << 14;
     pub const INHERIT_REGISTRY: u32 = 1 << 15;
+    pub const WATCHED_OPEN: u32 = 1 << 16;
 }
 
 #[derive(Clone, Copy)]
@@ -171,10 +172,11 @@ pub enum Header {
     BaseVersion,
     MutationLogLen,
     DataVersion,
+    ShadowRootCount,
 }
 
 impl Header {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 10;
 }
 
 pub const INLINE_LOG_OFFSET: usize = Header::COUNT;
@@ -222,6 +224,21 @@ pub struct DocumentRecord {
     pub(crate) nodes: usize,
     pub(crate) versions: Versions,
     pub(crate) schemes_key: Option<u32>,
+    pub(crate) text_slab: String,
+}
+
+pub(crate) enum TextEntry {
+    Owned(String),
+    Slice { doc: u32, start: u32, len: u32 },
+}
+
+impl TextEntry {
+    fn len(&self) -> usize {
+        match self {
+            Self::Owned(text) => text.len(),
+            Self::Slice { len, .. } => *len as usize,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -314,7 +331,7 @@ pub struct Store {
     free_slots: Vec<NodeId>,
     pub(crate) elements: Vec<ElementRecord>,
     free_elements: Vec<u32>,
-    pub(crate) texts: Vec<String>,
+    pub(crate) texts: Vec<TextEntry>,
     free_texts: Vec<u32>,
     live_text_bytes: usize,
     pub(crate) doctypes: Vec<Doctype>,
@@ -642,7 +659,7 @@ impl Store {
             && (kind == NodeType::Text as u32 || kind == NodeType::CDataSection as u32)
         {
             let data = slot[Field::Data as usize].load(Relaxed) as usize;
-            return self.texts[data].clone();
+            return self.text_str(data).to_owned();
         }
         let mut parts: Vec<&str> = Vec::new();
         let mut total_len = 0usize;
@@ -652,10 +669,10 @@ impl Store {
             let slot = &self.pages[page][offset * Field::COUNT..][..Field::COUNT];
             let kind = slot[Field::Kind as usize].load(Relaxed) & Flags::TYPE;
             if kind == NodeType::Text as u32 || kind == NodeType::CDataSection as u32 {
-                let text = &self.texts[slot[Field::Data as usize].load(Relaxed) as usize];
+                let text = self.text_str(slot[Field::Data as usize].load(Relaxed) as usize);
                 if !text.is_empty() {
                     total_len += text.len();
-                    parts.push(text.as_str());
+                    parts.push(text);
                 }
             }
             if let Some(child) = NodeId::new(slot[Field::FirstChild as usize].load(Relaxed)) {
@@ -777,8 +794,31 @@ impl Store {
         self.local_name_is(node, &ns!(html), local)
     }
 
+    fn text_str(&self, index: usize) -> &str {
+        match &self.texts[index] {
+            TextEntry::Owned(text) => text.as_str(),
+            TextEntry::Slice { doc, start, len } => {
+                let start = *start as usize;
+                &self.documents[*doc as usize].text_slab[start..start + *len as usize]
+            }
+        }
+    }
+
+    fn ensure_owned_text(&mut self, index: usize) -> &mut String {
+        if let TextEntry::Slice { doc, start, len } = self.texts[index] {
+            let start = start as usize;
+            let owned =
+                self.documents[doc as usize].text_slab[start..start + len as usize].to_owned();
+            self.texts[index] = TextEntry::Owned(owned);
+        }
+        let TextEntry::Owned(text) = &mut self.texts[index] else {
+            unreachable!()
+        };
+        text
+    }
+
     pub fn data(&self, node: NodeId) -> &str {
-        &self.texts[self.record_index(node, NodeType::is_character_data)]
+        self.text_str(self.record_index(node, NodeType::is_character_data))
     }
 
     pub(crate) fn with_data_mut<R>(&mut self, node: NodeId, f: impl FnOnce(&mut String) -> R) -> R {
@@ -791,10 +831,40 @@ impl Store {
             self.stamp(node, |versions| &versions.owners);
         }
         let before = self.texts[index].len();
-        let result = f(&mut self.texts[index]);
-        let after = self.texts[index].len();
+        let text = self.ensure_owned_text(index);
+        let result = f(text);
+        let after = text.len();
         self.live_text_bytes = self.live_text_bytes.saturating_sub(before) + after;
         result
+    }
+
+    pub(crate) fn append_text_data(&mut self, node: NodeId, extra: &str) {
+        if extra.is_empty() {
+            return;
+        }
+        let index = self.record_index(node, NodeType::is_character_data);
+        if let TextEntry::Slice { doc, start, len } = &mut self.texts[index] {
+            let slab = &mut self.documents[*doc as usize].text_slab;
+            if (*start as usize + *len as usize) == slab.len()
+                && slab
+                    .len()
+                    .checked_add(extra.len())
+                    .is_some_and(|total| u32::try_from(total).is_ok())
+            {
+                slab.push_str(extra);
+                *len += to_u32(extra.len());
+                self.live_text_bytes += extra.len();
+                self.bump_data_version(node);
+                if self
+                    .parent(node)
+                    .is_some_and(|parent| self.owns_sheet(parent))
+                {
+                    self.stamp(node, |versions| &versions.owners);
+                }
+                return;
+            }
+        }
+        self.with_data_mut(node, |data| data.push_str(extra));
     }
 
     pub fn doctype(&self, node: NodeId) -> &Doctype {
@@ -898,26 +968,34 @@ impl Store {
     }
 
     pub(crate) fn allocate(&mut self, kind: u32, owner: Option<NodeId>) -> NodeId {
+        self.allocate_with(kind, owner, 0, 0)
+    }
+
+    pub(crate) fn allocate_with(
+        &mut self,
+        kind: u32,
+        owner: Option<NodeId>,
+        name: u32,
+        data: u32,
+    ) -> NodeId {
         let node = self.free_slots.pop().unwrap_or_else(|| {
             let slot = self.next_slot;
             self.next_slot += 1;
             NodeId::new(slot).expect("slot 0 is never allocated")
         });
         self.reserve(node.slot() + 1);
-        for field in [
-            Field::Parent,
-            Field::FirstChild,
-            Field::LastChild,
-            Field::PreviousSibling,
-            Field::NextSibling,
-            Field::Name,
-            Field::Data,
-            Field::ChildVersion,
-        ] {
-            self.set(node, field, 0);
-        }
-        self.set(node, Field::Kind, kind);
-        self.set_link(node, Field::OwnerDocument, owner);
+        let (page, offset) = locate(node.slot());
+        let slot = &self.pages[page][offset * Field::COUNT..][..Field::COUNT];
+        slot[Field::Parent as usize].store(0, Relaxed);
+        slot[Field::FirstChild as usize].store(0, Relaxed);
+        slot[Field::LastChild as usize].store(0, Relaxed);
+        slot[Field::PreviousSibling as usize].store(0, Relaxed);
+        slot[Field::NextSibling as usize].store(0, Relaxed);
+        slot[Field::Kind as usize].store(kind, Relaxed);
+        slot[Field::Name as usize].store(name, Relaxed);
+        slot[Field::Data as usize].store(data, Relaxed);
+        slot[Field::OwnerDocument as usize].store(owner.map_or(0, NodeId::get), Relaxed);
+        slot[Field::ChildVersion as usize].store(0, Relaxed);
         if let Some(owner) = owner {
             self.document_mut(owner).nodes += 1;
         }
@@ -929,6 +1007,10 @@ impl Store {
         if previous != document {
             self.document_mut(previous).nodes -= 1;
             self.document_mut(document).nodes += 1;
+            if self.node_type(node).is_character_data() {
+                let index = self.get(node, Field::Data) as usize;
+                self.ensure_owned_text(index);
+            }
             self.set_link(node, Field::OwnerDocument, Some(document));
         }
     }
@@ -938,7 +1020,12 @@ impl Store {
     }
 
     pub(crate) fn store_shadow_root(&mut self, record: ShadowRootRecord) -> u32 {
-        recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record)
+        let index = recycle(&mut self.shadow_roots, &mut self.free_shadow_roots, record);
+        self.header[Header::ShadowRootCount as usize].store(
+            to_u32(self.shadow_roots.len() - self.free_shadow_roots.len()),
+            Relaxed,
+        );
+        index
     }
 
     fn shadow_index(&self, root: NodeId) -> usize {
@@ -965,7 +1052,40 @@ impl Store {
 
     pub(crate) fn store_text(&mut self, text: String) -> u32 {
         self.live_text_bytes += text.len();
-        recycle(&mut self.texts, &mut self.free_texts, text)
+        recycle(
+            &mut self.texts,
+            &mut self.free_texts,
+            TextEntry::Owned(text),
+        )
+    }
+
+    pub(crate) fn store_text_in_slab(&mut self, document: NodeId, text: &str) -> u32 {
+        if text.is_empty() {
+            return recycle(
+                &mut self.texts,
+                &mut self.free_texts,
+                TextEntry::Owned(String::new()),
+            );
+        }
+        let doc = self.get(document, Field::Data);
+        let slab = &mut self.documents[doc as usize].text_slab;
+        if slab
+            .len()
+            .checked_add(text.len())
+            .is_some_and(|total| u32::try_from(total).is_ok())
+        {
+            let start = to_u32(slab.len());
+            let len = to_u32(text.len());
+            slab.push_str(text);
+            self.live_text_bytes += text.len();
+            recycle(
+                &mut self.texts,
+                &mut self.free_texts,
+                TextEntry::Slice { doc, start, len },
+            )
+        } else {
+            self.store_text(text.to_owned())
+        }
     }
 
     pub(crate) fn store_document(&mut self) -> u32 {
@@ -976,27 +1096,28 @@ impl Store {
         )
     }
 
-    pub(crate) fn store_element(
+    pub(crate) fn reserve_for_parse(&mut self, document: NodeId, html_len: usize) {
+        self.document_mut(document).text_slab.reserve(html_len / 2);
+    }
+
+    pub(crate) fn store_element_parsed(
         &mut self,
         node: NodeId,
         name: QualName,
         attributes: Vec<Attribute>,
+        has_dir: bool,
+        has_heading_offset: bool,
+        id: Option<style::Atom>,
     ) -> u32 {
         if name.ns == ns!(html) {
-            if name.local == local_name!("bdi")
-                || attributes.iter().any(|attribute| {
-                    attribute.name.ns == ns!() && attribute.name.local == local_name!("dir")
-                })
-            {
+            if has_dir || name.local == local_name!("bdi") {
                 self.any_dir_or_bdi.set(true);
             }
-            if attributes.iter().any(|attribute| {
-                attribute.name.ns == ns!() && &*attribute.name.local == "headingoffset"
-            }) {
+            if has_heading_offset {
                 self.any_heading_offset.set(true);
             }
         }
-        let record = ElementRecord::new(node, self.root, name, attributes);
+        let record = ElementRecord::new_with_id(node, self.root, name, attributes, id);
         recycle(&mut self.elements, &mut self.free_elements, record)
     }
 
@@ -1070,11 +1191,14 @@ impl Store {
     }
 
     pub(crate) fn is_drawable_canvas_element(&self, node: NodeId) -> bool {
-        self.element(node).is_some_and(|element| {
-            element.name.ns == ns!(html)
-                && element.name.local == local_name!("canvas")
-                && is_drawable_content(element.attribute(&ns!(), &local_name!("content")))
-        })
+        self.element(node)
+            .is_some_and(Self::is_drawable_canvas_record)
+    }
+
+    pub(crate) fn is_drawable_canvas_record(element: &ElementRecord) -> bool {
+        element.name.ns == ns!(html)
+            && element.name.local == local_name!("canvas")
+            && is_drawable_content(element.attribute(&ns!(), &local_name!("content")))
     }
 
     pub(crate) fn update_drawable_canvas(&mut self, node: NodeId, connected: bool) {
@@ -1183,6 +1307,13 @@ impl Store {
         } else {
             [None, None]
         };
+        self.index_named_keys(node, keys);
+    }
+
+    pub(crate) fn index_named_keys(&mut self, node: NodeId, keys: [Option<Atom>; 2]) {
+        if keys == [None, None] && !self.named_keys.contains_key(&node) {
+            return;
+        }
         let old = if keys == [None, None] {
             self.named_keys.remove(&node)
         } else {
@@ -1210,39 +1341,43 @@ impl Store {
     }
 
     pub(crate) fn owns_sheet(&self, node: NodeId) -> bool {
-        self.element(node).is_some_and(|element| {
-            (element.name.local == local_name!("style")
-                && (element.name.ns == ns!(html) || element.name.ns == ns!(svg)))
-                || (element.name.local == local_name!("link") && element.name.ns == ns!(html))
-        })
+        self.element(node).is_some_and(Self::owns_sheet_record)
+    }
+
+    pub(crate) fn owns_sheet_record(element: &ElementRecord) -> bool {
+        (element.name.local == local_name!("style")
+            && (element.name.ns == ns!(html) || element.name.ns == ns!(svg)))
+            || (element.name.local == local_name!("link") && element.name.ns == ns!(html))
     }
 
     pub(crate) fn is_resource(&self, node: NodeId) -> bool {
-        self.element(node).is_some_and(|element| {
-            (element.name.ns == ns!(html)
-                && (element.name.local == local_name!("link")
-                    || element.name.local == local_name!("meta")
-                    || element.name.local == local_name!("script")
+        self.element(node).is_some_and(Self::is_resource_record)
+    }
+
+    pub(crate) fn is_resource_record(element: &ElementRecord) -> bool {
+        (element.name.ns == ns!(html)
+            && (element.name.local == local_name!("link")
+                || element.name.local == local_name!("meta")
+                || element.name.local == local_name!("script")
+                || element.name.local == local_name!("style")
+                || element.name.local == local_name!("img")
+                || element.name.local == local_name!("selectedcontent")
+                || element.name.local == local_name!("audio")
+                || element.name.local == local_name!("video")
+                || element.name.local == local_name!("source")
+                || element.name.local == local_name!("canvas")
+                || (element.name.local == local_name!("input")
+                    && element
+                        .attribute(&ns!(), &local_name!("type"))
+                        .is_some_and(|value| value.eq_ignore_ascii_case("image")))
+                || matches!(
+                    &*element.name.local,
+                    "camera" | "geolocation" | "install" | "microphone" | "usermedia"
+                )))
+            || (element.name.ns == ns!(svg)
+                && (element.name.local == local_name!("script")
                     || element.name.local == local_name!("style")
-                    || element.name.local == local_name!("img")
-                    || element.name.local == local_name!("selectedcontent")
-                    || element.name.local == local_name!("audio")
-                    || element.name.local == local_name!("video")
-                    || element.name.local == local_name!("source")
-                    || element.name.local == local_name!("canvas")
-                    || (element.name.local == local_name!("input")
-                        && element
-                            .attribute(&ns!(), &local_name!("type"))
-                            .is_some_and(|value| value.eq_ignore_ascii_case("image")))
-                    || matches!(
-                        &*element.name.local,
-                        "camera" | "geolocation" | "install" | "microphone" | "usermedia"
-                    )))
-                || (element.name.ns == ns!(svg)
-                    && (element.name.local == local_name!("script")
-                        || element.name.local == local_name!("style")
-                        || element.name.local == local_name!("image")))
-        })
+                    || element.name.local == local_name!("image")))
     }
 
     pub(crate) fn is_element_named(&self, node: NodeId, local: &LocalName) -> bool {
@@ -1250,6 +1385,14 @@ impl Store {
             element.name.local == *local
                 && (element.name.ns == ns!(html) || element.name.ns == ns!(svg))
         })
+    }
+
+    pub(crate) fn is_frame_record(element: &ElementRecord) -> bool {
+        element.name.ns == ns!(html)
+            && (element.name.local == local_name!("iframe")
+                || element.name.local == local_name!("frame")
+                || element.name.local == local_name!("object")
+                || element.name.local == local_name!("embed"))
     }
 
     pub(crate) fn record_resource(&mut self, node: NodeId) {
@@ -1285,13 +1428,7 @@ impl Store {
     }
 
     pub(crate) fn is_frame(&self, node: NodeId) -> bool {
-        self.element(node).is_some_and(|element| {
-            element.name.ns == ns!(html)
-                && (element.name.local == local_name!("iframe")
-                    || element.name.local == local_name!("frame")
-                    || element.name.local == local_name!("object")
-                    || element.name.local == local_name!("embed"))
-        })
+        self.element(node).is_some_and(Self::is_frame_record)
     }
 
     pub(crate) fn connected_frames(&self) -> Vec<NodeId> {
@@ -1372,7 +1509,7 @@ impl Store {
             kind if kind.is_character_data() => {
                 let text = &mut self.texts[data as usize];
                 self.live_text_bytes = self.live_text_bytes.saturating_sub(text.len());
-                *text = String::new();
+                *text = TextEntry::Owned(String::new());
                 self.free_texts.push(data);
             }
             NodeType::DocumentType => {
@@ -1382,6 +1519,10 @@ impl Store {
             NodeType::DocumentFragment if self.is_shadow_root(node) => {
                 self.free_shadow_roots.push(data);
                 self.reference_targets.remove(&node);
+                self.header[Header::ShadowRootCount as usize].store(
+                    to_u32(self.shadow_roots.len() - self.free_shadow_roots.len()),
+                    Relaxed,
+                );
             }
             _ => {}
         }
@@ -1596,6 +1737,24 @@ impl Tree {
         };
         if changed {
             self.store.bump_attribute_version(element);
+        }
+    }
+
+    pub fn parsed_shadow_roots(&self, root: NodeId) -> Vec<u32> {
+        if !self.store.has_shadow_roots() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.collect_parsed_shadow_roots(root, &mut out);
+        out
+    }
+
+    fn collect_parsed_shadow_roots(&self, root: NodeId, out: &mut Vec<u32>) {
+        for node in self.inclusive_descendants(root) {
+            if let Some(shadow) = self.shadow_root(node) {
+                out.push(shadow.get());
+                self.collect_parsed_shadow_roots(shadow, out);
+            }
         }
     }
 

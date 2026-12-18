@@ -162,7 +162,7 @@ fn snapshot_attributes(record: &ElementRecord) -> Vec<(AttrIdentifier, AttrValue
         .iter()
         .map(|attribute| {
             let name = &attribute.name;
-            let value = attribute.value.clone();
+            let value = attribute.value.as_str().to_owned();
             let value = if name.ns != ns!() {
                 AttrValue::String(value)
             } else if name.local == local_name!("class") || name.local == local_name!("part") {

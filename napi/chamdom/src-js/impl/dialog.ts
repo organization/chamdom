@@ -496,6 +496,14 @@ export const openElementsParsed = (root: number, markup: string): void => {
   }
 };
 
+export const openElementsParsedInDocument = (document: number): void => {
+  if ((read(document, NodeField.KIND) & NodeFlag.WATCHED_OPEN) !== 0) {
+    enableMutationLog();
+    pendingInserted.push(document);
+    runInsertionSteps();
+  }
+};
+
 const nearestClickedDialog = (target: number, x: number, y: number): number => {
   if (isDialog(target) && isOpen(target) && isModal(target)) {
     const box = clientBox(target);

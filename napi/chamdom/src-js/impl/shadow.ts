@@ -1,5 +1,15 @@
 import { check, domException } from '../errors';
-import { NamespaceCode, NodeField, NodeFlag, NodeType, binding, elementLocalName, namespaceOf, read } from '../native';
+import {
+  NamespaceCode,
+  NodeField,
+  NodeFlag,
+  NodeType,
+  binding,
+  elementLocalName,
+  namespaceOf,
+  read,
+  shadowRootCount,
+} from '../native';
 import type { Platform } from '../platform';
 import { nodeId, realmOfNode, wrap } from '../wrap';
 import { attachShadowRegistry, useRegistries } from './custom-elements';
@@ -442,26 +452,19 @@ export const Text = {
 
 export const shadowImplementations = { ShadowRoot, HTMLSlotElement };
 
-const addParsedShadowRoots = (root: number): void => {
-  for (let id = root; id !== 0; id = following(id, root)) {
-    if (kindOf(id) === NodeType.ELEMENT) {
-      const shadow = binding.shadowRoot(id);
-      if (shadow !== 0) {
-        if ((read(shadow, NodeField.KIND) & NodeFlag.NULL_REGISTRY) !== 0) {
-          useRegistries();
-        }
-        if (!shadowRoots.has(shadow)) {
-          trackRoot(shadow);
-        }
-        addParsedShadowRoots(shadow);
-      }
+export const registerParsedShadowRoots = (root: number): void => {
+  if (shadowRootCount() === 0) {
+    return;
+  }
+  const known = shadowRoots.size;
+  for (const shadow of binding.parsedShadowRoots(root)) {
+    if ((read(shadow, NodeField.KIND) & NodeFlag.NULL_REGISTRY) !== 0) {
+      useRegistries();
+    }
+    if (!shadowRoots.has(shadow)) {
+      trackRoot(shadow);
     }
   }
-};
-
-export const registerParsedShadowRoots = (root: number): void => {
-  const known = shadowRoots.size;
-  addParsedShadowRoots(root);
   if (shadowRoots.size !== known) {
     refreshSlots();
   }

@@ -59,6 +59,7 @@ export const NodeFlag = {
   GROUP_ROOT: 1 << 13,
   NULL_REGISTRY: 1 << 14,
   INHERIT_REGISTRY: 1 << 15,
+  WATCHED_OPEN: 1 << 16,
 } as const;
 
 export const NamespaceCode = {
@@ -98,6 +99,7 @@ const HeaderField = {
   BASE_VERSION: 6,
   MUTATION_LOG_LEN: 7,
   DATA_VERSION: 8,
+  SHADOW_ROOT_COUNT: 9,
 } as const;
 
 const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
@@ -147,7 +149,9 @@ export const mutationLogLength = (): number => header[HeaderField.MUTATION_LOG_L
 
 export const dataVersion = (): number => header[HeaderField.DATA_VERSION];
 
-const INLINE_LOG_OFFSET = 9;
+export const shadowRootCount = (): number => header[HeaderField.SHADOW_ROOT_COUNT];
+
+const INLINE_LOG_OFFSET = 10;
 export const INLINE_LOG_CAP = 64;
 
 export const drainInlineMutationLog = (target: Uint32Array): number => {
