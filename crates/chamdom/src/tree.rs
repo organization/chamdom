@@ -1438,7 +1438,11 @@ impl Store {
     fn owned_nodes(&self, documents: &[NodeId]) -> Vec<NodeId> {
         let document_set: HashSet<NodeId> = documents.iter().copied().collect();
         let owned = |node: NodeId| document_set.contains(&self.owner_document(node));
-        let mut nodes = Vec::new();
+        let expected: usize = documents
+            .iter()
+            .map(|&document| self.document(document).nodes)
+            .sum();
+        let mut nodes = Vec::with_capacity(expected + documents.len());
         let mut stack = documents.to_vec();
         while let Some(node) = stack.pop() {
             if self.get(node, Field::Kind) & Flags::TYPE == 0 {
@@ -1453,10 +1457,6 @@ impl Store {
                 stack.extend(element.template_contents);
             }
         }
-        let expected: usize = documents
-            .iter()
-            .map(|&document| self.document(document).nodes)
-            .sum();
         if nodes.len() != expected {
             nodes = (1..self.next_slot)
                 .filter_map(NodeId::new)
@@ -1674,30 +1674,45 @@ impl Tree {
     }
 
     pub(crate) fn forget_nodes(&mut self, nodes: &[NodeId]) {
+        let mut owners: Vec<NodeId> = Vec::new();
+        let mut last_owner: Option<NodeId> = None;
         for &node in nodes {
             self.forget_owner(node);
             forget(&mut self.locations, node);
             forget(&mut self.implicit_anchors, node);
             forget(&mut self.store.shadow_styles, node);
+            let owner = self.owner_document(node);
+            if last_owner != Some(owner) {
+                last_owner = Some(owner);
+                if !owners.contains(&owner) {
+                    owners.push(owner);
+                }
+            }
         }
-        let mut owners: Vec<NodeId> = nodes
-            .iter()
-            .map(|&node| self.owner_document(node))
-            .collect();
-        owners.sort_unstable();
-        owners.dedup();
         let tracked: Vec<Option<NodeId>> = owners
             .into_iter()
             .map(|document| self.tracked_document(document))
             .collect();
-        let (documents, others): (Vec<NodeId>, Vec<NodeId>) = nodes
-            .iter()
-            .partition(|&&node| self.node_type(node) == NodeType::Document);
-        for node in others.into_iter().chain(documents) {
-            self.store.release(node);
+        let mut documents: Vec<NodeId> = Vec::new();
+        for &node in nodes {
+            if self.node_type(node) == NodeType::Document {
+                documents.push(node);
+            } else {
+                self.store.release(node);
+            }
+        }
+        for document in documents {
+            self.store.release(document);
         }
         for document in tracked {
             self.style_changed(document);
+        }
+        if self.implicit_anchors.is_empty()
+            && self.anchor_memory.is_empty()
+            && self.drawables.is_empty()
+            && self.animations.is_empty()
+        {
+            return;
         }
         let released: HashSet<NodeId> = nodes.iter().copied().collect();
         if !self.implicit_anchors.is_empty() {

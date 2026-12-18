@@ -324,6 +324,17 @@ pub(crate) struct Drawables {
 }
 
 impl Drawables {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.transforms.is_empty()
+            && self.clips.is_empty()
+            && self.stacks.is_empty()
+            && self.images.is_empty()
+            && self.contexts.is_empty()
+            && self.frames.is_empty()
+            && self.sources.is_empty()
+            && self.css_images.is_empty()
+    }
+
     pub(crate) fn retain(&mut self, live: impl Fn(NodeId) -> bool) {
         self.transforms.retain(|&node, _| live(node));
         self.clips.retain(|&node, _| live(node));

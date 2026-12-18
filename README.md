@@ -34,7 +34,7 @@ Third-party test suites (recorded 2026-12-19):
 | `dom-testing-library` | 652 of 657 pass     |
 | `jest-dom`            | 312 of 316 pass     |
 | React Testing Library | 248 pass, 3 skipped |
-| jsdom `test/api`      | 624 of 634 pass     |
+| jsdom `test/api`      | 629 of 634 pass     |
 
 Selected benchmarks from [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md) (Apple M5 Pro, Node 26.15.0, fat-LTO release build):
 
@@ -45,8 +45,8 @@ Selected benchmarks from [docs/benchmarks/baseline.md](docs/benchmarks/baseline.
 | Serialize article (`outerHTML`)        | 35.29 µs      | 364.86 µs                     | 654.49 µs           | 699.30 µs       |
 | `getAllByRole(body, 'button')`         | 635.40 µs     | fails (no `getComputedStyle`) | 380.84 µs           | 3.84 ms         |
 | Toggle class + `getComputedStyle` x100 | 557.37 µs     | fails (no `getComputedStyle`) | 18.47 ms            | 8.21 ms         |
-| Parse 11.4 MB document                 | 60 ms         | 349 ms                        | 1,088 ms            | 1,150 ms        |
-| 11.4 MB document heap / RSS growth     | 3 MB / 202 MB | 199 MB / 264 MB               | 1,690 MB / 5,474 MB | 467 MB / 527 MB |
+| Parse 11.4 MB document                 | 62 ms         | 349 ms                        | 1,088 ms            | 1,150 ms        |
+| 11.4 MB document heap / RSS growth     | 0 MB / 180 MB | 199 MB / 264 MB               | 1,690 MB / 5,474 MB | 467 MB / 527 MB |
 
 linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingClientRect` and `offsetHeight`, whereas chamdom computes box layout incrementally with taffy and Parley (or skips it when `createWindow({ layout: false })` is passed). chamdom is faster than jsdom on all 21 non-layout workloads including event dispatch, while linkedom and happy-dom are faster on some lightweight DOM mutation, traversal, and cached query workloads. See [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md) for all workloads.
 

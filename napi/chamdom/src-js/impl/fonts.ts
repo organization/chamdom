@@ -431,7 +431,13 @@ export const fontsOf = (R: Realm, document: number): object => {
 };
 
 onNodesFreed((ids, realms) => {
-  if (fontSetHandles.size === 0 && syncing.size === 0 && (realms === undefined || realms.size === 0)) {
+  const fontSetMaps =
+    realms === undefined || realms.size === 0
+      ? []
+      : Array.from(realms, (R) => sets.get(R)).filter(
+          (map): map is Map<number, object> => map !== undefined && map.size > 0,
+        );
+  if (fontSetHandles.size === 0 && syncing.size === 0 && fontSetMaps.length === 0) {
     return;
   }
   for (let index = 0; index < ids.length; index++) {
@@ -442,16 +448,12 @@ onNodesFreed((ids, realms) => {
       fontSetHandles.delete(id);
       binding.releaseFontSet(handle);
     }
-    if (realms === undefined) {
-      continue;
-    }
-    for (const R of realms) {
-      const map = sets.get(R);
-      const set = map?.get(id);
+    for (const map of fontSetMaps) {
+      const set = map.get(id);
       if (set === undefined) {
         continue;
       }
-      map!.delete(id);
+      map.delete(id);
       const state = setState(set as Platform);
       state.fonts = 0;
       for (const face of state.added) {

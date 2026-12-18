@@ -205,15 +205,22 @@ const assertNoLayers = (R: Realm, handle: number | undefined): void => {
 };
 
 onNodesFreed((ids, realms) => {
-  if (contextHandles.size === 0 && (realms === undefined || realms.size === 0)) {
+  const placeholderMaps: Map<number, unknown>[] = [];
+  if (realms !== undefined) {
+    for (const R of realms) {
+      const map = placeholders.get(R);
+      if (map !== undefined && map.size > 0) {
+        placeholderMaps.push(map);
+      }
+    }
+  }
+  if (contextHandles.size === 0 && placeholderMaps.length === 0) {
     return;
   }
   for (let index = 0; index < ids.length; index++) {
     const id = ids[index];
-    if (realms !== undefined) {
-      for (const R of realms) {
-        placeholders.get(R)?.delete(id);
-      }
+    for (const map of placeholderMaps) {
+      map.delete(id);
     }
     const handle = contextHandles.get(id);
     if (handle !== undefined) {

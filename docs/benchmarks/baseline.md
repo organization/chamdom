@@ -91,9 +91,9 @@ On the 50 KB article.
 
 | Benchmark   | chamdom | linkedom | happy-dom | jsdom   |
 | ----------- | ------- | -------- | --------- | ------- |
-| Parse time  | 60 ms   | 349 ms   | 1088 ms   | 1150 ms |
-| Heap growth | 3 MB    | 199 MB   | 1690 MB   | 467 MB  |
-| RSS growth  | 202 MB  | 264 MB   | 5474 MB   | 527 MB  |
+| Parse time  | 62 ms   | 349 ms   | 1088 ms   | 1150 ms |
+| Heap growth | 0 MB    | 199 MB   | 1690 MB   | 467 MB  |
+| RSS growth  | 180 MB  | 264 MB   | 5474 MB   | 527 MB  |
 
 ## Slowdown check
 
