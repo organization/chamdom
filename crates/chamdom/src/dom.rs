@@ -1421,15 +1421,7 @@ impl Tree {
     }
 
     pub fn descendant_text(&self, node: NodeId) -> String {
-        self.descendants(node)
-            .filter(|&descendant| {
-                matches!(
-                    self.node_type(descendant),
-                    NodeType::Text | NodeType::CDataSection
-                )
-            })
-            .map(|text| self.data(text))
-            .collect()
+        self.store.descendant_text(node)
     }
 
     pub fn set_text_content(&mut self, node: NodeId, value: &str) {

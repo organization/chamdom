@@ -170,10 +170,11 @@ pub enum Header {
     ResourceCount,
     BaseVersion,
     MutationLogLen,
+    DataVersion,
 }
 
 impl Header {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 }
 
 pub const INLINE_LOG_OFFSET: usize = Header::COUNT;
@@ -630,6 +631,67 @@ impl Store {
         }
     }
 
+    pub(crate) fn descendant_text(&self, root: NodeId) -> String {
+        let Some(first) = self.first_child(root) else {
+            return String::new();
+        };
+        let (page, offset) = locate(first.slot());
+        let slot = &self.pages[page][offset * Field::COUNT..][..Field::COUNT];
+        let kind = slot[Field::Kind as usize].load(Relaxed) & Flags::TYPE;
+        if slot[Field::NextSibling as usize].load(Relaxed) == 0
+            && (kind == NodeType::Text as u32 || kind == NodeType::CDataSection as u32)
+        {
+            let data = slot[Field::Data as usize].load(Relaxed) as usize;
+            return self.texts[data].clone();
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        let mut total_len = 0usize;
+        let mut current = first;
+        'walk: loop {
+            let (page, offset) = locate(current.slot());
+            let slot = &self.pages[page][offset * Field::COUNT..][..Field::COUNT];
+            let kind = slot[Field::Kind as usize].load(Relaxed) & Flags::TYPE;
+            if kind == NodeType::Text as u32 || kind == NodeType::CDataSection as u32 {
+                let text = &self.texts[slot[Field::Data as usize].load(Relaxed) as usize];
+                if !text.is_empty() {
+                    total_len += text.len();
+                    parts.push(text.as_str());
+                }
+            }
+            if let Some(child) = NodeId::new(slot[Field::FirstChild as usize].load(Relaxed)) {
+                current = child;
+                continue;
+            }
+            if let Some(sibling) = NodeId::new(slot[Field::NextSibling as usize].load(Relaxed)) {
+                current = sibling;
+                continue;
+            }
+            let mut ancestor = NodeId::new(slot[Field::Parent as usize].load(Relaxed));
+            while let Some(node) = ancestor {
+                if node == root {
+                    break 'walk;
+                }
+                if let Some(sibling) = self.next_sibling(node) {
+                    current = sibling;
+                    continue 'walk;
+                }
+                ancestor = self.parent(node);
+            }
+            break;
+        }
+        if total_len == 0 {
+            return String::new();
+        }
+        if parts.len() == 1 {
+            return parts[0].to_owned();
+        }
+        let mut out = String::with_capacity(total_len);
+        for part in parts {
+            out.push_str(part);
+        }
+        out
+    }
+
     pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         iter::successors(self.first_child(root), move |&node| {
             self.following(node, root)
@@ -809,6 +871,8 @@ impl Store {
     }
 
     pub(crate) fn bump_data_version(&self, node: NodeId) {
+        let version = &self.header[Header::DataVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
         self.stamp(node, |versions| &versions.data);
         self.bump_dir_version();
     }
@@ -1321,6 +1385,8 @@ impl Store {
             }
             _ => {}
         }
+        let version = &self.header[Header::DataVersion as usize];
+        version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
         self.set(node, Field::Kind, 0);
         self.free_slots.push(node);
     }

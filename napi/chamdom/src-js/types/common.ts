@@ -37,7 +37,6 @@ export interface Listener {
 }
 
 export interface NodeExtra {
-  childNodes?: object;
   children?: object;
   classList?: object;
   dataset?: object;

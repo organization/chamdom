@@ -8,6 +8,7 @@ import {
   NodeType,
   attributeVersion as nativeAttributeVersion,
   binding,
+  dataVersion,
   elementLocalName,
   isXMLDocument,
   namespaceOf,
@@ -111,12 +112,23 @@ export const isCharacterData = (kind: number): boolean =>
   kind === NodeType.COMMENT ||
   kind === NodeType.PROCESSING_INSTRUCTION;
 
-export const textContentOf = (self: Platform): string | null => {
+export const textContentOf = (R: Realm, self: Platform): string | null => {
   const id = idOfSelf(self);
   if (id === 0) {
     return attrValue(self);
   }
-  return binding.textContent(id);
+  const tv = treeVersion();
+  const dv = dataVersion();
+  if (id === R.textCacheId && tv === R.textCacheTree && dv === R.textCacheData) {
+    return R.textCacheValue;
+  }
+  const kind = kindOf(id);
+  const value = kind === NodeType.DOCUMENT || kind === NodeType.DOCUMENT_TYPE ? null : binding.textContent(id);
+  R.textCacheId = id;
+  R.textCacheTree = tv;
+  R.textCacheData = dv;
+  R.textCacheValue = value;
+  return value;
 };
 
 export const setTextContent = (R: Realm, self: Platform, value: string | null): void => {
@@ -703,9 +715,13 @@ export const Node = {
     return id !== 0 && read(id, NodeField.FIRST_CHILD) !== 0;
   },
   get_childNodes(R: Realm, self: Platform): object {
-    const extra = NodeImpl.extra(self as NodeImpl);
-    return (extra.childNodes ??=
-      Platform.id(self) === 0 ? staticNodeList(R, []) : childNodesList(R, Platform.id(self)));
+    const node = self as NodeImpl;
+    const cached = NodeImpl.childNodes(node);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const id = Platform.id(self);
+    return NodeImpl.setChildNodes(node, id === 0 ? staticNodeList(R, []) : childNodesList(R, id));
   },
   get_firstChild: (_: Realm, self: Platform) => {
     const id = Platform.id(self);
@@ -742,7 +758,7 @@ export const Node = {
       mutations.replaceData(R, id, 0, binding.data(id).length, value ?? '');
     }
   },
-  get_textContent: (_: Realm, self: Platform) => textContentOf(self),
+  get_textContent: (R: Realm, self: Platform) => textContentOf(R, self),
   set_textContent: (R: Realm, self: Platform, value: string | null) => setTextContent(R, self, value),
   normalize(R: Realm, self: Platform): void {
     const id = idOfSelf(self);

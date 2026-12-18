@@ -757,6 +757,7 @@ const ownerOf = (iface: Interface, member: W.OperationMemberType): string => {
 };
 
 const legacyHandler = (iface: Interface): string => {
+  const watchedProto = iface.name === 'NodeList';
   const indexed = findSpecial(iface, 'getter', 'index');
   const named = findSpecial(iface, 'getter', 'name');
   const indexedSetter = findSpecial(iface, 'setter', 'index');
@@ -773,17 +774,16 @@ const legacyHandler = (iface: Interface): string => {
     const owner = ownerOf(iface, indexed);
     entries.push(`length: (t) => I.${owner}.get_length(R, t)`);
     entries.push(`item: (t, i) => ${implName(indexed, 'indexedGetter')}(R, t, i)`);
-    entries.push(
-      `at: typeof I.${owner}.indexedAt === 'function' ? (t, i, m) => I.${owner}.indexedAt(R, t, i, m) : undefined`,
-    );
+    entries.push(`at: typeof I.${owner}.indexedAt === 'function' ? I.${owner}.indexedAt : undefined`);
     if (named === undefined) {
-      entries.push('proto: P');
-      entries.push(
-        `fastGet: typeof I.${owner}.fastGet === 'function' ? (t, k, m) => I.${owner}.fastGet(R, t, k, m) : undefined`,
-      );
-      entries.push(
-        `fastSet: typeof I.${owner}.fastSet === 'function' ? (t, k, v) => I.${owner}.fastSet(R, t, k, v) : undefined`,
-      );
+      entries.push(`proto: ${watchedProto ? '$proxiedP' : 'P'}`);
+      if (watchedProto) {
+        entries.push('protoState: $protoState');
+      }
+      if (owner === iface.name) {
+        entries.push(`fastGet: typeof I.${owner}.fastGet === 'function' ? I.${owner}.fastGet : undefined`);
+      }
+      entries.push(`fastSet: typeof I.${owner}.fastSet === 'function' ? I.${owner}.fastSet : undefined`);
     }
   }
   if (named !== undefined) {
@@ -824,8 +824,11 @@ const legacyHandler = (iface: Interface): string => {
     }
     current = current.inheritance === null ? undefined : model.interfaces.get(current.inheritance);
   }
-  if (named !== undefined && unforgeable.length > 0) {
-    entries.push(`unforgeable: ${json(unforgeable)}`);
+  if (unforgeable.length > 0) {
+    entries.push('hasUnforgeable: true');
+    if (named !== undefined) {
+      entries.push(`unforgeable: ${json(unforgeable)}`);
+    }
   }
   const conditions = [
     ...(indexed === undefined ? [] : [`typeof ${implName(indexed, 'indexedGetter')} === 'function'`]),
@@ -835,6 +838,7 @@ const legacyHandler = (iface: Interface): string => {
 };
 
 const emitInterface = (iface: Interface): string => {
+  const watchedProto = iface.name === 'NodeList';
   const parent = iface.inheritance === null ? undefined : model.interfaces.get(iface.inheritance);
   const lines: string[] = [];
   const impl = `I.${iface.name}`;
@@ -876,6 +880,10 @@ const emitInterface = (iface: Interface): string => {
     lines.push('  }');
     const length = Math.min(...constructors.map((constructor) => requiredCount(constructor.arguments)));
     lines.push(`  $defineProperty(X, 'length', { value: ${length} })`);
+  } else if (watchedProto) {
+    lines.push(`  const X = function ${iface.name}() {`);
+    lines.push(`    throw new TypeError('Illegal constructor')`);
+    lines.push('  }');
   } else {
     lines.push(`  const X = class ${iface.name}${extendsClause} {`);
     lines.push(`    constructor() {`);
@@ -884,7 +892,16 @@ const emitInterface = (iface: Interface): string => {
     lines.push('  }');
   }
   lines.push(`  C[${iface.index}] = X`);
-  lines.push('  const P = X.prototype');
+  if (watchedProto) {
+    lines.push('  const $rawP = $create(Object.prototype)');
+    lines.push(
+      `  $defineProperty($rawP, 'constructor', { value: X, writable: true, enumerable: false, configurable: true })`,
+    );
+    lines.push('  const $protoState = { clean: true }');
+    lines.push('  const P = $rawP');
+  } else {
+    lines.push('  const P = X.prototype');
+  }
   lines.push('  $dictionaryMode(P)');
   if (iface.name === 'DOMException') {
     lines.push('  Object.setPrototypeOf(P, Error.prototype)');
@@ -1041,9 +1058,6 @@ const emitInterface = (iface: Interface): string => {
       `  $defineProperty(P, $unscopables, { value: Object.assign(Object.create(null), ${json(Object.fromEntries(unscopable.map((name) => [name, true])))}), configurable: true })`,
     );
   }
-  if (isLegacyPlatformObject(iface) && !global) {
-    lines.push(`  ${legacyHandler(iface)}`);
-  }
   const ownIndexedGetter = iface.members.some(
     (member) =>
       member.type === 'operation' &&
@@ -1053,6 +1067,20 @@ const emitInterface = (iface: Interface): string => {
   );
   if (ownIndexedGetter && !iface.members.some((member) => member.type === 'iterable')) {
     lines.push(`  $method(P, $iterator, $ArrayPrototype.values)`);
+  }
+  if (watchedProto) {
+    lines.push('  const $proxiedP = new Proxy($rawP, {');
+    lines.push('    defineProperty(t, k, d) { $protoState.clean = false; return Reflect.defineProperty(t, k, d) },');
+    lines.push('    deleteProperty(t, k) { $protoState.clean = false; return Reflect.deleteProperty(t, k) },');
+    lines.push('    set(t, k, v, r) { $protoState.clean = false; return Reflect.set(t, k, v, r) },');
+    lines.push('    setPrototypeOf(t, p) { $protoState.clean = false; return Reflect.setPrototypeOf(t, p) },');
+    lines.push('  })');
+    lines.push(
+      `  $defineProperty(X, 'prototype', { value: $proxiedP, writable: false, enumerable: false, configurable: false })`,
+    );
+  }
+  if (isLegacyPlatformObject(iface) && !global) {
+    lines.push(`  ${legacyHandler(iface)}`);
   }
   for (const attribute of iface.extAttrs.filter((item) => item.name === 'LegacyFactoryFunction')) {
     if (attribute.rhs?.type !== 'identifier') {
