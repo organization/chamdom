@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "chamdom"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "app_units",
  "cssparser",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "chamdom-napi"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chamdom",
  "encoding_rs",
