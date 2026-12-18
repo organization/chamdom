@@ -68,6 +68,7 @@ export const hooks = {
     _value: string | null,
   ): void => {},
   wantsOldValue: (_id: number): boolean => false,
+  isHookedAttribute: (_name: string): boolean => true,
   htmlConstructor: unset('htmlConstructor') as (R: Realm, newTarget: AnyConstructor, iface: number) => object,
   click: (_R: Realm, _id: number, _source?: Record<string, unknown>): void => {},
   adoptRealm: (_document: number, _R: Realm): void => {},

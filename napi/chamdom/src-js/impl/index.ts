@@ -417,6 +417,8 @@ const HOOKED_ATTRIBUTES = new Set([
   'loop',
 ]);
 
+hooks.isHookedAttribute = (name) => HOOKED_ATTRIBUTES.has(name) || name.startsWith('on') || name === 'nonce';
+
 hooks.fireSlotChanges = fireSlotChanges;
 hooks.attributeChanged = (R, id, localName, namespace, oldValue, value) => {
   noteAttribute(localName);

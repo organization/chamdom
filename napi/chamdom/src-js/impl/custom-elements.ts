@@ -448,8 +448,8 @@ export const formAssociatedTreeChanged = (node: number, parent: number): void =>
   for (const id of formAttributed) {
     formAssociatedDirty.add(id);
   }
-  if (parent !== 0 && isHTMLElement(node) && elementLocalName(node) === 'legend') {
-    markFormAssociated(parent);
+  if (parent !== 0 && isHTMLElement(node) && elementLocalName(node) === 'legend' && markFormAssociated(parent)) {
+    noteStateChange();
   }
 };
 
@@ -468,6 +468,7 @@ export const syncFormAssociated = (): void => {
     const disabled = isDisabled(id);
     if (disabled !== last.disabled) {
       last.disabled = disabled;
+      noteStateChange();
       enqueueCallback(id, 'formDisabledCallback', [disabled]);
     }
   }
@@ -637,6 +638,32 @@ const adoptRegistry = (id: number, root: number, oldRegistry: Registry | null, n
   const fromDocument =
     current !== null || parent === 0 || (kindOf(parent) === NodeType.DOCUMENT_FRAGMENT && !isShadowRootId(parent));
   setRegistry(id, effectiveGlobal(fromDocument ? newRegistry : lookUpRegistry(parent)));
+};
+
+export const migrateRealmData = (node: number, oldDocument: number): void => {
+  if (!anyDefinitions && !registriesInUse) {
+    return;
+  }
+  const oldData = peekDocData(oldDocument);
+  if (oldData === undefined || (oldData.elementStates.size === 0 && oldData.nodeRegistries.size === 0)) {
+    return;
+  }
+  const newData = docData(ownerDocumentOf(node));
+  if (newData === undefined || newData === oldData) {
+    return;
+  }
+  for (const id of shadowIncludingInclusiveDescendants(node)) {
+    const state = oldData.elementStates.get(id);
+    if (state !== undefined) {
+      oldData.elementStates.delete(id);
+      newData.elementStates.set(id, state);
+    }
+    if (oldData.nodeRegistries.has(id)) {
+      const registry = oldData.nodeRegistries.get(id)!;
+      oldData.nodeRegistries.delete(id);
+      newData.nodeRegistries.set(id, registry);
+    }
+  }
 };
 
 export const adopted = (node: number, oldDocument: number): void => {

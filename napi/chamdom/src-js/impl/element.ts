@@ -777,6 +777,9 @@ export const Element = {
     ) {
       const status = check(R, binding.setAttribute(id, qualifiedName, value));
       if (status === 2) {
+        if (hooks.isHookedAttribute(qualifiedName)) {
+          changed(R, id, qualifiedName, null, value, value);
+        }
         return;
       }
       if (status === 0) {

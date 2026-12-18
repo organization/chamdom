@@ -165,7 +165,10 @@ export const noteTreeChange = (node: number, parent: number): void => {
     syncMutationLog();
     return;
   }
-  if ((read(node, NodeField.KIND) & NodeFlag.CONNECTED) === 0 && !synced.has(rootOf(node))) {
+  const nodeLive = (read(node, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 || synced.has(rootOf(node));
+  const parentLive =
+    parent !== 0 && ((read(parent, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 || synced.has(rootOf(parent)));
+  if (!nodeLive && !parentLive) {
     return;
   }
   if (changesStates(node, parent)) {

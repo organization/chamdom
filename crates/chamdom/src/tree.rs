@@ -1075,7 +1075,10 @@ impl Store {
                     self.any_heading_offset.set(true);
                 }
             }
-            if *local == local_name!("dir") || *local == local_name!("type") {
+            if *local == local_name!("dir")
+                || *local == local_name!("type")
+                || *local == local_name!("value")
+            {
                 self.bump_dir_version();
             }
             if connected && (*local == local_name!("id") || *local == local_name!("name")) {
