@@ -86,6 +86,39 @@ impl DocumentStyle {
             self.orphans.extend(pending.snapshot_elements);
         }
     }
+
+    pub(crate) fn forget_nodes(&mut self, nodes: &[NodeId]) {
+        for &node in nodes {
+            self.cache.remove(&opaque_element(node));
+            self.pseudos.remove(&node);
+        }
+        if !self.lazy.stash.is_empty() {
+            for node in nodes {
+                self.lazy.stash.remove(node);
+            }
+        }
+        let has_lists = !self.orphans.is_empty()
+            || !self.lazy.nodes.is_empty()
+            || !self.lazy.undisplayed.is_empty()
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.has_lists());
+        let released = (has_lists && nodes.len() > 8)
+            .then(|| nodes.iter().copied().collect::<HashSet<NodeId>>());
+        if has_lists {
+            let keep = |id: &NodeId| match &released {
+                Some(set) => !set.contains(id),
+                None => !nodes.contains(id),
+            };
+            self.orphans.retain(keep);
+            self.lazy.nodes.retain(keep);
+            self.lazy.undisplayed.retain(keep);
+        }
+        if let Some(pending) = self.pending.as_deref_mut() {
+            pending.forget_nodes(nodes, released.as_ref());
+        }
+    }
 }
 
 fn layout_parent_style(

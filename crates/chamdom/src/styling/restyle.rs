@@ -8,7 +8,7 @@ use selectors::matching::{ElementSelectorFlags, SelectorCaches};
 use style::attr::{AttrIdentifier, AttrValue};
 use style::context::SharedStyleContext;
 use style::data::ElementStyles;
-use style::dom::{TElement, TNode};
+use style::dom::{OpaqueNode, TElement, TNode};
 use style::driver::traverse_dom;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::selector_parser::{PseudoElement, Snapshot, SnapshotMap};
@@ -63,6 +63,25 @@ impl PendingRestyle {
             inline: Vec::new(),
             inserted: Vec::new(),
         }))
+    }
+
+    pub(super) fn has_lists(&self) -> bool {
+        !self.snapshot_elements.is_empty() || !self.inline.is_empty() || !self.inserted.is_empty()
+    }
+
+    pub(super) fn forget_nodes(&mut self, nodes: &[NodeId], released: Option<&HashSet<NodeId>>) {
+        if !self.snapshots.is_empty() {
+            for &node in nodes {
+                self.snapshots.remove(&OpaqueNode(node.get() as usize));
+            }
+        }
+        let keep = |id: &NodeId| match released {
+            Some(set) => !set.contains(id),
+            None => !nodes.contains(id),
+        };
+        self.snapshot_elements.retain(keep);
+        self.inline.retain(keep);
+        self.inserted.retain(keep);
     }
 }
 

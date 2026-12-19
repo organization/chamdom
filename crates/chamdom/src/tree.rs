@@ -580,6 +580,10 @@ impl Store {
         NodeType::from_raw(self.get(node, Field::Kind))
     }
 
+    pub(crate) fn is_live(&self, node: NodeId) -> bool {
+        self.get(node, Field::Kind) & Flags::TYPE != 0
+    }
+
     pub fn flags(&self, node: NodeId) -> u32 {
         self.get(node, Field::Kind)
     }
@@ -766,7 +770,7 @@ impl Store {
     }
 
     pub fn element(&self, node: NodeId) -> Option<&ElementRecord> {
-        (self.node_type(node) == NodeType::Element)
+        (self.get(node, Field::Kind) & Flags::TYPE == NodeType::Element as u32)
             .then(|| &self.elements[self.get(node, Field::Data) as usize])
     }
 
@@ -1528,7 +1532,11 @@ impl Store {
         }
         let version = &self.header[Header::DataVersion as usize];
         version.store(version.load(Relaxed).wrapping_add(1), Relaxed);
-        self.set(node, Field::Kind, 0);
+        let (page, offset) = locate(node.slot());
+        let slot = &self.pages[page][offset * Field::COUNT..][..Field::COUNT];
+        for field in slot {
+            field.store(0, Relaxed);
+        }
         self.free_slots.push(node);
     }
 }
@@ -1690,9 +1698,21 @@ impl Tree {
             }
         }
         let tracked: Vec<Option<NodeId>> = owners
-            .into_iter()
-            .map(|document| self.tracked_document(document))
+            .iter()
+            .map(|&document| self.tracked_document(document))
             .collect();
+        for &owner in &owners {
+            if let Some(layout) = self.layouts.get_mut(&owner) {
+                if layout.references_element(nodes) {
+                    self.layouts.remove(&owner);
+                } else {
+                    layout.forget_text_offsets(nodes);
+                }
+            }
+            if let Some(style) = self.styles.get_mut(&owner) {
+                style.forget_nodes(nodes);
+            }
+        }
         let mut documents: Vec<NodeId> = Vec::new();
         for &node in nodes {
             if self.node_type(node) == NodeType::Document {

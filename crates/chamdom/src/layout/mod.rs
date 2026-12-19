@@ -264,6 +264,9 @@ impl Store {
 
 impl Tree {
     pub fn in_flat_tree(&self, node: NodeId) -> bool {
+        if !self.store.is_live(node) {
+            return false;
+        }
         let mut current = node;
         while let Some(parent) = self.layout_parent(current) {
             if self.node_type(parent) == NodeType::Document {
@@ -397,6 +400,23 @@ impl DocumentLayout {
             anchored: HashMap::new(),
             signatures: HashMap::new(),
             free: Vec::new(),
+        }
+    }
+
+    pub(crate) fn references_element(&self, nodes: &[NodeId]) -> bool {
+        nodes.iter().any(|node| {
+            self.styles.contains_key(node)
+                || self.principal.contains_key(node)
+                || self.signatures.contains_key(node)
+        })
+    }
+
+    pub(crate) fn forget_text_offsets(&mut self, nodes: &[NodeId]) {
+        if self.text_offsets.is_empty() {
+            return;
+        }
+        for node in nodes {
+            self.text_offsets.remove(node);
         }
     }
 
