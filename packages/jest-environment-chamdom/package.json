@@ -1,6 +1,6 @@
 {
   "name": "jest-environment-chamdom",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Jest environment backed by chamdom",
   "homepage": "https://github.com/organization/chamdom#readme",
   "bugs": {

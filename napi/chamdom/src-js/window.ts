@@ -254,7 +254,7 @@ const realmURL = (R: Realm): typeof URL => {
   };
 };
 
-const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36 (KHTML, like Gecko) chamdom/0.1.3`;
+const DEFAULT_USER_AGENT = `Mozilla/5.0 (${process.platform}) AppleWebKit/537.36 (KHTML, like Gecko) chamdom/0.1.4`;
 
 hooks.registerRealm = (document, R) => {
   if (documentRealm(document) === undefined) {
