@@ -41,6 +41,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm --filter chamdom test
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

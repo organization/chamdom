@@ -1,16 +1,32 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isStringRecord } from './schemas';
 import type { BindingTarget, NativeBinding } from './types/common';
 
 const { createRequire } = process.getBuiltinModule('node:module');
 
+const CHAMDOM_MANIFEST = 'chamdom/package.json';
+
 const currentFile = (): string | undefined => {
   try {
-    return import.meta.url.startsWith('file:') ? fileURLToPath(import.meta.url) : undefined;
-  } catch {
+    if (typeof import.meta.url === 'string' && import.meta.url.startsWith('file:')) {
+      return fileURLToPath(import.meta.url);
+    }
+  } catch {}
+  return typeof __filename === 'string' && isAbsolute(__filename) ? __filename : undefined;
+};
+
+const entryFile = (): string | undefined => {
+  const arg = process.argv[1];
+  if (!arg) {
     return undefined;
+  }
+  const full = resolve(arg);
+  try {
+    return statSync(full).isDirectory() ? join(full, 'index.js') : full;
+  } catch {
+    return full;
   }
 };
 
@@ -42,7 +58,7 @@ const triples = (): string[] => {
 
 export const loadBinding = (): { binding: NativeBinding; target: BindingTarget } => {
   const here = currentFile();
-  const entry = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
+  const entry = entryFile();
   const bases = [...new Set([here, entry, join(process.cwd(), 'index.js')].filter((base) => base !== undefined))];
   const requires = bases.map((base) => createRequire(base));
   const failures: string[] = [];
@@ -55,19 +71,34 @@ export const loadBinding = (): { binding: NativeBinding; target: BindingTarget }
       return undefined;
     }
   };
-  const directories = (): string[] => {
-    const roots = requires.flatMap((require) => {
-      try {
-        return [dirname(require.resolve('chamdom/package.json'))];
-      } catch {
-        return [];
-      }
-    });
-    const local = [here, entry].filter((file) => file !== undefined).map(dirname);
-    return [...new Set([...(here === undefined ? [] : [dirname(dirname(here))]), ...local, ...roots])];
-  };
+  const packageRoots = [
+    ...new Set(
+      requires.flatMap((req) => {
+        try {
+          const manifest = req.resolve(CHAMDOM_MANIFEST);
+          const root = dirname(manifest);
+          try {
+            const real = realpathSync(manifest);
+            return real === manifest ? [root] : [root, dirname(real)];
+          } catch {
+            return [root];
+          }
+        } catch {
+          return [];
+        }
+      }),
+    ),
+  ];
+  const packageRequires = packageRoots.map((root) => ({
+    root,
+    req: createRequire(join(root, 'package.json')),
+  }));
+  const local = [here, entry].filter((file) => file !== undefined).map(dirname);
+  const directories = [
+    ...new Set([...(here === undefined ? [] : [dirname(dirname(here))]), ...local, ...packageRoots]),
+  ];
   const find = (files: string[], packages: string[]): NativeBinding | undefined => {
-    for (const directory of directories()) {
+    for (const directory of directories) {
       for (const name of files) {
         const file = join(directory, name);
         if (existsSync(file)) {
@@ -79,8 +110,14 @@ export const loadBinding = (): { binding: NativeBinding; target: BindingTarget }
       }
     }
     for (const name of packages) {
-      for (const require of requires) {
-        const binding = attempt(name, () => require(name));
+      for (const req of requires) {
+        const binding = attempt(name, () => req(name));
+        if (binding !== undefined) {
+          return binding;
+        }
+      }
+      for (const { root, req } of packageRequires) {
+        const binding = attempt(`${name} from ${root}`, () => req(name));
         if (binding !== undefined) {
           return binding;
         }

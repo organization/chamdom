@@ -1,0 +1,31 @@
+{
+  "name": "@chamdom/binding-win32-arm64-msvc",
+  "version": "0.1.4",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/organization/chamdom.git",
+    "directory": "napi/chamdom/npm/win32-arm64-msvc"
+  },
+  "homepage": "https://github.com/organization/chamdom#readme",
+  "bugs": {
+    "url": "https://github.com/organization/chamdom/issues"
+  },
+  "cpu": [
+    "arm64"
+  ],
+  "main": "chamdom.win32-arm64-msvc.node",
+  "files": [
+    "chamdom.win32-arm64-msvc.node"
+  ],
+  "description": "A DOM implementation for Node.js and Bun, written in Rust",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "os": [
+    "win32"
+  ]
+}

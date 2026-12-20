@@ -11,5 +11,5 @@
     "types": ["node"],
     "lib": ["es2024", "esnext.disposable", "dom"]
   },
-  "include": ["src-js", "tsdown.config.ts"]
+  "include": ["src-js", "tests", "tsdown.config.ts"]
 }
