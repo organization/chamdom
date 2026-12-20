@@ -1,6 +1,6 @@
 {
   "name": "chamdom",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A DOM implementation for Node.js and Bun, written in Rust",
   "homepage": "https://github.com/organization/chamdom#readme",
   "bugs": {

@@ -1,6 +1,6 @@
 {
   "name": "@chamdom/fonts-liberation",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Liberation fonts for chamdom, with the metrics of Arial, Times New Roman and Courier New",
   "homepage": "https://github.com/organization/chamdom#readme",
   "bugs": {
