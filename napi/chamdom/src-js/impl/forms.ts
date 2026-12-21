@@ -1232,6 +1232,18 @@ const HTMLFormElement = {
     }
     return Array.from(names);
   },
+  isSupportedPropertyName(R: Realm, self: Platform, name: string): boolean {
+    if (name === '') {
+      return false;
+    }
+    if (pastNamesOf(idOfSelf(self)).has(name)) {
+      return true;
+    }
+    const ids = collectionIds(
+      StateImpl.state(Platform.unwrap(HTMLFormElement.get_elements(R, self))! as HTMLCollectionImpl),
+    );
+    return ids.some((id) => getAttributeValue(id, 'id') === name || getAttributeValue(id, 'name') === name);
+  },
   submit: (R: Realm, self: Platform) => submitForm(R, idOfSelf(self), idOfSelf(self), true),
   requestSubmit(R: Realm, self: Platform, submitter: object | null): void {
     const form = idOfSelf(self);

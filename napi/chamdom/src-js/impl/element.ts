@@ -131,6 +131,22 @@ const matchResults = new Map<string, Map<number, boolean>>();
 let matchVersions = [-1, -1];
 let matchEntries = 0;
 
+const PSEUDO_CLASS = 1;
+const EMPTY = 2;
+const selectorTraits = new Map<string, number>();
+
+const traitsOf = (selectors: string): number => {
+  let traits = selectorTraits.get(selectors);
+  if (traits === undefined) {
+    traits = (selectors.includes(':') ? PSEUDO_CLASS : 0) | (selectors.includes('empty') ? EMPTY : 0);
+    if (selectorTraits.size >= 10_000) {
+      selectorTraits.clear();
+    }
+    selectorTraits.set(selectors, traits);
+  }
+  return traits;
+};
+
 const matchesFor = (selectors: string): Map<number, boolean> => {
   const tree = treeVersion();
   const attributes = attributeVersion();
@@ -262,6 +278,14 @@ export const setAttributeValue = (
     byLocalName.set(id, localName, value);
   }
   changed(R, id, localName, namespace, oldValue, value);
+};
+
+export const commitStyleAttribute = (R: Realm, id: number, context: number, css: string): string => {
+  const oldValue = wantsOldValue(id, 'style') ? binding.getAttributeNs(id, null, 'style') : null;
+  const value = binding.styleTextCommit(context, id, css);
+  byLocalName.set(id, 'style', value);
+  changed(R, id, 'style', null, oldValue, value);
+  return value;
 };
 
 const replaceAttribute = (
@@ -890,7 +914,7 @@ export const Element = {
     return attr;
   },
   closest(R: Realm, self: Platform, selectors: string): object | null {
-    if (selectors.includes(':')) {
+    if ((traitsOf(selectors) & PSEUDO_CLASS) !== 0) {
       syncStates(idOfSelf(self));
     }
     const result = binding.closest(idOfSelf(self), selectors);
@@ -901,10 +925,11 @@ export const Element = {
   },
   matches(R: Realm, self: Platform, selectors: string): boolean {
     const id = idOfSelf(self);
-    if (selectors.includes(':')) {
+    const traits = traitsOf(selectors);
+    if ((traits & PSEUDO_CLASS) !== 0) {
       syncStates(id);
     }
-    const cache = selectors.includes('empty') ? undefined : matchesFor(selectors);
+    const cache = (traits & EMPTY) !== 0 ? undefined : matchesFor(selectors);
     const known = cache?.get(id);
     if (known !== undefined) {
       return known;

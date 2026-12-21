@@ -321,8 +321,9 @@ function $legacyHandler(spec) {
     }
     return false;
   };
+  const hasName = spec.hasName ?? ((target, key) => spec.names(target).includes(key));
   const visible = (target, key) =>
-    typeof key === 'string' && spec.names !== undefined && !shadowed(target, key) && spec.names(target).includes(key);
+    typeof key === 'string' && spec.names !== undefined && !shadowed(target, key) && hasName(target, key);
   const own = (target, key, ignoreNamed) => {
     if (spec.length !== undefined && $isArrayIndex(key)) {
       const index = Number(key);
@@ -405,7 +406,7 @@ function $legacyHandler(spec) {
           if (value !== undefined || key in target) {
             return value;
           }
-          if (typeof key === 'string' && spec.names(target).includes(key)) {
+          if (typeof key === 'string' && hasName(target, key)) {
             return spec.named(target, key);
           }
           return undefined;
@@ -531,7 +532,7 @@ function $legacyHandler(spec) {
           spec.setNamed(target, key, descriptor.value);
           return true;
         }
-        if (spec.names(target).includes(key)) {
+        if (hasName(target, key)) {
           return false;
         }
       }

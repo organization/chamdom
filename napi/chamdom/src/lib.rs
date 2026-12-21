@@ -1123,6 +1123,16 @@ pub fn style_text(context: u32, inline: u32, css: String) -> String {
 }
 
 #[napi(catch_unwind)]
+pub fn style_text_commit(context: u32, element: u32, css: String) -> String {
+    with(|tree| {
+        let element = node(element);
+        let text = tree.style_text(node(context), Some(element), &css);
+        let _ = tree.set_attribute_ns(element, None, "style", &text);
+        text
+    })
+}
+
+#[napi(catch_unwind)]
 pub fn style_names(context: u32, css: String) -> Vec<String> {
     with(|tree| tree.style_names(node(context), &css))
 }

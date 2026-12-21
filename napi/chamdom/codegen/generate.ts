@@ -788,7 +788,11 @@ const legacyHandler = (iface: Interface): string => {
   }
   if (named !== undefined) {
     entries.push(`named: (t, k) => ${implName(named, 'namedGetter')}(R, t, k)`);
-    entries.push(`names: (t) => I.${ownerOf(iface, named)}.supportedPropertyNames(R, t)`);
+    const owner = ownerOf(iface, named);
+    entries.push(`names: (t) => I.${owner}.supportedPropertyNames(R, t)`);
+    entries.push(
+      `hasName: typeof I.${owner}.isSupportedPropertyName === 'function' ? (t, k) => I.${owner}.isSupportedPropertyName(R, t, k) : undefined`,
+    );
   }
   if (indexedSetter !== undefined) {
     entries.push(

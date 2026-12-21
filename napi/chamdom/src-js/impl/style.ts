@@ -8,6 +8,7 @@ import { resourceBody, resourceHeader } from '../redirects';
 import { documentRealm, nodeId, ownerDocumentOf, tie } from '../wrap';
 import { hooks } from './hooks';
 import {
+  commitStyleAttribute,
   currentStyleAttrVersion,
   getAttributeValue,
   notifyAttributeChanged,
@@ -208,6 +209,12 @@ export const CSSStyleDeclaration = {
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self);
     checkWritable(R, state);
+    if (state.rule === null && state.element !== 0) {
+      state.inlineVersion = -1;
+      const text = commitStyleAttribute(R, state.element, state.context, value);
+      state.serialized = { source: text, text };
+      return;
+    }
     commit(R, state, state.rule !== null ? value : binding.styleText(state.context, inlineOf(state), value));
   },
   get_length(_: Realm, self: Platform): number {
