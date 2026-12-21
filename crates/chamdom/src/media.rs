@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+
+const MAX_STREAMS: usize = 1000;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaInfo {
     pub duration: f64,
@@ -263,11 +267,6 @@ fn child(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
         .map(|(_, body)| body)
 }
 
-struct Track {
-    id: u64,
-    timescale: u64,
-}
-
 fn mp4(bytes: &[u8]) -> Option<MediaInfo> {
     let (first, _) = boxes(bytes).next()?;
     if &first != b"ftyp" && &first != b"styp" {
@@ -280,8 +279,11 @@ fn mp4(bytes: &[u8]) -> Option<MediaInfo> {
     } else {
         (be(slice(mvhd, 12, 4)?), be(slice(mvhd, 16, 4)?))
     };
+    if boxes(moov).filter(|(kind, _)| kind == b"trak").count() > MAX_STREAMS {
+        return None;
+    }
     let mut info = MediaInfo::default();
-    let mut tracks = Vec::new();
+    let mut tracks = HashMap::new();
     for (kind, trak) in boxes(moov) {
         if &kind != b"trak" {
             continue;
@@ -298,10 +300,9 @@ fn mp4(bytes: &[u8]) -> Option<MediaInfo> {
             .and_then(|hdlr| slice(hdlr, 8, 4));
         if let Some(mdhd) = mdia.and_then(|mdia| child(mdia, *b"mdhd")) {
             let offset = if mdhd.first() == Some(&1) { 20 } else { 12 };
-            tracks.push(Track {
-                id,
-                timescale: be(slice(mdhd, offset, 4).unwrap_or_default()),
-            });
+            tracks
+                .entry(id)
+                .or_insert_with(|| be(slice(mdhd, offset, 4).unwrap_or_default()));
         }
         match handler {
             Some(b"vide") => {
@@ -337,7 +338,7 @@ fn mp4(bytes: &[u8]) -> Option<MediaInfo> {
     Some(info)
 }
 
-fn fragments_end(bytes: &[u8], tracks: &[Track]) -> f64 {
+fn fragments_end(bytes: &[u8], tracks: &HashMap<u64, u64>) -> f64 {
     let mut latest = 0.0_f64;
     for (kind, moof) in boxes(bytes) {
         if &kind != b"moof" {
@@ -355,7 +356,7 @@ fn fragments_end(bytes: &[u8], tracks: &[Track]) -> f64 {
     latest
 }
 
-fn fragment_end(traf: &[u8], tracks: &[Track]) -> Option<f64> {
+fn fragment_end(traf: &[u8], tracks: &HashMap<u64, u64>) -> Option<f64> {
     let tfhd = child(traf, *b"tfhd")?;
     let flags = be(slice(tfhd, 1, 3)?);
     let id = be(slice(tfhd, 4, 4)?);
@@ -406,12 +407,11 @@ fn fragment_end(traf: &[u8], tracks: &[Track]) -> Option<f64> {
             cursor += stride;
         }
     }
-    let timescale = tracks.iter().find(|track| track.id == id)?.timescale;
+    let timescale = *tracks.get(&id)?;
     Some(seconds(start.saturating_add(total), timescale))
 }
 
 struct Stream {
-    serial: u64,
     rate: u64,
     scale: u64,
     skip: u64,
@@ -425,6 +425,7 @@ fn ogg(bytes: &[u8]) -> Option<MediaInfo> {
     }
     let mut info = MediaInfo::default();
     let mut streams: Vec<Stream> = Vec::new();
+    let mut serials: HashMap<u64, usize> = HashMap::new();
     let mut position = 0;
     while let Some(header) = slice(bytes, position, 27) {
         if &header[..4] != b"OggS" {
@@ -439,7 +440,6 @@ fn ogg(bytes: &[u8]) -> Option<MediaInfo> {
         let serial = le(&header[14..18]);
         if header[5] & 0x2 != 0 {
             let mut stream = Stream {
-                serial,
                 rate: 0,
                 scale: 1,
                 skip: 0,
@@ -447,10 +447,15 @@ fn ogg(bytes: &[u8]) -> Option<MediaInfo> {
                 granule: 0,
             };
             ogg_codec(body, &mut stream, &mut info);
+            serials.entry(serial).or_insert(streams.len());
             streams.push(stream);
+            if streams.len() > MAX_STREAMS {
+                return None;
+            }
         } else if granule != u64::MAX
-            && let Some(stream) = streams.iter_mut().find(|stream| stream.serial == serial)
+            && let Some(&index) = serials.get(&serial)
         {
+            let stream = &mut streams[index];
             stream.granule = stream.granule.max(granule);
         }
         position = body_start + length;

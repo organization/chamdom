@@ -6,12 +6,12 @@ use std::sync::atomic::Ordering::Relaxed;
 use html5ever::{LocalName, Namespace, local_name, ns};
 use selectors::matching::{ElementSelectorFlags, SelectorCaches};
 use style::attr::{AttrIdentifier, AttrValue};
-use style::context::SharedStyleContext;
+use style::context::{SharedStyleContext, StackLimitChecker};
 use style::data::ElementStyles;
 use style::dom::{OpaqueNode, TElement, TNode};
 use style::driver::traverse_dom;
 use style::invalidation::element::restyle_hints::RestyleHint;
-use style::selector_parser::{PseudoElement, Snapshot, SnapshotMap};
+use style::selector_parser::{PseudoElement, Snapshot, SnapshotFlags, SnapshotMap};
 use style::stylist::Stylist;
 use style::thread_state::{self, ThreadState};
 use style::traversal::{DomTraversal, UndisplayedStyleCache};
@@ -254,6 +254,11 @@ fn forget_below(
 
 fn invalidate_snapshots(store: &Store, shared: &SharedStyleContext<'_>, nodes: &[NodeId]) {
     let mut caches = SelectorCaches::default();
+    let stack_limit = StackLimitChecker::new(
+        stacker::remaining_stack()
+            .unwrap_or(0)
+            .saturating_sub(256 * 1024),
+    );
     for &node in nodes {
         let Some(element) = ElementRef::new(store, node) else {
             continue;
@@ -272,10 +277,11 @@ fn invalidate_snapshots(store: &Store, shared: &SharedStyleContext<'_>, nodes: &
             continue;
         }
         let invalidated = element.mutate_data().is_some_and(|mut data| {
-            let result = data.invalidate_style_if_needed(element, shared, None, &mut caches);
+            let result =
+                data.invalidate_style_if_needed(element, shared, Some(&stack_limit), &mut caches);
             result.has_invalidated_self()
                 || result.has_invalidated_descendants()
-                || result.has_invalidated_siblings()
+                || result.has_invalidated_siblings_or_sibling_descendants()
         });
         if invalidated {
             mark_ancestors_dirty(element);
@@ -498,13 +504,13 @@ impl Tree {
         if snapshot.attrs.is_none() {
             snapshot.attrs = Some(snapshot_attributes(element.0));
         }
-        if *namespace == ns!() && *local == local_name!("class") {
-            snapshot.class_changed = true;
+        snapshot.flags |= if *namespace == ns!() && *local == local_name!("class") {
+            SnapshotFlags::CLASS_CHANGED
         } else if *namespace == ns!() && *local == local_name!("id") {
-            snapshot.id_changed = true;
+            SnapshotFlags::ID_CHANGED
         } else {
-            snapshot.other_attributes_changed = true;
-        }
+            SnapshotFlags::OTHER_ATTRIBUTES_CHANGED
+        };
         let name = GenericAtomIdent(local.clone());
         if !snapshot.changed_attrs.contains(&name) {
             snapshot.changed_attrs.push(name);

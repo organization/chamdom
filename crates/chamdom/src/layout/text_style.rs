@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use parley::fontique::Attributes;
 use parley::setting::{FontFeature, FontVariation, Tag};
 use parley::style::{
-    FontFamily, FontFamilyName, FontFeatures, FontStyle, FontVariations, FontWeight, FontWidth,
-    LineHeight, TextStyle, WhiteSpaceCollapse,
+    CollapsedSpace, FontFamily, FontFamilyName, FontFeatures, FontStyle, FontVariations,
+    FontWeight, FontWidth, LineHeight, TextStyle, WhiteSpaceCollapse,
 };
 use parley::{
     Alignment, AlignmentBaseline, BaselineShift, GenericFamily, Language, LineBreak, OverflowWrap,
@@ -319,5 +319,6 @@ pub(crate) fn text_style(brush: u32, style: &ComputedValues) -> TextStyle<'stati
             StyloTextWrapMode::Nowrap => TextWrapMode::NoWrap,
         },
         white_space_collapse: white_space_collapse(text.white_space_collapse),
+        collapsed_space: CollapsedSpace::Space,
     }
 }

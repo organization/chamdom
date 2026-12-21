@@ -607,15 +607,18 @@ pub fn image_from_rgba_f32(
 
 #[napi(catch_unwind)]
 pub fn image_decode(env: &Env, bytes: Uint8Array) -> Vec<u32> {
-    chamdom::canvas::image::decode(&bytes).map_or_else(Vec::new, |image| {
-        let width = u32::from(image.pixmap.width());
-        let height = u32::from(image.pixmap.height());
-        let handle = with(|tree| {
-            let handle = tree.canvases.shared.add_image(image);
-            sync_external_memory(*env, tree);
-            handle
-        });
-        vec![handle, width, height]
+    with(|tree| {
+        let added = tree.canvases.shared.add_encoded_image(&bytes);
+        sync_external_memory(*env, tree);
+        added
+            .and_then(|(handle, width, height)| {
+                Some(vec![
+                    handle,
+                    u32::try_from(width).ok()?,
+                    u32::try_from(height).ok()?,
+                ])
+            })
+            .unwrap_or_default()
     })
 }
 
@@ -675,10 +678,7 @@ pub fn image_bitmap(
 #[napi(catch_unwind)]
 pub fn image_clone(env: &Env, image: u32) -> u32 {
     with(|tree| {
-        let Some(bitmap) = tree.canvases.shared.image(image) else {
-            return 0;
-        };
-        let handle = tree.canvases.shared.add_image(bitmap);
+        let handle = tree.canvases.shared.clone_image(image).unwrap_or(0);
         sync_external_memory(*env, tree);
         handle
     })

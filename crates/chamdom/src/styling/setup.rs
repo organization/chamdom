@@ -5,7 +5,6 @@ use html5ever::{local_name, ns};
 use selectors::matching::QuirksMode as SelectorQuirksMode;
 use style::Atom;
 use style::context::{RegisteredSpeculativePainter, RegisteredSpeculativePainters};
-use style::custom_properties::AttrTaint;
 use style::device::Device;
 use style::device::servo::{FontMetricsProvider, MediaData};
 use style::font_face::{FontFaceSourceFormatKeyword, FontFaceSourceTechFlags};
@@ -14,11 +13,14 @@ use style::media_queries::{MediaList, MediaType};
 use style::parser::{Parse, ParserContext};
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::queries::values::PrefersColorScheme;
-use style::servo::media_features::{PointerCapabilities, PrefersContrast};
+use style::queries::values::{
+    PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
+};
+use style::servo::media_features::PointerCapabilities;
 use style::servo_arc::Arc;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{AllowImportRules, CssRuleType, DocumentStyleSheet, Origin, Stylesheet};
+use style::substitution::AttrTaint;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 use style::values::specified::color::{ColorScheme, ColorSchemeFlags};
@@ -168,7 +170,10 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.appearance.enabled", true);
         style_config::set_pref!("layout.css.backdrop-filter.enabled", true);
         style_config::set_pref!("layout.css.background-clip.border-area.enabled", true);
+        style_config::set_pref!("layout.css.background-clip.text.enabled", true);
+        style_config::set_pref!("layout.css.baseline-metric.modern.enabled", true);
         style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
+        style_config::set_pref!("layout.css.column-rule.enabled", true);
         style_config::set_pref!("layout.css.columns.enabled", true);
         style_config::set_pref!("layout.css.contain.enabled", true);
         style_config::set_pref!("layout.css.content.alt-text.enabled", true);
@@ -178,8 +183,10 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.cross-fade.enabled", true);
         style_config::set_pref!("layout.css.display-animations.enabled", true);
         style_config::set_pref!("layout.css.display-grid-lanes.enabled", true);
-        style_config::set_pref!("layout.css.dominant-baseline.enabled", true);
+        style_config::set_pref!("layout.css.display-ruby.enabled", true);
+        style_config::set_pref!("layout.css.display-webkit-box.enabled", true);
         style_config::set_pref!("layout.css.ellipse-corners.enabled", true);
+        style_config::set_pref!("layout.css.filter-urls.enabled", true);
         style_config::set_pref!("layout.css.first-line.enabled", true);
         style_config::set_pref!("layout.css.flexbox-balance.enabled", true);
         style_config::set_pref!("layout.css.font-size-adjust.enabled", true);
@@ -212,7 +219,8 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.text-emphasis.enabled", true);
         style_config::set_pref!("layout.css.text-indent-keywords.enabled", true);
         style_config::set_pref!("layout.css.text-overflow.enabled", true);
-        style_config::set_pref!("layout.css.text-underline.enabled", true);
+        style_config::set_pref!("layout.css.text-decoration-skip-ink.enabled", true);
+        style_config::set_pref!("layout.css.text-underline-position.enabled", true);
         style_config::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
         style_config::set_pref!("layout.css.text-wrap-style.pretty.enabled", true);
         style_config::set_pref!("layout.css.tree-counting-functions.enabled", true);
@@ -237,6 +245,7 @@ pub(crate) fn enable_preferences() {
         style_config::set_pref!("layout.css.margin-trim.enabled", true);
         style_config::set_pref!("layout.css.field-sizing.enabled", true);
         style_config::set_pref!("layout.css.webkit-box-orient.enabled", true);
+        style_config::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
         style_config::set_pref!("layout.css.webkit-text-stroke.enabled", true);
         style_config::set_pref!("layout.css.gap-decorations.enabled", true);
     });
@@ -285,6 +294,8 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
     let mut device = Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(DocumentFontMetrics(fonts)),
+        "Submit".into(),
+        (0, 0),
         MediaData {
             media_type: MediaType::screen(),
             viewport_size: Size2D::new(viewport.0, viewport.1),
@@ -299,8 +310,16 @@ pub(crate) fn make_device(record: &DocumentRecord) -> Device {
             primary_pointer_capabilities: PointerCapabilities::default(),
             all_pointer_capabilities: PointerCapabilities::default(),
             prefers_contrast: preferences.contrast,
-            prefers_reduced_motion: preferences.reduced_motion,
-            prefers_reduced_transparency: preferences.reduced_transparency,
+            prefers_reduced_motion: if preferences.reduced_motion {
+                PrefersReducedMotion::Reduce
+            } else {
+                PrefersReducedMotion::NoPreference
+            },
+            prefers_reduced_transparency: if preferences.reduced_transparency {
+                PrefersReducedTransparency::Reduce
+            } else {
+                PrefersReducedTransparency::NoPreference
+            },
             prefers_reduced_data: preferences.reduced_data,
         },
     );

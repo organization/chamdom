@@ -14,23 +14,23 @@ app_units = "0.7.8"
 chamdom = { path = "crates/chamdom" }
 cssparser = "0.38.0"
 divan = "0.1.21"
-encoding_rs = "0.8.42"
+encoding_rs = "0.8.44"
 euclid = "0.22.14"
-fearless_simd = "1.1.0"
+fearless_simd = "1.3.0"
 html5ever = "0.40.1"
-icu_properties = "2.3.0"
-memchr = "2.8.3"
-memchr-n = "=0.1.9"
-parley = { version = "=0.12.0", default-features = false, features = ["std", "system"] }
-fontique = { version = "=0.12.0", default-features = false }
-selectors = "=0.41.0"
+icu_properties = "2.4.0"
+memchr = "2.8.4"
+memchr-n = "=0.1.10"
+parley = { version = "=0.14.0", default-features = false, features = ["std", "system"] }
+fontique = { version = "=0.14.0", default-features = false }
+selectors = "=0.44.0"
 stacker = "0.1.25"
-style = { version = "=0.22.0", package = "stylo" }
-style_config = { version = "=0.22.0", package = "stylo_static_prefs" }
-style_dom = { version = "=0.22.0", package = "stylo_dom" }
-style_traits = { version = "=0.22.0", package = "stylo_traits" }
-stylo_taffy = { version = "=0.3.0-beta.4", features = ["floats", "writing-mode"] }
-taffy = { version = "=0.15.0", default-features = false, features = [
+style = { version = "=0.26.0", package = "stylo" }
+style_config = { version = "=0.26.0", package = "stylo_static_prefs" }
+style_dom = { version = "=0.26.0", package = "stylo_dom" }
+style_traits = { version = "=0.26.0", package = "stylo_traits" }
+stylo_taffy = { version = "=0.3.0-beta.8", features = ["floats", "writing-mode"] }
+taffy = { version = "=0.17.0", default-features = false, features = [
   "std",
   "block_layout",
   "flexbox",
@@ -42,33 +42,35 @@ taffy = { version = "=0.15.0", default-features = false, features = [
 ] }
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 url = "2.5"
-skrifa = "=0.44.0"
+skrifa = "=0.50.0"
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }
-image-webp = "=0.2.4"
-zune-core = "0.5"
-zune-jpeg = "=0.5.15"
-zune-png = { version = "=0.5.2", default-features = false, features = ["std"] }
-vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "text", "f32_pipeline"] }
-napi = { version = "3.14.2", default-features = false, features = ["napi10"] }
-napi-build = "2.6.0"
-napi-derive = "3.6.12"
-quick-xml = "0.42.0"
+image-webp = "=0.2.5"
+zune-core = "0.5.5"
+zune-jpeg = "=0.5.17"
+zune-png = { version = "=0.5.3", default-features = false, features = ["std"] }
+zune-inflate = { version = "=0.2.55", default-features = false, features = ["zlib"] }
+vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "f32_pipeline"] }
+napi = { version = "3.17.0", default-features = false, features = ["napi10"] }
+napi-build = "2.7.0"
+napi-derive = "3.8.0"
+psl = "2.1.282"
+quick-xml = "0.43.0"
 
 [patch.crates-io]
 html5ever = { path = "vendor/html5ever" }
-selectors = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-servo_arc = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo_atoms = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo_dom = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo_malloc_size_of = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-stylo_static_prefs = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+selectors = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+servo_arc = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo_atoms = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo_derive = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo_dom = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo_malloc_size_of = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+stylo_static_prefs = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
 stylo_taffy = { path = "vendor/stylo_taffy" }
-stylo_traits = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+stylo_traits = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
 taffy = { path = "vendor/taffy" }
-to_shmem = { git = "https://github.com/organization/stylo", branch = "chamdom" }
-to_shmem_derive = { git = "https://github.com/organization/stylo", branch = "chamdom" }
+to_shmem = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
+to_shmem_derive = { git = "https://github.com/organization/stylo", branch = "chamdom-0.26" }
 vello_cpu = { path = "vendor/vello_cpu" }
 
 [workspace.lints.rust]

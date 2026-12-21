@@ -6,12 +6,14 @@ export type FontDescriptorKey =
   | 'weight'
   | 'stretch'
   | 'unicodeRange'
+  | 'variant'
   | 'featureSettings'
   | 'variationSettings'
   | 'display'
   | 'ascentOverride'
   | 'descentOverride'
-  | 'lineGapOverride';
+  | 'lineGapOverride'
+  | 'sizeAdjust';
 
 export interface FaceState {
   realm: Realm;

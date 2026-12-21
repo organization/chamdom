@@ -58,9 +58,19 @@ export type BufferedFetcher = (
   request?: FetchRequest,
 ) => Promise<Uint8Array | FetchedResource | null>;
 
+export interface CookiePartitionKey {
+  topLevelSite: string;
+  crossSiteAncestor: boolean;
+}
+
+export interface CookieContext {
+  sameSite: 'strict' | 'lax' | 'lax-unsafe' | 'none';
+  partitionKey?: CookiePartitionKey;
+}
+
 export interface CookieStore {
-  get(url: string, http?: boolean): string;
-  set(url: string, value: string, http?: boolean): void;
+  get(url: string, http?: boolean, context?: CookieContext): string;
+  set(url: string, value: string, http?: boolean, context?: CookieContext): void;
 }
 
 export interface NetworkResponse {
@@ -82,7 +92,13 @@ export interface Cookie {
   path: string;
   secure: boolean;
   httpOnly: boolean;
+  sameSite: 'none' | 'lax' | 'strict' | undefined;
+  priority: number;
+  partition: string | undefined;
+  group: string;
   expires: number;
+  creation: number;
+  access: number;
 }
 
 export interface FetchResponseInit {

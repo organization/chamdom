@@ -11,7 +11,7 @@ import { Platform, bufferKind, create } from '../platform';
 import { decode } from '../encoding';
 import { nodeId } from '../wrap';
 import { baseURL, documentState, originOf } from './document';
-import { contentTypeOf, decodeDataUrl, fetchNetwork } from './fetch';
+import { contentTypeOf, cookieContext, decodeDataUrl, fetchNetwork } from './fetch';
 import { createBlob, hostBlobOf, resolveObjectURL } from './file';
 import { fire, objectOf } from './events';
 import { formBoundary, multipartBlob } from './form-encoding';
@@ -246,8 +246,9 @@ run().then(
 
 const fetchHopSync = (R: Realm, url: string, hop: ResourceRequest): StreamedResource | null => {
   const cookies = hop.credentials === 'include' ? R.cookies : undefined;
+  const context = cookieContext(R, url, hop.method);
   const headers = { ...hop.headers };
-  requestCookies(cookies, url, headers);
+  requestCookies(cookies, url, headers, context);
   const flag = new Int32Array(new SharedArrayBuffer(4));
   const { MessageChannel, Worker, receiveMessageOnPort } = process.getBuiltinModule('node:worker_threads');
   const { port1, port2 } = new MessageChannel();
@@ -266,7 +267,7 @@ const fetchHopSync = (R: Realm, url: string, hop: ResourceRequest): StreamedReso
   if (message === undefined || 'error' in message) {
     return null;
   }
-  storeCookies(cookies, url, message.headers);
+  storeCookies(cookies, url, message.headers, context);
   return { ...message, urls: [url] };
 };
 
@@ -722,7 +723,7 @@ const XMLHttpRequest = {
     if (state.readyState !== ReadyState.OPENED || state.send) {
       throw domException(R, 'InvalidStateError', 'The object state must be OPENED.');
     }
-    const normalized = value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+    const normalized = value.replace(/^[\t\n\r ]+/, '').replace(/(?<![\t\n\r ])[\t\n\r ]+$/, '');
     if (!TOKEN.test(name) || /[\0\r\n]/.test(normalized)) {
       throw domException(R, 'SyntaxError', `Invalid header ${name}.`);
     }

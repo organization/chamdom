@@ -2167,3 +2167,8 @@ pub fn may_animate(document: u32) -> bool {
 pub fn note_may_animate(document: u32) {
     with(|tree| tree.note_may_animate(node(document)));
 }
+
+#[napi(catch_unwind)]
+pub fn registrable_domain(host: String) -> Option<String> {
+    psl::domain_str(&host).map(str::to_owned)
+}

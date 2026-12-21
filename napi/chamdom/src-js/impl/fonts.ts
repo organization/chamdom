@@ -19,12 +19,14 @@ const DESCRIPTORS: readonly Descriptor[] = [
   'weight',
   'stretch',
   'unicodeRange',
+  'variant',
   'featureSettings',
   'variationSettings',
   'display',
   'ascentOverride',
   'descentOverride',
   'lineGapOverride',
+  'sizeAdjust',
 ];
 
 class FontFaceImpl extends StateImpl<FaceState> {}
@@ -38,12 +40,14 @@ const defaults: Record<Descriptor, string> = {
   weight: 'normal',
   stretch: 'normal',
   unicodeRange: 'U+0-10FFFF',
+  variant: 'normal',
   featureSettings: 'normal',
   variationSettings: 'normal',
   display: 'auto',
   ascentOverride: 'normal',
   descentOverride: 'normal',
   lineGapOverride: 'normal',
+  sizeAdjust: '100%',
 };
 
 const STRETCH: Record<string, number> = {
@@ -130,14 +134,25 @@ const applyFaces = (set: SetState): void => {
 };
 
 const WOFF = 0x774f4646;
+const MAX_FONT_BYTES = 128 * 1024 * 1024;
 
 const sfntOf = (bytes: Uint8Array): Uint8Array | null => {
+  if (bytes.length > MAX_FONT_BYTES) {
+    return null;
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 44 || view.getUint32(0) !== WOFF) {
     return bytes;
   }
   const count = view.getUint16(12);
   if (count === 0 || bytes.length < 44 + count * 20) {
+    return null;
+  }
+  let declared = 0;
+  for (let index = 0; index < count; index++) {
+    declared += view.getUint32(44 + index * 20 + 12);
+  }
+  if (declared > MAX_FONT_BYTES) {
     return null;
   }
   const tables: { tag: number; checksum: number; data: Uint8Array }[] = [];
@@ -149,7 +164,8 @@ const sfntOf = (bytes: Uint8Array): Uint8Array | null => {
     const raw = bytes.subarray(offset, offset + compressed);
     let data: Uint8Array;
     try {
-      data = compressed < length ? process.getBuiltinModule('node:zlib').inflateSync(raw) : raw;
+      data =
+        compressed < length ? process.getBuiltinModule('node:zlib').inflateSync(raw, { maxOutputLength: length }) : raw;
     } catch {
       return null;
     }
@@ -485,7 +501,7 @@ const FontFace = {
     newTarget: AnyConstructor,
     family: string,
     source: unknown,
-    descriptors: Partial<Record<Descriptor, string>> = {},
+    { width, ...descriptors }: Partial<Record<Descriptor | 'width', string>> = {},
   ): object {
     const bytes =
       typeof source === 'string'
@@ -494,7 +510,15 @@ const FontFace = {
           ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
           : new Uint8Array(source as ArrayBuffer).slice();
     const base = R.document === 0 ? 'about:blank' : documentState(R.document).url;
-    const face = createFace(R, family, bytes, descriptors, base, false, newTarget);
+    const face = createFace(
+      R,
+      family,
+      bytes,
+      width === undefined ? descriptors : { ...descriptors, stretch: width },
+      base,
+      false,
+      newTarget,
+    );
     if (typeof bytes !== 'string') {
       startLoad(face);
     }
@@ -505,6 +529,10 @@ const FontFace = {
     faceState(self).family = value;
   },
   ...descriptorAccessors,
+  get_width: (_: Realm, self: Platform) => faceState(self).descriptors.stretch,
+  set_width: (_: Realm, self: Platform, value: string) => {
+    faceState(self).descriptors.stretch = value;
+  },
   get_status: (_: Realm, self: Platform) => faceState(self).status,
   get_loaded: (_: Realm, self: Platform) => faceState(self).loaded,
   load(_: Realm, self: Platform): Promise<object> {

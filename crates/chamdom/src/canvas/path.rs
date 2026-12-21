@@ -1,8 +1,273 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use vello_cpu::kurbo::{Affine, Arc, BezPath, PathEl, Point, Vec2};
+use vello_cpu::kurbo::{Affine, Arc, BezPath, PathEl, Point, SvgArc, Vec2};
 
 const TOLERANCE: f64 = 0.1;
+pub(crate) fn float_number(text: &str) -> Option<f64> {
+    let value: f64 = text.parse().ok()?;
+    let exponent = text
+        .find(['e', 'E'])
+        .map_or(Some(0), |index| text[index + 1..].parse::<i64>().ok())?;
+    (exponent <= i64::from(f32::MAX_10_EXP) && value.abs() <= f64::from(f32::MAX)).then_some(value)
+}
+
+pub(crate) fn without_zero_length_segments(path: &BezPath) -> BezPath {
+    let mut pruned = BezPath::new();
+    let (mut start, mut current, mut drawn) = (Point::ORIGIN, Point::ORIGIN, false);
+    for element in path {
+        let end = match element {
+            PathEl::MoveTo(point) => {
+                (start, current, drawn) = (point, point, false);
+                pruned.push(element);
+                continue;
+            }
+            PathEl::ClosePath => {
+                if drawn {
+                    pruned.push(element);
+                }
+                current = start;
+                continue;
+            }
+            PathEl::LineTo(end) => [end, end, end],
+            PathEl::QuadTo(control, end) => [control, end, end],
+            PathEl::CurveTo(first, second, end) => [first, second, end],
+        };
+        if end.iter().any(|&point| point != current) {
+            pruned.push(element);
+            current = end[2];
+            drawn = true;
+        }
+    }
+    pruned
+}
+
+pub(crate) fn arc_tolerance(radius: f64) -> f64 {
+    TOLERANCE.max(radius.abs() * 1e-6)
+}
+
+struct PathData<'a> {
+    bytes: &'a [u8],
+    index: usize,
+    last: Point,
+}
+
+impl PathData<'_> {
+    fn skip_space(&mut self) {
+        while matches!(
+            self.bytes.get(self.index),
+            Some(b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+        ) {
+            self.index += 1;
+        }
+    }
+
+    fn comma(&mut self) {
+        self.skip_space();
+        if self.bytes.get(self.index) == Some(&b',') {
+            self.index += 1;
+        }
+    }
+
+    fn command(&mut self, previous: u8) -> Option<u8> {
+        self.skip_space();
+        let byte = *self.bytes.get(self.index)?;
+        if byte.is_ascii_alphabetic() {
+            self.index += 1;
+            Some(byte)
+        } else if previous != 0 && (byte == b'-' || byte == b'.' || byte.is_ascii_digit()) {
+            Some(previous)
+        } else {
+            None
+        }
+    }
+
+    fn number(&mut self) -> Option<f64> {
+        self.skip_space();
+        let start = self.index;
+        if matches!(self.bytes.get(self.index), Some(b'+' | b'-')) {
+            self.index += 1;
+        }
+        let (mut digits, mut period) = (0, false);
+        while let Some(&byte) = self.bytes.get(self.index) {
+            if byte.is_ascii_digit() {
+                digits += 1;
+            } else if byte == b'.' && !period {
+                period = true;
+            } else {
+                break;
+            }
+            self.index += 1;
+        }
+        if matches!(self.bytes.get(self.index), Some(b'e' | b'E')) {
+            self.index += 1;
+            if matches!(self.bytes.get(self.index), Some(b'+' | b'-')) {
+                self.index += 1;
+            }
+            if !self.bytes.get(self.index)?.is_ascii_digit() {
+                return None;
+            }
+            while self.bytes.get(self.index).is_some_and(u8::is_ascii_digit) {
+                self.index += 1;
+            }
+        }
+        if digits == 0 {
+            return None;
+        }
+        float_number(std::str::from_utf8(&self.bytes[start..self.index]).ok()?)
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        self.skip_space();
+        let flag = match self.bytes.get(self.index)? {
+            b'0' => false,
+            b'1' => true,
+            _ => return None,
+        };
+        self.index += 1;
+        Some(flag)
+    }
+
+    fn pair(&mut self) -> Option<Vec2> {
+        let x = self.number()?;
+        self.comma();
+        let y = self.number()?;
+        self.comma();
+        Some(Vec2::new(x, y))
+    }
+
+    fn point(&mut self, command: u8) -> Option<Point> {
+        let pair = self.pair()?;
+        Some(if command.is_ascii_lowercase() {
+            self.last + pair
+        } else {
+            pair.to_point()
+        })
+    }
+    fn arc(&mut self, command: u8, path: &mut BezPath) -> Option<Point> {
+        let radii = self.pair()?;
+        let x_rotation = self.number()?.to_radians();
+        self.comma();
+        let large_arc = self.flag()?;
+        self.comma();
+        let sweep = self.flag()?;
+        self.comma();
+        let point = self.point(command)?;
+        let arc = SvgArc {
+            from: self.last,
+            to: point,
+            radii,
+            x_rotation,
+            large_arc,
+            sweep,
+        };
+        match Arc::from_svg_arc(&arc) {
+            Some(arc) => arc.to_cubic_beziers(
+                arc_tolerance(arc.radii.x.abs().max(arc.radii.y.abs())),
+                |first, second, end| path.curve_to(first, second, end),
+            ),
+            None => path.line_to(point),
+        }
+        Some(point)
+    }
+}
+
+fn reflect(control: Option<Point>, last: Point) -> Point {
+    control.map_or(last, |control| {
+        (2.0 * last.to_vec2() - control.to_vec2()).to_point()
+    })
+}
+
+pub(crate) fn svg_path(data: &str) -> Option<BezPath> {
+    let mut input = PathData {
+        bytes: data.as_bytes(),
+        index: 0,
+        last: Point::ORIGIN,
+    };
+    let mut path = BezPath::new();
+    let mut previous = 0;
+    let mut control = None;
+    let mut first = Point::ORIGIN;
+    let mut pending = None;
+    while let Some(command) = input.command(previous) {
+        if !matches!(command, b'm' | b'M') {
+            if path.elements().is_empty() {
+                return None;
+            }
+            if let Some(point) = pending.take() {
+                path.move_to(point);
+            }
+        }
+        let relative = command.is_ascii_lowercase();
+        let end = match command.to_ascii_uppercase() {
+            b'M' => {
+                pending = None;
+                let point = input.point(command)?;
+                path.move_to(point);
+                first = point;
+                previous = command - 1;
+                point
+            }
+            b'L' => {
+                let point = input.point(command)?;
+                path.line_to(point);
+                point
+            }
+            b'H' | b'V' => {
+                let value = input.number()?;
+                input.comma();
+                let point = match (command.to_ascii_uppercase(), relative) {
+                    (b'H', false) => Point::new(value, input.last.y),
+                    (b'H', true) => Point::new(value + input.last.x, input.last.y),
+                    (_, false) => Point::new(input.last.x, value),
+                    (_, true) => Point::new(input.last.x, value + input.last.y),
+                };
+                path.line_to(point);
+                point
+            }
+            b'Q' | b'T' => {
+                let first_control = if command.eq_ignore_ascii_case(&b'Q') {
+                    input.point(command)?
+                } else {
+                    reflect(control, input.last)
+                };
+                let point = input.point(command)?;
+                path.quad_to(first_control, point);
+                control = Some(first_control);
+                previous = command;
+                input.last = point;
+                continue;
+            }
+            b'C' | b'S' => {
+                let first_control = if command.eq_ignore_ascii_case(&b'C') {
+                    input.point(command)?
+                } else {
+                    reflect(control, input.last)
+                };
+                let second_control = input.point(command)?;
+                let point = input.point(command)?;
+                path.curve_to(first_control, second_control, point);
+                control = Some(second_control);
+                previous = command;
+                input.last = point;
+                continue;
+            }
+            b'A' => input.arc(command, &mut path)?,
+            b'Z' => {
+                path.close_path();
+                input.last = first;
+                pending = Some(first);
+                continue;
+            }
+            _ => return None,
+        };
+        if !command.eq_ignore_ascii_case(&b'M') {
+            previous = command;
+        }
+        control = Some(end);
+        input.last = end;
+    }
+    Some(path)
+}
 
 #[derive(Clone, Default)]
 pub struct CanvasPath {
@@ -246,7 +511,7 @@ impl CanvasPath {
     fn append_arc(&mut self, transform: Affine, arc: &Arc) {
         self.emit_move();
         let mut end = None;
-        for element in arc.append_iter(TOLERANCE) {
+        for element in arc.append_iter(arc_tolerance(arc.radii.x.abs().max(arc.radii.y.abs()))) {
             let element = transform * element;
             if let PathEl::CurveTo(_, _, point) = element {
                 end = Some(point);
@@ -407,14 +672,14 @@ impl CanvasPath {
     }
 
     pub fn add_svg(&mut self, data: &str) {
-        let parsed = BezPath::from_svg(data).ok().or_else(|| {
+        let parsed = svg_path(data).or_else(|| {
             data.char_indices()
                 .filter(|(_, character)| {
                     character.is_ascii_alphabetic() && !matches!(character, 'e' | 'E')
                 })
                 .map(|(index, _)| index)
                 .rev()
-                .find_map(|end| BezPath::from_svg(&data[..end]).ok())
+                .find_map(|end| svg_path(&data[..end]))
         });
         if let Some(parsed) = parsed {
             let mut path = CanvasPath::default();

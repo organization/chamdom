@@ -3,7 +3,7 @@ import { ownerDocumentOf } from '../wrap';
 import { getAttributeValue } from './element';
 import { documentState, originOf, parseURL } from './document';
 import { cancelBody } from '../redirects';
-import { fetchNetwork } from './fetch';
+import { fetchFromMarkup } from './fetch';
 import { hooks } from './hooks';
 import { asciiLowercase } from './node';
 import { isHTML } from './forms';
@@ -97,9 +97,10 @@ const sendPings = (R: Realm, id: number, document: number, target: string): void
       (policy === 'same-origin' && url.origin !== origin)
         ? 'null'
         : origin;
-    fetchNetwork(
+    fetchFromMarkup(
       R,
       url.href,
+      null,
       { headers, method: 'POST', body: new TextEncoder().encode('PING'), mode: 'no-cors', credentials: 'include' },
       R.requests.signal,
     ).then(

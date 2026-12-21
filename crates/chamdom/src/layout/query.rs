@@ -1,5 +1,5 @@
 use euclid::default::Transform3D;
-use parley::{InlineBoxKind, PositionedLayoutItem};
+use parley::PositionedLayoutItem;
 use style::Atom;
 use style::computed_values::position::T as Position;
 use style::logical_geometry::PhysicalSide;
@@ -532,8 +532,7 @@ impl Tree {
                             continue;
                         };
                         let owner = layout.boxes[child].element;
-                        if inline_box.kind != InlineBoxKind::InFlow
-                            || !inside(owner.get())
+                        if !inside(owner.get())
                             || (owner == element
                                 && layout.generated.get(&(owner, 2)) == Some(&child))
                         {

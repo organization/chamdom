@@ -6,13 +6,13 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 | Crate      | Version                               | Use                                                  |
 | ---------- | ------------------------------------- | ---------------------------------------------------- |
-| vello_cpu  | 0.3.0 (`std`, `text`, `f32_pipeline`) | Rasterization, vendored with changes (see below)     |
-| parley     | 0.12.0                                | Text shaping, with the font context that layout uses |
-| skrifa     | 0.44.0                                | Glyph bounds for `measureText`                       |
-| zune-png   | 0.5.2                                 | PNG decoding and the PNG encoder behind `toDataURL`  |
-| zune-jpeg  | 0.5.15                                | JPEG decoding                                        |
+| vello_cpu  | 0.5.0 (`std`, `text`, `f32_pipeline`) | Rasterization, vendored with changes (see below)     |
+| parley     | 0.14.0                                | Text shaping, with the font context that layout uses |
+| skrifa     | 0.50.0                                | Glyph bounds for `measureText`                       |
+| zune-png   | 0.5.3                                 | PNG decoding and the PNG encoder behind `toDataURL`  |
+| zune-jpeg  | 0.5.17                                | JPEG decoding                                        |
 | gif        | 0.14.2                                | GIF decoding, first frame only                       |
-| image-webp | 0.2.4                                 | WebP decoding                                        |
+| image-webp | 0.2.5                                 | WebP decoding                                        |
 
 ## Bitmap and rendering
 
@@ -25,11 +25,11 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - `filter` accepts any value the CSS `filter` property accepts and ignores empty strings and CSS-wide keywords. The function list is compiled into a chain of SVG filter primitives as Filter Effects defines them: `blur()` and `drop-shadow()` as themselves, `grayscale()`, `sepia()`, `saturate()` and `hue-rotate()` as color matrices, and `invert()`, `opacity()`, `brightness()` and `contrast()` as component transfer functions. The chain wraps each drawing in a vello filter layer with an identity transform, inside the shadow and compositing layers. A list with `url()` draws without a filter.
 - `filter` also takes a `CanvasFilter` built from primitive dictionaries (`gaussianBlur`, `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix`, `turbulence`), and the getter returns the object that was set. `turbulence` is accepted but not drawn, a blur with different x and y deviations uses the larger one, and a convolution matrix that is not square is ignored.
 - `beginLayer()` saves the state, resets `globalAlpha`, `globalCompositeOperation`, the shadow and the filter, and draws into a new transparent layer. `endLayer()` restores the state and composites the layer with the restored alpha, composite operation, shadow, clip and filter, plus the filter passed to `beginLayer()`. Reading pixels or taking a snapshot while a layer is open throws `InvalidStateError`.
-- Shadows use vello's `DropShadowOnly` filter in a layer pushed with an identity transform, so `shadowOffsetX`, `shadowOffsetY` and `shadowBlur` (a standard deviation of `shadowBlur / 2`) are in canvas pixels and ignore the current transform. The shadow layer is composited before the shape with the same composite operation, alpha and clip.
+- Shadows use vello's `DropShadowOnly` filter in a layer pushed with an identity transform, so `shadowOffsetX`, `shadowOffsetY` and `shadowBlur` (a standard deviation of `shadowBlur / 2`) are in canvas pixels and ignore the current transform. The shadow layer is composited before the shape with the same composite operation, alpha and clip. As in Skia, the shadow's standard deviation is capped at 128 and a `blur()` filter's at 532, and a dash pattern that would produce more than 1,000,000 dashes strokes the path solid.
 
 ## Paths and transforms
 
-- Points are transformed by the current transform when they are added, so the context path is stored in canvas pixels. `Path2D` objects are stored untransformed and transformed when they are filled, stroked or used as a clip.
+- Points are transformed by the current transform when they are added, so the context path is stored in canvas pixels. `Path2D` objects are stored untransformed and transformed when they are filled, stroked or used as a clip. Path data in `Path2D` strings and SVG images is parsed like Blink: a number whose exponent is above 38 or whose value is outside the `float` range ends the path at that point. Arcs are flattened with a tolerance that grows with the radius, so a huge arc costs a bounded number of curves.
 - Fills draw the device-space path with an identity transform and give the paint the current transform. Strokes map the path back through the inverse transform and stroke it with the current transform, so line width and dashes are in user units. Nothing is stroked when the transform cannot be inverted.
 - `arc`, `ellipse`, `arcTo` and `roundRect` follow the HTML spec's argument checks and build kurbo arcs as cubic curves. `isPointInPath` counts points on the edge as inside. An arc whose angles differ by a whole multiple of 2π against its direction draws a full turn.
 
@@ -50,6 +50,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 - PNGs from `toDataURL` and `toBlob` carry a `cICP` chunk for the canvas color space.
 - `ImageData` with `pixelFormat: "rgba-float16"` stores a `Float16Array`. `getImageData`, `putImageData`, `createImageData` and `createImageBitmap` convert between pixel formats and color spaces with the extended transfer functions, and float16 canvases encode as 16-bit PNGs. `getContextAttributes` reports `colorType` and `toneMapping`.
 - EXIF orientation is applied when JPEG and PNG images are decoded.
+- As in Chrome, an image's natural size comes from its header and its pixels are decoded the first time they are drawn. An image whose width × height × 4 bytes would overflow a 32-bit integer, or a PNG wider or taller than 1,000,000 pixels, is broken. Pixels are decoded up to 65535 pixels on a side (the renderer's limit), a 16-bit PNG keeps float pixels while width × height × 8 bytes fits in a 32-bit integer, and SVG images are rasterized at their intrinsic size up to 16384 pixels on a side. PNG text chunks are never inflated and an `iCCP` profile is read when it inflates to at most 64 MiB, as in Chrome's PNG decoder.
 - CMYK and YCCK JPEGs are converted into Display P3 through their embedded ICC lookup table (`lut8` or `lut16`).
 
 ## Text
@@ -87,7 +88,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Media elements
 
-- `crates/chamdom/src/media.rs` reads container headers for WebM/Matroska, MP4 (including fragmented MP4), Ogg (Vorbis, Opus, FLAC, Theora), WAV, FLAC and MP3. It extracts duration, the size of the first video track, audio and video track counts, and WebVTT track kinds inside WebM. It does not decode media.
+- `crates/chamdom/src/media.rs` reads container headers for WebM/Matroska, MP4 (including fragmented MP4), Ogg (Vorbis, Opus, FLAC, Theora), WAV, FLAC and MP3. It extracts duration, the size of the first video track, audio and video track counts, and WebVTT track kinds inside WebM. As with FFmpeg in Chrome, an MP4 or Ogg file with more than 1000 tracks or streams fails. It does not decode media.
 - `fetchResource` delivers the resource as it arrives, and the header is read once enough bytes are in; only those bytes are kept. `loadBinary`, `data:`, `blob:` and a `Blob` in `srcObject` deliver the whole resource at once.
 - The HTML media steps run for metadata, `readyState` changes and events, autoplay, suspending on `preload="none"`, `play()` and `pause()` promises, and `load()` resolving or rejecting pending play promises.
 - A playback clock advances `currentTime` in real time with `playbackRate`. `timeupdate` fires every 250 ms. `seeking`, `seeked`, `loop` and `ended` work. `buffered`, `played` and `seekable` return ranges, and a `#t=` media fragment sets the start position.
@@ -98,7 +99,7 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## Fonts
 
-- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets. After a `<style>` or `<link>` sheet is applied, and whenever `document.fonts` or canvas text is used, JavaScript loads each source in a queued task (the window's `load` event waits for these loads) and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF, and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
+- `document.fonts` is a `FontFaceSet`. Rust collects the `@font-face` rules in the document's sheets. After a `<style>` or `<link>` sheet is applied, and whenever `document.fonts` or canvas text is used, JavaScript loads each source in a queued task (the window's `load` event waits for these loads) and registers it with fontique under the declared family, weight, style and stretch. Only the rule from the highest cascade layer is used for a face, sources can be TrueType, OpenType or WOFF (as in Chrome, a font file or a decompressed WOFF over 128 MiB is refused), and among faces with the same family and descriptors the last one in the set wins, with faces added through `add()` after the `@font-face` rules.
 - A document whose `document.fonts` holds a loaded face gets its own copy of its window's font collection with those faces added. Other documents do not see them, `delete()` and `clear()` take a face out, and releasing the document frees its collection and its `@font-face` faces. A `FontFace` object's font data is freed when the object is garbage collected.
 - `document.fonts.ready` resolves when no font load is pending.
 
@@ -113,10 +114,10 @@ chamdom implements the 2D canvas context in Rust and renders it with vello_cpu. 
 
 ## vello_cpu changes
 
-`vendor/vello_cpu` is vello_cpu 0.3.0 with two changes on top of the unmodified release, and `[patch.crates-io]` points the workspace at it. vello_common is not changed.
+`vendor/vello_cpu` is vello_cpu 0.5.0 with two changes on top of the unmodified release, and `[patch.crates-io]` points the workspace at it. vello_common is not changed.
 
-- `RenderContext::render_f32_with` rasterizes into premultiplied f32 pixels, and `Resources::register_float_image` registers an f32 image that the fine rasterizer samples without converting to 8 bits. Filter layers still render into RGBA8.
-- A filter layer runs every primitive of its graph in turn instead of only a lone blur, drop shadow, flood or offset, and `feColorMatrix`, `feComponentTransfer` and square `feConvolveMatrix` kernels are applied per pixel on unpremultiplied colors. Primitives that are still missing leave the layer unchanged instead of panicking.
+- `RenderContext::render_f32_with` rasterizes into premultiplied f32 pixels, and `Resources::register_float_image` registers an f32 image and returns an image source that the fine rasterizer samples without converting to 8 bits, until `Resources::clear_float_images` drops it. Filter layers still render into RGBA8.
+- The release runs a chain of blur, drop shadow, flood and offset primitives. The vendored copy also applies `feColorMatrix`, `feComponentTransfer` and square `feConvolveMatrix` kernels in the chain, per pixel on unpremultiplied colors, and primitives that are still missing leave the layer unchanged instead of panicking.
 
 ## Tests
 

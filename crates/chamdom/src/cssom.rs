@@ -5,7 +5,6 @@ use std::mem;
 use cssparser::Parser;
 use html5ever::{QualName, local_name, ns};
 use selectors::matching::QuirksMode;
-use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::properties::declaration_block::SourcePropertyDeclarationUpdate;
 use style::properties::{
@@ -16,6 +15,7 @@ use style::properties::{
 use style::servo_arc::Arc;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
 use style::stylesheets::{CssRuleType, CssRuleTypes, Origin, UrlExtraData};
+use style::substitution::AttrTaint;
 use style_traits::ParsingMode;
 
 use crate::element::{AttrValue, Attribute};
@@ -103,12 +103,7 @@ fn prepare_declaration(
     url_data: &UrlExtraData,
 ) -> Option<(SourcePropertyDeclaration, Importance)> {
     let id = property(name)?;
-    if !id
-        .non_custom_id()
-        .map_or(rule_type != CssRuleType::PositionTry, |id| {
-            id.allowed_in_rule(CssRuleTypes::from(rule_type))
-        })
-    {
+    if !id.allowed_in_rule(CssRuleTypes::from(rule_type)) {
         return None;
     }
     let mut declarations = SourcePropertyDeclaration::default();
@@ -465,7 +460,7 @@ pub fn css_property_names() -> Vec<&'static str> {
     longhands
         .chain(shorthands)
         .chain(aliases)
-        .filter(|id| id.allowed_in_rule(CssRuleType::Style.into()))
+        .filter(|&id| PropertyId::NonCustom(id).allowed_in_rule(CssRuleType::Style.into()))
         .map(NonCustomPropertyId::name)
         .filter(|name| PropertyId::parse_enabled_for_all_content(name).is_ok())
         .collect()

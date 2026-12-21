@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
-use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SanitizerName {
@@ -105,7 +104,13 @@ pub enum SanitizerAction {
 }
 
 fn contains_javascript_url(value: &str) -> bool {
-    Url::parse(value).is_ok_and(|url| url.scheme() == "javascript")
+    let scheme: String = value
+        .trim_matches(|character: char| character <= ' ')
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .take(11)
+        .collect();
+    scheme.eq_ignore_ascii_case("javascript:")
 }
 
 fn is_navigating_url_attribute(element: &QualName, attribute: &QualName) -> bool {
@@ -113,13 +118,14 @@ fn is_navigating_url_attribute(element: &QualName, attribute: &QualName) -> bool
         return matches!(
             (&element.local, &attribute.local),
             (
-                &local_name!("a") | &local_name!("area"),
+                &local_name!("a") | &local_name!("area") | &local_name!("base"),
                 &local_name!("href")
             ) | (&local_name!("form"), &local_name!("action"))
                 | (
                     &local_name!("input") | &local_name!("button"),
                     &local_name!("formaction")
                 )
+                | (&local_name!("iframe"), &local_name!("src"))
         );
     }
     element.ns == ns!(svg)
@@ -210,6 +216,6 @@ impl Sanitizer {
             )
             && attribute.ns == ns!()
             && attribute.local == local_name!("attributeName");
-        !(animating && (value == "href" || value == "xlink:href"))
+        !(animating && value.split_once(':').map_or(value, |(_, local)| local) == "href")
     }
 }

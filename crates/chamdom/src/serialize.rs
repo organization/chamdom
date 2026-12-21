@@ -1,6 +1,7 @@
 use html5ever::{LocalName, QualName, local_name, ns};
 
 use crate::element::{Attribute, ElementRecord};
+use crate::ensure_sufficient_stack;
 use crate::escape::{escape_attribute, escape_text};
 use crate::shadow::{ShadowRootMode, SlotAssignment};
 use crate::tree::{NodeId, NodeType, Tree};
@@ -196,13 +197,19 @@ impl Tree {
                     self.write_open_element(node, element, out);
                     if !is_void_name(&element.name) {
                         if shadows.serializable || !shadows.roots.is_empty() {
-                            self.serialize_shadow_root(node, shadows, out);
+                            ensure_sufficient_stack(|| {
+                                self.serialize_shadow_root(node, shadows, out);
+                            });
                         }
                         let container = element.template_contents.unwrap_or(node);
                         if let Some(child) = self.first_child(container) {
                             open_elements.push((node, &element.name, raw));
                             raw = element.template_contents.is_none()
-                                && is_raw_text_name(&element.name, scripting);
+                                && is_raw_text_name(
+                                    &element.name,
+                                    element.name.local == local_name!("noscript")
+                                        && self.document(self.owner_document(node)).scripting,
+                                );
                             next = Some(child);
                             continue;
                         }

@@ -59,9 +59,14 @@ fn internal_entities(text: &str) -> HashMap<String, String> {
     entities
 }
 
+const MAX_EXPANSION: u64 = 1_000_000;
+const MAX_AMPLIFICATION: u64 = 5;
+const MAX_DEPTH: usize = 2048 + 1;
+
 fn expand_reference(
     reference: &BytesRef<'_>,
     entities: &HashMap<String, String>,
+    (expanded, consumed): (&mut u64, u64),
 ) -> Result<String, String> {
     let character = if reference.is_char_ref() {
         reference
@@ -71,11 +76,16 @@ fn expand_reference(
         predefined_entity(&reference.xml10_content())
     };
     let name = reference.xml10_content();
-    match (character, entities.get(&*name)) {
-        (Some(character), _) => Ok(character.to_string()),
-        (None, Some(value)) => Ok(value.clone()),
-        (None, None) => Err(format!("undefined entity {name}")),
+    let text = match (character, entities.get(&*name)) {
+        (Some(character), _) => character.to_string(),
+        (None, Some(value)) => value.clone(),
+        (None, None) => return Err(format!("undefined entity {name}")),
+    };
+    *expanded += u64::try_from(text.len()).unwrap_or(u64::MAX);
+    if *expanded > MAX_EXPANSION && *expanded / MAX_AMPLIFICATION > consumed {
+        return Err("entity expansion exceeds the limit".to_owned());
     }
+    Ok(text)
 }
 
 fn parse_doctype(text: &str) -> Result<(String, String, String), String> {
@@ -238,12 +248,16 @@ impl Tree {
         let mut stack = vec![document];
         let mut root_seen = false;
         let mut entities: HashMap<String, String> = HashMap::new();
+        let mut expanded = 0_u64;
         loop {
             let (resolution, event) = reader
                 .read_resolved_event()
                 .map_err(|error| error.to_string())?;
             let element_namespace = resolved(&resolution);
             let parent = *stack.last().expect("the document stays on the stack");
+            if matches!(event, Event::Start(_) | Event::Empty(_)) && stack.len() > MAX_DEPTH {
+                return Err("excessive depth in document".to_owned());
+            }
             match event {
                 Event::Start(start) => {
                     let element = self.xml_element(
@@ -283,7 +297,8 @@ impl Tree {
                     if parent == document {
                         return Err("reference outside the document element".to_owned());
                     }
-                    let text = expand_reference(&reference, &entities)?;
+                    let consumed = reader.buffer_position();
+                    let text = expand_reference(&reference, &entities, (&mut expanded, consumed))?;
                     self.append_xml_text(parent, document, &text);
                 }
                 Event::CData(data) => {

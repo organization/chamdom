@@ -11,12 +11,28 @@ use zune_core::options::DecoderOptions;
 use super::profile::{CmykProfile, Conversion, Profile};
 use crate::simd;
 
-const MAX_SIDE: usize = 16_384;
+const MAX_SIDE: usize = u16::MAX as usize;
+const MAX_HEADER_SIDE: usize = 1_000_000;
+const MAX_PIXELS: usize = i32::MAX as usize / 4;
+const MAX_FLOAT_PIXELS: usize = i32::MAX as usize / 8;
+const MAX_ICC_BYTES: usize = 64 << 20;
+
+pub(crate) fn fits(width: usize, height: usize) -> bool {
+    width
+        .checked_mul(height)
+        .is_some_and(|area| area <= MAX_PIXELS)
+}
 
 fn options() -> DecoderOptions {
     DecoderOptions::new_fast()
         .set_max_width(MAX_SIDE)
         .set_max_height(MAX_SIDE)
+}
+
+fn header_options() -> DecoderOptions {
+    DecoderOptions::new_fast()
+        .set_max_width(MAX_HEADER_SIDE)
+        .set_max_height(MAX_HEADER_SIDE)
 }
 
 #[derive(Clone)]
@@ -320,14 +336,46 @@ fn expand(samples: &[u8], colorspace: ColorSpace) -> Option<Cow<'_, [u8]>> {
     })
 }
 
+fn png_icc(data: &[u8]) -> Option<Vec<u8>> {
+    let name = data.iter().take(80).position(|&byte| byte == 0)?;
+    zune_inflate::DeflateDecoder::new_with_options(
+        data.get(name + 2..)?,
+        zune_inflate::DeflateOptions::default().set_limit(MAX_ICC_BYTES),
+    )
+    .decode_zlib()
+    .ok()
+}
+
+fn png_without_compressed_metadata(bytes: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) {
+    let mut kept = bytes[..8].to_vec();
+    let mut icc = None;
+    let mut offset = 8;
+    while let Some(chunk) = chunk_length(bytes, offset)
+        .and_then(|length| bytes.get(offset..offset.checked_add(length)?.checked_add(12)?))
+    {
+        match &chunk[4..8] {
+            b"zTXt" => {}
+            b"iCCP" => icc = icc.or_else(|| png_icc(&chunk[8..chunk.len() - 4])),
+            _ => kept.extend_from_slice(chunk),
+        }
+        offset += chunk.len();
+    }
+    kept.extend_from_slice(&bytes[offset..]);
+    (kept, icc)
+}
+
 fn png(bytes: &[u8]) -> Option<Bitmap> {
+    let (bytes, icc) = png_without_compressed_metadata(bytes);
+    let bytes = bytes.as_slice();
     let mut decoder = zune_png::PngDecoder::new_with_options(
         ZCursor::new(bytes),
         options().png_set_strip_to_8bit(true),
     );
     decoder.decode_headers().ok()?;
     let (width, height) = decoder.dimensions()?;
-    let icc = decoder.info()?.icc_profile.clone();
+    if !fits(width, height) {
+        return None;
+    }
     let samples = decoder.decode().ok()?.u8()?;
     let exif = decoder.info()?.exif.clone();
     let colorspace = decoder.colorspace()?;
@@ -340,7 +388,10 @@ fn png(bytes: &[u8]) -> Option<Bitmap> {
         .as_deref()
         .and_then(exif_orientation)
         .is_none_or(|orientation| orientation == 1);
-    if decoder.depth() == Some(zune_core::bit_depth::BitDepth::Sixteen) && oriented {
+    if decoder.depth() == Some(zune_core::bit_depth::BitDepth::Sixteen)
+        && oriented
+        && width * height <= MAX_FLOAT_PIXELS
+    {
         let mut wide = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options());
         if let Ok(zune_core::result::DecodingResult::U16(raw_samples)) = wide.decode() {
             let mut samples = vec![0.0_f32; raw_samples.len()];
@@ -409,6 +460,10 @@ fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
         options().jpeg_set_out_colorspace(ColorSpace::RGBA),
     );
     decoder.decode_headers().ok()?;
+    let (width, height) = decoder.dimensions()?;
+    if !fits(width, height) {
+        return None;
+    }
     let icc = decoder.icc_profile();
     let input = decoder.input_colorspace()?;
     let cmyk = icc
@@ -419,7 +474,6 @@ fn jpeg(bytes: &[u8]) -> Option<Bitmap> {
         decoder.set_options(options().jpeg_set_out_colorspace(input));
     }
     let samples = decoder.decode().ok()?;
-    let (width, height) = decoder.dimensions()?;
     let (rgba, profile) = match &cmyk {
         Some(cmyk) => (
             Cow::Owned(cmyk_to_rgba(&samples, input == ColorSpace::YCCK, cmyk)),
@@ -443,7 +497,7 @@ fn gif(bytes: &[u8]) -> Option<Pixmap> {
     let mut decoder = options.read_info(Cursor::new(bytes)).ok()?;
     let width = usize::from(decoder.width());
     let height = usize::from(decoder.height());
-    if width > MAX_SIDE || height > MAX_SIDE {
+    if width > MAX_SIDE || height > MAX_SIDE || !fits(width, height) {
         return None;
     }
     let mut canvas = vec![0; width * height * 4];
@@ -471,7 +525,7 @@ fn webp(bytes: &[u8]) -> Option<Bitmap> {
     let icc = decoder.icc_profile().ok().flatten();
     let (width, height) = decoder.dimensions();
     let (width, height) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
-    if width > MAX_SIDE || height > MAX_SIDE {
+    if width > MAX_SIDE || height > MAX_SIDE || !fits(width, height) {
         return None;
     }
     let mut buffer = vec![0; decoder.output_buffer_size()?];
@@ -483,6 +537,47 @@ fn webp(bytes: &[u8]) -> Option<Bitmap> {
     };
     let pixmap = from_rgba(width, height, &expand(&buffer, colorspace)?)?;
     Some(tagged(pixmap, icc.as_deref().and_then(Profile::from_icc)))
+}
+
+fn oriented_size(width: usize, height: usize, exif: Option<&[u8]>) -> (usize, usize) {
+    match exif.and_then(exif_orientation) {
+        Some(5..=8) => (height, width),
+        _ => (width, height),
+    }
+}
+
+pub fn probe(bytes: &[u8]) -> Option<(usize, usize)> {
+    let (width, height) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let (bytes, _) = png_without_compressed_metadata(bytes);
+        let mut decoder = zune_png::PngDecoder::new_with_options(
+            ZCursor::new(bytes.as_slice()),
+            header_options(),
+        );
+        decoder.decode_headers().ok()?;
+        let (width, height) = decoder.dimensions()?;
+        oriented_size(width, height, decoder.info()?.exif.as_deref())
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        let mut decoder =
+            zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), header_options());
+        decoder.decode_headers().ok()?;
+        let (width, height) = decoder.dimensions()?;
+        oriented_size(width, height, decoder.exif().map(Vec::as_slice))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        let decoder = gif::DecodeOptions::new()
+            .read_info(Cursor::new(bytes))
+            .ok()?;
+        (usize::from(decoder.width()), usize::from(decoder.height()))
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        let (width, height) = image_webp::WebPDecoder::new(Cursor::new(bytes))
+            .ok()?
+            .dimensions();
+        (usize::try_from(width).ok()?, usize::try_from(height).ok()?)
+    } else if bytes.trim_ascii_start().starts_with(b"<") {
+        super::svg::size(bytes)?
+    } else {
+        return None;
+    };
+    fits(width, height).then_some((width, height))
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Bitmap> {

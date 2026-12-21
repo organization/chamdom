@@ -11,16 +11,15 @@ use selectors::parser::{ParseRelative, SelectorParseErrorKind};
 use style::counter_style::{
     CounterStyleRule, DescriptorId as CounterStyleDescriptorId, parse_counter_style_name_definition,
 };
-use style::custom_properties::AttrTaint;
 use style::dom::AttributeTracker;
 use style::error_reporting::{ContextualParseError, ParseErrorReporter};
 use style::font_face::{FontFaceRule, parse_font_face_block};
-use style::media_queries::MediaList;
+use style::media_queries::{MediaCondition, MediaList};
 use style::parser::Parse;
 use style::parser::ParserContext;
 use style::properties::font_face::DescriptorId;
 use style::properties::{PropertyDeclarationBlock, parse_style_attribute};
-use style::queries::{FeatureType, QueryCondition};
+use style::queries::boolean_expression::BooleanExprTest;
 use style::selector_parser::SelectorParser;
 use style::servo_arc::Arc;
 use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard};
@@ -35,6 +34,7 @@ use style::stylesheets::{
     StylesheetLoader,
 };
 use style::stylesheets::{KeyframesRule, PageRule, PageSelectors, UrlExtraData};
+use style::substitution::AttrTaint;
 use style::values::computed::{Context, ToComputedValue};
 use style::values::specified::Length;
 use style::values::{CssUrl, KeyframesName};
@@ -522,7 +522,7 @@ impl Tree {
             loop {
                 let size = input.parse_until_before(Delimiter::Comma, |input| {
                     let conditional = input.try_parse(|input| {
-                        let condition = QueryCondition::parse(&context, input, FeatureType::Media)?;
+                        let condition = MediaCondition::parse(&context, input)?;
                         Ok((Some(condition), value(input)?))
                     });
                     conditional.or_else(|_: ParseError| Ok((None, value(input)?)))
@@ -532,7 +532,7 @@ impl Tree {
                     let height = height.map(|height| height.to_computed_value(computed).px());
                     let matches = condition.is_none_or(|condition| {
                         condition
-                            .matches(
+                            .evaluate(
                                 computed,
                                 &mut CustomMediaEvaluator::none(),
                                 &mut AttributeTracker::new_dummy(),
@@ -1995,7 +1995,7 @@ impl Tree {
                         name.to_css_string()
                     },
                     condition
-                        .query_condition()
+                        .query()
                         .map(ToCss::to_css_string)
                         .unwrap_or_default(),
                 ]

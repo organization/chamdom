@@ -1,4 +1,4 @@
-use parley::{AlignmentOptions, InlineBoxKind, Layout as TextLayout, PositionedLayoutItem};
+use parley::{AlignmentOptions, Layout as TextLayout, PositionedLayoutItem};
 use style::Atom;
 use style::properties::ComputedValues;
 use style::values::computed::CSSPixelLength;
@@ -8,13 +8,13 @@ use style::values::specified::box_::Contain;
 use stylo_taffy::{TaffyStyloStyle, WritingModeExt};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, BlockContext, BoxSizing, CacheTree,
-    CoreStyle, DetailedGridInfo, FlexDirection, FlexboxContainerStyle, Layout,
+    CalcHandle, CoreStyle, DetailedGridInfo, FlexDirection, FlexboxContainerStyle, Layout,
     LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
     LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate,
-    OofPositioningArea, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode,
-    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_oof_layout,
+    OofPositioningArea, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, ScrollableOverflow,
+    Size, SizingMode, TraversePartialTree, TraverseTree, compute_block_layout,
+    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
+    compute_leaf_layout, compute_oof_layout,
 };
 
 use super::text_style::alignment;
@@ -33,10 +33,10 @@ fn inline_index(id: u64) -> usize {
     usize::try_from(id).expect("inline box ids are box indices")
 }
 
-fn resolve_calc(calc: *const (), basis: f32) -> f32 {
+fn resolve_calc(calc: CalcHandle, basis: f32) -> f32 {
     // SAFETY: stylo_taffy only hands taffy pointers to the `CalcLengthPercentage` values of the
     // styles it wraps, and those styles outlive the layout pass.
-    let calc = unsafe { &*calc.cast::<CalcLengthPercentage>() };
+    let calc = unsafe { &*calc.ptr().cast::<CalcLengthPercentage>() };
     calc.resolve(CSSPixelLength::new(basis)).px()
 }
 
@@ -57,18 +57,20 @@ fn size_containment(style: &ComputedValues) -> Size<bool> {
 }
 
 fn set_inline_sizes(text: &mut TextLayout<u32>, sizes: &[Size<f32>]) {
-    for (inline_box, size) in text.inline_boxes_mut().zip(sizes) {
-        inline_box.width = size.width;
-        inline_box.height = size.height;
+    for (index, size) in sizes.iter().enumerate() {
+        text.edit_inline_box(index, |inline_box| {
+            inline_box.width = size.width;
+            inline_box.height = size.height;
+        });
     }
 }
 
 fn break_lines(text: &mut TextLayout<u32>, width: f32, style: &ComputedValues) {
-    text.break_all_lines(Some(width));
-    text.align(
+    text.set_alignment(
         alignment(style.get_inherited_text().slow_clone_text_align()),
         AlignmentOptions::default(),
     );
+    text.break_all_lines(Some(width));
 }
 
 pub(super) fn to_physical(item: &mut LayoutBox, container_width: f32) {
@@ -358,16 +360,12 @@ impl Pass<'_> {
         let Some(mut text) = self.boxes[index].text.take() else {
             return LayoutOutput::from_outer_size(edges);
         };
-        let ids: Vec<(usize, InlineBoxKind)> = text
+        let ids: Vec<usize> = text
             .inline_boxes()
-            .map(|inline_box| (inline_index(inline_box.id), inline_box.kind))
+            .map(|inline_box| inline_index(inline_box.id))
             .collect();
         let mut sizes = Vec::with_capacity(ids.len());
-        for &(child, kind) in &ids {
-            if kind != InlineBoxKind::InFlow {
-                sizes.push(Size::ZERO);
-                continue;
-            }
+        for &child in &ids {
             let margin = self
                 .item_style(taffy_id(child))
                 .margin()
@@ -430,6 +428,16 @@ impl Pass<'_> {
                 }
             }
         }
+        let anchored: Vec<(usize, Point<f32>)> = text
+            .floated_boxes()
+            .map(|anchor| {
+                let (x, y) = text
+                    .primary_caret(anchor.index)
+                    .map_or((0.0, 0.0), |(line, x)| (x, line.metrics().baseline));
+                (inline_index(anchor.id), Point { x, y })
+            })
+            .collect();
+        let in_flow = placed.len();
         let mut output = LayoutOutput::from_outer_size(outer);
         let child_parent = Size {
             width: Some(content.width),
@@ -450,73 +458,67 @@ impl Pass<'_> {
                 .border()
                 .resolve_or_zero(child_parent.width, resolve_calc);
             let order = u32::try_from(order).unwrap_or(u32::MAX);
-            if inline_box.kind == InlineBoxKind::InFlow {
-                let known = Size {
-                    width: (inline_box.width - margin.left - margin.right).max(0.0),
-                    height: (inline_box.height - margin.top - margin.bottom).max(0.0),
-                };
-                let mut child_output = self.compute_child_layout(
-                    node,
-                    LayoutInput {
-                        known_dimensions: known.map(Some),
-                        run_mode: RunMode::PerformLayout,
-                        ..child_inputs
+            let known = Size {
+                width: (inline_box.width - margin.left - margin.right).max(0.0),
+                height: (inline_box.height - margin.top - margin.bottom).max(0.0),
+            };
+            let mut child_output = self.compute_child_layout(
+                node,
+                LayoutInput {
+                    known_dimensions: known.map(Some),
+                    run_mode: RunMode::PerformLayout,
+                    ..child_inputs
+                },
+            );
+            let relative = if position == taffy::Position::Relative {
+                let item = &self.boxes[child];
+                let mode = item.context;
+                let basis = mode.logical_size(child_parent.map(|size| size.unwrap_or(0.0)));
+                let offset = relative_offset(&item.style, basis);
+                match (mode.is_vertical(), mode.is_vertical_lr()) {
+                    (false, _) => offset,
+                    (true, true) => offset.transpose(),
+                    (true, false) => Point {
+                        x: offset.y,
+                        y: -offset.x,
                     },
-                );
-                let relative = if position == taffy::Position::Relative {
-                    let item = &self.boxes[child];
-                    let mode = item.context;
-                    let basis = mode.logical_size(child_parent.map(|size| size.unwrap_or(0.0)));
-                    let offset = relative_offset(&item.style, basis);
-                    match (mode.is_vertical(), mode.is_vertical_lr()) {
-                        (false, _) => offset,
-                        (true, true) => offset.transpose(),
-                        (true, false) => Point {
-                            x: offset.y,
-                            y: -offset.x,
-                        },
-                    }
-                } else {
-                    Point::ZERO
-                };
-                let location = Point {
-                    x: inset.left + inline_box.x + margin.left + relative.x,
-                    y: inset.top + inline_box.y + margin.top + relative.y,
-                };
-                child_output.oof_candidates.translate(location);
-                output
-                    .oof_candidates
-                    .append(&mut child_output.oof_candidates);
-                self.set_unrounded_layout(
-                    node,
-                    &Layout {
-                        order,
-                        location,
-                        size: child_output.size,
-                        scrollable_overflow_rect: child_output.scrollable_overflow_rect,
-                        scrollbar_size: Size::ZERO,
-                        border: child_border,
-                        padding: child_padding,
-                        margin,
-                    },
-                );
+                }
             } else {
-                output.oof_candidates.push(OofCandidate {
-                    node,
+                Point::ZERO
+            };
+            let location = Point {
+                x: inset.left + inline_box.x + margin.left + relative.x,
+                y: inset.top + inline_box.y + margin.top + relative.y,
+            };
+            child_output.oof_candidates.translate(location);
+            output
+                .oof_candidates
+                .append(&mut child_output.oof_candidates);
+            self.set_unrounded_layout(
+                node,
+                &Layout {
                     order,
-                    position,
-                    static_position: Point {
-                        x: AxisStaticPosition::from_edge(
-                            inset.left + inline_box.x,
-                            AxisStaticEdge::Start,
-                        ),
-                        y: AxisStaticPosition::from_edge(
-                            inset.top + inline_box.y,
-                            AxisStaticEdge::Start,
-                        ),
-                    },
-                });
-            }
+                    location,
+                    size: child_output.size,
+                    scrollable_overflow_rect: child_output.scrollable_overflow_rect,
+                    scrollbar_size: Size::ZERO,
+                    border: child_border,
+                    padding: child_padding,
+                    margin,
+                },
+            );
+        }
+        for (order, (child, anchor)) in anchored.into_iter().enumerate() {
+            let node = taffy_id(child);
+            output.oof_candidates.push(OofCandidate {
+                node,
+                order: u32::try_from(in_flow + order).unwrap_or(u32::MAX),
+                position: self.item_style(node).position(),
+                static_position: Point {
+                    x: AxisStaticPosition::from_edge(inset.left + anchor.x, AxisStaticEdge::Start),
+                    y: AxisStaticPosition::from_edge(inset.top + anchor.y, AxisStaticEdge::Start),
+                },
+            });
         }
         output.oof_positioning_area = Some(OofPositioningArea {
             size: Size {
@@ -528,12 +530,15 @@ impl Pass<'_> {
                 y: border.top,
             },
         });
-        output.scrollable_overflow_rect = Rect {
-            left: 0.0,
-            top: 0.0,
-            right: inset.left + content.width.max(text.width()),
-            bottom: inset.top + content.height,
-        };
+        output.scrollable_overflow_rect = ScrollableOverflow::new(
+            Rect {
+                left: 0.0,
+                top: 0.0,
+                right: inset.left + content.width.max(text.width()),
+                bottom: inset.top + content.height,
+            },
+            Point { x: false, y: false },
+        );
         self.boxes[index].text = Some(text);
         output
     }
@@ -576,7 +581,7 @@ impl LayoutPartialTree for Pass<'_> {
         self.style(node)
     }
 
-    fn resolve_calc_value(&self, calc: *const (), basis: f32) -> f32 {
+    fn resolve_calc_value(&self, calc: CalcHandle, basis: f32) -> f32 {
         resolve_calc(calc, basis)
     }
 
@@ -629,7 +634,7 @@ impl LayoutContainingBlock for Pass<'_> {
 }
 
 impl CacheTree for Pass<'_> {
-    fn cache_get(&mut self, node: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+    fn cache_get(&self, node: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
         self.boxes[box_index(node)].cache.get(input)
     }
 

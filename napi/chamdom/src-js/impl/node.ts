@@ -77,6 +77,9 @@ export const hasAsciiUpper = (value: string): boolean => {
   return false;
 };
 
+export const stripAsciiWhitespace = (value: string): string =>
+  value.replace(/^[\t\n\f\r ]+/, '').replace(/(?<![\t\n\f\r ])[\t\n\f\r ]+$/, '');
+
 export const asciiLowercase = (value: string): string =>
   hasAsciiUpper(value) ? value.replace(/[A-Z]+/g, (match) => match.toLowerCase()) : value;
 

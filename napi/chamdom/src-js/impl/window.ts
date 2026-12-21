@@ -314,8 +314,10 @@ const navigate = (R: Realm, state: WindowState, url: URL, replace: boolean): voi
     return;
   }
   if (url.protocol === 'javascript:') {
-    const source = percentDecodeText(url.href.slice('javascript:'.length));
-    queueTask(state.realm, () => runScript(state.realm, source, url.href), 0);
+    if (state.realm.runScripts && state.realm.context !== undefined) {
+      const source = percentDecodeText(url.href.slice('javascript:'.length));
+      queueTask(state.realm, () => runScript(state.realm, source, url.href), 0);
+    }
     return;
   }
   const current = documentURL(state);

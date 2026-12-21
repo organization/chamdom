@@ -512,16 +512,17 @@ export const stringify = (state: LiveRange, included: (text: number) => boolean 
 };
 
 export const AbstractRange = {
-  get_startContainer: (_: Realm, self: Platform) =>
-    isOpaqueRange(self) ? undefined : boundaryObject(rangeState(self).start),
   get_startOffset: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_startOffset(R, self) : rangeState(self).startOffset,
-  get_endContainer: (_: Realm, self: Platform) =>
-    isOpaqueRange(self) ? undefined : boundaryObject(rangeState(self).end),
   get_endOffset: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_endOffset(R, self) : rangeState(self).endOffset,
   get_collapsed: (R: Realm, self: Platform) =>
     isOpaqueRange(self) ? opaqueRangeAccessors.get_collapsed(R, self) : isCollapsed(rangeState(self)),
+};
+
+export const NodeRange = {
+  get_startContainer: (_: Realm, self: Platform) => boundaryObject(rangeState(self).start),
+  get_endContainer: (_: Realm, self: Platform) => boundaryObject(rangeState(self).end),
 };
 
 export const StaticRange = {

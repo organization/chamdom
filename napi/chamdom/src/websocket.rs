@@ -14,6 +14,9 @@ use tungstenite::http::header::{HOST, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_PR
 use tungstenite::protocol::{CloseFrame, WebSocket, WebSocketConfig};
 use tungstenite::{Error, Message};
 
+const MAX_FRAME_SIZE: usize = i32::MAX as usize;
+const MAX_MESSAGE_SIZE: usize = u32::MAX as usize;
+
 const NO_STATUS_RECEIVED: u16 = 1005;
 
 #[derive(Default)]
@@ -106,8 +109,8 @@ pub fn web_socket_connect(url: String, protocols: Vec<String>) -> Option<WebSock
         .map(|(name, value)| Some(vec![name.to_string(), value.to_str().ok()?.to_owned()]))
         .collect::<Option<_>>()?;
     let config = WebSocketConfig::default()
-        .max_message_size(None)
-        .max_frame_size(None);
+        .max_message_size(Some(MAX_MESSAGE_SIZE))
+        .max_frame_size(Some(MAX_FRAME_SIZE));
     let started = ClientHandshake::start(Pipe::default(), request, Some(config)).ok()?;
     let Err(HandshakeError::Interrupted(mut handshake)) = started.handshake() else {
         return None;

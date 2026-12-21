@@ -407,10 +407,7 @@ impl Tree {
             PropertyId::NonCustom(property) => PropertyId::NonCustom(property.unaliased()),
             custom @ PropertyId::Custom(_) => custom,
         };
-        if id
-            .non_custom_id()
-            .is_some_and(|id| !id.allowed_in_rule(CssRuleType::Style.into()))
-        {
+        if !id.allowed_in_rule(CssRuleType::Style.into()) {
             return Some(String::new());
         }
         match &id {

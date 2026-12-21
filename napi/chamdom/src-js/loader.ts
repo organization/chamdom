@@ -10,7 +10,7 @@ import { getAttributeValue } from './impl/element';
 import { eraseEventListeners, fire, reportException, withIncumbent } from './impl/events';
 import { hooks } from './impl/hooks';
 import { mutations } from './impl/mutations';
-import { asciiLowercase, documentElementOf } from './impl/node';
+import { asciiLowercase, documentElementOf, stripAsciiWhitespace as stripWhitespace } from './impl/node';
 import { processMutationLog } from './impl/observers';
 import { decodeDataUrl } from './impl/fetch';
 import { selectedContentConnected } from './impl/select';
@@ -364,8 +364,6 @@ const noteInput = (document: number, text: string): void => {
   input.tail = text.slice(-13);
   inputs.set(state, input);
 };
-
-const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 
 const isScript = (id: number): boolean =>
   (namespaceOf(id) === NamespaceCode.HTML || namespaceOf(id) === NamespaceCode.SVG) &&

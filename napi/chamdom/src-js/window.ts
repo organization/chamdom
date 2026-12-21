@@ -61,7 +61,7 @@ import {
   syncResources,
   whenLoaded,
 } from './loader';
-import { decodeDataUrl, fetchGlobals, fetchNetwork } from './impl/fetch';
+import { decodeDataUrl, fetchFromMarkup, fetchGlobals } from './impl/fetch';
 import { deferUntilVisible, isLazy, scriptingEnabled, svgNatural } from './impl/image';
 import { applyCallable, isCallable, protoMethod } from './schemas';
 import type { Callable, WindowState } from './types/common';
@@ -883,9 +883,10 @@ const loadFrame = (
   if (request !== undefined) {
     const source = initiator ?? (element === 0 ? R.auxiliary!.creator : ownerDocumentOf(element));
     const signal = R.requests.signal;
-    fetchNetwork(
+    fetchFromMarkup(
       R,
       url.href,
+      element === 0 ? null : wrap(element),
       {
         headers: { 'content-type': request.contentType },
         method: 'POST',
@@ -1095,11 +1096,16 @@ const chooseNavigable = (R: Realm, target: string): Realm | null => {
     const popup = ref.deref();
     if (popup === undefined || windowOf(popup).closed) {
       auxiliaries.delete(ref);
-    } else if (windowOf(popup).name === target) {
+    } else if (windowOf(popup).name === target && openerRoot(popup) === openerRoot(R)) {
       return popup;
     }
   }
   return null;
+};
+
+const openerRoot = (R: Realm): Realm => {
+  const top = topRealm(R);
+  return top.auxiliary === undefined ? top : openerRoot(top.auxiliary.navigator);
 };
 
 const auxiliaries = new Set<WeakRef<Realm>>();
@@ -1165,7 +1171,7 @@ const navigateRealm = (R: Realm, navigable: Realm, url: string, request?: FormRe
     hooks.setTimeout(parent, () => navigateToJavaScriptURL(navigable, new URL(url), false, navigation), 0);
   } else if (parent.loadSubresources || url.startsWith('data:')) {
     host.release?.();
-    loadFrame(navigable, new URL(url), request);
+    loadFrame(navigable, new URL(url), request, R.document);
   }
 };
 
@@ -1382,7 +1388,13 @@ const frameSize = (element: number, name: string, fallback: number): number => {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
-const openFrame = (parent: Realm, element: number): Realm => {
+const MAX_FRAMES = 1000;
+
+const openFrame = (parent: Realm, element: number): Realm | undefined => {
+  const top = topRealm(parent);
+  if (liveFrames().filter(([, child]) => topRealm(child) === top).length >= MAX_FRAMES) {
+    return undefined;
+  }
   const window = openWindow(
     childOptions(parent, {
       width: frameSize(element, 'width', 300),
@@ -1589,6 +1601,10 @@ const navigateEmbedded = (
   let child = frameRealm(element);
   if (child === undefined || windowOf(child).closed) {
     child = openFrame(R, element);
+    if (child === undefined) {
+      represent(R, element, state, 'fallback');
+      return;
+    }
     frames.set(element, new WeakRef(child));
     refreshFrameIndices(R);
     resizeFrame(child);
@@ -1727,6 +1743,9 @@ hooks.reconcileFrames = () => {
       continue;
     }
     const child = openFrame(parent, element);
+    if (child === undefined) {
+      continue;
+    }
     frames.set(element, new WeakRef(child));
     touched.add(parent);
     refreshFrameIndices(parent);

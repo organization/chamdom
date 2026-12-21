@@ -69,29 +69,39 @@ pub(crate) fn content_area(metrics: &FontMetrics) -> (f32, f32) {
 pub(crate) fn visual_clusters(layout: &TextLayout<u32>, quantize: bool) -> Vec<PlacedCluster<'_>> {
     let mut placed = Vec::new();
     for line in layout.lines() {
-        let mut previous = None;
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+        let line_metrics = line.metrics();
+        let mut start = line_metrics.offset + line_metrics.inline_min_coord;
+        let mut glyph_runs = line
+            .items()
+            .filter_map(|item| match item {
+                PositionedLayoutItem::GlyphRun(glyph_run) => Some(glyph_run),
+                PositionedLayoutItem::InlineBox(_) => None,
+            })
+            .peekable();
+        for run in line.runs() {
+            let mut x = start;
+            start += run.advance();
+            let mut baseline = None;
+            while let Some(glyph_run) =
+                glyph_runs.next_if(|glyph_run| glyph_run.run().index() == run.index())
+            {
+                baseline.get_or_insert(glyph_run.baseline());
+            }
+            let Some(baseline) = baseline else {
                 continue;
             };
-            let run = glyph_run.run();
-            if previous == Some(run.index()) {
-                continue;
-            }
-            previous = Some(run.index());
             let metrics = run.font_metrics();
             let (ascent, descent) = if quantize {
                 content_area(metrics)
             } else {
                 (metrics.ascent, metrics.descent)
             };
-            let mut x = glyph_run.offset();
             for cluster in run.visual_clusters() {
                 let advance = cluster.advance();
                 placed.push(PlacedCluster {
                     cluster,
                     x,
-                    baseline: glyph_run.baseline(),
+                    baseline,
                     ascent,
                     descent,
                 });

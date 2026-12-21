@@ -10,11 +10,12 @@ import { EventTargetStateImpl } from '../objects';
 import { Platform, create } from '../platform';
 import { BAD_PORTS, storeCookies, trustworthy } from '../redirects';
 import { baseURL } from './document';
+import { cookieContext } from './fetch';
 import { fire } from './events';
 import { BlobImpl, createBlob, hostBlobOf } from './file';
 import { queueTask } from './window';
 import type { AnyConstructor } from '../types/common';
-import type { SocketOpener, SocketState } from '../types/network';
+import type { CookieStore, SocketOpener, SocketState } from '../types/network';
 import type { Realm } from '../types/realm';
 
 const ReadyState = {
@@ -141,7 +142,9 @@ const connect = (R: Realm, target: object, state: SocketState, url: URL, protoco
   if (url.username !== '' || url.password !== '') {
     headers.push(['authorization', credentials(url)]);
   }
-  const cookie = R.cookies?.get(destination.href, true) ?? '';
+  const context = cookieContext(R, destination.href);
+  const cookies: CookieStore | undefined = R.cookies;
+  const cookie = cookies?.get(destination.href, true, context) ?? '';
   if (cookie !== '') {
     headers.push(['cookie', cookie]);
   }
@@ -163,7 +166,7 @@ const connect = (R: Realm, target: object, state: SocketState, url: URL, protoco
   });
   response.then(
     ({ status, headers, socket }) => {
-      storeCookies(R.cookies, destination.href, headers);
+      storeCookies(cookies, destination.href, headers, context);
       const protocol = state.handle === 0 ? null : binding.webSocketUpgrade(state.handle, status, headers);
       if (socket === null || protocol === null) {
         socket?.destroy();

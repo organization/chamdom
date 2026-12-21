@@ -32,8 +32,9 @@ vello_cpu.workspace = true
 zune-core.workspace = true
 zune-jpeg.workspace = true
 zune-png.workspace = true
+zune-inflate.workspace = true
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))'.dependencies]
 fontique = { workspace = true, features = ["fontconfig-dlopen"] }
 
 [dev-dependencies]

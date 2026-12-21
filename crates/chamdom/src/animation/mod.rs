@@ -15,7 +15,6 @@ use std::rc::Rc;
 
 use selectors::matching::QuirksMode;
 use style::Atom;
-use style::custom_properties::AttrTaint;
 use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
 use style::properties::longhands::animation_composition::computed_value::single_value::T as AnimationComposition;
@@ -25,6 +24,7 @@ use style::servo_arc::Arc;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{CssRuleType, Origin};
 use style::stylist::Stylist;
+use style::substitution::AttrTaint;
 use style::values::computed::TimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style_traits::ParsingMode;

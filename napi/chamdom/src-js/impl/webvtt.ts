@@ -1,4 +1,5 @@
 import { binding } from '../native';
+import { stripAsciiWhitespace } from './node';
 import type { CueNode, CueSettings, ParsedCue, VttParser as Parser, VttToken as Token } from '../types/graphics';
 
 export const defaultSettings = (): CueSettings => ({
@@ -312,7 +313,7 @@ const nextToken = (cursor: Cursor): Token => {
   let result = '';
   let buffer = '';
   const classes: string[] = [];
-  const annotation = (): string => buffer.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').replace(/[\t\n\f\r ]+/g, ' ');
+  const annotation = (): string => stripAsciiWhitespace(buffer).replace(/[\t\n\f\r ]+/g, ' ');
   for (;;) {
     const c = cursor.peek();
     switch (state) {

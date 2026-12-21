@@ -4,16 +4,19 @@ import { isAnyArrayBuffer } from 'node:util/types';
 
 import { documentOrigin } from '../loader';
 import { Platform } from '../platform';
-import { baseURL } from './document';
+import { baseURL, documentState } from './document';
 import { abortState } from './events';
+import { stripAsciiWhitespace } from './node';
 import { IFACE } from '../generated/ids';
 import { createBlob, hostBlobOf, resolveObjectURL } from './file';
 import { formBoundary, multipartBlob } from './form-encoding';
 import { formDataEntries } from './submission';
-import { cancelBody, fetchWithModes, networkFetcher, readBody, responseHeaders } from '../redirects';
+import { cancelBody, fetchWithModes, networkFetcher, readBody, responseHeaders, siteOf } from '../redirects';
+import { topRealm } from './tree';
 import { queueTask } from './window';
 import { abortReason } from '../schemas';
 import type {
+  CookieContext,
   ExtractedBody,
   FetchRequest,
   FetchResponseInit as ResponseInit,
@@ -23,15 +26,72 @@ import type {
 } from '../types/network';
 import type { Realm } from '../types/realm';
 
+const cookieOrigin = (document: number): string =>
+  document === 0 || documentState(document).sandbox?.includes('allow-same-origin') === false
+    ? 'null'
+    : documentOrigin(document);
+
+const siteForCookies = (R: Realm): string | null => {
+  const site = siteOf(cookieOrigin(topRealm(R).document));
+  for (let frame: Realm | undefined = R; frame !== undefined; frame = frame.frame?.parent) {
+    if (siteOf(cookieOrigin(frame.document)) !== site) {
+      return null;
+    }
+  }
+  return site;
+};
+
+export const cookieContext = (
+  R: Realm,
+  url: string,
+  method = 'GET',
+  navigation = false,
+  initiator = cookieOrigin(R.document),
+): CookieContext => {
+  const site = siteOf(url);
+  const parent = navigation ? R.frame?.parent : R;
+  const forCookies = parent === undefined ? site : siteForCookies(parent);
+  const top = parent === undefined ? site : siteOf(cookieOrigin(topRealm(parent).document));
+  const sameSite =
+    site === null || forCookies !== site
+      ? 'none'
+      : siteOf(initiator) === site
+        ? 'strict'
+        : parent !== undefined
+          ? 'none'
+          : method === 'GET' || method === 'HEAD'
+            ? 'lax'
+            : 'lax-unsafe';
+  return top === null
+    ? { sameSite }
+    : { sameSite, partitionKey: { topLevelSite: top, crossSiteAncestor: forCookies !== site } };
+};
+
 export const fetchNetwork = (
   R: Realm,
   url: string,
   request: FetchRequest,
   signal: AbortSignal,
 ): Promise<StreamedResource | null> =>
-  fetchWithModes(networkFetcher(R.fetchNetwork, R.cookies), () =>
-    R.document === 0 ? 'null' : documentOrigin(R.document),
+  fetchWithModes(
+    networkFetcher(R.fetchNetwork, R.cookies, (target, method) =>
+      cookieContext(R, target, method, request.mode === 'navigate', request.origin),
+    ),
+    () => (R.document === 0 ? 'null' : documentOrigin(R.document)),
   )(url, null, signal, request);
+
+export const fetchFromMarkup = (
+  R: Realm,
+  url: string,
+  element: object | null,
+  request: FetchRequest,
+  signal: AbortSignal,
+): Promise<StreamedResource | null> =>
+  !R.loadSubresources
+    ? Promise.resolve(null)
+    : R.fetchNetwork !== undefined
+      ? fetchNetwork(R, url, request, signal)
+      : (R.fetchStream?.(url, element, signal, request) ?? Promise.resolve(null));
 
 const TYPES: Record<string, string> = {
   png: 'image/png',
@@ -59,7 +119,7 @@ export const decodeDataUrl = (url: string): { bytes: Uint8Array; type: string } 
   if (comma === -1) {
     return null;
   }
-  const header = url.slice(5, comma).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  const header = stripAsciiWhitespace(url.slice(5, comma));
   const body = url.slice(comma + 1);
   const base64 = /; *base64$/i.test(header);
   let type = base64 ? header.replace(/; *base64$/i, '') : header;

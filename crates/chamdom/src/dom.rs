@@ -1625,6 +1625,16 @@ impl Tree {
     }
 
     pub fn clone_node(&mut self, node: NodeId, document: NodeId, deep: bool) -> NodeId {
+        self.clone_into(node, document, deep, None)
+    }
+
+    fn clone_into(
+        &mut self,
+        node: NodeId,
+        document: NodeId,
+        deep: bool,
+        parent: Option<NodeId>,
+    ) -> NodeId {
         let copy = match self.node_type(node) {
             NodeType::Element => {
                 let record = self.element(node).expect("an element");
@@ -1646,9 +1656,9 @@ impl Tree {
                     let owner = self.owner_document(copied);
                     let children: Vec<NodeId> = self.children(contents).collect();
                     for child in children {
-                        let cloned =
-                            ensure_sufficient_stack(|| self.clone_node(child, owner, true));
-                        self.insert(cloned, copied, None);
+                        ensure_sufficient_stack(|| {
+                            self.clone_into(child, owner, true, Some(copied));
+                        });
                     }
                 }
                 if let Some(shadow) = self.shadow_root(node) {
@@ -1661,9 +1671,9 @@ impl Tree {
                         self.set_reference_target(copied, target);
                         let children: Vec<NodeId> = self.children(shadow).collect();
                         for child in children {
-                            let cloned =
-                                ensure_sufficient_stack(|| self.clone_node(child, document, true));
-                            self.insert(cloned, copied, None);
+                            ensure_sufficient_stack(|| {
+                                self.clone_into(child, document, true, Some(copied));
+                            });
                         }
                     }
                 }
@@ -1697,6 +1707,10 @@ impl Tree {
                 self.create_character_data(document, kind, &data)
             }
         };
+        let early = parent.filter(|&parent| !self.is_connected(parent));
+        if let Some(parent) = early {
+            self.insert(copy, parent, None);
+        }
         if deep {
             let copy_document = if self.node_type(copy) == NodeType::Document {
                 copy
@@ -1705,10 +1719,13 @@ impl Tree {
             };
             let children: Vec<NodeId> = self.children(node).collect();
             for child in children {
-                let cloned =
-                    ensure_sufficient_stack(|| self.clone_node(child, copy_document, true));
-                self.insert(cloned, copy, None);
+                ensure_sufficient_stack(|| {
+                    self.clone_into(child, copy_document, true, Some(copy));
+                });
             }
+        }
+        if let (Some(parent), None) = (parent, early) {
+            self.insert(copy, parent, None);
         }
         copy
     }

@@ -66,12 +66,19 @@ const NON_REPLACEABLE: Name[] = [
   { name: 'math', namespace: Namespace.MATHML },
 ];
 
+const CHROME_EVENT_HANDLERS =
+  'onactivate onautofill onbeforecopy onbeforecut onbeforefilter onbeforepaste onbegin ' +
+  'oncontentvisibilityautostatechange onend onfocusin onfocusout onlocation onmousewheel onmove ' +
+  'onorientationchange onpromptaction onpromptdismiss onrepeat onscrollsnapchange onscrollsnapchanging ' +
+  'onsearch onshow ontimezonechange onwebkitfullscreenchange onwebkitfullscreenerror';
+
 const EVENT_HANDLER_ATTRIBUTES: Name[] = [
-  ...new Set(
-    NAMES.slice(IFACE.Element, END[IFACE.Element]).flatMap((iface) =>
+  ...new Set([
+    ...NAMES.slice(IFACE.Element, END[IFACE.Element]).flatMap((iface) =>
       (ATTRIBUTES[iface] ?? []).filter((name) => name.startsWith('on')),
     ),
-  ),
+    ...CHROME_EVENT_HANDLERS.split(' '),
+  ]),
 ].map((name) => ({ name, namespace: null }));
 
 const builtinDefault = (): ConfigInput => {
@@ -318,11 +325,8 @@ export const sanitizerConfig = (R: Realm, options: { sanitizer?: unknown }, safe
     return SAFE_DEFAULT;
   }
   const sanitizer = typeof input === 'object' && input !== null ? Platform.unwrap(input) : null;
-  const config = configure(
-    R,
-    typeof input === 'string' ? builtinDefault() : sanitizer instanceof SanitizerImpl ? configOf(sanitizer) : input,
-    !safe,
-  );
+  const source = sanitizer !== null && Platform.iface(sanitizer) === IFACE.Sanitizer ? configOf(sanitizer) : null;
+  const config = configure(R, typeof input === 'string' ? builtinDefault() : (source ?? input), !safe);
   if (safe) {
     removeUnsafe(config);
   }

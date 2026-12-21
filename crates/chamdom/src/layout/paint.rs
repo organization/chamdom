@@ -28,6 +28,7 @@ use super::{
     paint_children, text_rect,
 };
 use crate::canvas::Bitmap;
+use crate::ensure_sufficient_stack;
 use crate::tree::{NodeId, NodeType, Tree};
 
 const MAX_RASTER_SIDE: f64 = 8192.0;
@@ -690,6 +691,10 @@ impl<'a> Painter<'a> {
     }
 
     fn context(&mut self, index: usize, transform: Affine) {
+        ensure_sufficient_stack(|| self.stacking_context(index, transform));
+    }
+
+    fn stacking_context(&mut self, index: usize, transform: Affine) {
         let layout = self.layout;
         let item = &layout.boxes[index];
         let transform = box_transform(item).map_or(transform, |own| transform * affine(&own));

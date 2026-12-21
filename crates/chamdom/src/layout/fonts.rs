@@ -95,6 +95,7 @@ fn descriptors_info(family: &str, [weight, style, stretch]: [f32; 3]) -> FontInf
         }),
         weight: Some(FontWeight::new(weight)),
         axes: None,
+        unicode_range: None,
     }
 }
 

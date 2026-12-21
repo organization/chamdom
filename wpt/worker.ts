@@ -70,7 +70,13 @@ const resourceFetcher =
       if (cookie !== '') {
         headers.set('cookie', cookie);
       }
-      const response = await fetch(url, { signal, redirect: request?.redirect ?? 'follow', headers });
+      const response = await fetch(url, {
+        signal,
+        redirect: request?.redirect ?? 'follow',
+        headers,
+        method: request?.method,
+        body: request?.body as BodyInit | undefined,
+      });
       if (credentials) {
         for (const value of response.headers.getSetCookie()) {
           cookies.set(url, value, true);

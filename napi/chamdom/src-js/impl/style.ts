@@ -524,6 +524,7 @@ const pseudoElement = (value: string | null | undefined): string | null | undefi
 };
 
 const importURLs = new Map<number, string>();
+const importParents = new Map<number, number>();
 const importURLsByDocument = new Map<number, number[]>();
 let importsTree = -1;
 let importsAttributes = -1;
@@ -535,6 +536,7 @@ onDocumentsReleased((documents) => {
     if (ids !== undefined) {
       for (const id of ids) {
         importURLs.delete(id);
+        importParents.delete(id);
       }
       importURLsByDocument.delete(document);
     }
@@ -548,7 +550,16 @@ const importURL = (document: number, item: { id: number; url: string; sheet: num
     url = new URL(item.url, importBase(document, item.sheet, item.parent));
   } catch {}
   if (url !== null) {
+    const target = url.href.split('#')[0];
+    const ancestors = [importBase(document, item.sheet, 0)];
+    for (let ancestor = item.parent; ancestor !== 0; ancestor = importParents.get(ancestor) ?? 0) {
+      ancestors.push(importURLs.get(ancestor));
+    }
+    if (ancestors.some((href) => href?.split('#')[0] === target)) {
+      return null;
+    }
     importURLs.set(item.id, url.href);
+    importParents.set(item.id, item.parent);
     let list = importURLsByDocument.get(document);
     if (list === undefined) {
       list = [];
@@ -663,15 +674,22 @@ export const updateStyleBlock = (id: number): void => {
   }
 };
 
-const importFailed = (sheet: number, seen: Set<number>): boolean => {
-  seen.add(sheet);
-  const rules = binding.sheetRules(sheet, 0);
-  for (let index = 0; index < rules.length; index += 2) {
-    if (rules[index + 1] === 3) {
-      const info = binding.importInfo(sheet, rules[index]);
-      const imported = info?.sheet ?? 0;
-      if (imported === 0 || info!.failed || (!seen.has(imported) && importFailed(imported, seen))) {
-        return true;
+const importFailed = (root: number): boolean => {
+  const seen = new Set([root]);
+  const pending = [root];
+  for (let sheet = pending.pop(); sheet !== undefined; sheet = pending.pop()) {
+    const rules = binding.sheetRules(sheet, 0);
+    for (let index = 0; index < rules.length; index += 2) {
+      if (rules[index + 1] === 3) {
+        const info = binding.importInfo(sheet, rules[index]);
+        const imported = info?.sheet ?? 0;
+        if (imported === 0 || info!.failed) {
+          return true;
+        }
+        if (!seen.has(imported)) {
+          seen.add(imported);
+          pending.push(imported);
+        }
       }
     }
   }
@@ -681,7 +699,7 @@ const importFailed = (sheet: number, seen: Set<number>): boolean => {
 export const styleBlockFailed = (id: number): boolean => {
   loadImports(id);
   const sheet = binding.sheetForOwner(id);
-  return sheet !== 0 && importFailed(sheet, new Set());
+  return sheet !== 0 && importFailed(sheet);
 };
 
 export const loadImports = (context: number): void => {

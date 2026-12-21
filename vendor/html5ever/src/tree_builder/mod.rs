@@ -42,6 +42,8 @@ mod data;
 mod rules;
 mod types;
 
+const MAX_TREE_DEPTH: usize = 512;
+
 /// Tree builder options, with an impl for Default.
 #[derive(Copy, Clone)]
 pub struct TreeBuilderOpts {
@@ -426,7 +428,13 @@ where
         use self::tag_sets::*;
 
         declare_tag_set!(foster_target = "table" "tbody" "tfoot" "thead" "tr");
-        let target = override_target.unwrap_or_else(|| self.current_node().clone());
+        let target = override_target.unwrap_or_else(|| {
+            let open_elems = self.open_elems.borrow();
+            open_elems[..open_elems.len().min(MAX_TREE_DEPTH)]
+                .last()
+                .expect("no current element")
+                .clone()
+        });
         if !(self.foster_parenting.get() && self.elem_in(&target, foster_target)) {
             if self.html_elem_named(&target, local_name!("template")) {
                 // No foster parenting (inside template).

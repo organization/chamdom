@@ -515,15 +515,17 @@ impl<T: Deref<Target = ComputedValues>> taffy::BlockItemStyle for TaffyStyloStyl
     #[cfg(feature = "floats")]
     #[inline]
     fn float(&self) -> taffy::Float {
-        let float = convert::float(self.style.clone_float());
-        self.layout_wm().logical_float(float)
+        let wm = self.layout_wm();
+        let float = convert::float(self.style.clone_float(), wm.is_bidi_ltr());
+        wm.logical_float(float)
     }
 
     #[cfg(feature = "floats")]
     #[inline]
     fn clear(&self) -> taffy::Clear {
-        let clear = convert::clear(self.style.clone_clear());
-        self.layout_wm().logical_clear(clear)
+        let wm = self.layout_wm();
+        let clear = convert::clear(self.style.clone_clear(), wm.is_bidi_ltr());
+        wm.logical_clear(clear)
     }
 }
 
@@ -879,6 +881,19 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
     #[inline]
     fn grid_auto_flow(&self) -> taffy::GridAutoFlow {
         convert::grid_auto_flow(self.style.get_position().grid_auto_flow)
+    }
+
+    #[cfg(feature = "grid-lanes")]
+    #[inline]
+    fn grid_lanes_direction(&self) -> taffy::GridLanesDirection {
+        convert::grid_lanes_direction(self.style.get_position())
+    }
+
+    #[cfg(feature = "grid-lanes")]
+    #[inline]
+    fn fit_tolerance(&self) -> taffy::FitTolerance {
+        let font_size = self.style.get_font().font_size.used_size().px();
+        convert::fit_tolerance(&self.style.get_box().fit_tolerance, font_size)
     }
 
     #[inline]

@@ -5,6 +5,8 @@ pub mod profile;
 pub(crate) mod svg;
 pub mod text;
 
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, OnceLock};
 
 use style::color::ColorSpace;
@@ -20,7 +22,7 @@ use vello_cpu::peniko::{
     InterpolationAlphaSpace, Mix,
 };
 use vello_cpu::{
-    FloatPixmap, Image, ImageId, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext,
+    FloatPixmap, Image, ImageSource, Mask, PaintType, RasterizerSettings, RenderContext,
     RenderMode, Resources, TargetInit,
 };
 
@@ -381,7 +383,6 @@ pub struct Context2D {
     profile: Arc<Profile>,
     bitmap: Pixmap,
     float: Option<Vec<[f32; 4]>>,
-    floating: Vec<ImageId>,
     blank: bool,
     render: Option<RenderContext>,
     complete: Option<bool>,
@@ -410,9 +411,27 @@ pub struct Shared {
     free_patterns: Vec<u32>,
     paths: Vec<Option<CanvasPath>>,
     free_paths: Vec<u32>,
-    images: Vec<Option<Bitmap>>,
+    images: Vec<Option<Arc<StoredImage>>>,
     free_images: Vec<u32>,
-    image_bytes: usize,
+    image_bytes: AtomicUsize,
+}
+
+struct StoredImage {
+    encoded: Option<Box<[u8]>>,
+    bitmap: OnceLock<Option<Bitmap>>,
+}
+
+impl StoredImage {
+    fn encoded_bytes(&self) -> usize {
+        self.encoded.as_ref().map_or(0, |bytes| bytes.len())
+    }
+
+    fn decoded_bytes(&self) -> usize {
+        self.bitmap
+            .get()
+            .and_then(Option::as_ref)
+            .map_or(0, Bitmap::estimated_bytes)
+    }
 }
 
 fn insert_into<T>(items: &mut Vec<Option<T>>, free: &mut Vec<u32>, item: T) -> u32 {
@@ -482,7 +501,7 @@ impl Canvases {
     }
 
     pub fn estimated_memory_bytes(&self) -> usize {
-        self.context_bytes + self.shared.image_bytes
+        self.context_bytes + self.shared.image_bytes.load(Relaxed)
     }
 
     pub fn context(&mut self, handle: u32) -> Option<(&mut Context2D, &mut Shared)> {
@@ -543,7 +562,7 @@ impl Shared {
             "no-repeat" => (false, false),
             _ => (true, true),
         };
-        self.image_bytes += image.estimated_bytes();
+        *self.image_bytes.get_mut() += image.estimated_bytes();
         insert_into(
             &mut self.patterns,
             &mut self.free_patterns,
@@ -564,9 +583,8 @@ impl Shared {
 
     pub fn release_pattern(&mut self, pattern: u32) {
         if let Some(record) = release_taken(&mut self.patterns, &mut self.free_patterns, pattern) {
-            self.image_bytes = self
-                .image_bytes
-                .saturating_sub(record.image.estimated_bytes());
+            let bytes = self.image_bytes.get_mut();
+            *bytes = bytes.saturating_sub(record.image.estimated_bytes());
         }
     }
 
@@ -587,17 +605,52 @@ impl Shared {
     }
 
     pub fn add_image(&mut self, image: Bitmap) -> u32 {
-        self.image_bytes += image.estimated_bytes();
-        insert_into(&mut self.images, &mut self.free_images, image)
+        *self.image_bytes.get_mut() += image.estimated_bytes();
+        let stored = StoredImage {
+            encoded: None,
+            bitmap: OnceLock::from(Some(image)),
+        };
+        insert_into(&mut self.images, &mut self.free_images, Arc::new(stored))
+    }
+
+    pub fn add_encoded_image(&mut self, bytes: &[u8]) -> Option<(u32, usize, usize)> {
+        let (width, height) = image::probe(bytes)?;
+        *self.image_bytes.get_mut() += bytes.len();
+        let stored = StoredImage {
+            encoded: Some(bytes.into()),
+            bitmap: OnceLock::new(),
+        };
+        let handle = insert_into(&mut self.images, &mut self.free_images, Arc::new(stored));
+        Some((handle, width, height))
+    }
+
+    pub fn clone_image(&mut self, handle: u32) -> Option<u32> {
+        let stored = slot(&self.images, handle)?.clone();
+        *self.image_bytes.get_mut() += stored.encoded_bytes();
+        Some(insert_into(&mut self.images, &mut self.free_images, stored))
     }
 
     pub fn image(&self, handle: u32) -> Option<Bitmap> {
-        slot(&self.images, handle).cloned()
+        let stored = slot(&self.images, handle)?;
+        stored
+            .bitmap
+            .get_or_init(|| {
+                let bitmap = image::decode(stored.encoded.as_deref()?)?;
+                self.image_bytes
+                    .fetch_add(bitmap.estimated_bytes(), Relaxed);
+                Some(bitmap)
+            })
+            .clone()
     }
 
     pub fn release_image(&mut self, handle: u32) {
         if let Some(image) = release_taken(&mut self.images, &mut self.free_images, handle) {
-            self.image_bytes = self.image_bytes.saturating_sub(image.estimated_bytes());
+            let shared = Arc::strong_count(&image) > 1;
+            let bytes = self.image_bytes.get_mut();
+            *bytes = bytes.saturating_sub(image.encoded_bytes());
+            if !shared {
+                *bytes = bytes.saturating_sub(image.decoded_bytes());
+            }
         }
     }
 
@@ -797,7 +850,6 @@ impl Context2D {
                 Pixmap::new(width, height)
             },
             float: float.then(|| vec![[0.0; 4]; pixels]),
-            floating: Vec::new(),
             blank: true,
             render: None,
             complete: None,
@@ -875,11 +927,7 @@ impl Context2D {
 
     fn float_source(&mut self, image: &Bitmap) -> ImageSource {
         let float = image.float_in(&self.profile);
-        let id = self
-            .resources
-            .register_float_image(Arc::new(float), image.pixmap.clone());
-        self.floating.push(id);
-        ImageSource::opaque_id_with_transparency_hint(id, true)
+        self.resources.register_float_image(Arc::new(float))
     }
 
     fn empty(&self) -> bool {
@@ -1107,13 +1155,16 @@ impl Context2D {
         };
     }
 
-    fn stroke_style(&self) -> Stroke {
+    fn stroke_style(&self, path: &BezPath) -> Stroke {
         let state = &self.state;
         let mut stroke = Stroke::new(state.line_width)
             .with_caps(state.cap)
             .with_join(state.join)
             .with_miter_limit(state.miter_limit);
-        if !state.dash.is_empty() && state.dash.iter().any(|segment| *segment > 0.0) {
+        let period: f64 = state.dash.iter().sum();
+        #[allow(clippy::cast_precision_loss)]
+        let pairs = (state.dash.len() / 2) as f64;
+        if period > 0.0 && path.perimeter(1.0) * pairs / period <= MAX_DASH_COUNT {
             stroke = stroke.with_dashes(state.dash_offset, state.dash.iter().copied());
         }
         stroke
@@ -1135,11 +1186,7 @@ impl Context2D {
                     Some(float) => {
                         let pixels = FloatPixmap::new(width, height, float.clone())
                             .expect("the pixel count matches the context size");
-                        let id = self
-                            .resources
-                            .register_float_image(Arc::new(pixels), Arc::new(Pixmap::new(1, 1)));
-                        self.floating.push(id);
-                        ImageSource::opaque_id_with_transparency_hint(id, true)
+                        self.resources.register_float_image(Arc::new(pixels))
                     }
                     None => ImageSource::Pixmap(Arc::new(self.bitmap.clone())),
                 };
@@ -1186,9 +1233,7 @@ impl Context2D {
             render.render_with(&mut self.bitmap, &mut self.resources, settings(complete));
         }
         render.reset();
-        for id in self.floating.drain(..) {
-            self.resources.destroy_image(id);
-        }
+        self.resources.clear_float_images();
         self.blank = false;
         if self.opaque && self.layers.is_empty() {
             self.force_opaque();
@@ -1231,6 +1276,13 @@ impl Context2D {
         if self.empty() {
             return;
         }
+        let pruned;
+        let path = if matches!(action, Action::Stroke) {
+            pruned = path::without_zero_length_segments(path);
+            &pruned
+        } else {
+            path
+        };
         let stroke = matches!(action, Action::Stroke | Action::Text(_, true));
         let paint = self.paint(stroke).clone();
         let Some((paint_type, region)) = shared.paint(
@@ -1274,7 +1326,7 @@ impl Context2D {
             transform,
             action,
             stroke: matches!(action, Action::Stroke | Action::Text(_, true))
-                .then(|| self.stroke_style()),
+                .then(|| self.stroke_style(path)),
         };
         let shadow = self.shadow_filter();
         let own_filter = self.state.filter.clone();
@@ -1332,7 +1384,7 @@ impl Context2D {
         Some(Filter::from_primitive(FilterPrimitive::DropShadowOnly {
             dx: dx as f32,
             dy: dy as f32,
-            std_deviation: (state.shadow_blur / 2.0) as f32,
+            std_deviation: blur(state.shadow_blur / 2.0, MAX_SHADOW_SIGMA),
             color: state.shadow_color.in_space(self.profile.color_space()),
             edge_mode: EdgeMode::None,
         }))
@@ -1707,11 +1759,11 @@ impl Context2D {
         if !point.x.is_finite() || !point.y.is_finite() || transform.determinant() == 0.0 {
             return false;
         }
-        let mut path = device_path.clone();
+        let mut path = path::without_zero_length_segments(device_path);
         path.apply_affine(transform.inverse());
         let outline = vello_cpu::kurbo::stroke(
             path.iter(),
-            &self.stroke_style(),
+            &self.stroke_style(&path),
             &vello_cpu::kurbo::StrokeOpts::default(),
             0.01,
         );
@@ -1963,6 +2015,15 @@ impl Context2D {
     }
 }
 
+const MAX_DASH_COUNT: f64 = 1_000_000.0;
+const MAX_SHADOW_SIGMA: f64 = 128.0;
+const MAX_FILTER_SIGMA: f64 = 532.0;
+
+#[allow(clippy::cast_possible_truncation)]
+fn blur(std_deviation: f64, max: f64) -> f32 {
+    std_deviation.clamp(0.0, max) as f32
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn filter_graph(
     ops: &[f64],
@@ -1977,10 +2038,10 @@ fn filter_graph(
     while let Some(kind) = next() {
         let mut value = || next().unwrap_or(0.0);
         let primitive = match kind as u32 {
-            1 => FilterPrimitive::GaussianBlur {
-                std_deviation: value(),
-                edge_mode: EdgeMode::None,
-            },
+            1 => FilterPrimitive::gaussian_blur(
+                blur(value().into(), MAX_FILTER_SIGMA),
+                EdgeMode::None,
+            ),
             2 => {
                 let (dx, dy, std_deviation) = (value(), value(), value());
                 let index = value() as usize;
@@ -1994,7 +2055,7 @@ fn filter_graph(
                 FilterPrimitive::DropShadow {
                     dx,
                     dy,
-                    std_deviation,
+                    std_deviation: blur(std_deviation.into(), MAX_FILTER_SIGMA),
                     color,
                     edge_mode: EdgeMode::None,
                 }
@@ -2060,9 +2121,9 @@ fn chain(first: Option<Filter>, second: Option<Filter>) -> Option<Filter> {
     let mut output = None;
     for primitive in first
         .graph
-        .primitives
+        .primitives()
         .iter()
-        .chain(&second.graph.primitives)
+        .chain(second.graph.primitives())
     {
         output = Some(graph.add(primitive.clone(), None));
     }

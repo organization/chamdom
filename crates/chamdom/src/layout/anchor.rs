@@ -1268,8 +1268,15 @@ fn lay_out_anchored(
     let mut stack = vec![index];
     while let Some(current) = stack.pop() {
         layout.boxes[current].cache.clear();
-        stack.extend(layout.boxes[current].children.iter().copied());
-        stack.extend(layout.boxes[current].hoisted.iter().copied());
+        let boxes = &layout.boxes;
+        stack.extend(
+            boxes[current]
+                .children
+                .iter()
+                .copied()
+                .filter(|&child| !boxes[child].out_of_flow),
+        );
+        stack.extend(boxes[current].hoisted.iter().copied());
     }
     let area = logical_area(&layout.boxes[owner], mode, option.area);
     let limit = logical_area(&layout.boxes[owner], mode, option.limit);

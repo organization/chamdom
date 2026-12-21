@@ -1,6 +1,11 @@
+import { Buffer } from 'node:buffer';
+import { domainToASCII } from 'node:url';
+
+import { binding } from './native';
 import type {
   BufferedFetcher,
   Cookie,
+  CookieContext,
   CookieStore,
   FetchedResource,
   FetchRequest,
@@ -283,8 +288,9 @@ export const requestCookies = (
   cookies: CookieStore | undefined,
   url: string,
   headers: Record<string, string>,
+  context?: CookieContext,
 ): void => {
-  const cookie = cookies?.get(url, true) ?? '';
+  const cookie = cookies?.get(url, true, context) ?? '';
   if (cookie !== '') {
     headers.cookie = cookie;
   }
@@ -294,10 +300,11 @@ export const storeCookies = (
   cookies: CookieStore | undefined,
   url: string,
   headers: Iterable<[string, string]>,
+  context?: CookieContext,
 ): void => {
   for (const [name, value] of headers) {
     if (name.toLowerCase() === 'set-cookie') {
-      cookies?.set(url, value, true);
+      cookies?.set(url, value, true, context);
     }
   }
 };
@@ -305,20 +312,26 @@ export const storeCookies = (
 const fetchHop: NetworkFetcher = (url, init) => fetch(url, init);
 
 export const networkFetcher =
-  (transport: NetworkFetcher | undefined, cookies: CookieStore | undefined): ResourceFetcher =>
+  (
+    transport: NetworkFetcher | undefined,
+    cookies: CookieStore | undefined,
+    cookieContext?: (url: string, method: string) => CookieContext,
+  ): ResourceFetcher =>
   async (url, _, signal, request) => {
     const store = request.credentials === 'include' ? cookies : undefined;
+    const method = request.method ?? 'GET';
+    const context = cookieContext?.(url, method);
     const headers = { ...request.headers };
-    requestCookies(store, url, headers);
+    requestCookies(store, url, headers, context);
     const response = await (transport ?? fetchHop)(url, {
-      method: request.method ?? 'GET',
+      method,
       headers,
       body: request.body as BodyInit | undefined,
       signal,
       redirect: 'manual',
     });
     const pairs = [...response.headers];
-    storeCookies(store, url, pairs);
+    storeCookies(store, url, pairs, context);
     return {
       body: response.body ?? new Uint8Array(),
       status: response.status,
@@ -360,8 +373,40 @@ export const responseHeaders = (
   );
 };
 
-const domainMatch = (host: string, domain: string): boolean =>
-  host === domain || (host.endsWith(`.${domain}`) && !/^[\d.]+$|^\[/.test(host));
+const IP_HOST = /^[\d.]+$|^\[/;
+
+const registrableDomain = (host: string): string | null =>
+  IP_HOST.test(host) ? null : binding.registrableDomain(host);
+
+const SITE_SCHEMES: Record<string, string> = { 'ws:': 'http:', 'wss:': 'https:' };
+
+export const siteOf = (url: string): string | null => {
+  const parsed = URL.parse(url);
+  return parsed === null || parsed.origin === 'null'
+    ? null
+    : `${SITE_SCHEMES[parsed.protocol] ?? parsed.protocol}//${registrableDomain(parsed.hostname) ?? parsed.hostname}`;
+};
+
+const COOKIE_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
+
+const cookieURL = (url: string): URL | null => {
+  const parsed = URL.parse(url);
+  return parsed !== null && COOKIE_SCHEMES.has(parsed.protocol) ? parsed : null;
+};
+
+const secureURL = (url: URL): boolean => {
+  const host = url.hostname.replace(/\.$/, '');
+  return (
+    url.protocol === 'https:' ||
+    url.protocol === 'wss:' ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    /^127(\.\d+){3}$/.test(host)
+  );
+};
+
+const isSubdomain = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
 
 const pathMatch = (path: string, cookiePath: string): boolean =>
   path === cookiePath || (path.startsWith(cookiePath) && (cookiePath.endsWith('/') || path[cookiePath.length] === '/'));
@@ -369,92 +414,283 @@ const pathMatch = (path: string, cookiePath: string): boolean =>
 const defaultPath = (path: string): string =>
   path.startsWith('/') && path.lastIndexOf('/') > 0 ? path.slice(0, path.lastIndexOf('/')) : '/';
 
+const hasControl = (text: string): boolean =>
+  Array.from(text).some((character) => character < ' ' || character === '\x7f');
+
+const trimCookie = (text: string): string => text.replace(/^[\t ]+|[\t ]+$/g, '');
+
+const splitPair = (segment: string, nameless: boolean): [string, string] => {
+  const equals = segment.indexOf('=');
+  if (equals !== -1) {
+    return [trimCookie(segment.slice(0, equals)), trimCookie(segment.slice(equals + 1))];
+  }
+  return nameless ? ['', trimCookie(segment)] : [trimCookie(segment), ''];
+};
+
+const parseCookie = (line: string): { name: string; value: string; attributes: Map<string, string> } | null => {
+  const [head, ...tail] = line.split(';');
+  const [name, value] = splitPair(head, true);
+  const attributes = new Map<string, string>();
+  for (const [key, argument] of tail.map((segment) => splitPair(segment, false))) {
+    if (hasControl(key) || hasControl(argument)) {
+      return null;
+    }
+    if (argument.length <= 1024) {
+      attributes.set(key.toLowerCase(), argument);
+    }
+  }
+  return hasControl(name) ||
+    hasControl(value) ||
+    name.length + value.length > 4096 ||
+    (name === '' && (value === '' || value.includes('=')))
+    ? null
+    : { name, value, attributes };
+};
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+const parseExpires = (text: string): number | null => {
+  let day: number | undefined;
+  let month: number | undefined;
+  let year: number | undefined;
+  let time: number[] | undefined;
+  for (const token of text.split(/[\t !"#$%&'()*+,\-./;<=>?@[\\\]^_`{|}~]+/)) {
+    if (token === '') {
+      continue;
+    }
+    if (!/^\d/.test(token)) {
+      const index = MONTHS.indexOf(token.slice(0, 3).toLowerCase());
+      month ??= index === -1 ? undefined : index;
+    } else if (token.includes(':')) {
+      time ??= /^(\d\d?):(\d\d?):(\d\d?)/.exec(token)?.slice(1).map(Number);
+    } else if (day === undefined && token.length <= 2) {
+      day = parseInt(token, 10);
+    } else if (year === undefined && token.length <= 5) {
+      year = parseInt(token, 10);
+    }
+  }
+  if (day === undefined || month === undefined || year === undefined || time === undefined) {
+    return null;
+  }
+  const [hour, minute, second] = time;
+  const fullYear = year >= 70 && year <= 99 ? year + 1900 : year <= 69 ? year + 2000 : year;
+  const date = new Date(Date.UTC(fullYear, month, day, hour, minute, second));
+  return hour < 24 && minute < 60 && second < 60 && date.getUTCDate() === day ? date.getTime() : null;
+};
+
+const cookieDomain = (host: string, attribute: string | undefined): [domain: string, hostOnly: boolean] | null => {
+  if (!attribute || (IP_HOST.test(host) && attribute === host)) {
+    return [host, true];
+  }
+  const bare = attribute.replace(/^\./, '');
+  const domain = /[ #%/:<>?@[\\\]^|]/.test(bare) ? '' : domainToASCII(Buffer.from(bare, 'latin1').toString());
+  if (domain === '') {
+    return null;
+  }
+  const site = registrableDomain(host);
+  if (site === null) {
+    return bare.toLowerCase() === host ? [host, true] : null;
+  }
+  return registrableDomain(domain) === site && isSubdomain(host, domain) ? [domain, false] : null;
+};
+
+const SAME_SITE = ['none', 'lax', 'strict'] as const;
+const PRIORITIES = ['low', 'medium', 'high'];
+const QUOTAS = [30, 50, 70];
+const PURGE_ROUNDS: [priority: number, protectSecure: boolean][] = [
+  [0, true],
+  [0, false],
+  [1, true],
+  [2, true],
+  [1, false],
+  [2, false],
+];
+const DAY = 86_400_000;
+
+const partitionOf = (context: CookieContext | undefined): string | undefined =>
+  context?.partitionKey && `${context.partitionKey.topLevelSite} ${context.partitionKey.crossSiteAncestor}`;
+
+const sendable = (cookie: Cookie, context: CookieContext['sameSite'], time: number): boolean =>
+  context === 'strict' ||
+  cookie.sameSite === 'none' ||
+  (context === 'lax' && cookie.sameSite !== 'strict') ||
+  (context === 'lax-unsafe' && cookie.sameSite === undefined && time - cookie.creation <= 120_000);
+
+const leastRecent = (a: Cookie, b: Cookie): number => a.access - b.access || a.creation - b.creation;
+
+const cookieSize = (cookie: Cookie): number => cookie.name.length + cookie.value.length;
+
 export const createCookieStore = (): CookieStore => {
   let cookies: Cookie[] = [];
+  let clock = 0;
+  const evict = (cookie: Cookie, time: number): void => {
+    const doomed = new Set<Cookie>();
+    const group = cookies
+      .filter((other) => other.partition === cookie.partition && other.group === cookie.group)
+      .sort(leastRecent);
+    if (cookie.partition !== undefined) {
+      let bytes = group.reduce((sum, other) => sum + cookieSize(other), 0);
+      for (const [index, other] of group.entries()) {
+        if (bytes <= 10240 && group.length - index <= 180) {
+          break;
+        }
+        doomed.add(other);
+        bytes -= cookieSize(other);
+      }
+    } else if (group.length > 180) {
+      let goal = group.length - 150;
+      for (const [priority, protectSecure] of PURGE_ROUNDS) {
+        const candidates = group.filter((other) => other.priority === priority && !doomed.has(other));
+        let deletable =
+          candidates.length - (protectSecure ? candidates.filter((other) => other.secure).length : QUOTAS[priority]);
+        for (const other of candidates) {
+          if (goal === 0 || deletable <= 0) {
+            break;
+          }
+          if (!protectSecure || !other.secure) {
+            doomed.add(other);
+            goal--;
+            deletable--;
+          }
+        }
+      }
+    }
+    const unpartitioned = cookies.filter((other) => other.partition === undefined && !doomed.has(other));
+    if (cookie.partition === undefined && unpartitioned.length > 3300) {
+      let goal = unpartitioned.length - 3000;
+      for (const secure of [false, true]) {
+        const stale = unpartitioned
+          .filter((other) => other.secure === secure)
+          .sort(leastRecent)
+          .slice(0, goal)
+          .filter((other) => other.access < time - 30 * DAY);
+        stale.forEach((other) => doomed.add(other));
+        goal -= stale.length;
+      }
+    }
+    cookies = cookies.filter((other) => !doomed.has(other));
+  };
   return {
-    get(url, http = false) {
-      const target = URL.parse(url);
+    get(url, http = false, context) {
+      const target = cookieURL(url);
       if (target === null) {
         return '';
       }
-      const host = target.hostname.toLowerCase();
-      const now = Date.now();
-      return cookies
+      const time = Date.now();
+      cookies = cookies.filter((cookie) => cookie.expires > time);
+      const host = target.hostname;
+      const secure = secureURL(target);
+      const partition = partitionOf(context);
+      const matched = cookies
         .filter(
           (cookie) =>
-            cookie.expires > now &&
-            (cookie.hostOnly ? host === cookie.domain : domainMatch(host, cookie.domain)) &&
+            (cookie.hostOnly ? host === cookie.domain : isSubdomain(host, cookie.domain)) &&
             pathMatch(target.pathname, cookie.path) &&
-            (!cookie.secure || trustworthy(target)) &&
-            (http || !cookie.httpOnly),
+            (secure || !cookie.secure) &&
+            (http || !cookie.httpOnly) &&
+            (cookie.partition === undefined || cookie.partition === partition) &&
+            sendable(cookie, context?.sameSite ?? 'strict', time),
         )
-        .sort((a, b) => b.path.length - a.path.length)
-        .map((cookie) => (cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`))
-        .join('; ');
-    },
-    set(url, header, http = false) {
-      const target = URL.parse(url);
-      if (target === null) {
-        return;
-      }
-      const [pair, ...attributes] = header.split(';');
-      const separator = pair.indexOf('=');
-      const name = separator === -1 ? '' : pair.slice(0, separator).trim();
-      const value = (separator === -1 ? pair : pair.slice(separator + 1)).trim();
-      const host = target.hostname.toLowerCase();
-      const cookie: Cookie = {
-        name,
-        value,
-        domain: host,
-        hostOnly: true,
-        path: defaultPath(target.pathname),
-        secure: false,
-        httpOnly: false,
-        expires: Infinity,
-      };
-      let maxAge: number | undefined;
-      for (const attribute of attributes) {
-        const equals = attribute.indexOf('=');
-        const key = (equals === -1 ? attribute : attribute.slice(0, equals)).trim().toLowerCase();
-        const argument = equals === -1 ? '' : attribute.slice(equals + 1).trim();
-        if (key === 'expires' && !Number.isNaN(Date.parse(argument))) {
-          cookie.expires = Date.parse(argument);
-        } else if (key === 'max-age' && /^-?\d+$/.test(argument)) {
-          maxAge = Number(argument);
-        } else if (key === 'domain' && argument.replace(/^\./, '') !== '') {
-          cookie.domain = argument.replace(/^\./, '').toLowerCase();
-          cookie.hostOnly = false;
-        } else if (key === 'path') {
-          cookie.path = argument.startsWith('/') ? argument : cookie.path;
-        } else if (key === 'secure') {
-          cookie.secure = true;
-        } else if (key === 'httponly') {
-          cookie.httpOnly = true;
+        .sort((a, b) => b.path.length - a.path.length || a.creation - b.creation);
+      for (const cookie of matched) {
+        if (time - cookie.access >= 60_000) {
+          cookie.access = time;
         }
       }
-      if (maxAge !== undefined) {
-        cookie.expires = maxAge <= 0 ? -Infinity : Date.now() + maxAge * 1000;
+      const line = matched
+        .map((cookie) => (cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`))
+        .join('; ');
+      return http ? line : Buffer.from(line, 'latin1').toString();
+    },
+    set(url, header, http = false, context) {
+      const target = cookieURL(url);
+      const parsed = target === null ? null : parseCookie(http ? header : Buffer.from(header).toString('latin1'));
+      if (target === null || parsed === null) {
+        return;
       }
-      const now = Date.now();
-      cookies = cookies.filter((existing) => existing.expires > now);
-      const index = cookies.findIndex(
-        (existing) => existing.name === name && existing.domain === cookie.domain && existing.path === cookie.path,
-      );
+      const { name, value, attributes } = parsed;
+      const host = target.hostname;
+      const secureSource = secureURL(target);
+      const resolved = cookieDomain(host, attributes.get('domain'));
+      const secure = attributes.has('secure');
+      const httpOnly = attributes.has('httponly');
+      const partitioned = attributes.has('partitioned');
+      const sameSite = SAME_SITE.find((mode) => mode === attributes.get('samesite')?.toLowerCase());
+      const prefix = /^__(secure|host|http)-/i.exec(name)?.[1].toLowerCase();
+      const domainAttribute = attributes.get('domain');
+      const hostDomain = !domainAttribute || (IP_HOST.test(host) && domainAttribute === host);
       if (
-        (name === '' && value === '') ||
-        !domainMatch(host, cookie.domain) ||
-        (!http && (cookie.httpOnly || cookies[index]?.httpOnly === true)) ||
-        (cookie.secure && !trustworthy(target))
+        resolved === null ||
+        (secure && !secureSource) ||
+        (httpOnly && !http) ||
+        ((sameSite === 'none' || partitioned || prefix !== undefined) && !secure) ||
+        (context?.sameSite === 'none' && sameSite !== 'none') ||
+        (prefix === 'host' && (attributes.get('path') !== '/' || !hostDomain)) ||
+        ((prefix === 'http' || /^__host-http-/i.test(name)) && !httpOnly) ||
+        (name === '' && /^__(secure|host|http)-/i.test(value))
       ) {
         return;
       }
-      if (cookie.expires <= now) {
-        cookies = cookies.filter((_, position) => position !== index);
-      } else if (index === -1) {
-        cookies.push(cookie);
-      } else {
-        cookies[index] = cookie;
+      const [domain, hostOnly] = resolved;
+      const pathAttribute = attributes.get('path') ?? '';
+      const path = pathAttribute.startsWith('/') ? pathAttribute : defaultPath(target.pathname);
+      const partition = partitioned ? partitionOf(context) : undefined;
+      const time = Date.now();
+      const creation = (clock = Math.max(time, clock + 0.001));
+      const maxAge = attributes.get('max-age');
+      const expiresAttribute = attributes.get('expires');
+      const expiry =
+        maxAge !== undefined && /^-?\d+$/.test(maxAge)
+          ? Number(maxAge) > 0
+            ? creation + Number(maxAge) * 1000
+            : -Infinity
+          : ((expiresAttribute ? parseExpires(expiresAttribute) : null) ?? Infinity);
+      const priority = PRIORITIES.indexOf(attributes.get('priority')?.toLowerCase() ?? '');
+      cookies = cookies.filter((cookie) => cookie.expires > time);
+      const existing = cookies.find(
+        (cookie) =>
+          cookie.name === name &&
+          cookie.domain === domain &&
+          cookie.hostOnly === hostOnly &&
+          cookie.path === path &&
+          cookie.partition === partition,
+      );
+      if (
+        (!http && existing?.httpOnly === true) ||
+        (!secureSource &&
+          cookies.some(
+            (cookie) =>
+              cookie.secure &&
+              cookie.name === name &&
+              cookie.partition === partition &&
+              (isSubdomain(cookie.domain, domain) || isSubdomain(domain, cookie.domain)) &&
+              pathMatch(path, cookie.path),
+          ))
+      ) {
+        return;
       }
+      cookies = cookies.filter((cookie) => cookie !== existing);
+      if (expiry <= time) {
+        return;
+      }
+      const cookie: Cookie = {
+        name,
+        value,
+        domain,
+        hostOnly,
+        path,
+        secure,
+        httpOnly,
+        sameSite,
+        priority: priority === -1 ? 1 : priority,
+        partition,
+        group: registrableDomain(domain) ?? domain,
+        expires: expiry === Infinity ? Infinity : Math.min(expiry, creation + 400 * DAY),
+        creation: existing?.value === value ? existing.creation : creation,
+        access: creation,
+      };
+      cookies.push(cookie);
+      evict(cookie, time);
     },
   };
 };

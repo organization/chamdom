@@ -821,7 +821,7 @@ impl TreeSink for Sink {
         attributes: Vec<ParserAttribute>,
         flags: ElementFlags,
     ) -> NodeId {
-        if self.bulk {
+        if self.bulk && self.patches.borrow().is_empty() {
             return self.create_bulk_element(
                 name,
                 attributes,

@@ -107,6 +107,7 @@ import {
   syncResources,
 } from '../loader';
 import { modulesSupported } from '../modules';
+import { cookieContext } from './fetch';
 import { closeWindow, queueTask, windowImplementations } from './window';
 import { Selection, forgetSelection, getSelection } from './selection';
 import { XPathEvaluator, XPathEvaluatorBase, XPathExpression, XPathResult } from './xpath';
@@ -198,7 +199,7 @@ import {
   parentOf,
 } from './tree';
 import { MutationObserver, MutationRecord, enableMutationLog, forgetObservedNodes } from './observers';
-import { AbstractRange, Range, StaticRange, forgetAttrBoundaries } from './range';
+import { AbstractRange, NodeRange, Range, StaticRange, forgetAttrBoundaries } from './range';
 import { NodeIterator, TreeWalker } from './traversal';
 import { runDocumentsReleased, runNodesFreed, runRealmReleased } from './release';
 import {
@@ -232,6 +233,7 @@ import {
 } from './custom-elements';
 import { applyCallable, constructObject, getProperty, isCallable } from '../schemas';
 import type { AnyConstructor, Callable } from '../types/common';
+import type { CookieContext, CookieStore } from '../types/network';
 import type { Realm } from '../types/realm';
 
 const DOMException = {
@@ -318,6 +320,7 @@ export const implementations: Record<string, Record<string, unknown>> = {
   MutationObserver,
   MutationRecord,
   AbstractRange,
+  NodeRange,
   Range,
   StaticRange,
   CustomElementRegistry,
@@ -560,15 +563,26 @@ const isCookieAverse = (document: number): boolean => {
   const { browsingContext, url } = documentState(document);
   return !browsingContext || !/^https?:/i.test(url);
 };
-hooks.getCookie = (document) =>
-  isCookieAverse(document) ? '' : (documentRealm(document)?.cookies?.get(documentState(document).url) ?? '');
+const documentCookies = (document: number): { store: CookieStore; url: string; context: CookieContext } | undefined => {
+  const R = documentRealm(document);
+  const store: CookieStore | undefined = R?.cookies;
+  const { url } = documentState(document);
+  return R === undefined || store === undefined || isCookieAverse(document)
+    ? undefined
+    : { store, url, context: cookieContext(R, url) };
+};
+hooks.getCookie = (document) => {
+  const cookies = documentCookies(document);
+  return cookies?.store.get(cookies.url, false, cookies.context) ?? '';
+};
 const isCookieControl = (character: string): boolean => {
   const code = character.charCodeAt(0);
   return code === 0x7f || (code < 0x20 && code !== 0x09);
 };
 hooks.setCookie = (document, value) => {
-  if (!isCookieAverse(document) && !Array.from(value).some(isCookieControl)) {
-    documentRealm(document)?.cookies?.set(documentState(document).url, value);
+  const cookies = documentCookies(document);
+  if (!Array.from(value).some(isCookieControl)) {
+    cookies?.store.set(cookies.url, value, false, cookies.context);
   }
 };
 hooks.allCollection = (R, self) => Document.getElementsByTagName(R, self, '*');

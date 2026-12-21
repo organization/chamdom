@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use style::Atom;
 use style::logical_geometry::WritingMode;
-use style::servo::media_features::PrefersContrast;
+use style::queries::values::PrefersContrast;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::stylesheets::container_rule::ContainerScrollState;
@@ -251,7 +251,7 @@ pub(crate) struct Versions {
     pub(crate) meta: Cell<u32>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Preferences {
     pub dark: bool,
@@ -259,6 +259,18 @@ pub struct Preferences {
     pub reduced_motion: bool,
     pub reduced_transparency: bool,
     pub reduced_data: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            contrast: PrefersContrast::NoPreference,
+            reduced_motion: false,
+            reduced_transparency: false,
+            reduced_data: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1785,10 +1797,15 @@ impl Tree {
     }
 
     fn collect_parsed_shadow_roots(&self, root: NodeId, out: &mut Vec<u32>) {
-        for node in self.inclusive_descendants(root) {
+        let mut stack = vec![self.inclusive_descendants(root)];
+        while let Some(nodes) = stack.last_mut() {
+            let Some(node) = nodes.next() else {
+                stack.pop();
+                continue;
+            };
             if let Some(shadow) = self.shadow_root(node) {
                 out.push(shadow.get());
-                self.collect_parsed_shadow_roots(shadow, out);
+                stack.push(self.inclusive_descendants(shadow));
             }
         }
     }

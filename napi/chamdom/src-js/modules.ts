@@ -223,13 +223,13 @@ const moduleType = (attributes: ImportAttributes): ModuleType | null => {
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 const essence = (contentType: string): string | null => {
-  const value = contentType.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+  const value = contentType.replace(/^[\t\n\r ]+/, '').replace(/(?<![\t\n\r ])[\t\n\r ]+$/, '');
   const slash = value.indexOf('/');
   const type = value.slice(0, Math.max(slash, 0));
   const subtype = value
     .slice(slash + 1)
     .split(';')[0]
-    .replace(/[\t\n\r ]+$/, '');
+    .replace(/(?<![\t\n\r ])[\t\n\r ]+$/, '');
   return slash > 0 && TOKEN.test(type) && TOKEN.test(subtype) ? asciiLowercase(`${type}/${subtype}`) : null;
 };
 
@@ -354,7 +354,7 @@ const createModuleScript = (
   try {
     if (type === 'javascript') {
       const record = new vm.SourceTextModule(source, {
-        context: R.context as vm.Context,
+        context: R.context,
         identifier: url,
         lineOffset,
         initializeImportMeta(meta) {
@@ -373,7 +373,7 @@ const createModuleScript = (
         function (this: vm.SyntheticModule) {
           this.setExport('default', value);
         },
-        { context: R.context as vm.Context, identifier: url },
+        { context: R.context, identifier: url },
       );
     }
   } catch (error) {

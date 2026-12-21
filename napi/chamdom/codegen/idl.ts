@@ -59,20 +59,6 @@ export const SPECS = [
   'webvtt',
 ];
 
-const streamingMethods = (positions: string[]): string =>
-  positions
-    .flatMap((position) => [
-      `[CEReactions] WritableStream stream${position}HTML(optional SetHTMLOptions options = {});`,
-      `[CEReactions] WritableStream stream${position}HTMLUnsafe(optional SetHTMLUnsafeOptions options = {});`,
-    ])
-    .join('\n');
-
-const STREAMING_METHODS = `
-partial interface Element { ${streamingMethods(['', 'Append', 'Prepend'])} };
-partial interface ShadowRoot { ${streamingMethods(['', 'Append', 'Prepend'])} };
-partial interface mixin NonDocumentTypeChildNode { ${streamingMethods(['Before', 'After', 'ReplaceWith'])} };
-`;
-
 const CANVAS_TEXT = `
 dictionary TextClusterOptions {
   CanvasTextAlign align;
@@ -303,7 +289,6 @@ export const load = (): Model => {
       };
       dictionary InstallResultEventInit : EventInit { DOMString result = ""; };
       partial interface mixin GlobalEventHandlers { attribute EventHandler oninstallresult; };
-      partial interface Element { ContainerQueryList matchContainer(CSSOMString query); };
       [Exposed=Window] interface ContainerQueryList : EventTarget {
         readonly attribute CSSOMString query;
         readonly attribute boolean matches;
@@ -317,14 +302,13 @@ export const load = (): Model => {
         undefined disconnect();
       };
       partial interface HTMLInputElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
-      partial interface HTMLInputElement { [CEReactions, Reflect] attribute boolean switch; };
       partial interface HTMLTextAreaElement { [NewObject] OpaqueRange createValueRange(unsigned long start, unsigned long end); };
       partial interface HTMLMediaElement { [SameObject, PutForwards=value] readonly attribute DOMTokenList controlsList; };
+      partial interface FontFace { attribute CSSOMString stretch; };
     `),
   );
   roots.push(...parse(CANVAS_TEXT));
   roots.push(...parse(HTML_IN_CANVAS));
-  roots.push(...parse(STREAMING_METHODS));
   for (const root of parse(readFileSync(join(folder, 'css-typed-om.idl'), 'utf8'))) {
     if (!('name' in root) || root.type === 'typedef' || root.type === 'enum' || root.type === 'dictionary') {
       continue;

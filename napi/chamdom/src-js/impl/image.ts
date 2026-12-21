@@ -14,7 +14,7 @@ import { parseURL } from './document';
 import { getAttributeValue, setAttributeValue } from './element';
 import { fire } from './events';
 import { metrics } from './geometry';
-import { asciiLowercase, idOfSelf } from './node';
+import { asciiLowercase, idOfSelf, stripAsciiWhitespace } from './node';
 import { hooks } from './hooks';
 import { delayLoad, potentialCORS } from '../loader';
 import { enableMutationLog } from './observers';
@@ -129,7 +129,7 @@ const SVG_UNITS: Record<string, number> = {
 const SVG_NUMBER = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/;
 
 const svgLength = (value: string | null): number | null => {
-  const trimmed = value?.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') ?? '';
+  const trimmed = stripAsciiWhitespace(value ?? '');
   const number = SVG_NUMBER.exec(trimmed)?.[0];
   const scale = number === undefined ? undefined : SVG_UNITS[asciiLowercase(trimmed.slice(number.length))];
   const length = scale === undefined ? Number.NaN : Number(number) * scale;
@@ -332,7 +332,7 @@ const parseSrcset = (input: string): ImageSource[] => {
     let url = input.slice(start, position);
     const descriptors: string[] = [];
     if (url.endsWith(',')) {
-      url = url.replace(/,+$/, '');
+      url = url.replace(/(?<!,),+$/, '');
     } else {
       position = tokenizeDescriptors(input, position, descriptors);
     }

@@ -6,7 +6,7 @@ use style::Atom;
 use style::context::{CascadeInputs, TreeCountingCaches};
 use style::properties::animated_properties::{AnimationValue, AnimationValueMap};
 use style::properties::{
-    ComputedValues, FirstLineReparenting, Importance, LonghandId, OwnedPropertyDeclarationId,
+    CascadeReparenting, ComputedValues, Importance, LonghandId, OwnedPropertyDeclarationId,
     PropertyDeclaration, PropertyDeclarationBlock, PropertyDeclarationId, PropertyId,
     SourcePropertyDeclaration, parse_one_declaration_into,
 };
@@ -181,21 +181,16 @@ pub(super) fn cascade(
 ) -> Arc<ComputedValues> {
     let mut rules = base.rules().clone();
     let tree = cx.stylist.rule_tree();
-    let mut important = false;
     for (origin, block) in [CascadeOrigin::Animations, CascadeOrigin::Transitions]
         .into_iter()
         .zip(blocks)
     {
-        if let Some(node) = tree.update_rule_at_level(
+        tree.replace_single_rule_at_level(
             CascadeLevel::new(origin),
             LayerOrder::root(),
             block.map(Arc::borrow_arc),
-            &rules,
-            cx.guards,
-            &mut important,
-        ) {
-            rules = node;
-        }
+            &mut rules,
+        );
     }
     let mut inputs = CascadeInputs::new_from_style(base);
     inputs.rules = Some(rules);
@@ -207,7 +202,7 @@ pub(super) fn cascade(
         cx.guards,
         parents.0,
         parents.1,
-        FirstLineReparenting::No,
+        CascadeReparenting::No,
         &PositionTryFallbacksTryTactic::default(),
         None,
         &mut RuleCacheConditions::default(),

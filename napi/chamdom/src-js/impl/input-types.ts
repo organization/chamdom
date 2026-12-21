@@ -3,7 +3,7 @@ import { binding } from '../native';
 import { wrap } from '../wrap';
 import { getAttributeValue } from './element';
 import { fire } from './events';
-import { asciiLowercase } from './node';
+import { asciiLowercase, stripAsciiWhitespace as stripWhitespace } from './node';
 import { parseFloatingPoint } from './reflect';
 import { inputValue, isHTML, setInputValue } from './forms';
 import type { NumericInput, ValueMode } from '../types/html';
@@ -62,8 +62,6 @@ export const valueMode = (type: string): ValueMode => {
 export const SELECTION_TYPES = new Set(['text', 'search', 'url', 'tel', 'password']);
 
 const stripNewlines = (value: string): string => value.replace(/[\r\n]/g, '');
-
-const stripWhitespace = (value: string): string => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 
 const DAY = 86400000;
 

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use app_units::Au;
 use html5ever::{LocalName, Namespace, local_name, ns};
-use selectors::context::{QuirksMode as SelectorQuirksMode, VisitedHandlingMode};
+use selectors::context::QuirksMode as SelectorQuirksMode;
 use selectors::matching::ElementSelectorFlags;
 use selectors::sink::Push;
 use selectors::{Element, OpaqueElement};
@@ -17,7 +17,7 @@ use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
 use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use style::logical_geometry::WritingMode;
 use style::properties::{Importance, PropertyDeclaration, PropertyDeclarationBlock};
-use style::rule_tree::{CascadeLevel, CascadeOrigin};
+use style::rule_tree::{CascadeLevel, CascadeOrigin, StyleSourceBorrow};
 use style::selector_parser::{AttrValue, Lang, PseudoElement, extended_filtering};
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock};
@@ -31,6 +31,7 @@ use style_dom::ElementState;
 
 use super::setup::selector_quirks_mode;
 use crate::cssom::push_hint;
+use crate::element::ElementRecord;
 use crate::layout::takes_size_containment;
 use crate::select::{ElementRef, STATE_KNOWN};
 use crate::tree::{Field, Flags, NodeId, NodeType, Store};
@@ -556,61 +557,22 @@ impl<'a> TElement for ElementRef<'a> {
             })
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<
-        V: Push<ApplicableDeclarationBlock>,
-    >(
-        &self,
-        _: VisitedHandlingMode,
-        hints: &mut V,
-    ) {
+    fn synthesize_presentational_hints_for_legacy_attributes<'b, V>(&self, hints: &mut V)
+    where
+        V: Push<ApplicableDeclarationBlock<'b>>,
+        Self: 'b,
+    {
         let record = self.0;
-        let mut block = PropertyDeclarationBlock::new();
-        if record.name.ns == ns!(html) {
-            if record.name.local == local_name!("font")
-                && let Some(size) = record
-                    .attribute(&ns!(), &local_name!("size"))
-                    .and_then(legacy_font_size)
-            {
-                block.push(
-                    PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
-                    Importance::Normal,
-                );
-            }
-            let dimensions = match record.name.local {
-                local_name!("img")
-                | local_name!("iframe")
-                | local_name!("embed")
-                | local_name!("object")
-                | local_name!("video") => true,
-                local_name!("input") => record
-                    .attribute(&ns!(), &local_name!("type"))
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case("image")),
-                _ => false,
-            };
-            if dimensions {
-                for name in [local_name!("width"), local_name!("height")] {
-                    if let Some(value) = record.attribute(&ns!(), &name).and_then(dimension_value) {
-                        push_hint(&mut block, &name, &value, false);
-                    }
-                }
-            }
-        } else if record.name.ns == ns!(svg) {
-            for attribute in &record.attributes {
-                if attribute.name.ns == ns!()
-                    && svg_presentation(&record.name.local, &attribute.name.local)
-                {
-                    push_hint(&mut block, &attribute.name.local, &attribute.value, true);
-                }
-            }
+        if let Some(block) = record
+            .presentational_hints
+            .get_or_init(|| presentational_hints(record))
+        {
+            hints.push(ApplicableDeclarationBlock::from_declarations(
+                StyleSourceBorrow::from_declarations(block.borrow_arc()),
+                CascadeLevel::new(CascadeOrigin::PresHints),
+                LayerOrder::root(),
+            ));
         }
-        if block.declarations().is_empty() {
-            return;
-        }
-        hints.push(ApplicableDeclarationBlock::from_declarations(
-            Arc::new(record.store().style_lock.wrap(block)),
-            CascadeLevel::new(CascadeOrigin::PresHints),
-            LayerOrder::root(),
-        ));
     }
 
     fn local_name(&self) -> &LocalName {
@@ -746,6 +708,49 @@ const SVG_PRESENTATION: &[&str] = &[
     "word-spacing",
     "writing-mode",
 ];
+
+fn presentational_hints(record: &ElementRecord) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+    let mut block = PropertyDeclarationBlock::new();
+    if record.name.ns == ns!(html) {
+        if record.name.local == local_name!("font")
+            && let Some(size) = record
+                .attribute(&ns!(), &local_name!("size"))
+                .and_then(legacy_font_size)
+        {
+            block.push(
+                PropertyDeclaration::FontSize(FontSize::from_html_size(size)),
+                Importance::Normal,
+            );
+        }
+        let dimensions = match record.name.local {
+            local_name!("img")
+            | local_name!("iframe")
+            | local_name!("embed")
+            | local_name!("object")
+            | local_name!("video") => true,
+            local_name!("input") => record
+                .attribute(&ns!(), &local_name!("type"))
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("image")),
+            _ => false,
+        };
+        if dimensions {
+            for name in [local_name!("width"), local_name!("height")] {
+                if let Some(value) = record.attribute(&ns!(), &name).and_then(dimension_value) {
+                    push_hint(&mut block, &name, &value, false);
+                }
+            }
+        }
+    } else if record.name.ns == ns!(svg) {
+        for attribute in &record.attributes {
+            if attribute.name.ns == ns!()
+                && svg_presentation(&record.name.local, &attribute.name.local)
+            {
+                push_hint(&mut block, &attribute.name.local, &attribute.value, true);
+            }
+        }
+    }
+    (!block.declarations().is_empty()).then(|| Arc::new(record.store().style_lock.wrap(block)))
+}
 
 fn svg_presentation(element: &LocalName, attribute: &LocalName) -> bool {
     let positioned = matches!(

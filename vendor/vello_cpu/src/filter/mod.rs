@@ -55,10 +55,6 @@ pub(crate) trait FilterEffect {
 /// * `pixmap` - The target pixmap containing rendering metadata
 /// * `filter_scratch` - Reusable scratch storage for intermediate buffers
 /// * `transform` - The transformation matrix to extract scale from for filter parameters
-///
-/// # Limitations
-/// Currently only supports filter graphs with a single primitive.
-/// Multi-primitive filter graphs are not yet implemented.
 pub(crate) fn filter_lowp(
     filter: &Filter,
     pixmap: &mut Pixmap,
@@ -77,7 +73,8 @@ pub(crate) fn filter_highp(
     filter_with(filter, pixmap, filter_scratch, transform, true);
 }
 
-/// Apply each primitive of the filter graph in turn, feeding the result of one into the next.
+/// Apply each primitive of the filter's linear chain in turn, feeding the result of one into the
+/// next.
 fn filter_with(
     filter: &Filter,
     pixmap: &mut Pixmap,
@@ -85,7 +82,7 @@ fn filter_with(
     transform: Affine,
     highp: bool,
 ) {
-    for primitive in &filter.graph.primitives {
+    for primitive in filter.graph.primitives() {
         match primitive {
             FilterPrimitive::ColorMatrix { matrix } => pixel::color_matrix(pixmap, matrix),
             FilterPrimitive::ComponentTransfer {
@@ -109,12 +106,9 @@ fn filter_with(
             | FilterPrimitive::DropShadowOnly { .. }
             | FilterPrimitive::Offset { .. } => {
                 let single = Filter::from_primitive(primitive.clone());
-                apply_prepared(
-                    PreparedFilter::new(&single, &transform),
-                    pixmap,
-                    filter_scratch,
-                    highp,
-                );
+                for prepared in PreparedFilter::chain(&single, &transform) {
+                    apply_prepared(prepared, pixmap, filter_scratch, highp);
+                }
             }
             _ => {}
         }

@@ -6,6 +6,7 @@ use quick_xml::reader::Reader;
 use vello_cpu::kurbo::{Affine, BezPath, Circle, Ellipse, Line, Rect, Shape};
 use vello_cpu::peniko::Fill;
 
+use super::path::{arc_tolerance, float_number, svg_path};
 use super::{Bitmap, Color, Context2D, NumberProperty, Paint, Profile, Shared, color};
 
 const MAX_SIDE: f64 = 16_384.0;
@@ -55,17 +56,12 @@ fn attributes(start: &BytesStart) -> HashMap<String, String> {
 
 fn number(value: Option<&String>) -> Option<f64> {
     let value = value?.trim();
-    value
-        .strip_suffix("px")
-        .unwrap_or(value)
-        .parse()
-        .ok()
-        .filter(|value: &f64| value.is_finite())
+    float_number(value.strip_suffix("px").unwrap_or(value))
 }
 
 pub(crate) fn numbers(text: &str) -> Vec<f64> {
     text.split(|character: char| character == ',' || character.is_whitespace())
-        .filter_map(|part| part.parse().ok())
+        .filter_map(float_number)
         .collect()
 }
 
@@ -126,12 +122,7 @@ fn paint(value: Option<&String>, inherited: Option<Color>) -> Option<Color> {
 pub(crate) fn length(value: Option<&String>, basis: f64) -> Option<f64> {
     let text = value?.trim();
     match text.strip_suffix('%') {
-        Some(percent) => percent
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|value| value.is_finite())
-            .map(|percent| percent / 100.0 * basis),
+        Some(percent) => float_number(percent.trim()).map(|percent| percent / 100.0 * basis),
         None => number(value),
     }
 }
@@ -158,9 +149,14 @@ pub(crate) fn shape(
             value("y") + value("height"),
         )
         .to_path(0.1),
-        "circle" => Circle::new((value("cx"), value("cy")), value("r")).to_path(0.1),
+        "circle" => {
+            let radius = value("r");
+            Circle::new((value("cx"), value("cy")), radius).to_path(arc_tolerance(radius))
+        }
         "ellipse" => {
-            Ellipse::new((value("cx"), value("cy")), (value("rx"), value("ry")), 0.0).to_path(0.1)
+            let radii = (value("rx"), value("ry"));
+            Ellipse::new((value("cx"), value("cy")), radii, 0.0)
+                .to_path(arc_tolerance(radii.0.abs().max(radii.1.abs())))
         }
         "line" => Line::new((value("x1"), value("y1")), (value("x2"), value("y2"))).to_path(0.1),
         "polyline" | "polygon" => {
@@ -178,7 +174,7 @@ pub(crate) fn shape(
             }
             path
         }
-        "path" => BezPath::from_svg(attributes.get("d")?).ok()?,
+        "path" => svg_path(attributes.get("d")?)?,
         _ => return None,
     };
     Some(path)
@@ -245,6 +241,45 @@ fn opacity(value: Option<&String>, inherited: f32) -> f32 {
         .map_or(inherited, |value| value.clamp(0.0, 1.0) as f32)
 }
 
+fn root_size(attributes: &HashMap<String, String>) -> (f64, f64, Option<Rect>) {
+    let view_box = attributes.get("viewBox").and_then(|text| view_box(text));
+    let (width, height) = match (
+        number(attributes.get("width")),
+        number(attributes.get("height")),
+        view_box,
+    ) {
+        (Some(width), Some(height), _) => (width, height),
+        (width, height, Some(view_box)) => (
+            width.unwrap_or(view_box.width()),
+            height.unwrap_or(view_box.height()),
+        ),
+        (width, height, None) => (width.unwrap_or(300.0), height.unwrap_or(150.0)),
+    };
+    (
+        width.clamp(0.0, MAX_SIDE),
+        height.clamp(0.0, MAX_SIDE),
+        view_box,
+    )
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn size(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut reader = Reader::from_str(std::str::from_utf8(bytes).ok()?);
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(start) | Event::Empty(start) => {
+                if start.local_name().as_ref() != "svg" {
+                    return None;
+                }
+                let (width, height, _) = root_size(&attributes(&start));
+                return Some((width.ceil() as usize, height.ceil() as usize));
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
     let text = std::str::from_utf8(bytes).ok()?;
@@ -270,26 +305,16 @@ pub fn decode(bytes: &[u8]) -> Option<Bitmap> {
             if name.as_ref() != "svg" {
                 return None;
             }
-            let view_box = attributes.get("viewBox").and_then(|text| view_box(text));
-            let (width, height) = match (
-                number(attributes.get("width")),
-                number(attributes.get("height")),
-                view_box,
-            ) {
-                (Some(width), Some(height), _) => (width, height),
-                (width, height, Some(view_box)) => (
-                    width.unwrap_or(view_box.width()),
-                    height.unwrap_or(view_box.height()),
-                ),
-                (width, height, None) => (width.unwrap_or(300.0), height.unwrap_or(150.0)),
-            };
-            let (width, height) = (width.clamp(0.0, MAX_SIDE), height.clamp(0.0, MAX_SIDE));
+            let (width, height, view_box) = root_size(&attributes);
             viewport = view_box.map_or((width, height), |view_box| {
                 (view_box.width(), view_box.height())
             });
             let transform = view_box.map_or(Affine::IDENTITY, |view_box| {
                 view_box_transform(view_box, Rect::new(0.0, 0.0, width, height))
             });
+            if !super::image::fits(width.ceil() as usize, height.ceil() as usize) {
+                return None;
+            }
             context = Some(Context2D::new(
                 width.ceil() as u32,
                 height.ceil() as u32,

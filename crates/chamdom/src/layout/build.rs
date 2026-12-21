@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{local_name, ns};
-use parley::{InlineBox, InlineBoxKind, Layout as TextLayout, StyleProperty, WhiteSpaceCollapse};
+use parley::{FloatedBox, InlineBox, Layout as TextLayout, StyleProperty, WhiteSpaceCollapse};
 use style::computed_values::position::T as Position;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
@@ -727,7 +727,11 @@ impl Builder<'_> {
                 } else if let Some(child) = self.generated_box(element, which) {
                     *content = true;
                     self.boxes[root].children.push(child);
-                    builder.push_inline_box(inline_box(child, is_out_of_flow(&style), &style));
+                    if is_out_of_flow(&style) {
+                        builder.push_floated_box(out_of_flow_box(child));
+                    } else {
+                        builder.push_inline_box(inline_box(child, &style));
+                    }
                 }
             }
             Item::Element(element) => {
@@ -739,7 +743,7 @@ impl Builder<'_> {
                 if is_out_of_flow(&style) {
                     if let Some(child) = self.element_box(element) {
                         self.boxes[root].children.push(child);
-                        builder.push_inline_box(inline_box(child, true, &style));
+                        builder.push_floated_box(out_of_flow_box(child));
                     }
                 } else if self.tree.is_html_element(element, &local_name!("br")) {
                     self.inline_roots.insert(element, root);
@@ -758,26 +762,28 @@ impl Builder<'_> {
                 } else if let Some(child) = self.element_box(element) {
                     *content = true;
                     self.boxes[root].children.push(child);
-                    builder.push_inline_box(inline_box(child, false, &style));
+                    builder.push_inline_box(inline_box(child, &style));
                 }
             }
         }
     }
 }
 
-fn inline_box(child: usize, out_of_flow: bool, style: &ComputedValues) -> InlineBox {
+fn inline_box(child: usize, style: &ComputedValues) -> InlineBox {
     InlineBox {
         id: child as u64,
-        kind: if out_of_flow {
-            InlineBoxKind::OutOfFlow
-        } else {
-            InlineBoxKind::InFlow
-        },
         index: 0,
         width: 0.0,
         height: 0.0,
         baseline: None,
         vertical_align: vertical_align(style),
+    }
+}
+
+fn out_of_flow_box(child: usize) -> FloatedBox {
+    FloatedBox {
+        id: child as u64,
+        index: 0,
     }
 }
 

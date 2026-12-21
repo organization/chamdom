@@ -262,6 +262,7 @@ pub struct ElementRecord {
     pub(crate) root: AtomicU64,
     pub(crate) dir_cache: AtomicU64,
     pub(crate) inline_style: Option<(String, Arc<Locked<PropertyDeclarationBlock>>)>,
+    pub(crate) presentational_hints: OnceLock<Option<Arc<Locked<PropertyDeclarationBlock>>>>,
 }
 
 impl ElementRecord {
@@ -291,6 +292,7 @@ impl ElementRecord {
             root: AtomicU64::new(0),
             dir_cache: AtomicU64::new(0),
             inline_style: None,
+            presentational_hints: OnceLock::new(),
         }
     }
 
@@ -305,6 +307,7 @@ impl ElementRecord {
         self.state = AtomicU64::new(0);
         self.dir_cache = AtomicU64::new(0);
         self.inline_style = None;
+        self.presentational_hints = OnceLock::new();
     }
 
     pub fn node(&self) -> NodeId {
@@ -351,6 +354,7 @@ impl ElementRecord {
         let id = self.attribute(&ns!(), &local_name!("id"));
         self.id = id.filter(|id| !id.is_empty()).map(Atom::from);
         self.classes = OnceLock::new();
+        self.presentational_hints = OnceLock::new();
     }
 
     pub(crate) fn refresh_selector_for(&mut self, namespace: &Namespace, local: &LocalName) {
@@ -362,6 +366,8 @@ impl ElementRecord {
             self.id = id.filter(|id| !id.is_empty()).map(Atom::from);
         } else if *local == local_name!("class") {
             self.classes = OnceLock::new();
+        } else {
+            self.presentational_hints = OnceLock::new();
         }
     }
 }
