@@ -76,6 +76,7 @@ export interface PinnedDoc {
   strongCreated: number;
   strongLive: number;
   liveAtSweep: number;
+  memoryAtSweep: number;
 }
 
 export interface RealmHeld {

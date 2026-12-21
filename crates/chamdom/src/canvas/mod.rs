@@ -7,7 +7,7 @@ pub mod text;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use style::color::ColorSpace;
 use vello_cpu::color::{AlphaColor, DynamicColor};
@@ -386,6 +386,7 @@ pub struct Context2D {
     blank: bool,
     render: Option<RenderContext>,
     complete: Option<bool>,
+    pinned_bytes: usize,
     resources: Resources,
     state: State,
     stack: Vec<State>,
@@ -417,20 +418,23 @@ pub struct Shared {
 }
 
 struct StoredImage {
-    encoded: Option<Box<[u8]>>,
+    encoded: Mutex<Option<Box<[u8]>>>,
     bitmap: OnceLock<Option<Bitmap>>,
 }
 
 impl StoredImage {
-    fn encoded_bytes(&self) -> usize {
-        self.encoded.as_ref().map_or(0, |bytes| bytes.len())
+    fn encoded(&self) -> std::sync::MutexGuard<'_, Option<Box<[u8]>>> {
+        self.encoded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn decoded_bytes(&self) -> usize {
-        self.bitmap
+    fn bytes(&self) -> usize {
+        let encoded = self.encoded().as_ref().map_or(0, |bytes| bytes.len());
+        let decoded = self
+            .bitmap
             .get()
             .and_then(Option::as_ref)
-            .map_or(0, Bitmap::estimated_bytes)
+            .map_or(0, Bitmap::estimated_bytes);
+        encoded + decoded
     }
 }
 
@@ -607,7 +611,7 @@ impl Shared {
     pub fn add_image(&mut self, image: Bitmap) -> u32 {
         *self.image_bytes.get_mut() += image.estimated_bytes();
         let stored = StoredImage {
-            encoded: None,
+            encoded: Mutex::new(None),
             bitmap: OnceLock::from(Some(image)),
         };
         insert_into(&mut self.images, &mut self.free_images, Arc::new(stored))
@@ -617,7 +621,7 @@ impl Shared {
         let (width, height) = image::probe(bytes)?;
         *self.image_bytes.get_mut() += bytes.len();
         let stored = StoredImage {
-            encoded: Some(bytes.into()),
+            encoded: Mutex::new(Some(bytes.into())),
             bitmap: OnceLock::new(),
         };
         let handle = insert_into(&mut self.images, &mut self.free_images, Arc::new(stored));
@@ -626,7 +630,6 @@ impl Shared {
 
     pub fn clone_image(&mut self, handle: u32) -> Option<u32> {
         let stored = slot(&self.images, handle)?.clone();
-        *self.image_bytes.get_mut() += stored.encoded_bytes();
         Some(insert_into(&mut self.images, &mut self.free_images, stored))
     }
 
@@ -635,7 +638,9 @@ impl Shared {
         stored
             .bitmap
             .get_or_init(|| {
-                let bitmap = image::decode(stored.encoded.as_deref()?)?;
+                let encoded = stored.encoded().take()?;
+                self.image_bytes.fetch_sub(encoded.len(), Relaxed);
+                let bitmap = image::decode(&encoded)?;
                 self.image_bytes
                     .fetch_add(bitmap.estimated_bytes(), Relaxed);
                 Some(bitmap)
@@ -644,13 +649,11 @@ impl Shared {
     }
 
     pub fn release_image(&mut self, handle: u32) {
-        if let Some(image) = release_taken(&mut self.images, &mut self.free_images, handle) {
-            let shared = Arc::strong_count(&image) > 1;
+        if let Some(image) = release_taken(&mut self.images, &mut self.free_images, handle)
+            && Arc::strong_count(&image) == 1
+        {
             let bytes = self.image_bytes.get_mut();
-            *bytes = bytes.saturating_sub(image.encoded_bytes());
-            if !shared {
-                *bytes = bytes.saturating_sub(image.decoded_bytes());
-            }
+            *bytes = bytes.saturating_sub(image.bytes());
         }
     }
 
@@ -853,6 +856,7 @@ impl Context2D {
             blank: true,
             render: None,
             complete: None,
+            pinned_bytes: 0,
             resources: Resources::new(),
             state: State::default(),
             stack: Vec::new(),
@@ -927,6 +931,7 @@ impl Context2D {
 
     fn float_source(&mut self, image: &Bitmap) -> ImageSource {
         let float = image.float_in(&self.profile);
+        self.pinned_bytes += usize::from(float.width()) * usize::from(float.height()) * 16;
         self.resources.register_float_image(Arc::new(float))
     }
 
@@ -1215,6 +1220,7 @@ impl Context2D {
     }
 
     pub fn flush(&mut self) {
+        self.pinned_bytes = 0;
         let Some(complete) = self.complete.take() else {
             return;
         };
@@ -1311,6 +1317,13 @@ impl Context2D {
         } else {
             transform.inverse() * source
         };
+        if let PaintType::Image(Image {
+            image: ImageSource::Pixmap(pixmap),
+            ..
+        }) = &paint_type
+        {
+            self.pinned_bytes += usize::from(pixmap.width()) * usize::from(pixmap.height()) * 4;
+        }
         let composite = self.state.composite;
         let alpha = self.state.alpha;
         let clip = self.state.clip.clone();
@@ -1369,6 +1382,9 @@ impl Context2D {
         });
         if layered {
             render.pop_layer();
+        }
+        if self.pinned_bytes > MAX_PINNED_IMAGE_BYTES && self.layers.is_empty() {
+            self.flush();
         }
     }
 
@@ -2016,6 +2032,7 @@ impl Context2D {
 }
 
 const MAX_DASH_COUNT: f64 = 1_000_000.0;
+const MAX_PINNED_IMAGE_BYTES: usize = 100 * 1024 * 1024;
 const MAX_SHADOW_SIGMA: f64 = 128.0;
 const MAX_FILTER_SIGMA: f64 = 532.0;
 

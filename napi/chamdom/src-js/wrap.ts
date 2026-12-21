@@ -9,6 +9,7 @@ import {
   binding,
   localNameOf,
   namespaceOf,
+  nativeMemoryKib,
   read,
   write,
 } from './native';
@@ -17,7 +18,8 @@ import { Platform, create1, createPlain1 } from './platform';
 import type { Detached, Group, Held, PinnedDoc, RealmHeld } from './types/common';
 import type { Realm } from './types/realm';
 
-const MAX_FAST_SPAN = 262_144;
+const MAX_FAST_SPAN = 1 << 22;
+const SWEEP_MEMORY_KIB = 32_768;
 
 const makeHoleyArray = (): (object | undefined)[] => {
   const table: (object | undefined)[] = [undefined];
@@ -330,6 +332,7 @@ const ensurePinnedDoc = (R: Realm, document: number): PinnedDoc => {
       strongCreated: 0,
       strongLive: 0,
       liveAtSweep: 0,
+      memoryAtSweep: nativeMemoryKib(),
     };
     map.set(document, doc);
   }
@@ -523,6 +526,7 @@ const placeDetached = (id: number, object: object, root: number): void => {
 
 const sweep = (doc: PinnedDoc): void => {
   doc.strongCreated = 0;
+  doc.memoryAtSweep = nativeMemoryKib();
   const roots = new Map<number, number>();
   const rootOf = (id: number): number => {
     const first = upward(id);
@@ -739,7 +743,14 @@ export const registerWrapper = (id: number, object: object, document = ownerDocu
       if (setDocWrapper(doc, id, object)) {
         doc.strongLive++;
       }
-      if (++doc.strongCreated > Math.max(32_768, doc.liveAtSweep * 2)) {
+      const memory = nativeMemoryKib();
+      if (memory < doc.memoryAtSweep) {
+        doc.memoryAtSweep = memory;
+      }
+      if (
+        ++doc.strongCreated > Math.max(32_768, doc.liveAtSweep * 2) ||
+        memory - doc.memoryAtSweep > SWEEP_MEMORY_KIB
+      ) {
         sweep(doc);
       }
       return;

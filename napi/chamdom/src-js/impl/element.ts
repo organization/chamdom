@@ -134,15 +134,18 @@ let matchEntries = 0;
 const PSEUDO_CLASS = 1;
 const EMPTY = 2;
 const selectorTraits = new Map<string, number>();
+let selectorTraitsLength = 0;
 
 const traitsOf = (selectors: string): number => {
   let traits = selectorTraits.get(selectors);
   if (traits === undefined) {
     traits = (selectors.includes(':') ? PSEUDO_CLASS : 0) | (selectors.includes('empty') ? EMPTY : 0);
-    if (selectorTraits.size >= 10_000) {
+    if (selectorTraits.size >= 10_000 || selectorTraitsLength > 1 << 20) {
       selectorTraits.clear();
+      selectorTraitsLength = 0;
     }
     selectorTraits.set(selectors, traits);
+    selectorTraitsLength += selectors.length;
   }
   return traits;
 };

@@ -100,6 +100,7 @@ const HeaderField = {
   MUTATION_LOG_LEN: 7,
   DATA_VERSION: 8,
   SHADOW_ROOT_COUNT: 9,
+  MEMORY_KIB: 10,
 } as const;
 
 const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
@@ -151,7 +152,9 @@ export const dataVersion = (): number => header[HeaderField.DATA_VERSION];
 
 export const shadowRootCount = (): number => header[HeaderField.SHADOW_ROOT_COUNT];
 
-const INLINE_LOG_OFFSET = 10;
+export const nativeMemoryKib = (): number => header[HeaderField.MEMORY_KIB];
+
+const INLINE_LOG_OFFSET = 11;
 export const INLINE_LOG_CAP = 64;
 
 export const drainInlineMutationLog = (target: Uint32Array): number => {

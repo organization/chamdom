@@ -173,10 +173,11 @@ pub enum Header {
     MutationLogLen,
     DataVersion,
     ShadowRootCount,
+    MemoryKib,
 }
 
 impl Header {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
 }
 
 pub const INLINE_LOG_OFFSET: usize = Header::COUNT;
@@ -1657,6 +1658,12 @@ impl Tree {
             + self.sheets.len() * 4_096
             + self.parsers.len() * 8_192
             + self.canvases.estimated_memory_bytes()
+    }
+
+    pub fn note_memory(&self) {
+        let kib = self.estimated_memory_bytes() / 1024;
+        self.header[Header::MemoryKib as usize]
+            .store(u32::try_from(kib).unwrap_or(u32::MAX), Relaxed);
     }
 
     pub(crate) fn is_live_document(&self, node: NodeId) -> bool {

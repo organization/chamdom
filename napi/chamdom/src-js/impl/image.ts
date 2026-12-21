@@ -170,6 +170,7 @@ export const svgNatural = (bytes: Uint8Array): Natural | null => {
 };
 
 const MAX_AVAILABLE_IMAGES = 64;
+const MAX_AVAILABLE_IMAGE_BYTES = 64 * 1024 * 1024;
 
 const availableImages = new Map<number, Map<string, AvailableImage>>();
 
@@ -202,10 +203,17 @@ const remember = (document: number, key: string, image: AvailableImage): void =>
   forgetAvailable(available.get(key));
   available.delete(key);
   available.set(key, image);
-  if (available.size > MAX_AVAILABLE_IMAGES) {
-    const oldest = available.keys().next().value!;
-    forgetAvailable(available.get(oldest));
+  let bytes = 0;
+  for (const entry of available.values()) {
+    bytes += entry.width * entry.height * 4;
+  }
+  for (const [oldest, entry] of available) {
+    if (available.size <= MAX_AVAILABLE_IMAGES && bytes <= MAX_AVAILABLE_IMAGE_BYTES) {
+      break;
+    }
+    forgetAvailable(entry);
     available.delete(oldest);
+    bytes -= entry.width * entry.height * 4;
   }
 };
 

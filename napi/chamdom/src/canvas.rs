@@ -685,9 +685,10 @@ pub fn image_clone(env: &Env, image: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn image_size(image: u32) -> Vec<u32> {
+pub fn image_size(env: &Env, image: u32) -> Vec<u32> {
     with(|tree| {
-        tree.canvases
+        let size = tree
+            .canvases
             .shared
             .image(image)
             .map_or_else(Vec::new, |image| {
@@ -695,7 +696,9 @@ pub fn image_size(image: u32) -> Vec<u32> {
                     u32::from(image.pixmap.width()),
                     u32::from(image.pixmap.height()),
                 ]
-            })
+            });
+        sync_external_memory(*env, tree);
+        size
     })
 }
 
@@ -708,7 +711,7 @@ pub fn image_release(env: &Env, image: u32) {
 }
 
 #[napi(catch_unwind)]
-pub fn canvas_draw_image(handle: u32, image: u32, values: Float64Array) {
+pub fn canvas_draw_image(env: &Env, handle: u32, image: u32, values: Float64Array) {
     if values.len() < 8 {
         return;
     }
@@ -728,6 +731,7 @@ pub fn canvas_draw_image(handle: u32, image: u32, values: Float64Array) {
         let Some(image) = tree.canvases.shared.image(image) else {
             return;
         };
+        sync_external_memory(*env, tree);
         if let Some((context, _)) = tree.canvases.context(handle) {
             context.draw_image(&image, source, destination);
         }
@@ -980,12 +984,13 @@ pub fn drawable_set_frame(element: u32, document: u32, clean: bool) {
 }
 
 #[napi(catch_unwind)]
-pub fn drawable_set_css_image(document: u32, url: String, image: u32, clean: bool) {
+pub fn drawable_set_css_image(env: &Env, document: u32, url: String, image: u32, clean: bool) {
     let Some(document) = NodeId::new(document) else {
         return;
     };
     with(|tree| {
         let bitmap = tree.canvases.shared.image(image);
+        sync_external_memory(*env, tree);
         tree.set_css_image(document, url, bitmap.map(|bitmap| (bitmap, clean)));
     });
 }

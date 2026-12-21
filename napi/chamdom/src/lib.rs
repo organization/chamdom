@@ -32,6 +32,7 @@ thread_local! {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn sync_external_memory(env: Env, tree: &Tree) {
     const THRESHOLD: i64 = 4096;
+    tree.note_memory();
     let current = i64::try_from(tree.estimated_memory_bytes()).unwrap_or(i64::MAX);
     let reported = REPORTED_EXTERNAL_BYTES.get();
     let delta = current - reported;
@@ -43,7 +44,9 @@ pub(crate) fn sync_external_memory(env: Env, tree: &Tree) {
 }
 
 #[cfg(target_family = "wasm")]
-pub(crate) fn sync_external_memory(_: Env, _: &Tree) {}
+pub(crate) fn sync_external_memory(_: Env, tree: &Tree) {
+    tree.note_memory();
+}
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn reset_external_memory() {
