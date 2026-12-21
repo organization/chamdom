@@ -2,6 +2,19 @@
   "name": "vitest-environment-chamdom",
   "version": "0.1.5",
   "description": "Vitest environment backed by chamdom",
+  "keywords": [
+    "chamdom",
+    "dom",
+    "fast",
+    "happy-dom-alternative",
+    "html",
+    "jsdom-alternative",
+    "rust",
+    "test-environment",
+    "testing",
+    "vitest",
+    "vitest-environment"
+  ],
   "homepage": "https://github.com/organization/chamdom#readme",
   "bugs": {
     "url": "https://github.com/organization/chamdom/issues"

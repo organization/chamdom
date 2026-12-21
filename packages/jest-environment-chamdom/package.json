@@ -2,6 +2,18 @@
   "name": "jest-environment-chamdom",
   "version": "0.1.5",
   "description": "Jest environment backed by chamdom",
+  "keywords": [
+    "chamdom",
+    "dom",
+    "fast",
+    "html",
+    "jest",
+    "jest-environment",
+    "jsdom-alternative",
+    "rust",
+    "test-environment",
+    "testing"
+  ],
   "homepage": "https://github.com/organization/chamdom#readme",
   "bugs": {
     "url": "https://github.com/organization/chamdom/issues"
