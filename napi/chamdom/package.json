@@ -1,6 +1,6 @@
 {
   "name": "chamdom",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "A fast DOM implementation for Node.js and Bun, written in Rust",
   "keywords": [
     "canvas",

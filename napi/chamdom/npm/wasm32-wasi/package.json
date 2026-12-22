@@ -1,6 +1,6 @@
 {
   "name": "@chamdom/binding-wasm32-wasi",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publishConfig": {
     "access": "public"
   },
