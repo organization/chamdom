@@ -958,10 +958,11 @@ pub fn element_by_id(root: u32, #[napi(ts_arg_type = "string")] id: StackStr) ->
 pub fn elements_by_tag_name(
     root: u32,
     #[napi(ts_arg_type = "string")] qualified_name: StackStr,
+    html_doc: bool,
 ) -> Uint32Array {
     with(|tree| {
         Uint32Array::new(
-            tree.elements_by_tag_name(node(root), &qualified_name)
+            tree.elements_by_tag_name(node(root), &qualified_name, html_doc)
                 .into_iter()
                 .map(NodeId::get)
                 .collect(),

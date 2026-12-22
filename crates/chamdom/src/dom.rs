@@ -1771,7 +1771,12 @@ impl Tree {
         copy
     }
 
-    pub fn elements_by_tag_name(&self, root: NodeId, qualified_name: &str) -> Vec<NodeId> {
+    pub fn elements_by_tag_name(
+        &self,
+        root: NodeId,
+        qualified_name: &str,
+        html_doc: bool,
+    ) -> Vec<NodeId> {
         let mut out = Vec::new();
         if qualified_name == "*" {
             for node in self.descendants(root) {
@@ -1781,12 +1786,6 @@ impl Tree {
             }
             return out;
         }
-        let doc = if self.node_type(root) == NodeType::Document {
-            root
-        } else {
-            self.owner_document(root)
-        };
-        let html_doc = !self.is_xml_document(doc);
         let lowered = crate::simd::ascii_lowercase_cow(qualified_name);
         let has_colon = qualified_name.contains(':');
         let local_target = (!has_colon).then(|| LocalName::from(qualified_name));

@@ -684,10 +684,12 @@ export const NamedNodeMap = {
 
 const documentOf = (id: number): number => (kindOf(id) === NodeType.DOCUMENT ? id : ownerDocumentOf(id));
 
-const tagNameCollection = (R: Realm, root: number, qualifiedName: string): object =>
-  createCollection(R, root, () => true, {
-    source: () => Array.from(binding.elementsByTagName(root, qualifiedName)),
+const tagNameCollection = (R: Realm, root: number, qualifiedName: string): object => {
+  const htmlDocument = !isXMLDocument(documentOf(root));
+  return createCollection(R, root, () => true, {
+    source: () => Array.from(binding.elementsByTagName(root, qualifiedName, htmlDocument)),
   });
+};
 
 const tagNameNSCollection = (R: Realm, root: number, namespace: string | null, localName: string): object => {
   const ns = namespace === '' ? null : namespace;
