@@ -1,6 +1,6 @@
 {
   "name": "@chamdom/binding-win32-x64-msvc",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publishConfig": {
     "access": "public"
   },
