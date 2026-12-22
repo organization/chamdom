@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException, typeError } from '../errors';
-import { NodeField, NodeFlag, NodeType, elementLocalName, isHTMLElement, read, treeVersion } from '../native';
+import { NodeField, NodeFlag, NodeType, elementLocalName, isHTMLElement, read, treeVersion, write } from '../native';
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
 import { Platform, create, create1, hasIsolatedRealms, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap';
@@ -47,6 +47,72 @@ const EMPTY_PATH: PathEntry[] = [];
 const pooledPath: PathEntry[] = [];
 const pooledEntries: PathEntry[] = [];
 let dispatchDepth = 0;
+let listenerVersion = 0;
+
+interface CachedPathSlot {
+  invocationTarget: object;
+  invocationId: number;
+  targetImpl: EventTargetImpl | null;
+}
+
+let cachedPathRealm: Realm | undefined;
+let cachedPathTargetId = 0;
+let cachedPathTreeVersion = -1;
+let cachedPathListenerVersion = -1;
+let cachedPathAnyCapture = false;
+let cachedPathLen = 0;
+const cachedPathSlots: CachedPathSlot[] = [];
+let pathCacheClearScheduled = false;
+
+const clearPathCache = (): void => {
+  cachedPathRealm = undefined;
+  cachedPathTargetId = 0;
+  cachedPathTreeVersion = -1;
+  cachedPathListenerVersion = -1;
+  cachedPathAnyCapture = false;
+  for (let i = 0; i < cachedPathLen; i++) {
+    const slot = cachedPathSlots[i];
+    if (slot !== undefined) {
+      slot.invocationTarget = EMPTY_TARGET;
+      slot.invocationId = 0;
+      slot.targetImpl = null;
+    }
+  }
+  cachedPathLen = 0;
+  pathCacheClearScheduled = false;
+};
+
+const syncNodeListenerFlags = (target: EventTargetImpl): void => {
+  listenerVersion++;
+  if (!NodeImpl.isNode(target)) {
+    return;
+  }
+  const id = NodeImpl.id(target);
+  if (id === 0) {
+    return;
+  }
+  const hasCapture = EventTargetImpl.captureCount(target) > 0;
+  let hasAny = hasCapture;
+  if (!hasAny) {
+    const map = EventTargetImpl.peekListeners(target);
+    if (map !== undefined) {
+      for (const list of map.values()) {
+        if (list.length > 0) {
+          hasAny = true;
+          break;
+        }
+      }
+    }
+  }
+  const kind = read(id, NodeField.KIND);
+  const next =
+    (kind & ~(NodeFlag.HAS_LISTENERS | NodeFlag.HAS_CAPTURE)) |
+    (hasAny ? NodeFlag.HAS_LISTENERS : 0) |
+    (hasCapture ? NodeFlag.HAS_CAPTURE : 0);
+  if (next !== kind) {
+    write(id, NodeField.KIND, next);
+  }
+};
 
 const entryTarget = (entry: PathEntry): object =>
   entry.invocationId !== 0 ? wrap(entry.invocationId)! : entry.invocationTarget;
@@ -225,6 +291,17 @@ export const addEventListener = (
   if (flags.capture) {
     EventTargetImpl.adjustCapture(target, 1);
   }
+  listenerVersion++;
+  if (NodeImpl.isNode(target)) {
+    const id = NodeImpl.id(target);
+    if (id !== 0) {
+      const flag = flags.capture ? NodeFlag.HAS_LISTENERS | NodeFlag.HAS_CAPTURE : NodeFlag.HAS_LISTENERS;
+      const kind = read(id, NodeField.KIND);
+      if ((kind & flag) !== flag) {
+        write(id, NodeField.KIND, kind | flag);
+      }
+    }
+  }
   if (signal !== null) {
     const algorithm = (): void => removeListener(target, listener);
     listenerAborts.set(listener, [signal, algorithm]);
@@ -260,6 +337,7 @@ export const removeListener = (target: EventTargetImpl, listener: Listener): voi
       list.splice(index, 1);
     }
   }
+  syncNodeListenerFlags(target);
   if (listener.type === 'abort' && Platform.iface(target) === IFACE.AbortSignal) {
     holdDependent(target as AbortSignalImpl);
   }
@@ -431,34 +509,105 @@ export const dispatch = (
         dispatchDepth++;
         try {
           const lazyWrap = !state.realm.runScripts;
-          let anyCapture = EventTargetImpl.captureCount(targetImpl) > 0;
+          const startTree = treeVersion();
+          const startListeners = listenerVersion;
+          let anyCapture = false;
           let pathLen = 0;
-          pushPooledEntry(fastPath, pathLen++, usePool, target, 0, targetImpl, target, target);
-          let currentId = id;
-          for (
-            let nextId = read(currentId, NodeField.PARENT);
-            nextId !== 0;
-            nextId = read(currentId, NodeField.PARENT)
+          if (
+            usePool &&
+            lazyWrap &&
+            state.type !== 'load' &&
+            cachedPathRealm === R &&
+            cachedPathTargetId === id &&
+            cachedPathTreeVersion === startTree &&
+            cachedPathListenerVersion === startListeners
           ) {
-            if (lazyWrap && (read(nextId, NodeField.KIND) & NodeFlag.WRAPPED) === 0) {
-              pushPooledEntry(fastPath, pathLen++, usePool, EMPTY_TARGET, nextId, null, null, target);
-            } else {
-              const wrapped = wrap(nextId)!;
-              const impl = Platform.unwrap(wrapped) as EventTargetImpl | null;
-              if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
-                anyCapture = true;
-              }
-              pushPooledEntry(fastPath, pathLen++, usePool, wrapped, 0, impl, null, target);
+            anyCapture = cachedPathAnyCapture;
+            pathLen = cachedPathLen;
+            for (let i = 0; i < pathLen; i++) {
+              const slot = cachedPathSlots[i];
+              pushPooledEntry(
+                fastPath,
+                i,
+                true,
+                slot.invocationTarget,
+                slot.invocationId,
+                slot.targetImpl,
+                i === 0 ? target : null,
+                target,
+              );
             }
-            currentId = nextId;
-          }
-          if ((read(currentId, NodeField.KIND) & 0xf) === NodeType.DOCUMENT && state.type !== 'load') {
-            const realm = realmOfNode(currentId);
-            if (realm.document === currentId && realm.window !== undefined) {
-              if (EventTargetImpl.captureCount(realm.window) > 0) {
-                anyCapture = true;
+          } else {
+            anyCapture = EventTargetImpl.captureCount(targetImpl) > 0;
+            pushPooledEntry(fastPath, pathLen++, usePool, target, 0, targetImpl, target, target);
+            let currentId = id;
+            for (
+              let nextId = read(currentId, NodeField.PARENT);
+              nextId !== 0;
+              nextId = read(currentId, NodeField.PARENT)
+            ) {
+              const nextKind = read(nextId, NodeField.KIND);
+              if (
+                lazyWrap &&
+                ((nextKind & NodeFlag.WRAPPED) === 0 ||
+                  (nextKind & (NodeFlag.HAS_LISTENERS | NodeFlag.HAS_CAPTURE)) === 0)
+              ) {
+                pushPooledEntry(fastPath, pathLen++, usePool, EMPTY_TARGET, nextId, null, null, target);
+              } else {
+                const wrapped = wrap(nextId)!;
+                const impl = Platform.unwrap(wrapped) as EventTargetImpl | null;
+                if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
+                  anyCapture = true;
+                }
+                pushPooledEntry(fastPath, pathLen++, usePool, wrapped, 0, impl, null, target);
               }
-              pushPooledEntry(fastPath, pathLen++, usePool, windowObject(realm.window), 0, realm.window, null, target);
+              currentId = nextId;
+            }
+            if ((read(currentId, NodeField.KIND) & 0xf) === NodeType.DOCUMENT && state.type !== 'load') {
+              const realm = realmOfNode(currentId);
+              if (realm.document === currentId && realm.window !== undefined) {
+                if (EventTargetImpl.captureCount(realm.window) > 0) {
+                  anyCapture = true;
+                }
+                pushPooledEntry(
+                  fastPath,
+                  pathLen++,
+                  usePool,
+                  windowObject(realm.window),
+                  0,
+                  realm.window,
+                  null,
+                  target,
+                );
+              }
+            }
+            if (usePool && lazyWrap && state.type !== 'load') {
+              cachedPathRealm = R;
+              cachedPathTargetId = id;
+              cachedPathTreeVersion = startTree;
+              cachedPathListenerVersion = startListeners;
+              cachedPathAnyCapture = anyCapture;
+              cachedPathLen = pathLen;
+              for (let i = 0; i < pathLen; i++) {
+                const entry = fastPath[i];
+                let slot = cachedPathSlots[i];
+                if (slot === undefined) {
+                  slot = {
+                    invocationTarget: entry.invocationTarget,
+                    invocationId: entry.invocationId,
+                    targetImpl: entry.targetImpl ?? null,
+                  };
+                  cachedPathSlots[i] = slot;
+                } else {
+                  slot.invocationTarget = entry.invocationTarget;
+                  slot.invocationId = entry.invocationId;
+                  slot.targetImpl = entry.targetImpl ?? null;
+                }
+              }
+              if (!pathCacheClearScheduled) {
+                pathCacheClearScheduled = true;
+                queueMicrotask(clearPathCache);
+              }
             }
           }
           const bubbles = state.init.bubbles === true;
@@ -483,58 +632,59 @@ export const dispatch = (
             }
           }
           if (fastRealm && lazyWrap && windowState !== undefined) {
-            const startTree = treeVersion();
             const eventObject = proxyOf(event);
             const type = state.type;
             const trusted = state.trusted;
             const limit = bubbles ? pathLen : 1;
             state.target = target;
             state.relatedTarget = null;
-            for (let i = 0; i < limit; i++) {
-              const entry = fastPath[i];
-              state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.BUBBLING_PHASE;
-              if ((state.flags & EventFlag.STOP) !== 0) {
-                continue;
-              }
-              const impl = entry.targetImpl;
-              if (impl === undefined || impl === null) {
-                continue;
-              }
-              const list = EventTargetImpl.peekListeners(impl)?.get(type);
-              if (list === undefined || list.length === 0) {
-                if (trusted && LEGACY_TYPES[type] !== undefined) {
-                  state.currentTarget = entryTarget(entry);
-                  invoke(state, event, i, 'bubbling', activeDoc);
+            const prevEvent = windowState.currentEvent;
+            windowState.currentEvent = eventObject;
+            incumbents.push(R);
+            try {
+              for (let i = 0; i < limit; i++) {
+                const entry = fastPath[i];
+                state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.BUBBLING_PHASE;
+                if ((state.flags & EventFlag.STOP) !== 0) {
+                  continue;
                 }
-                continue;
-              }
-              state.currentTarget = entry.invocationTarget;
-              if (list.length === 1) {
-                const listener = list[0];
-                if (
-                  !listener.removed &&
-                  !listener.capture &&
-                  !listener.once &&
-                  !listener.passive &&
-                  !windowState.closed &&
-                  treeVersion() === startTree &&
-                  typeof listener.callback === 'function'
-                ) {
-                  const prevEvent = windowState.currentEvent;
-                  windowState.currentEvent = eventObject;
-                  incumbents.push(R);
-                  try {
-                    callWith1(listener.callback as Callable, entry.invocationTarget, eventObject);
-                  } catch (error) {
-                    reportException(R, error);
-                  } finally {
-                    incumbents.pop();
-                    windowState.currentEvent = prevEvent;
+                const impl = entry.targetImpl;
+                if (impl === undefined || impl === null) {
+                  continue;
+                }
+                const list = EventTargetImpl.peekListeners(impl)?.get(type);
+                if (list === undefined || list.length === 0) {
+                  if (trusted && LEGACY_TYPES[type] !== undefined) {
+                    state.currentTarget = entryTarget(entry);
+                    invoke(state, event, i, 'bubbling', activeDoc);
                   }
                   continue;
                 }
+                state.currentTarget = entry.invocationTarget;
+                if (list.length === 1) {
+                  const listener = list[0];
+                  if (
+                    !listener.removed &&
+                    !listener.capture &&
+                    !listener.once &&
+                    !listener.passive &&
+                    !windowState.closed &&
+                    treeVersion() === startTree &&
+                    typeof listener.callback === 'function'
+                  ) {
+                    try {
+                      callWith1(listener.callback as Callable, entry.invocationTarget, eventObject);
+                    } catch (error) {
+                      reportException(R, error);
+                    }
+                    continue;
+                  }
+                }
+                invoke(state, event, i, 'bubbling', activeDoc);
               }
-              invoke(state, event, i, 'bubbling', activeDoc);
+            } finally {
+              incumbents.pop();
+              windowState.currentEvent = prevEvent;
             }
           } else {
             for (let i = 0; i < pathLen; i++) {

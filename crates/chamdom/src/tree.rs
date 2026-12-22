@@ -1,6 +1,7 @@
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 use std::iter;
 use std::num::NonZeroU32;
 use std::ptr::NonNull;
@@ -159,6 +160,7 @@ impl Flags {
     pub const NULL_REGISTRY: u32 = 1 << 14;
     pub const INHERIT_REGISTRY: u32 = 1 << 15;
     pub const WATCHED_OPEN: u32 = 1 << 16;
+    pub const CONNECT_HOOK: u32 = 1 << 17;
 }
 
 #[derive(Clone, Copy)]
@@ -283,7 +285,7 @@ pub struct Doctype {
 
 pub(crate) enum NamedBucket {
     One(NodeId),
-    Many(HashSet<NodeId>),
+    Many(FxHashSet<NodeId>),
 }
 
 impl NamedBucket {
@@ -298,7 +300,9 @@ impl NamedBucket {
         match self {
             Self::One(existing) if *existing == node => {}
             Self::One(existing) => {
-                let mut set = HashSet::from([*existing, node]);
+                let mut set = FxHashSet::default();
+                set.insert(*existing);
+                set.insert(node);
                 set.shrink_to_fit();
                 *self = Self::Many(set);
             }
@@ -364,20 +368,20 @@ pub struct Store {
     pub(crate) dir_version: Cell<u32>,
     pub(crate) any_dir_or_bdi: Cell<bool>,
     pub(crate) any_heading_offset: Cell<bool>,
-    pub(crate) connected_frames: HashSet<NodeId>,
-    pub(crate) drawable_canvases: HashSet<NodeId>,
-    pub(crate) shadow_styles: HashMap<NodeId, Box<ShadowStyle>>,
-    pub(crate) control_values: HashMap<NodeId, String>,
-    pub(crate) assigned_nodes: HashMap<NodeId, Vec<NodeId>>,
-    assigned_slots: HashMap<NodeId, NodeId>,
-    pub(crate) reference_targets: HashMap<NodeId, String>,
-    pub(crate) container_sizes: HashMap<NodeId, HashMap<NodeId, [f32; 2]>>,
-    pub(crate) container_scroll_states: HashMap<NodeId, HashMap<NodeId, ContainerScrollState>>,
+    pub(crate) connected_frames: FxHashSet<NodeId>,
+    pub(crate) drawable_canvases: FxHashSet<NodeId>,
+    pub(crate) shadow_styles: FxHashMap<NodeId, Box<ShadowStyle>>,
+    pub(crate) control_values: FxHashMap<NodeId, String>,
+    pub(crate) assigned_nodes: FxHashMap<NodeId, Vec<NodeId>>,
+    assigned_slots: FxHashMap<NodeId, NodeId>,
+    pub(crate) reference_targets: FxHashMap<NodeId, String>,
+    pub(crate) container_sizes: FxHashMap<NodeId, FxHashMap<NodeId, [f32; 2]>>,
+    pub(crate) container_scroll_states: FxHashMap<NodeId, FxHashMap<NodeId, ContainerScrollState>>,
     pub(crate) container_fallbacks:
-        HashMap<NodeId, HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)>>,
-    pub(crate) scroll_positions: HashMap<NodeId, ([f32; 2], u8)>,
+        FxHashMap<NodeId, FxHashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)>>,
+    pub(crate) scroll_positions: FxHashMap<NodeId, ([f32; 2], u8)>,
     pub(crate) named: HashMap<Atom, NamedBucket>,
-    named_keys: HashMap<NodeId, [Option<Atom>; 2]>,
+    named_keys: FxHashMap<NodeId, [Option<Atom>; 2]>,
 }
 
 pub(crate) struct StoreBox(NonNull<Store>);
@@ -415,31 +419,31 @@ impl Drop for StoreBox {
 
 pub struct Tree {
     pub(crate) store: StoreBox,
-    pub(crate) parsers: HashMap<NodeId, Box<DocumentParser>>,
+    pub(crate) parsers: FxHashMap<NodeId, Box<DocumentParser>>,
     pub(crate) safe_sanitizer: Option<Rc<Sanitizer>>,
-    pub(crate) styles: HashMap<NodeId, Box<DocumentStyle>>,
-    pub(crate) layouts: HashMap<NodeId, Box<DocumentLayout>>,
-    pub(crate) sheets: HashMap<u32, SheetRecord>,
+    pub(crate) styles: FxHashMap<NodeId, Box<DocumentStyle>>,
+    pub(crate) layouts: FxHashMap<NodeId, Box<DocumentLayout>>,
+    pub(crate) sheets: FxHashMap<u32, SheetRecord>,
     pub(crate) next_sheet: u32,
     pub(crate) next_rule: u32,
     pub(crate) sheets_version: u32,
-    pub(crate) owner_sheets: HashMap<NodeId, u32>,
-    pub(crate) link_sources: HashMap<NodeId, (String, Option<UrlExtraData>)>,
-    pub(crate) script_lines: HashMap<NodeId, u32>,
-    pub(crate) locations: HashMap<NodeId, crate::parse::NodeLocation>,
-    pub(crate) adopted_sheets: HashMap<NodeId, Vec<u32>>,
-    pub(crate) preferred_sheet_sets: HashMap<NodeId, String>,
-    pub(crate) sheet_lists: HashMap<NodeId, ([u32; 2], Vec<u32>)>,
-    pub(crate) imports: HashMap<u32, ImportRecord>,
+    pub(crate) owner_sheets: FxHashMap<NodeId, u32>,
+    pub(crate) link_sources: FxHashMap<NodeId, (String, Option<UrlExtraData>)>,
+    pub(crate) script_lines: FxHashMap<NodeId, u32>,
+    pub(crate) locations: FxHashMap<NodeId, crate::parse::NodeLocation>,
+    pub(crate) adopted_sheets: FxHashMap<NodeId, Vec<u32>>,
+    pub(crate) preferred_sheet_sets: FxHashMap<NodeId, String>,
+    pub(crate) sheet_lists: FxHashMap<NodeId, ([u32; 2], Vec<u32>)>,
+    pub(crate) imports: FxHashMap<u32, ImportRecord>,
     pub(crate) next_import: u32,
     pub(crate) pending_imports: Vec<u32>,
     pub canvases: crate::canvas::Canvases,
-    pub(crate) image_sizes: HashMap<NodeId, NaturalSize>,
-    pub(crate) implicit_anchors: HashMap<NodeId, NodeId>,
-    pub(crate) anchor_memory: HashMap<crate::layout::BoxKey, crate::layout::AnchorMemory>,
-    pub(crate) is_values: HashMap<NodeId, String>,
+    pub(crate) image_sizes: FxHashMap<NodeId, NaturalSize>,
+    pub(crate) implicit_anchors: FxHashMap<NodeId, NodeId>,
+    pub(crate) anchor_memory: FxHashMap<crate::layout::BoxKey, crate::layout::AnchorMemory>,
+    pub(crate) is_values: FxHashMap<NodeId, String>,
     pub(crate) animations: Box<crate::animation::Animations>,
-    pub(crate) animated_sheets: (u32, HashSet<NodeId>),
+    pub(crate) animated_sheets: (u32, FxHashSet<NodeId>),
     pub(crate) drawables: crate::layout::paint::Drawables,
     pub(crate) inline_decl_cache: Vec<Option<crate::cssom::CachedDeclaration>>,
 }
@@ -487,50 +491,50 @@ impl Tree {
             dir_version: Cell::new(1),
             any_dir_or_bdi: Cell::new(false),
             any_heading_offset: Cell::new(false),
-            connected_frames: HashSet::new(),
-            drawable_canvases: HashSet::new(),
-            shadow_styles: HashMap::new(),
-            control_values: HashMap::new(),
-            assigned_nodes: HashMap::new(),
-            assigned_slots: HashMap::new(),
-            reference_targets: HashMap::new(),
-            container_sizes: HashMap::new(),
-            container_scroll_states: HashMap::new(),
-            container_fallbacks: HashMap::new(),
-            scroll_positions: HashMap::new(),
+            connected_frames: FxHashSet::default(),
+            drawable_canvases: FxHashSet::default(),
+            shadow_styles: FxHashMap::default(),
+            control_values: FxHashMap::default(),
+            assigned_nodes: FxHashMap::default(),
+            assigned_slots: FxHashMap::default(),
+            reference_targets: FxHashMap::default(),
+            container_sizes: FxHashMap::default(),
+            container_scroll_states: FxHashMap::default(),
+            container_fallbacks: FxHashMap::default(),
+            scroll_positions: FxHashMap::default(),
             named: HashMap::new(),
-            named_keys: HashMap::new(),
+            named_keys: FxHashMap::default(),
             shadow_roots: Vec::new(),
             free_shadow_roots: Vec::new(),
         });
         store.root = store.0;
         Self {
             store,
-            parsers: HashMap::new(),
+            parsers: FxHashMap::default(),
             safe_sanitizer: None,
-            styles: HashMap::new(),
-            layouts: HashMap::new(),
-            sheets: HashMap::new(),
+            styles: FxHashMap::default(),
+            layouts: FxHashMap::default(),
+            sheets: FxHashMap::default(),
             next_sheet: 0,
             next_rule: 0,
             sheets_version: 0,
-            owner_sheets: HashMap::new(),
-            link_sources: HashMap::new(),
-            script_lines: HashMap::new(),
-            locations: HashMap::new(),
-            adopted_sheets: HashMap::new(),
-            preferred_sheet_sets: HashMap::new(),
-            sheet_lists: HashMap::new(),
-            imports: HashMap::new(),
+            owner_sheets: FxHashMap::default(),
+            link_sources: FxHashMap::default(),
+            script_lines: FxHashMap::default(),
+            locations: FxHashMap::default(),
+            adopted_sheets: FxHashMap::default(),
+            preferred_sheet_sets: FxHashMap::default(),
+            sheet_lists: FxHashMap::default(),
+            imports: FxHashMap::default(),
             next_import: 0,
             pending_imports: Vec::new(),
             canvases: crate::canvas::Canvases::default(),
-            image_sizes: HashMap::new(),
-            implicit_anchors: HashMap::new(),
-            anchor_memory: HashMap::new(),
-            is_values: HashMap::new(),
+            image_sizes: FxHashMap::default(),
+            implicit_anchors: FxHashMap::default(),
+            anchor_memory: FxHashMap::default(),
+            is_values: FxHashMap::default(),
             animations: Box::default(),
-            animated_sheets: (u32::MAX, HashSet::new()),
+            animated_sheets: (u32::MAX, FxHashSet::default()),
             drawables: crate::layout::paint::Drawables::default(),
             inline_decl_cache: Vec::new(),
         }
@@ -1292,6 +1296,13 @@ impl Store {
             if *local == local_name!("content") {
                 self.update_drawable_canvas(element, connected);
             }
+            if *local == local_name!("id")
+                || *local == local_name!("name")
+                || *local == local_name!("content")
+                || *local == local_name!("type")
+            {
+                self.refresh_connect_hook(element);
+            }
         }
         self.bump_attribute_version(element);
         if self.is_html_element(element, &local_name!("base")) {
@@ -1404,6 +1415,32 @@ impl Store {
         })
     }
 
+    pub(crate) fn needs_connect_hook_record(element: &ElementRecord) -> bool {
+        Self::is_frame_record(element)
+            || Self::is_resource_record(element)
+            || Self::owns_sheet_record(element)
+            || (element.name.ns == ns!(html) && element.name.local == local_name!("base"))
+            || (element.name.local == local_name!("meta")
+                && (element.name.ns == ns!(html) || element.name.ns == ns!(svg)))
+            || Self::is_drawable_canvas_record(element)
+            || element.id().is_some()
+            || element
+                .attribute(&ns!(), &local_name!("name"))
+                .is_some_and(|name| !name.is_empty())
+    }
+
+    pub(crate) fn needs_connect_hook(&self, node: NodeId) -> bool {
+        self.is_named_indexed(node)
+            || self.drawable_canvases.contains(&node)
+            || self
+                .element(node)
+                .is_some_and(Self::needs_connect_hook_record)
+    }
+
+    pub(crate) fn refresh_connect_hook(&self, node: NodeId) {
+        self.set_flag(node, Flags::CONNECT_HOOK, self.needs_connect_hook(node));
+    }
+
     pub(crate) fn is_frame_record(element: &ElementRecord) -> bool {
         element.name.ns == ns!(html)
             && (element.name.local == local_name!("iframe")
@@ -1453,7 +1490,7 @@ impl Store {
     }
 
     fn owned_nodes(&self, documents: &[NodeId]) -> Vec<NodeId> {
-        let document_set: HashSet<NodeId> = documents.iter().copied().collect();
+        let document_set: FxHashSet<NodeId> = documents.iter().copied().collect();
         let owned = |node: NodeId| document_set.contains(&self.owner_document(node));
         let expected: usize = documents
             .iter()
@@ -1753,7 +1790,7 @@ impl Tree {
         {
             return;
         }
-        let released: HashSet<NodeId> = nodes.iter().copied().collect();
+        let released: FxHashSet<NodeId> = nodes.iter().copied().collect();
         if !self.implicit_anchors.is_empty() {
             self.implicit_anchors
                 .retain(|_, anchor| !released.contains(anchor));
@@ -1839,7 +1876,7 @@ fn locate(slot: usize) -> (usize, usize) {
     (page, slot - ((1 << page) - 1) * Store::FIRST_PAGE_SLOTS)
 }
 
-pub(crate) fn forget<V>(map: &mut HashMap<NodeId, V>, node: NodeId) -> Option<V> {
+pub(crate) fn forget<V>(map: &mut FxHashMap<NodeId, V>, node: NodeId) -> Option<V> {
     if map.is_empty() {
         None
     } else {

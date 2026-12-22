@@ -16,6 +16,7 @@ icu_properties.workspace = true
 memchr-n.workspace = true
 parley.workspace = true
 quick-xml.workspace = true
+rustc-hash.workspace = true
 selectors.workspace = true
 stacker.workspace = true
 style.workspace = true

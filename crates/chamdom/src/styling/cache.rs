@@ -1,5 +1,5 @@
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -55,7 +55,7 @@ pub(crate) struct ShadowStyle {
 pub(super) struct Lazy {
     pub(super) active: bool,
     pub(super) nodes: Vec<NodeId>,
-    pub(super) stash: HashMap<NodeId, Option<ElementStyles>>,
+    pub(super) stash: FxHashMap<NodeId, Option<ElementStyles>>,
     pub(super) undisplayed: Vec<NodeId>,
     pub(super) style_queries: bool,
 }
@@ -67,13 +67,14 @@ pub(crate) struct DocumentStyle {
     author_sheets: Vec<DocumentStyleSheet>,
     sheets_version: u32,
     pub(super) cache: UndisplayedStyleCache,
-    pub(super) pseudos: HashMap<NodeId, EagerPseudos>,
+    pub(super) pseudos: FxHashMap<NodeId, EagerPseudos>,
     pub(super) lazy: Lazy,
     pub(super) pending: Option<Box<PendingRestyle>>,
     pub(super) orphans: Vec<NodeId>,
     pub(super) traversed: bool,
     key: Option<StyleKey>,
     pub(super) prepared: Option<[u32; 5]>,
+    pub(crate) revision: u32,
 }
 
 impl DocumentStyle {
@@ -82,6 +83,7 @@ impl DocumentStyle {
         self.pseudos.clear();
         self.traversed = false;
         self.lazy = Lazy::default();
+        self.revision = self.revision.wrapping_add(1);
         if let Some(pending) = self.pending.take() {
             self.orphans.extend(pending.snapshot_elements);
         }
@@ -105,7 +107,7 @@ impl DocumentStyle {
                 .as_ref()
                 .is_some_and(|pending| pending.has_lists());
         let released = (has_lists && nodes.len() > 8)
-            .then(|| nodes.iter().copied().collect::<HashSet<NodeId>>());
+            .then(|| nodes.iter().copied().collect::<FxHashSet<NodeId>>());
         if has_lists {
             let keep = |id: &NodeId| match &released {
                 Some(set) => !set.contains(id),
@@ -179,7 +181,7 @@ pub(super) struct Restyle<'a> {
     pub(super) shared: SharedStyleContext<'a>,
     pub(super) full: bool,
     pub(super) restyled: Mutex<Vec<(NodeId, ElementStyles)>>,
-    pub(super) noted: Mutex<HashSet<NodeId>>,
+    pub(super) noted: Mutex<FxHashSet<NodeId>>,
     pub(super) style_queries: AtomicBool,
 }
 
@@ -291,7 +293,7 @@ pub(super) fn eager_pseudos(styles: &ElementStyles) -> EagerPseudos {
 
 pub(super) fn collect_traversed(
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    pseudos: &mut FxHashMap<NodeId, EagerPseudos>,
     root: ElementRef<'_>,
     animations: &mut Animations,
 ) {
@@ -414,7 +416,7 @@ fn animate_styles(
 fn resolve_element<'a>(
     context: &mut StyleContext<'_, ElementRef<'a>>,
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    pseudos: &mut FxHashMap<NodeId, EagerPseudos>,
     lazy: &mut Lazy,
     animations: &mut Animations,
     cx: &Cx<'_>,
@@ -526,13 +528,14 @@ fn new_document_style(
         author_sheets: Vec::new(),
         sheets_version: sheets_version.wrapping_sub(1),
         cache: UndisplayedStyleCache::default(),
-        pseudos: HashMap::new(),
+        pseudos: FxHashMap::default(),
         lazy: Lazy::default(),
         pending: None,
         orphans: Vec::new(),
         traversed: false,
         key: None,
         prepared: None,
+        revision: 0,
     })
 }
 
@@ -608,18 +611,53 @@ impl Tree {
             .collect()
     }
 
+    fn styles_still_clean(&self, document: NodeId, prepared: [u32; 5]) -> bool {
+        self.styles.get(&document).is_some_and(|style| {
+            style.traversed
+                && style
+                    .prepared
+                    .is_some_and(|old| old[2..5] == prepared[2..5])
+                && self.document(document).schemes_key
+                    == Some(self.store.versions(document).meta.get())
+                && !self.store.has_shadow_roots()
+                && style.key.is_some_and(|old| old.fonts == prepared[4])
+                && style.pending.as_ref().is_some_and(|pending| {
+                    pending.expected == [prepared[0], prepared[1]] && !pending.has_lists()
+                })
+                && self
+                    .document_element(document)
+                    .and_then(|root| ElementRef::new(&self.store, root))
+                    .is_some_and(|root| {
+                        !root.has_dirty_descendants()
+                            && root.borrow_data().is_some_and(|data| data.hint.is_empty())
+                    })
+        })
+    }
+
     pub(crate) fn prepare_styles(&mut self, document: NodeId) {
+        let prepared = self.prepared_key(document);
         if self
             .styles
             .get(&document)
-            .is_some_and(|style| style.prepared == Some(self.prepared_key(document)))
+            .is_some_and(|style| style.prepared == Some(prepared))
         {
             return;
         }
+        if self.styles_still_clean(document, prepared) {
+            if let Some(style) = self.styles.get_mut(&document) {
+                style.key = Some(StyleKey {
+                    tree: prepared[0],
+                    attributes: prepared[1],
+                    fonts: prepared[4],
+                });
+                style.prepared = Some(prepared);
+            }
+            return;
+        }
         let key = StyleKey {
-            tree: self.store.versions(document).tree.get(),
-            attributes: self.store.versions(document).attributes.get(),
-            fonts: FONT_VERSION.load(Relaxed),
+            tree: prepared[0],
+            attributes: prepared[1],
+            fonts: prepared[4],
         };
         let tracked = self.styles.get(&document).is_some_and(|style| {
             style.key.is_some_and(|old| old.fonts == key.fonts)
@@ -852,6 +890,7 @@ impl Tree {
             cache,
             pseudos,
             lazy,
+            revision,
             ..
         } = &mut **style;
         let author = self.store.style_lock.read();
@@ -882,9 +921,17 @@ impl Tree {
             target,
             depth,
         );
+        *revision = revision.wrapping_add(1);
         drop(thread_local);
         thread_state::exit(ThreadState::LAYOUT);
         Some(primary)
+    }
+
+    pub(crate) fn ensure_fresh_styles(&mut self, document: NodeId) -> Option<(bool, u32)> {
+        self.prepare_styles(document);
+        self.styles
+            .get(&document)
+            .map(|style| (style.traversed, style.revision))
     }
 
     pub(crate) fn resolve_tree(
@@ -914,6 +961,7 @@ impl Tree {
             lazy,
             pending,
             traversed,
+            revision,
             ..
         } = &mut **style;
         let author = store.style_lock.read();
@@ -944,6 +992,7 @@ impl Tree {
             lazy.style_queries = traversal.style_queries.load(Relaxed);
             lazy.nodes = unrefreshed(store, cache, earlier);
             *traversed = true;
+            *revision = revision.wrapping_add(1);
             lazy.active = true;
             *pending = PendingRestyle::arm(versions, traversal.shared.stylist, shadows);
         }

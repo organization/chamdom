@@ -60,6 +60,9 @@ export const NodeFlag = {
   NULL_REGISTRY: 1 << 14,
   INHERIT_REGISTRY: 1 << 15,
   WATCHED_OPEN: 1 << 16,
+  CONNECT_HOOK: 1 << 17,
+  HAS_LISTENERS: 1 << 18,
+  HAS_CAPTURE: 1 << 19,
 } as const;
 
 export const NamespaceCode = {
@@ -108,6 +111,7 @@ const view = (buffer: ArrayBuffer | Uint32Array): Uint32Array =>
 
 const header = view(binding.header());
 const pages: Uint32Array[] = [];
+let page0: Uint32Array | undefined;
 const PAGE_BASE = new Int32Array(32);
 for (let page = 0; page < 32; page++) {
   PAGE_BASE[page] = ((1 << page) - 1) << 8;
@@ -115,17 +119,28 @@ for (let page = 0; page < 32; page++) {
 
 const loadPage = (index: number): Uint32Array => {
   while (pages.length <= index && pages.length < header[HeaderField.PAGE_COUNT]) {
-    pages.push(view(binding.page(pages.length)));
+    const loaded = view(binding.page(pages.length));
+    if (pages.length === 0) {
+      page0 = loaded;
+    }
+    pages.push(loaded);
   }
   return pages[index];
 };
 
 export const read = (id: number, field: number): number => {
+  if (id < 256) {
+    return (page0 ?? loadPage(0))[id * NodeField.COUNT + field];
+  }
   const page = 31 - Math.clz32((id >>> 8) + 1);
   return (pages[page] ?? loadPage(page))[(id - PAGE_BASE[page]) * NodeField.COUNT + field];
 };
 
 export const write = (id: number, field: number, value: number): void => {
+  if (id < 256) {
+    (page0 ?? loadPage(0))[id * NodeField.COUNT + field] = value;
+    return;
+  }
   const page = 31 - Math.clz32((id >>> 8) + 1);
   (pages[page] ?? loadPage(page))[(id - PAGE_BASE[page]) * NodeField.COUNT + field] = value;
 };

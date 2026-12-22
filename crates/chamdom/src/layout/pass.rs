@@ -18,7 +18,7 @@ use taffy::{
 };
 
 use super::text_style::alignment;
-use super::{Kind, Layer, LayoutBox, relative_offset, takes_size_containment};
+use super::{InlinePerformed, Kind, Layer, LayoutBox, relative_offset, takes_size_containment};
 use crate::ensure_sufficient_stack;
 
 pub(super) fn taffy_id(index: usize) -> taffy::NodeId {
@@ -65,7 +65,7 @@ fn set_inline_sizes(text: &mut TextLayout<u32>, sizes: &[Size<f32>]) {
     }
 }
 
-fn break_lines(text: &mut TextLayout<u32>, width: f32, style: &ComputedValues) {
+pub(super) fn break_lines(text: &mut TextLayout<u32>, width: f32, style: &ComputedValues) {
     text.set_alignment(
         alignment(style.get_inherited_text().slow_clone_text_align()),
         AlignmentOptions::default(),
@@ -96,25 +96,28 @@ pub(super) fn to_physical(item: &mut LayoutBox, container_width: f32) {
     layout.margin = mode.physical_rect(layout.margin);
 }
 
-pub(super) fn place(boxes: &mut [LayoutBox], index: usize, parent: Point<f32>) {
-    let location = boxes[index].layout.location;
-    let origin = Point {
-        x: parent.x + location.x,
-        y: parent.y + location.y,
-    };
-    boxes[index].origin = origin;
-    let width = boxes[index].layout.size.width;
-    for position in 0..boxes[index].children.len() {
-        let child = boxes[index].children[position];
-        if !boxes[child].out_of_flow {
+pub(super) fn place(boxes: &mut [LayoutBox], root: usize, root_parent: Point<f32>) {
+    let mut stack = vec![(root, root_parent)];
+    while let Some((index, parent)) = stack.pop() {
+        let location = boxes[index].layout.location;
+        let origin = Point {
+            x: parent.x + location.x,
+            y: parent.y + location.y,
+        };
+        boxes[index].origin = origin;
+        let width = boxes[index].layout.size.width;
+        for position in (0..boxes[index].hoisted.len()).rev() {
+            let child = boxes[index].hoisted[position];
             to_physical(&mut boxes[child], width);
-            ensure_sufficient_stack(|| place(boxes, child, origin));
+            stack.push((child, origin));
         }
-    }
-    for position in 0..boxes[index].hoisted.len() {
-        let child = boxes[index].hoisted[position];
-        to_physical(&mut boxes[child], width);
-        ensure_sufficient_stack(|| place(boxes, child, origin));
+        for position in (0..boxes[index].children.len()).rev() {
+            let child = boxes[index].children[position];
+            if !boxes[child].out_of_flow {
+                to_physical(&mut boxes[child], width);
+                stack.push((child, origin));
+            }
+        }
     }
 }
 
@@ -408,6 +411,7 @@ impl Pass<'_> {
         };
         if inputs.run_mode != RunMode::PerformLayout {
             let item = &mut self.boxes[index];
+            item.was_measured = true;
             if let Some((width, sizes)) = item
                 .performed
                 .as_ref()
@@ -420,6 +424,11 @@ impl Pass<'_> {
             return LayoutOutput::from_outer_size(outer);
         }
         self.boxes[index].performed = Some((width, sizes));
+        self.boxes[index].performed_inline = Some(InlinePerformed {
+            definite_width: size.width.is_some(),
+            text_width: text.width(),
+            text_height: text.height(),
+        });
         let mut placed = Vec::new();
         for line in text.lines() {
             for entry in line.items() {

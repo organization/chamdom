@@ -18,8 +18,89 @@ use chamdom::{
     SanitizerElement, SanitizerName, Selectors, SourceFit, Tree,
 };
 use napi::Either;
-use napi::bindgen_prelude::{BigInt, Env, Float64Array, Null, Result, Uint8Array, Uint32Array};
+use napi::bindgen_prelude::{
+    BigInt, Env, Float64Array, FromNapiValue, Null, Result, TypeName, Uint8Array, Uint32Array,
+    ValidateNapiValue, ValueType,
+};
 use napi_derive::napi;
+
+pub struct StackStr {
+    buf: [u8; 128],
+    len: usize,
+    heap: Option<String>,
+}
+
+impl std::ops::Deref for StackStr {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match &self.heap {
+            Some(heap) => heap,
+            // SAFETY: napi_get_value_string_utf8 always writes valid UTF-8 up to `self.len`.
+            None => unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) },
+        }
+    }
+}
+
+impl TypeName for StackStr {
+    fn type_name() -> &'static str {
+        "String"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::String
+    }
+}
+
+impl ValidateNapiValue for StackStr {
+    unsafe fn validate(
+        env: napi::sys::napi_env,
+        napi_val: napi::sys::napi_value,
+    ) -> Result<napi::sys::napi_value> {
+        // SAFETY: delegates type validation to String::validate with the same env/napi_val.
+        unsafe { String::validate(env, napi_val) }
+    }
+}
+
+impl FromNapiValue for StackStr {
+    unsafe fn from_napi_value(
+        env: napi::sys::napi_env,
+        napi_val: napi::sys::napi_value,
+    ) -> Result<Self> {
+        let mut buf = [0u8; 128];
+        let mut written = 0usize;
+        // SAFETY: `env` and `napi_val` are valid for this N-API call, and `buf` is writable for `buf.len()` bytes.
+        let status = unsafe {
+            napi::sys::napi_get_value_string_utf8(
+                env,
+                napi_val,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &raw mut written,
+            )
+        };
+        if status != napi::sys::Status::napi_ok {
+            return Err(napi::Error::new(
+                status.into(),
+                "Failed to read UTF-8 string",
+            ));
+        }
+        if written < buf.len() - 4 {
+            return Ok(Self {
+                buf,
+                len: written,
+                heap: None,
+            });
+        }
+        // SAFETY: falls back to napi-rs String decoding when input may have been truncated.
+        let heap = unsafe { String::from_napi_value(env, napi_val)? };
+        Ok(Self {
+            buf,
+            len: 0,
+            heap: Some(heap),
+        })
+    }
+}
 
 thread_local! {
     static TREE: RefCell<Tree> = RefCell::default();
@@ -590,7 +671,7 @@ pub fn outer_html(target: u32) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn create_element(document: u32, local_name: String) -> i32 {
+pub fn create_element(document: u32, #[napi(ts_arg_type = "string")] local_name: StackStr) -> i32 {
     with(|tree| id_or_error(tree.document_create_element(node(document), &local_name)))
 }
 
@@ -698,15 +779,18 @@ pub fn prefix(element: u32) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn get_attribute(element: u32, name: String) -> Option<String> {
+pub fn get_attribute(
+    element: u32,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+) -> Option<String> {
     with(|tree| tree.get_attribute(node(element), &name).map(str::to_owned))
 }
 
 #[napi(catch_unwind)]
 pub fn get_attribute_ns(
     element: u32,
-    namespace: Option<String>,
-    local_name: String,
+    #[napi(ts_arg_type = "string | undefined | null")] namespace: Option<StackStr>,
+    #[napi(ts_arg_type = "string")] local_name: StackStr,
 ) -> Option<String> {
     with(|tree| {
         tree.get_attribute_ns(node(element), namespace.as_deref(), &local_name)
@@ -715,7 +799,11 @@ pub fn get_attribute_ns(
 }
 
 #[napi(catch_unwind)]
-pub fn set_attribute(element: u32, name: String, value: String) -> i32 {
+pub fn set_attribute(
+    element: u32,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+    #[napi(ts_arg_type = "string")] value: StackStr,
+) -> i32 {
     with(
         |tree| match tree.set_attribute(node(element), &name, &value) {
             Ok(status) => i32::from(status),
@@ -746,9 +834,9 @@ pub fn replace_attribute(
 #[napi(catch_unwind)]
 pub fn set_attribute_ns(
     element: u32,
-    namespace: Option<String>,
-    qualified_name: String,
-    value: String,
+    #[napi(ts_arg_type = "string | undefined | null")] namespace: Option<StackStr>,
+    #[napi(ts_arg_type = "string")] qualified_name: StackStr,
+    #[napi(ts_arg_type = "string")] value: StackStr,
 ) -> i32 {
     with(|tree| {
         status(tree.set_attribute_ns(node(element), namespace.as_deref(), &qualified_name, &value))
@@ -756,37 +844,53 @@ pub fn set_attribute_ns(
 }
 
 #[napi(catch_unwind)]
-pub fn remove_attribute(element: u32, name: String) -> bool {
+pub fn remove_attribute(element: u32, #[napi(ts_arg_type = "string")] name: StackStr) -> bool {
     with(|tree| tree.remove_attribute(node(element), &name))
 }
 
 #[napi(catch_unwind)]
-pub fn remove_attribute_ns(element: u32, namespace: Option<String>, local_name: String) -> bool {
+pub fn remove_attribute_ns(
+    element: u32,
+    #[napi(ts_arg_type = "string | undefined | null")] namespace: Option<StackStr>,
+    #[napi(ts_arg_type = "string")] local_name: StackStr,
+) -> bool {
     with(|tree| tree.remove_attribute_ns(node(element), namespace.as_deref(), &local_name))
 }
 
 #[napi(catch_unwind)]
-pub fn token_list_add(element: u32, local_name: String, token: String) -> bool {
+pub fn token_list_add(
+    element: u32,
+    #[napi(ts_arg_type = "string")] local_name: StackStr,
+    #[napi(ts_arg_type = "string")] token: StackStr,
+) -> bool {
     with(|tree| tree.token_list_add(node(element), &local_name, &token))
 }
 
 #[napi(catch_unwind)]
-pub fn token_list_remove(element: u32, local_name: String, token: String) -> bool {
+pub fn token_list_remove(
+    element: u32,
+    #[napi(ts_arg_type = "string")] local_name: StackStr,
+    #[napi(ts_arg_type = "string")] token: StackStr,
+) -> bool {
     with(|tree| tree.token_list_remove(node(element), &local_name, &token))
 }
 
 #[napi(catch_unwind)]
-pub fn class_list_add(element: u32, token: String) -> u32 {
+pub fn class_list_add(element: u32, #[napi(ts_arg_type = "string")] token: StackStr) -> u32 {
     with(|tree| tree.class_list_add(node(element), &token))
 }
 
 #[napi(catch_unwind)]
-pub fn class_list_remove(element: u32, token: String) -> u32 {
+pub fn class_list_remove(element: u32, #[napi(ts_arg_type = "string")] token: StackStr) -> u32 {
     with(|tree| tree.class_list_remove(node(element), &token))
 }
 
 #[napi(catch_unwind)]
-pub fn toggle_attribute(element: u32, name: String, force: Option<bool>) -> i32 {
+pub fn toggle_attribute(
+    element: u32,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+    force: Option<bool>,
+) -> i32 {
     with(|tree| {
         tree.toggle_attribute(node(element), &name, force)
             .map_or_else(code, i32::from)
@@ -809,7 +913,7 @@ pub fn text_content(target: u32) -> Option<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn set_text_content(target: u32, value: String) {
+pub fn set_text_content(target: u32, #[napi(ts_arg_type = "string")] value: StackStr) {
     with(|tree| tree.set_text_content(node(target), &value));
 }
 
@@ -819,7 +923,7 @@ pub fn data(target: u32) -> String {
 }
 
 #[napi(catch_unwind)]
-pub fn set_data(target: u32, value: String) {
+pub fn set_data(target: u32, #[napi(ts_arg_type = "string")] value: StackStr) {
     with(|tree| tree.set_data(node(target), &value));
 }
 
@@ -846,8 +950,43 @@ pub fn template_source(document: u32) -> u32 {
 }
 
 #[napi(catch_unwind)]
-pub fn element_by_id(root: u32, id: String) -> u32 {
+pub fn element_by_id(root: u32, #[napi(ts_arg_type = "string")] id: StackStr) -> u32 {
     with(|tree| found(tree.element_by_id(node(root), &id)))
+}
+
+#[napi(catch_unwind)]
+pub fn elements_by_tag_name(
+    root: u32,
+    #[napi(ts_arg_type = "string")] qualified_name: StackStr,
+) -> Uint32Array {
+    with(|tree| {
+        Uint32Array::new(
+            tree.elements_by_tag_name(node(root), &qualified_name)
+                .into_iter()
+                .map(NodeId::get)
+                .collect(),
+        )
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn elements_by_class_name(
+    root: u32,
+    #[napi(ts_arg_type = "string")] class_names: StackStr,
+) -> Uint32Array {
+    with(|tree| {
+        Uint32Array::new(
+            tree.elements_by_class_name(node(root), &class_names)
+                .into_iter()
+                .map(NodeId::get)
+                .collect(),
+        )
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn offset_parent(element: u32, in_top_layer: bool) -> u32 {
+    with(|tree| found(tree.offset_parent(node(element), in_top_layer)))
 }
 
 #[napi(catch_unwind)]
@@ -879,7 +1018,7 @@ fn select<R>(
 }
 
 #[napi(catch_unwind)]
-pub fn query_selector(root: u32, selectors: String) -> i32 {
+pub fn query_selector(root: u32, #[napi(ts_arg_type = "string")] selectors: StackStr) -> i32 {
     select(&selectors, |tree, selectors| {
         found(tree.query_selector(node(root), selectors))
     })
@@ -887,7 +1026,10 @@ pub fn query_selector(root: u32, selectors: String) -> i32 {
 }
 
 #[napi(catch_unwind)]
-pub fn query_selector_all(root: u32, selectors: String) -> Option<Uint32Array> {
+pub fn query_selector_all(
+    root: u32,
+    #[napi(ts_arg_type = "string")] selectors: StackStr,
+) -> Option<Uint32Array> {
     select(&selectors, |tree, selectors| {
         tree.query_selector_all(node(root), selectors)
             .into_iter()
@@ -899,7 +1041,7 @@ pub fn query_selector_all(root: u32, selectors: String) -> Option<Uint32Array> {
 }
 
 #[napi(catch_unwind)]
-pub fn matches(element: u32, selectors: String) -> i32 {
+pub fn matches(element: u32, #[napi(ts_arg_type = "string")] selectors: StackStr) -> i32 {
     select(&selectors, |tree, selectors| {
         tree.matches(node(element), selectors)
     })
@@ -907,7 +1049,7 @@ pub fn matches(element: u32, selectors: String) -> i32 {
 }
 
 #[napi(catch_unwind)]
-pub fn closest(element: u32, selectors: String) -> i32 {
+pub fn closest(element: u32, #[napi(ts_arg_type = "string")] selectors: StackStr) -> i32 {
     select(&selectors, |tree, selectors| {
         found(tree.closest(node(element), selectors))
     })
@@ -1121,12 +1263,20 @@ pub fn css_supports_declaration(name: String, value: String) -> bool {
 }
 
 #[napi(catch_unwind)]
-pub fn style_text(context: u32, inline: u32, css: String) -> String {
+pub fn style_text(
+    context: u32,
+    inline: u32,
+    #[napi(ts_arg_type = "string")] css: StackStr,
+) -> String {
     with(|tree| tree.style_text(node(context), NodeId::new(inline), &css))
 }
 
 #[napi(catch_unwind)]
-pub fn style_text_commit(context: u32, element: u32, css: String) -> String {
+pub fn style_text_commit(
+    context: u32,
+    element: u32,
+    #[napi(ts_arg_type = "string")] css: StackStr,
+) -> String {
     with(|tree| {
         let element = node(element);
         let text = tree.style_text(node(context), Some(element), &css);
@@ -1141,12 +1291,20 @@ pub fn style_names(context: u32, css: String) -> Vec<String> {
 }
 
 #[napi(catch_unwind)]
-pub fn style_value(context: u32, css: String, name: String) -> String {
+pub fn style_value(
+    context: u32,
+    #[napi(ts_arg_type = "string")] css: StackStr,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+) -> String {
     with(|tree| tree.style_value(node(context), &css, &name))
 }
 
 #[napi(catch_unwind)]
-pub fn style_important(context: u32, css: String, name: String) -> bool {
+pub fn style_important(
+    context: u32,
+    #[napi(ts_arg_type = "string")] css: StackStr,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+) -> bool {
     with(|tree| tree.style_important(node(context), &css, &name))
 }
 
@@ -1174,8 +1332,8 @@ pub fn style_set(
 #[napi(catch_unwind)]
 pub fn set_inline_style(
     element: u32,
-    name: String,
-    value: String,
+    #[napi(ts_arg_type = "string")] name: StackStr,
+    #[napi(ts_arg_type = "string")] value: StackStr,
     important: bool,
 ) -> Option<String> {
     with(|tree| tree.set_inline_style(node(element), &name, &value, important))
@@ -1544,7 +1702,11 @@ pub fn computed_custom_property_names(element: u32, pseudo: Option<String>) -> V
 }
 
 #[napi(catch_unwind)]
-pub fn computed_value(element: u32, property: String, pseudo: Option<String>) -> Option<String> {
+pub fn computed_value(
+    element: u32,
+    #[napi(ts_arg_type = "string")] property: StackStr,
+    #[napi(ts_arg_type = "string | undefined | null")] pseudo: Option<StackStr>,
+) -> Option<String> {
     with(|tree| tree.computed_value(node(element), &property, pseudo.as_deref()))
 }
 

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -27,7 +27,7 @@ use super::setup::USER_AGENT;
 use crate::animation::Animations;
 use crate::element::{ElementRecord, qualified_name};
 use crate::select::{CLASS_PREFIX_TESTED, ElementRef, STATE_KNOWN};
-use crate::tree::{NodeId, Store, Tree};
+use crate::tree::{NodeId, NodeType, Store, Tree};
 
 pub(crate) struct PendingRestyle {
     pub(super) expected: [u32; 2],
@@ -69,7 +69,7 @@ impl PendingRestyle {
         !self.snapshot_elements.is_empty() || !self.inline.is_empty() || !self.inserted.is_empty()
     }
 
-    pub(super) fn forget_nodes(&mut self, nodes: &[NodeId], released: Option<&HashSet<NodeId>>) {
+    pub(super) fn forget_nodes(&mut self, nodes: &[NodeId], released: Option<&FxHashSet<NodeId>>) {
         if !self.snapshots.is_empty() {
             for &node in nodes {
                 self.snapshots.remove(&OpaqueNode(node.get() as usize));
@@ -233,7 +233,7 @@ fn cached_below(animations: &Animations, mut element: Option<ElementRef<'_>>) ->
 
 fn forget_below(
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    pseudos: &mut FxHashMap<NodeId, EagerPseudos>,
     element: ElementRef<'_>,
 ) {
     let mut stack: Vec<ElementRef<'_>> = element
@@ -291,7 +291,7 @@ fn invalidate_snapshots(store: &Store, shared: &SharedStyleContext<'_>, nodes: &
 
 fn forget_hinted(
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    pseudos: &mut FxHashMap<NodeId, EagerPseudos>,
     root: ElementRef<'_>,
 ) {
     let mut stack = vec![(root, false)];
@@ -323,12 +323,12 @@ fn forget_hinted(
 fn update_entries(
     store: &Store,
     cache: &mut UndisplayedStyleCache,
-    pseudos: &mut HashMap<NodeId, EagerPseudos>,
+    pseudos: &mut FxHashMap<NodeId, EagerPseudos>,
     animations: &mut Animations,
     restyled: Vec<(NodeId, ElementStyles)>,
 ) {
-    let changed: HashSet<NodeId> = restyled.iter().map(|(node, _)| *node).collect();
-    let mut below: HashMap<NodeId, (bool, bool)> = HashMap::new();
+    let changed: FxHashSet<NodeId> = restyled.iter().map(|(node, _)| *node).collect();
+    let mut below: FxHashMap<NodeId, (bool, bool)> = FxHashMap::default();
     for (node, old) in restyled {
         let Some(element) = ElementRef::new(store, node) else {
             continue;
@@ -678,6 +678,16 @@ impl Tree {
         let Some(document) = document else {
             return;
         };
+        if self.node_type(node) != NodeType::Element {
+            if self.is_connected(parent)
+                && selector_flags(&self.store, parent)
+                    .contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
+            {
+                self.restyle_empty(parent);
+            }
+            self.style_changed(Some(document));
+            return;
+        }
         if self.is_connected(parent) {
             if self.contains_meta(node) {
                 self.untrack(document);
@@ -706,6 +716,9 @@ impl Tree {
 
     pub(crate) fn will_remove_node(&mut self, node: NodeId, parent: NodeId) -> Option<NodeId> {
         let document = self.will_change_children(parent)?;
+        if self.node_type(node) != NodeType::Element {
+            return Some(document);
+        }
         if self.is_connected(node) {
             if self.contains_meta(node) {
                 self.untrack(document);
@@ -727,9 +740,16 @@ impl Tree {
         document: Option<NodeId>,
         parent: NodeId,
         next: Option<NodeId>,
+        was_element: bool,
     ) {
         if document.is_some() && self.is_connected(parent) {
-            self.restyle_siblings(parent, None, next);
+            if was_element {
+                self.restyle_siblings(parent, None, next);
+            } else if selector_flags(&self.store, parent)
+                .contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
+            {
+                self.restyle_empty(parent);
+            }
         }
         self.style_changed(document);
     }
@@ -807,6 +827,7 @@ impl Tree {
             pending: slot,
             traversed,
             lazy,
+            revision,
             ..
         } = &mut **style;
         let author = store.style_lock.read();
@@ -840,6 +861,9 @@ impl Tree {
             .restyled
             .into_inner()
             .expect("the style traversal runs on one thread");
+        if !restyled.is_empty() {
+            *revision = revision.wrapping_add(1);
+        }
         update_entries(store, cache, pseudos, animations, restyled);
         *slot = PendingRestyle::arm(versions, stylist, shadows);
     }

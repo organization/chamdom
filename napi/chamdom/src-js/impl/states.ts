@@ -395,9 +395,39 @@ export const syncStates = (context: number): void => {
     syncSelectPickers(root);
   }
   const document = ownerDocumentOf(root);
-  const designMode = hooks.designMode(document);
   const url = documentState(document).url;
-  const focused = focusedElement(ownerDocumentOf(root));
+  const focused = focusedElement(document);
+  if (
+    !rescan &&
+    previous !== undefined &&
+    previous.target === 0 &&
+    !url.includes('#') &&
+    focused === 0 &&
+    focusTargets.size === 0 &&
+    popoverTargets.size === 0 &&
+    interestTargets.size === 0 &&
+    pointedTargets.size === 0 &&
+    fullscreenTargets.size === 0 &&
+    pointed.hover.size === 0 &&
+    pointed.active.size === 0 &&
+    activeElements().size === 0 &&
+    showingPopovers().length === 0 &&
+    interestParticipants().length === 0 &&
+    fullscreenElements().length === 0
+  ) {
+    previous.tree = tree;
+    if (lastRoot !== root) {
+      syncEpoch++;
+    }
+    lastRoot = root;
+    lastTree = tree;
+    lastChanges = stateChanges;
+    lastForms = forms;
+    lastFocus = focus;
+    lastModal = modal;
+    return;
+  }
+  const designMode = hooks.designMode(document);
   const focusHosts = new Set<number>();
   for (let top = focused === 0 ? 0 : rootOf(focused); top !== 0 && isShadowRootId(top);) {
     const host = hooks.shadowHost(top);

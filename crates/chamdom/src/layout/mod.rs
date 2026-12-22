@@ -13,8 +13,8 @@ mod stacking;
 mod table;
 mod text_style;
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use euclid::default::Transform3D;
 use html5ever::{local_name, ns};
@@ -93,6 +93,14 @@ enum Kind {
     Replaced,
 }
 
+#[derive(Clone, Copy)]
+struct InlinePerformed {
+    definite_width: bool,
+    text_width: f32,
+    text_height: f32,
+}
+
+#[allow(clippy::struct_excessive_bools)]
 struct LayoutBox {
     element: NodeId,
     style: Arc<ComputedValues>,
@@ -103,6 +111,8 @@ struct LayoutBox {
     out_of_flow: bool,
     text: Option<Box<TextLayout<u32>>>,
     performed: Option<(f32, Vec<Size<f32>>)>,
+    performed_inline: Option<InlinePerformed>,
+    was_measured: bool,
     intrinsic: Size<f32>,
     fills_width: bool,
     keeps_ratio: bool,
@@ -138,22 +148,34 @@ struct LayoutKey {
     viewport: (f32, f32),
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct DocumentLayout {
     boxes: Vec<LayoutBox>,
-    principal: HashMap<NodeId, usize>,
-    inline_roots: HashMap<NodeId, usize>,
-    text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
-    generated_text: HashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
-    generated: HashMap<(NodeId, usize), usize>,
+    principal: FxHashMap<NodeId, usize>,
+    inline_roots: FxHashMap<NodeId, usize>,
+    text_offsets: FxHashMap<NodeId, Vec<[usize; 3]>>,
+    generated_text: FxHashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
+    generated: FxHashMap<(NodeId, usize), usize>,
     containers: Vec<Option<usize>>,
     key: LayoutKey,
+    style_revision: u32,
+    dirty_elements: FxHashSet<NodeId>,
+    full_dirty: bool,
+    signatures_stale: bool,
     extent: Size<f32>,
     sticky: bool,
+    has_tables: bool,
+    has_oof: bool,
+    has_floats: bool,
+    has_anchors: bool,
+    has_canvases: bool,
+    has_containers: bool,
+    pub(super) has_scrollable_overflow: Cell<bool>,
     pub(super) has_transforms_or_drawables: bool,
-    styles: HashMap<NodeId, Arc<ComputedValues>>,
+    styles: FxHashMap<NodeId, Arc<ComputedValues>>,
     generated_styles: Generated,
-    anchored: HashMap<usize, anchor::Anchored>,
-    signatures: HashMap<NodeId, [u64; 2]>,
+    anchored: FxHashMap<usize, anchor::Anchored>,
+    signatures: FxHashMap<NodeId, [u64; 2]>,
     free: Vec<usize>,
 }
 
@@ -320,14 +342,12 @@ impl Tree {
             let mut before_last = None;
             for _ in 0..CONTAINER_PASSES {
                 let previous = self.layouts.remove(&document);
-                let (mut layout, sizes, scroll_states) =
-                    self.build_layout(document, root, previous);
-                layout.has_transforms_or_drawables = layout.boxes.iter().any(|item| {
-                    item.drawable.is_root()
-                        || item.drawable.is_canvas()
-                        || box_transform(item).is_some()
-                });
-                let anchored = layout.anchored_containers();
+                let (layout, sizes, scroll_states) = self.build_layout(document, root, previous);
+                let anchored = if layout.has_anchors {
+                    layout.anchored_containers()
+                } else {
+                    FxHashMap::default()
+                };
                 self.layouts.insert(document, Box::new(layout));
                 if self
                     .store
@@ -376,6 +396,18 @@ impl Tree {
         self.layouts.get(&document).map(|layout| &**layout)
     }
 
+    pub(crate) fn mark_layout_dirty(&mut self, node: NodeId, full: bool) {
+        let document = self.owner_document(node);
+        let Some(layout) = self.layouts.get_mut(&document) else {
+            return;
+        };
+        if full || layout.dirty_elements.len() >= 256 {
+            layout.full_dirty = true;
+        } else {
+            layout.dirty_elements.insert(node);
+        }
+    }
+
     pub(crate) fn release_layouts(&mut self, document: NodeId) {
         self.layouts.remove(&document);
     }
@@ -385,20 +417,31 @@ impl DocumentLayout {
     fn new(key: LayoutKey) -> Self {
         DocumentLayout {
             boxes: Vec::new(),
-            principal: HashMap::new(),
-            inline_roots: HashMap::new(),
-            text_offsets: HashMap::new(),
-            generated_text: HashMap::new(),
-            generated: HashMap::new(),
+            principal: FxHashMap::default(),
+            inline_roots: FxHashMap::default(),
+            text_offsets: FxHashMap::default(),
+            generated_text: FxHashMap::default(),
+            generated: FxHashMap::default(),
             containers: Vec::new(),
             key,
+            style_revision: 0,
+            dirty_elements: FxHashSet::default(),
+            full_dirty: false,
+            signatures_stale: false,
             extent: Size::ZERO,
             sticky: false,
+            has_tables: false,
+            has_oof: false,
+            has_floats: false,
+            has_anchors: false,
+            has_canvases: false,
+            has_containers: false,
+            has_scrollable_overflow: Cell::new(false),
             has_transforms_or_drawables: false,
-            styles: HashMap::new(),
-            generated_styles: HashMap::new(),
-            anchored: HashMap::new(),
-            signatures: HashMap::new(),
+            styles: FxHashMap::default(),
+            generated_styles: FxHashMap::default(),
+            anchored: FxHashMap::default(),
+            signatures: FxHashMap::default(),
             free: Vec::new(),
         }
     }
@@ -412,11 +455,12 @@ impl DocumentLayout {
     }
 
     pub(crate) fn forget_text_offsets(&mut self, nodes: &[NodeId]) {
-        if self.text_offsets.is_empty() {
+        if self.text_offsets.is_empty() && self.inline_roots.is_empty() {
             return;
         }
         for node in nodes {
             self.text_offsets.remove(node);
+            self.inline_roots.remove(node);
         }
     }
 

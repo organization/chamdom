@@ -1,8 +1,8 @@
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::LazyLock;
 use std::sync::atomic::Ordering::Relaxed;
 
 use html5ever::{local_name, ns};
@@ -23,13 +23,14 @@ use taffy::{AvailableSpace, Cache, CoreStyle, Layout, Point, Size, compute_root_
 
 use super::anchor::uses_anchors;
 use super::paint::Drawable;
-use super::pass::{Pass, place, taffy_id, to_physical};
+use super::pass::{Pass, break_lines, place, taffy_id, to_physical};
 use super::replaced::{fills_width, keeps_ratio, replaced_size};
 use super::table::TableWrapper;
 use super::text_style::{text_style, transform_text, vertical_align, white_space_collapse};
 use super::{
-    DocumentLayout, Kind, Layer, LayoutBox, LayoutKey, base_direction, content_size, inline_flow,
-    inline_outside, is_floating, is_out_of_flow, is_white_space, with_text,
+    DocumentLayout, InlinePerformed, Kind, Layer, LayoutBox, LayoutKey, base_direction,
+    box_transform, content_size, inline_flow, inline_outside, is_floating, is_out_of_flow,
+    is_white_space, with_text,
 };
 use crate::ensure_sufficient_stack;
 use crate::select::ElementRef;
@@ -70,9 +71,9 @@ enum Item {
     Generated(NodeId, usize),
 }
 
-pub(super) type Generated = HashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 3]>;
+pub(super) type Generated = FxHashMap<NodeId, [Option<(Arc<ComputedValues>, String)>; 3]>;
 
-type Styles = HashMap<NodeId, Arc<ComputedValues>>;
+type Styles = FxHashMap<NodeId, Arc<ComputedValues>>;
 
 fn generated_text(style: &ComputedValues) -> Option<String> {
     if style.get_box().display.is_none() {
@@ -98,15 +99,15 @@ struct Builder<'a> {
     tree: &'a Tree,
     document: NodeId,
     styles: &'a Styles,
-    wrappers: &'a HashMap<NodeId, TableWrapper>,
+    wrappers: &'a FxHashMap<NodeId, TableWrapper>,
     generated: &'a Generated,
     boxes: Vec<LayoutBox>,
-    principal: HashMap<NodeId, usize>,
-    inline_roots: HashMap<NodeId, usize>,
-    text_offsets: HashMap<NodeId, Vec<[usize; 3]>>,
-    generated_text: HashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
-    generated_boxes: HashMap<(NodeId, usize), usize>,
-    blocks: HashMap<NodeId, bool>,
+    principal: FxHashMap<NodeId, usize>,
+    inline_roots: FxHashMap<NodeId, usize>,
+    text_offsets: FxHashMap<NodeId, Vec<[usize; 3]>>,
+    generated_text: FxHashMap<usize, Vec<(std::ops::Range<usize>, usize)>>,
+    generated_boxes: FxHashMap<(NodeId, usize), usize>,
+    blocks: FxHashMap<NodeId, bool>,
     queue: Vec<(usize, NodeId)>,
     texts: Vec<(usize, String)>,
     glyphs: usize,
@@ -114,7 +115,7 @@ struct Builder<'a> {
     slot: Option<usize>,
     free: Vec<usize>,
     fresh: Vec<usize>,
-    reusable: HashMap<NodeId, usize>,
+    reusable: FxHashMap<NodeId, usize>,
 }
 
 fn blank(element: NodeId, style: Arc<ComputedValues>) -> LayoutBox {
@@ -128,6 +129,8 @@ fn blank(element: NodeId, style: Arc<ComputedValues>) -> LayoutBox {
         out_of_flow: false,
         text: None,
         performed: None,
+        performed_inline: None,
+        was_measured: false,
         intrinsic: Size::ZERO,
         fills_width: false,
         keeps_ratio: false,
@@ -152,7 +155,7 @@ impl<'a> Builder<'a> {
         tree: &'a Tree,
         document: NodeId,
         styles: &'a Styles,
-        wrappers: &'a HashMap<NodeId, TableWrapper>,
+        wrappers: &'a FxHashMap<NodeId, TableWrapper>,
         generated: &'a Generated,
         layout: &mut DocumentLayout,
     ) -> Self {
@@ -168,7 +171,7 @@ impl<'a> Builder<'a> {
             text_offsets: std::mem::take(&mut layout.text_offsets),
             generated_text: std::mem::take(&mut layout.generated_text),
             generated_boxes: std::mem::take(&mut layout.generated),
-            blocks: HashMap::new(),
+            blocks: FxHashMap::default(),
             queue: Vec::new(),
             texts: Vec::new(),
             glyphs: 0,
@@ -176,7 +179,7 @@ impl<'a> Builder<'a> {
             slot: None,
             free: std::mem::take(&mut layout.free),
             fresh: Vec::new(),
-            reusable: HashMap::new(),
+            reusable: FxHashMap::default(),
         }
     }
 
@@ -816,12 +819,13 @@ fn push_mapped(
     offsets
 }
 
+static INTERESTFOR: LazyLock<html5ever::LocalName> =
+    LazyLock::new(|| html5ever::LocalName::from("interestfor"));
+
 impl Tree {
     fn has_interest_button(&self, node: NodeId) -> bool {
         self.element(node).is_some_and(|record| {
-            record
-                .attribute(&ns!(), &html5ever::LocalName::from("interestfor"))
-                .is_some()
+            record.attribute(&ns!(), &INTERESTFOR).is_some()
                 && match record.name.ns {
                     ns!(html) => {
                         matches!(record.name.local, local_name!("a") | local_name!("button"))
@@ -835,9 +839,9 @@ impl Tree {
     fn collect_styles(
         &mut self,
         root: NodeId,
-    ) -> (HashMap<NodeId, Arc<ComputedValues>>, Generated) {
-        let mut styles = HashMap::new();
-        let mut generated = HashMap::new();
+    ) -> (FxHashMap<NodeId, Arc<ComputedValues>>, Generated) {
+        let mut styles = FxHashMap::default();
+        let mut generated = FxHashMap::default();
         for (node, style) in self.resolve_tree(root, Store::layout_children) {
             let [before, after] = self.generated_styles(node);
             let interest_button = self
@@ -855,20 +859,390 @@ impl Tree {
         (styles, generated)
     }
 
+    fn fast_inline_text_targets(
+        &self,
+        layout: &DocumentLayout,
+        dirty: &[NodeId],
+        styles: &Styles,
+        generated: &Generated,
+    ) -> Option<Vec<(NodeId, usize)>> {
+        let mut targets = Vec::with_capacity(dirty.len());
+        for &element in dirty {
+            let &index = layout.principal.get(&element)?;
+            let item = &layout.boxes[index];
+            if item.parent.is_none()
+                || item.kind != Kind::Inline
+                || !item.children.is_empty()
+                || !item.hoisted.is_empty()
+                || generated.contains_key(&element)
+                || layout.generated_text.contains_key(&index)
+                || !styles
+                    .get(&element)
+                    .is_some_and(|style| Arc::ptr_eq(&item.style, style))
+            {
+                return None;
+            }
+            let collapses =
+                white_space_collapse(item.style.get_inherited_text().white_space_collapse)
+                    == WhiteSpaceCollapse::Collapse;
+            let mut has_content = false;
+            for child in self.store.layout_children(element) {
+                match self.node_type(child) {
+                    NodeType::Element => return None,
+                    NodeType::Text
+                        if !has_content
+                            && (!collapses
+                                || !self.data(child).bytes().all(|byte| {
+                                    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
+                                })) =>
+                    {
+                        has_content = true;
+                    }
+                    _ => {}
+                }
+            }
+            if !has_content {
+                return None;
+            }
+            targets.push((element, index));
+        }
+        targets.sort_unstable_by_key(|&(_, index)| index);
+        targets.dedup_by_key(|&mut (_, index)| index);
+        Some(targets)
+    }
+
+    fn apply_fast_inline_text_rebuild(
+        &self,
+        layout: &mut DocumentLayout,
+        document: NodeId,
+        root_box: usize,
+        key: LayoutKey,
+        targets: &[(NodeId, usize)],
+    ) {
+        let mut all_unchanged = !layout.has_floats;
+        let font_set = self.document(document).fonts;
+        for &(element, index) in targets {
+            let mut text_layout = layout.boxes[index]
+                .text
+                .take()
+                .unwrap_or_else(|| Box::new(TextLayout::new()));
+            with_text(font_set, |fonts, ctx| {
+                let root_style = &layout.boxes[index].style;
+                let mut builder =
+                    ctx.tree_builder(fonts, 1.0, true, &text_style(element.get(), root_style));
+                builder.set_base_direction(base_direction(root_style));
+                for child in self.store.layout_children(element) {
+                    if self.node_type(child) == NodeType::Text {
+                        layout.inline_roots.insert(child, index);
+                        builder.push_style_modification_span(&[StyleProperty::Brush(child.get())]);
+                        let offsets = push_mapped(&mut builder, self.data(child), Some(root_style));
+                        layout.text_offsets.insert(child, offsets);
+                        builder.pop_style_span();
+                    }
+                }
+                builder.build_into(&mut text_layout);
+            });
+            let item = &mut layout.boxes[index];
+            if all_unchanged
+                && !item.was_measured
+                && let Some((performed_width, ref performed_sizes)) = item.performed
+                && performed_sizes.is_empty()
+                && let Some(prev) = item.performed_inline
+                && prev.definite_width
+            {
+                break_lines(&mut text_layout, performed_width, &item.style);
+                let new_width = text_layout.width();
+                let new_height = text_layout.height();
+                if new_height.to_bits() == prev.text_height.to_bits()
+                    && new_width.max(performed_width).to_bits()
+                        == prev.text_width.max(performed_width).to_bits()
+                {
+                    item.performed_inline = Some(InlinePerformed {
+                        definite_width: true,
+                        text_width: new_width,
+                        text_height: new_height,
+                    });
+                } else {
+                    all_unchanged = false;
+                }
+            } else {
+                all_unchanged = false;
+            }
+            item.text = Some(text_layout);
+        }
+        if layout.has_scrollable_overflow.replace(false) {
+            for item in &mut layout.boxes {
+                item.scrollable_overflow = OnceCell::new();
+            }
+        }
+        if all_unchanged {
+            return;
+        }
+        for &(_, index) in targets {
+            layout.boxes[index].cache.clear();
+            let mut current = layout.boxes[index].parent;
+            while let Some(ancestor) = current {
+                layout.boxes[ancestor].cache.clear();
+                current = layout.boxes[ancestor].parent;
+            }
+        }
+        if layout.has_floats {
+            for item in &mut layout.boxes {
+                item.cache.clear();
+            }
+        }
+        let (width, height) = key.viewport;
+        let mode = layout.boxes[root_box].style.writing_mode;
+        layout.boxes[root_box].context = mode;
+        let mut pass = Pass {
+            boxes: &mut layout.boxes,
+        };
+        compute_root_layout(
+            &mut pass,
+            taffy_id(root_box),
+            mode.logical_size(Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(height),
+            }),
+        );
+        to_physical(&mut layout.boxes[root_box], width);
+        place(&mut layout.boxes, root_box, Point::ZERO);
+        let mut extent = Size::ZERO;
+        for item in &layout.boxes {
+            extent.width = extent.width.max(item.origin.x + item.layout.size.width);
+            extent.height = extent.height.max(item.origin.y + item.layout.size.height);
+        }
+        layout.extent = extent;
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn rebuild_dirty_text_only(
+        &self,
+        mut layout: DocumentLayout,
+        document: NodeId,
+        root: NodeId,
+        key: LayoutKey,
+    ) -> Result<DocumentLayout, Box<DocumentLayout>> {
+        let mut styles = std::mem::take(&mut layout.styles);
+        let mut generated = std::mem::take(&mut layout.generated_styles);
+        let dirty: Vec<NodeId> = layout
+            .dirty_elements
+            .iter()
+            .copied()
+            .filter(|node| {
+                styles
+                    .get(node)
+                    .is_some_and(|style| !style.get_box().display.is_none())
+            })
+            .collect();
+        if dirty.is_empty() {
+            layout.styles = styles;
+            layout.generated_styles = generated;
+            layout.key = key;
+            layout.dirty_elements.clear();
+            layout.full_dirty = false;
+            layout.signatures_stale = true;
+            return Ok(layout);
+        }
+        let Some(&root_box) = layout.principal.get(&root) else {
+            layout.styles = styles;
+            layout.generated_styles = generated;
+            return Err(Box::new(layout));
+        };
+        if let Some(targets) = self.fast_inline_text_targets(&layout, &dirty, &styles, &generated) {
+            self.apply_fast_inline_text_rebuild(&mut layout, document, root_box, key, &targets);
+            layout.styles = styles;
+            layout.generated_styles = generated;
+            layout.key = key;
+            layout.dirty_elements.clear();
+            layout.full_dirty = false;
+            layout.signatures_stale = true;
+            return Ok(layout);
+        }
+        let empty_wrappers = FxHashMap::default();
+        let empty_signatures = FxHashMap::default();
+        let plan = {
+            let sources = Sources {
+                styles: &mut styles,
+                generated: &mut generated,
+                wrappers: &empty_wrappers,
+                signatures: &empty_signatures,
+            };
+            self.plan(&layout, dirty, &sources)
+        };
+        let Some(Plan {
+            roots,
+            detached,
+            dead,
+        }) = plan
+        else {
+            layout.styles = styles;
+            layout.generated_styles = generated;
+            return Err(Box::new(layout));
+        };
+        let parents: Vec<Option<usize>> = roots
+            .iter()
+            .map(|&(_, index)| layout.boxes[index].parent)
+            .collect();
+        let slots: FxHashSet<usize> = roots.iter().map(|&(_, index)| index).collect();
+        let inert = self.anonymous_style(document, &layout.boxes[root_box].style);
+        release(&mut layout, &dead, &slots, &inert);
+        let (fresh, unused) = {
+            let mut builder = Builder::new(
+                self,
+                document,
+                &styles,
+                &empty_wrappers,
+                &generated,
+                &mut layout,
+            );
+            builder.reusable = detached;
+            for &(element, index) in &roots {
+                builder.slot = Some(index);
+                builder.element_box(element);
+                builder.drain();
+                if builder.slot.is_some() {
+                    layout.styles = styles;
+                    layout.generated_styles = generated;
+                    return Err(Box::new(layout));
+                }
+            }
+            let unused = std::mem::take(&mut builder.reusable);
+            (builder.finish(&mut layout), unused)
+        };
+        for (&(_, index), &parent) in roots.iter().zip(&parents) {
+            layout.boxes[index].parent = parent;
+            if let Some(parent) = parent {
+                layout.boxes[index].context = layout.boxes[parent].style.writing_mode;
+            }
+            let mut current = parent;
+            while let Some(ancestor) = current {
+                layout.boxes[ancestor].cache.clear();
+                current = layout.boxes[ancestor].parent;
+            }
+        }
+        if !unused.is_empty() {
+            let mut dead = vec![false; layout.boxes.len()];
+            let mut stack: Vec<usize> = unused.into_values().collect();
+            while let Some(current) = stack.pop() {
+                dead[current] = true;
+                stack.extend(layout.boxes[current].children.iter().copied());
+            }
+            release(&mut layout, &dead, &FxHashSet::default(), &inert);
+        }
+        if fresh.iter().any(|&index| {
+            let item = &layout.boxes[index];
+            item.drawable.is_canvas()
+                || item.drawable.is_root()
+                || item.out_of_flow
+                || box_transform(item).is_some()
+        }) {
+            layout.styles = styles;
+            layout.generated_styles = generated;
+            layout.full_dirty = true;
+            layout.signatures_stale = true;
+            return Err(Box::new(layout));
+        }
+        if fresh
+            .iter()
+            .any(|&index| is_floating(&layout.boxes[index].style))
+        {
+            layout.has_floats = true;
+        }
+        if !roots.is_empty() && layout.has_floats {
+            for item in &mut layout.boxes {
+                item.cache.clear();
+            }
+        }
+        if layout.has_scrollable_overflow.replace(false) {
+            for item in &mut layout.boxes {
+                item.scrollable_overflow = OnceCell::new();
+            }
+        }
+        let (width, height) = key.viewport;
+        let mode = layout.boxes[root_box].style.writing_mode;
+        layout.boxes[root_box].context = mode;
+        let mut pass = Pass {
+            boxes: &mut layout.boxes,
+        };
+        compute_root_layout(
+            &mut pass,
+            taffy_id(root_box),
+            mode.logical_size(Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(height),
+            }),
+        );
+        to_physical(&mut layout.boxes[root_box], width);
+        place(&mut layout.boxes, root_box, Point::ZERO);
+        let mut extent = Size::ZERO;
+        for item in &layout.boxes {
+            extent.width = extent.width.max(item.origin.x + item.layout.size.width);
+            extent.height = extent.height.max(item.origin.y + item.layout.size.height);
+        }
+        layout.extent = extent;
+        layout.styles = styles;
+        layout.generated_styles = generated;
+        layout.key = key;
+        layout.dirty_elements.clear();
+        layout.full_dirty = false;
+        layout.signatures_stale = true;
+        Ok(layout)
+    }
+
     #[allow(clippy::type_complexity, clippy::too_many_lines)]
     pub(super) fn build_layout(
         &mut self,
         document: NodeId,
         root: NodeId,
-        previous: Option<Box<DocumentLayout>>,
+        mut previous: Option<Box<DocumentLayout>>,
     ) -> (
         DocumentLayout,
-        HashMap<NodeId, [f32; 2]>,
-        HashMap<NodeId, ContainerScrollState>,
+        FxHashMap<NodeId, [f32; 2]>,
+        FxHashMap<NodeId, ContainerScrollState>,
     ) {
-        let (mut styles, mut generated) = self.collect_styles(root);
-        let wrappers = self.emulate_tables(document, &mut styles);
+        let style_state = self.ensure_fresh_styles(document);
         let key = self.layout_key(document);
+        let can_fast_text = previous.as_ref().is_some_and(|prev| {
+            style_state == Some((true, prev.style_revision))
+                && (
+                    prev.key.attributes,
+                    prev.key.sheets,
+                    prev.key.fonts,
+                    prev.key.font_set,
+                    prev.key.viewport,
+                ) == (
+                    key.attributes,
+                    key.sheets,
+                    key.fonts,
+                    key.font_set,
+                    key.viewport,
+                )
+                && !prev.full_dirty
+                && !prev.dirty_elements.is_empty()
+                && !self.store.has_shadow_roots()
+                && !prev.has_tables
+                && !prev.has_anchors
+                && !prev.has_canvases
+                && !prev.has_containers
+                && !prev.has_transforms_or_drawables
+                && !prev.has_oof
+                && !prev.sticky
+                && prev.principal.contains_key(&root)
+        });
+        if can_fast_text && let Some(prev) = previous.take() {
+            match self.rebuild_dirty_text_only(*prev, document, root, key) {
+                Ok(layout) => {
+                    return (layout, FxHashMap::default(), FxHashMap::default());
+                }
+                Err(restored) => {
+                    previous = Some(restored);
+                }
+            }
+        }
+        let (mut styles, mut generated) = self.collect_styles(root);
+        let style_revision = self.styles.get(&document).map_or(0, |style| style.revision);
+        let wrappers = self.emulate_tables(document, &mut styles);
         let signatures = self.signatures(&styles, previous.as_deref(), key);
         let reused = previous.and_then(|previous| {
             let mut sources = Sources {
@@ -889,16 +1263,51 @@ impl Tree {
             layout
         });
         layout.key = key;
+        layout.style_revision = style_revision;
+        layout.dirty_elements.clear();
+        layout.full_dirty = false;
+        layout.signatures_stale = false;
         layout.signatures = signatures;
+        layout.has_tables = !wrappers.is_empty();
         let root_box = layout.principal.get(&root).copied();
-        layout.sticky = layout
-            .boxes
-            .iter()
-            .any(|item| item.style.get_box().position == Position::Sticky);
-        self.mark_paint_roots(&mut layout);
+        let reset_overflow = layout.has_scrollable_overflow.replace(false);
+        let mut sticky = false;
+        let mut has_oof = false;
+        let mut has_floats = false;
+        let mut has_anchors = false;
+        let mut has_canvases = false;
+        let mut has_transforms_or_drawables = false;
         for item in &mut layout.boxes {
-            item.scrollable_overflow = OnceCell::new();
+            if reset_overflow {
+                item.scrollable_overflow = OnceCell::new();
+            }
+            let pos = item.style.get_box().position;
+            if pos == Position::Sticky {
+                sticky = true;
+            }
+            if is_floating(&item.style) {
+                has_floats = true;
+            }
+            if item.out_of_flow {
+                has_oof = true;
+                if uses_anchors(&item.style) {
+                    has_anchors = true;
+                }
+            }
+            if item.drawable.is_canvas() {
+                has_canvases = true;
+                has_transforms_or_drawables = true;
+            } else if item.drawable.is_root() || box_transform(item).is_some() {
+                has_transforms_or_drawables = true;
+            }
         }
+        layout.sticky = sticky;
+        layout.has_oof = has_oof;
+        layout.has_floats = has_floats;
+        layout.has_anchors = has_anchors;
+        layout.has_canvases = has_canvases;
+        layout.has_transforms_or_drawables = has_transforms_or_drawables;
+        self.mark_paint_roots(&mut layout);
         if let Some(root_box) = root_box {
             let (width, height) = key.viewport;
             let mode = layout.boxes[root_box].style.writing_mode;
@@ -916,11 +1325,7 @@ impl Tree {
             );
             to_physical(&mut layout.boxes[root_box], width);
             place(&mut layout.boxes, root_box, Point::ZERO);
-            if layout
-                .boxes
-                .iter()
-                .any(|item| item.out_of_flow && uses_anchors(&item.style))
-            {
+            if has_anchors {
                 layout.containers = out_of_flow_containers(&layout.boxes);
                 layout.styles = std::mem::take(&mut styles);
                 let memory = std::mem::take(&mut self.anchor_memory);
@@ -944,35 +1349,33 @@ impl Tree {
                     .max(item.origin.y + item.layout.size.height);
             }
         }
-        let sizes = styles
-            .iter()
-            .filter(|(_, style)| {
-                style
-                    .get_box()
-                    .container_type
-                    .intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE)
-            })
-            .filter_map(|(node, _)| {
-                let content = content_size(&layout.boxes[*layout.principal.get(node)?]);
-                Some((*node, [content.width, content.height]))
-            })
-            .collect();
-        let scroll_states = styles
-            .iter()
-            .filter(|(_, style)| {
-                style
-                    .get_box()
-                    .container_type
-                    .intersects(ContainerType::SCROLL_STATE)
-            })
-            .filter_map(|(node, _)| {
-                let index = *layout.principal.get(node)?;
-                Some((*node, self.scroll_state(&layout, document, *node, index)))
-            })
-            .collect();
+        let mut sizes = FxHashMap::default();
+        let mut scroll_states = FxHashMap::default();
+        let mut has_containers = false;
+        for (node, style) in &styles {
+            let ctype = style.get_box().container_type;
+            if ctype.intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE) {
+                has_containers = true;
+                if let Some(&index) = layout.principal.get(node) {
+                    let content = content_size(&layout.boxes[index]);
+                    sizes.insert(*node, [content.width, content.height]);
+                }
+            }
+            if ctype.intersects(ContainerType::SCROLL_STATE) {
+                has_containers = true;
+                if let Some(&index) = layout.principal.get(node) {
+                    scroll_states.insert(*node, self.scroll_state(&layout, document, *node, index));
+                }
+            }
+        }
+        layout.has_containers = has_containers;
         layout.styles = styles;
         layout.generated_styles = generated;
-        layout.containers = out_of_flow_containers(&layout.boxes);
+        layout.containers = if has_oof {
+            out_of_flow_containers(&layout.boxes)
+        } else {
+            Vec::new()
+        };
         (layout, sizes, scroll_states)
     }
 
@@ -997,11 +1400,13 @@ impl Tree {
         styles: &Styles,
         previous: Option<&DocumentLayout>,
         key: LayoutKey,
-    ) -> HashMap<NodeId, [u64; 2]> {
+    ) -> FxHashMap<NodeId, [u64; 2]> {
         let layer =
             (ElementState::POPOVER_OPEN | ElementState::MODAL | ElementState::FULLSCREEN).bits();
-        let moved = previous
-            .is_none_or(|previous| (previous.key.tree, previous.key.data) != (key.tree, key.data));
+        let moved = previous.is_none_or(|previous| {
+            previous.signatures_stale
+                || (previous.key.tree, previous.key.data) != (key.tree, key.data)
+        });
         styles
             .iter()
             .map(|(&node, style)| {
@@ -1017,7 +1422,7 @@ impl Tree {
                 let content = match old {
                     Some(old) if !moved && !flat => old[0],
                     _ => {
-                        let mut hasher = DefaultHasher::new();
+                        let mut hasher = FxHasher::default();
                         let mut add = |child: NodeId| match self.node_type(child) {
                             NodeType::Text => (child, self.data(child)).hash(&mut hasher),
                             NodeType::Element => child.hash(&mut hasher),
@@ -1031,7 +1436,7 @@ impl Tree {
                         hasher.finish()
                     }
                 };
-                let mut hasher = DefaultHasher::new();
+                let mut hasher = FxHasher::default();
                 let intrinsic = replaced_size(self, node, style);
                 (
                     intrinsic.map(|size| (size.width.to_bits(), size.height.to_bits())),
@@ -1052,7 +1457,7 @@ impl Tree {
         sources: &mut Sources<'_>,
     ) -> Option<(Vec<NodeId>, Restyled)> {
         let mut dirty = Vec::new();
-        let mut restyled = HashSet::new();
+        let mut restyled = FxHashSet::default();
         for (&node, style) in sources.styles.iter_mut() {
             let Some(old) = layout.styles.get(&node) else {
                 dirty.push(node);
@@ -1086,7 +1491,7 @@ impl Tree {
                 dirty.push(node);
             }
         }
-        let nodes: HashSet<NodeId> = sources
+        let nodes: FxHashSet<NodeId> = sources
             .generated
             .keys()
             .chain(layout.generated_styles.keys())
@@ -1171,7 +1576,7 @@ impl Tree {
         }
         roots.sort_unstable_by_key(|&(_, index)| index);
         roots.dedup();
-        let marked: HashSet<NodeId> = roots.iter().map(|&(element, _)| element).collect();
+        let marked: FxHashSet<NodeId> = roots.iter().map(|&(element, _)| element).collect();
         let reusable = |element: NodeId| {
             !marked.contains(&element) && self.self_contained(layout, element, sources).is_some()
         };
@@ -1195,7 +1600,7 @@ impl Tree {
             true
         });
         let mut dead = vec![false; layout.boxes.len()];
-        let mut detached = HashMap::new();
+        let mut detached = FxHashMap::default();
         for &(_, index) in &roots {
             let mut stack = vec![index];
             while let Some(current) = stack.pop() {
@@ -1247,7 +1652,7 @@ impl Tree {
             .iter()
             .map(|&(_, index)| layout.boxes[index].parent)
             .collect();
-        let slots: HashSet<usize> = roots.iter().map(|&(_, index)| index).collect();
+        let slots: FxHashSet<usize> = roots.iter().map(|&(_, index)| index).collect();
         let inert = self.anonymous_style(document, &layout.boxes[root_box].style);
         release(&mut layout, &dead, &slots, &inert);
         let (fresh, unused) = {
@@ -1289,7 +1694,7 @@ impl Tree {
                 dead[current] = true;
                 stack.extend(layout.boxes[current].children.iter().copied());
             }
-            release(&mut layout, &dead, &HashSet::new(), &inert);
+            release(&mut layout, &dead, &FxHashSet::default(), &inert);
         }
         if fresh.iter().any(|&index| {
             let item = &layout.boxes[index];
@@ -1298,7 +1703,12 @@ impl Tree {
             return None;
         }
         self.restyle_boxes(&mut layout, document, &fresh, &restyled, sources);
-        if !roots.is_empty() && layout.boxes.iter().any(|item| is_floating(&item.style)) {
+        if !roots.is_empty()
+            && (layout.has_floats
+                || fresh
+                    .iter()
+                    .any(|&index| is_floating(&layout.boxes[index].style)))
+        {
             for item in &mut layout.boxes {
                 item.cache.clear();
             }
@@ -1363,19 +1773,19 @@ impl Tree {
     }
 }
 
-type Restyled = HashSet<(NodeId, Option<usize>)>;
+type Restyled = FxHashSet<(NodeId, Option<usize>)>;
 
 struct Plan {
     roots: Vec<(NodeId, usize)>,
-    detached: HashMap<NodeId, usize>,
+    detached: FxHashMap<NodeId, usize>,
     dead: Vec<bool>,
 }
 
 struct Sources<'a> {
     styles: &'a mut Styles,
     generated: &'a mut Generated,
-    wrappers: &'a HashMap<NodeId, TableWrapper>,
-    signatures: &'a HashMap<NodeId, [u64; 2]>,
+    wrappers: &'a FxHashMap<NodeId, TableWrapper>,
+    signatures: &'a FxHashMap<NodeId, [u64; 2]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1413,7 +1823,7 @@ fn outer_equal(old: &ComputedValues, new: &ComputedValues) -> bool {
 fn release(
     layout: &mut DocumentLayout,
     dead: &[bool],
-    slots: &HashSet<usize>,
+    slots: &FxHashSet<usize>,
     inert: &Arc<ComputedValues>,
 ) {
     let gone = |index: usize| dead.get(index).copied().unwrap_or(false);

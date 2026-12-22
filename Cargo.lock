@@ -148,6 +148,7 @@ dependencies = [
  "memchr-n",
  "parley",
  "quick-xml",
+ "rustc-hash",
  "selectors",
  "skrifa",
  "stacker",

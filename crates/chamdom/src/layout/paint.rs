@@ -1,5 +1,5 @@
+use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc as StdArc;
 
@@ -135,19 +135,19 @@ impl Snapshot {
 
     #[allow(clippy::cast_possible_truncation, clippy::too_many_lines)]
     fn fingerprint(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = FxHasher::default();
         self.width.to_bits().hash(&mut hasher);
         self.height.to_bits().hash(&mut hasher);
-        let point = |hasher: &mut DefaultHasher, point: Point| {
+        let point = |hasher: &mut FxHasher, point: Point| {
             (point.x as f32).to_bits().hash(hasher);
             (point.y as f32).to_bits().hash(hasher);
         };
-        let linear = |hasher: &mut DefaultHasher, transform: &Affine| {
+        let linear = |hasher: &mut FxHasher, transform: &Affine| {
             for value in &transform.as_coeffs()[..4] {
                 (*value as f32).to_bits().hash(hasher);
             }
         };
-        let path = |hasher: &mut DefaultHasher, transform: &Affine, path: &BezPath| {
+        let path = |hasher: &mut FxHasher, transform: &Affine, path: &BezPath| {
             for element in (*transform * path.clone()).elements() {
                 std::mem::discriminant(element).hash(hasher);
                 let points: Vec<Point> = match *element {
@@ -161,12 +161,12 @@ impl Snapshot {
                 }
             }
         };
-        let rect = |hasher: &mut DefaultHasher, transform: &Affine, area: &Rect| {
+        let rect = |hasher: &mut FxHasher, transform: &Affine, area: &Rect| {
             linear(hasher, transform);
             point(hasher, *transform * Point::new(area.x0, area.y0));
             point(hasher, *transform * Point::new(area.x1, area.y1));
         };
-        let color = |hasher: &mut DefaultHasher, color: &PaintColor| {
+        let color = |hasher: &mut FxHasher, color: &PaintColor| {
             color
                 .in_space(ColorSpace::Srgb)
                 .premultiply()
@@ -312,14 +312,14 @@ impl Snapshot {
 
 #[derive(Default)]
 pub(crate) struct Drawables {
-    transforms: HashMap<NodeId, [f64; 16]>,
-    clips: HashMap<NodeId, [f64; 4]>,
-    stacks: HashMap<NodeId, Vec<NodeId>>,
-    images: HashMap<NodeId, (u32, bool)>,
-    contexts: HashMap<NodeId, (u32, bool)>,
-    frames: HashMap<NodeId, (NodeId, bool)>,
-    sources: HashMap<NodeId, String>,
-    css_images: HashMap<(NodeId, String), Option<(Bitmap, bool)>>,
+    transforms: FxHashMap<NodeId, [f64; 16]>,
+    clips: FxHashMap<NodeId, [f64; 4]>,
+    stacks: FxHashMap<NodeId, Vec<NodeId>>,
+    images: FxHashMap<NodeId, (u32, bool)>,
+    contexts: FxHashMap<NodeId, (u32, bool)>,
+    frames: FxHashMap<NodeId, (NodeId, bool)>,
+    sources: FxHashMap<NodeId, String>,
+    css_images: FxHashMap<(NodeId, String), Option<(Bitmap, bool)>>,
     snapshots: Vec<Option<StdArc<Snapshot>>>,
     free_snapshots: Vec<u32>,
 }
@@ -623,7 +623,7 @@ impl<'a> Painter<'a> {
         ancestor: usize,
         context: usize,
         document: NodeId,
-        memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+        memo: &mut FxHashMap<usize, (Option<Rect>, (f64, f64))>,
     ) -> (Option<Rect>, (f64, f64)) {
         if let Some(&cached) = memo.get(&ancestor) {
             return cached;
@@ -657,7 +657,7 @@ impl<'a> Painter<'a> {
         &self,
         index: usize,
         context: usize,
-        memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+        memo: &mut FxHashMap<usize, (Option<Rect>, (f64, f64))>,
     ) -> Option<Rect> {
         let ancestor = self.layout.boxes[index].parent?;
         let document = self.tree.owner_document(self.layout.boxes[index].element);
@@ -669,7 +669,7 @@ impl<'a> Painter<'a> {
         index: usize,
         context: usize,
         transform: Affine,
-        clip_memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+        clip_memo: &mut FxHashMap<usize, (Option<Rect>, (f64, f64))>,
         paint: impl FnOnce(&mut Self),
     ) {
         let clip = if index == context {
@@ -722,7 +722,7 @@ impl<'a> Painter<'a> {
                 element: child_box.element.get(),
             });
         }
-        let mut clip_memo = HashMap::new();
+        let mut clip_memo = FxHashMap::default();
         self.decorations(index, transform);
         for &(child, moved) in &order.negative {
             self.clipped(child, index, transform, &mut clip_memo, |painter| {
@@ -760,7 +760,7 @@ impl<'a> Painter<'a> {
         context: usize,
         transform: Affine,
         boxes: &[(usize, Affine)],
-        clip_memo: &mut HashMap<usize, (Option<Rect>, (f64, f64))>,
+        clip_memo: &mut FxHashMap<usize, (Option<Rect>, (f64, f64))>,
     ) {
         for &(child, moved) in boxes {
             self.clipped(child, context, transform, clip_memo, |painter| {
@@ -1694,7 +1694,7 @@ impl Snapshot {
     fn rasterize(
         &self,
         canvases: &mut crate::canvas::Canvases,
-        contexts: &HashMap<NodeId, (u32, bool)>,
+        contexts: &FxHashMap<NodeId, (u32, bool)>,
         profile: &StdArc<crate::canvas::Profile>,
         source: Rect,
         size: (f64, f64),
@@ -1718,7 +1718,7 @@ impl Snapshot {
 
 struct Raster<'a> {
     canvases: &'a mut crate::canvas::Canvases,
-    contexts: &'a HashMap<NodeId, (u32, bool)>,
+    contexts: &'a FxHashMap<NodeId, (u32, bool)>,
     profile: &'a StdArc<crate::canvas::Profile>,
     space: ColorSpace,
 }

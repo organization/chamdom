@@ -164,6 +164,7 @@ impl Tree {
         let is_template = name.ns == ns!(html) && name.local == local_name!("template");
         let not_defined =
             name.ns == ns!(html) && (has_is || is_valid_custom_element_name(&name.local));
+        let needs_hook = !attributes.is_empty() || matches!(name.ns, ns!(html) | ns!(svg));
         let kind = NodeType::Element as u32
             | namespace << Flags::NAMESPACE_SHIFT
             | prefixed
@@ -179,6 +180,9 @@ impl Tree {
             id,
         );
         self.store.set(element, Field::Data, data);
+        if needs_hook && self.store.needs_connect_hook(element) {
+            self.store.set_flag(element, Flags::CONNECT_HOOK, true);
+        }
         if is_template {
             let owner = self.template_owner(document);
             let contents = self.create_document_fragment(owner);
@@ -587,6 +591,7 @@ impl Tree {
         self.store.push_log(&[LOG_MOVED, node.get()]);
         self.log_record(old_parent, &[], &[node], old_previous, old_next);
         self.log_record(parent, &[node], &[], previous, child);
+        self.mark_layout_dirty(parent, true);
         Ok(())
     }
 
@@ -738,11 +743,19 @@ impl Tree {
         } else {
             Vec::new()
         };
+        let old_empty = self.first_child(parent).is_none();
+        let mut any_element = node.is_some_and(|n| {
+            let ty = self.node_type(n);
+            ty == NodeType::Element || ty == NodeType::DocumentFragment
+        });
         let added = node
             .map(|node| self.inserted_nodes(node))
             .unwrap_or_default();
         let mut batch = Vec::new();
         while let Some(child) = self.first_child(parent) {
+            if !any_element && self.node_type(child) == NodeType::Element {
+                any_element = true;
+            }
             self.remove_node(child, true);
             if !logging {
                 self.collect_unreachable(child, &mut batch);
@@ -754,6 +767,12 @@ impl Tree {
         if let Some(node) = node {
             self.insert_node(node, parent, None, true);
         }
+        let new_empty = self.first_child(parent).is_none();
+        let full = any_element
+            || old_empty != new_empty
+            || self.node_type(parent) != NodeType::Element
+            || self.store.has_shadow_roots();
+        self.mark_layout_dirty(parent, full);
         if !added.is_empty() || !removed.is_empty() {
             self.log_record(parent, &added, &removed, None, None);
         }
@@ -846,13 +865,16 @@ impl Tree {
         self.link(node, parent, previous, child);
         if self.is_connected(parent) {
             self.set_connected(node, true);
-        } else if self
-            .inclusive_descendants(node)
-            .any(|descendant| self.store.owns_sheet(descendant))
-        {
+        } else if self.inclusive_descendants(node).any(|descendant| {
+            self.flags(descendant) & Flags::CONNECT_HOOK != 0 && self.store.owns_sheet(descendant)
+        }) {
             self.store.bump_owners_version(parent);
         }
         self.inserted_node(tracked, node, parent);
+        let full = self.node_type(node) == NodeType::Element
+            || self.node_type(parent) != NodeType::Element
+            || self.store.has_shadow_roots();
+        self.mark_layout_dirty(parent, full);
         self.store.push_log(&[LOG_INSERTED, node.get()]);
     }
 
@@ -874,17 +896,21 @@ impl Tree {
                 link(next),
             ]);
         }
+        let is_element = self.node_type(node) == NodeType::Element;
         let tracked = self.will_remove_node(node, parent);
         self.unlink(node, parent);
         if self.is_connected(node) {
             self.set_connected(node, false);
-        } else if self
-            .inclusive_descendants(node)
-            .any(|descendant| self.store.owns_sheet(descendant))
-        {
+        } else if self.inclusive_descendants(node).any(|descendant| {
+            self.flags(descendant) & Flags::CONNECT_HOOK != 0 && self.store.owns_sheet(descendant)
+        }) {
             self.store.bump_owners_version(parent);
         }
-        self.removed_node(tracked, parent, next);
+        self.removed_node(tracked, parent, next, is_element);
+        let full = is_element
+            || self.node_type(parent) != NodeType::Element
+            || self.store.has_shadow_roots();
+        self.mark_layout_dirty(parent, full);
         self.children_changed(parent, false);
         if !suppress {
             self.log_record(parent, &[], &[node], previous, next);
@@ -1032,31 +1058,42 @@ impl Tree {
         let mut meta_changed = false;
         let animations = &self.animations;
         let mut visit = |store: &Store, descendant: NodeId| {
-            store.set_flag(descendant, Flags::CONNECTED, connected);
-            if store.is_frame(descendant) {
-                frames.push(descendant);
-            }
-            if connected && store.is_resource(descendant) {
-                resources.push(descendant);
-            }
-            if store.is_html_element(descendant, &local_name!("base")) {
-                store.bump_base_version();
-            }
-            if store.owns_sheet(descendant) {
-                owners_changed = true;
-            }
-            if store.is_element_named(descendant, &local_name!("meta")) {
-                meta_changed = true;
-            }
-            if store.is_drawable_canvas_element(descendant)
-                || (!connected && store.drawable_canvases.contains(&descendant))
-            {
-                drawables.push(descendant);
-            }
-            if (connected && store.named_keys(descendant) != [None, None])
-                || (!connected && store.is_named_indexed(descendant))
-            {
-                named.push(descendant);
+            let kind = store.flags(descendant);
+            store.set(
+                descendant,
+                Field::Kind,
+                if connected {
+                    kind | Flags::CONNECTED
+                } else {
+                    kind & !Flags::CONNECTED
+                },
+            );
+            if kind & Flags::CONNECT_HOOK != 0 {
+                if store.is_frame(descendant) {
+                    frames.push(descendant);
+                }
+                if connected && store.is_resource(descendant) {
+                    resources.push(descendant);
+                }
+                if store.is_html_element(descendant, &local_name!("base")) {
+                    store.bump_base_version();
+                }
+                if store.owns_sheet(descendant) {
+                    owners_changed = true;
+                }
+                if store.is_element_named(descendant, &local_name!("meta")) {
+                    meta_changed = true;
+                }
+                if store.is_drawable_canvas_element(descendant)
+                    || (!connected && store.drawable_canvases.contains(&descendant))
+                {
+                    drawables.push(descendant);
+                }
+                if (connected && store.named_keys(descendant) != [None, None])
+                    || (!connected && store.is_named_indexed(descendant))
+                {
+                    named.push(descendant);
+                }
             }
             if track_anim && animations.has_node_state(descendant) {
                 disconnected_anim.push(descendant);
@@ -1594,6 +1631,10 @@ impl Tree {
             .with_data_mut(node, |data| value.clone_into(data));
         if let Some(parent) = self.parent(node) {
             self.children_changed(parent, false);
+            let full = self.node_type(parent) != NodeType::Element
+                || emptiness_changed
+                || self.store.has_shadow_roots();
+            self.mark_layout_dirty(parent, full);
             if emptiness_changed || self.may_affect_auto_direction(parent) {
                 let tracked = self.will_change_emptiness(parent);
                 self.store.bump_attribute_version(node);
@@ -1728,5 +1769,99 @@ impl Tree {
             self.insert(copy, parent, None);
         }
         copy
+    }
+
+    pub fn elements_by_tag_name(&self, root: NodeId, qualified_name: &str) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        if qualified_name == "*" {
+            for node in self.descendants(root) {
+                if self.node_type(node) == NodeType::Element {
+                    out.push(node);
+                }
+            }
+            return out;
+        }
+        let doc = if self.node_type(root) == NodeType::Document {
+            root
+        } else {
+            self.owner_document(root)
+        };
+        let html_doc = !self.is_xml_document(doc);
+        let lowered = crate::simd::ascii_lowercase_cow(qualified_name);
+        let has_colon = qualified_name.contains(':');
+        let local_target = (!has_colon).then(|| LocalName::from(qualified_name));
+        let lowered_target = (!has_colon).then(|| LocalName::from(&*lowered));
+        for node in self.descendants(root) {
+            let Some(el) = self.element(node) else {
+                continue;
+            };
+            let matched = if !has_colon && el.name.prefix.is_none() {
+                if html_doc && el.name.ns == ns!(html) {
+                    lowered_target.as_ref() == Some(&el.name.local)
+                } else {
+                    local_target.as_ref() == Some(&el.name.local)
+                }
+            } else {
+                let target = if html_doc && el.name.ns == ns!(html) {
+                    &*lowered
+                } else {
+                    qualified_name
+                };
+                crate::element::qualified_name(&el.name) == target
+            };
+            if matched {
+                out.push(node);
+            }
+        }
+        out
+    }
+
+    pub fn elements_by_class_name(&self, root: NodeId, class_names: &str) -> Vec<NodeId> {
+        let mut wanted: Vec<&str> = Vec::new();
+        for token in class_names.split(['\t', '\n', '\x0c', '\r', ' ']) {
+            if !token.is_empty() && !wanted.contains(&token) {
+                wanted.push(token);
+            }
+        }
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let doc = if self.node_type(root) == NodeType::Document {
+            root
+        } else {
+            self.owner_document(root)
+        };
+        let quirks = self.document(doc).quirks_mode == crate::tree::QuirksMode::Quirks;
+        let class_local = local_name!("class");
+        let empty_ns = ns!();
+        let mut out = Vec::new();
+        for node in self.descendants(root) {
+            let Some(el) = self.element(node) else {
+                continue;
+            };
+            let Some(value) = el.attribute(&empty_ns, &class_local) else {
+                continue;
+            };
+            if value.is_empty() {
+                continue;
+            }
+            let matched = if quirks {
+                wanted.iter().all(|target| {
+                    value
+                        .split(['\t', '\n', '\x0c', '\r', ' '])
+                        .any(|tok| !tok.is_empty() && tok.eq_ignore_ascii_case(target))
+                })
+            } else {
+                wanted.iter().all(|target| {
+                    value
+                        .split(['\t', '\n', '\x0c', '\r', ' '])
+                        .any(|tok| tok == *target)
+                })
+            };
+            if matched {
+                out.push(node);
+            }
+        }
+        out
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use style::computed_value_flags::ComputedValueFlags;
 use style::properties::ComputedValues;
@@ -529,7 +529,7 @@ impl Tree {
         }
         if self.animated_sheets.0 != self.sheets_version {
             let guard = self.store.style_lock.read();
-            let documents: HashSet<NodeId> = self
+            let documents: FxHashSet<NodeId> = self
                 .sheets
                 .values()
                 .filter(|record| {

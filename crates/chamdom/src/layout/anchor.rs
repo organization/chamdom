@@ -1,5 +1,5 @@
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use euclid::default::Transform3D;
 use style::Atom;
@@ -60,7 +60,7 @@ pub(crate) struct Anchored {
 impl DocumentLayout {
     pub(super) fn anchored_containers(
         &self,
-    ) -> HashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)> {
+    ) -> FxHashMap<NodeId, (WritingMode, Option<PositionTryFallbacksItem>)> {
         self.anchored
             .iter()
             .filter(|&(&index, _)| {
@@ -102,7 +102,7 @@ pub(crate) struct AnchorMemory {
     sheets: u32,
     successful: Option<usize>,
     option: usize,
-    offsets: HashMap<NodeId, Point<f32>>,
+    offsets: FxHashMap<NodeId, Point<f32>>,
 }
 
 impl AnchorMemory {
@@ -137,10 +137,10 @@ struct Named {
 struct Context {
     order: Vec<usize>,
     containers: Vec<Option<usize>>,
-    names: HashMap<Atom, Vec<Named>>,
-    named_boxes: HashMap<usize, Vec<Atom>>,
-    previous: RefCell<HashMap<BoxKey, AnchorMemory>>,
-    next: RefCell<HashMap<BoxKey, AnchorMemory>>,
+    names: FxHashMap<Atom, Vec<Named>>,
+    named_boxes: FxHashMap<usize, Vec<Atom>>,
+    previous: RefCell<FxHashMap<BoxKey, AnchorMemory>>,
+    next: RefCell<FxHashMap<BoxKey, AnchorMemory>>,
 }
 
 struct Prepared {
@@ -151,7 +151,7 @@ struct Prepared {
     imcb: Rect<f32>,
     limit: Rect<f32>,
     scroll: Option<AnchorScroll>,
-    offsets: HashMap<NodeId, Point<f32>>,
+    offsets: FxHashMap<NodeId, Point<f32>>,
 }
 
 fn self_alignment_is_normal(value: SelfAlignment) -> bool {
@@ -300,7 +300,7 @@ impl Context {
         tree: &Tree,
         layout: &DocumentLayout,
         root: usize,
-        previous: HashMap<BoxKey, AnchorMemory>,
+        previous: FxHashMap<BoxKey, AnchorMemory>,
     ) -> Self {
         let count = layout.boxes.len();
         let mut order = vec![usize::MAX; count];
@@ -325,8 +325,8 @@ impl Context {
             .filter(|(_, item)| !item.style.get_box().anchor_name.value.0.is_empty())
             .collect();
         entries.sort_by_key(|&(index, _)| order[index]);
-        let mut names: HashMap<Atom, Vec<Named>> = HashMap::new();
-        let mut named_boxes: HashMap<usize, Vec<Atom>> = HashMap::new();
+        let mut names: FxHashMap<Atom, Vec<Named>> = FxHashMap::default();
+        let mut named_boxes: FxHashMap<usize, Vec<Atom>> = FxHashMap::default();
         for (index, item) in entries {
             let anchor_name = &item.style.get_box().anchor_name;
             let root = tree.scope_root(item.element, anchor_name.scope);
@@ -344,7 +344,7 @@ impl Context {
             names,
             named_boxes,
             previous: RefCell::new(previous),
-            next: RefCell::new(HashMap::new()),
+            next: RefCell::new(FxHashMap::default()),
         }
     }
 
@@ -430,7 +430,7 @@ impl Tree {
         context: &Context,
         anchor: usize,
         positioned: usize,
-        offsets: &mut HashMap<NodeId, Point<f32>>,
+        offsets: &mut FxHashMap<NodeId, Point<f32>>,
     ) -> Rect<f32> {
         let rect = transformed_rect(layout, context, anchor, positioned);
         let scroll = *offsets
@@ -633,9 +633,9 @@ impl Tree {
         layout: &mut DocumentLayout,
         document: NodeId,
         root: usize,
-        memory: HashMap<BoxKey, AnchorMemory>,
-    ) -> HashMap<BoxKey, AnchorMemory> {
-        let (mut kept, previous): (HashMap<_, _>, HashMap<_, _>) = memory
+        memory: FxHashMap<BoxKey, AnchorMemory>,
+    ) -> FxHashMap<BoxKey, AnchorMemory> {
+        let (mut kept, previous): (FxHashMap<_, _>, FxHashMap<_, _>) = memory
             .into_iter()
             .partition(|&((element, _), _)| self.owner_document(element) != document);
         if !layout
@@ -774,7 +774,7 @@ impl Tree {
                 index,
                 &options[position].0,
                 (cb, cb_mode),
-                HashMap::new(),
+                FxHashMap::default(),
             )
         };
         let mut found = current.filter(|&position| attempt(layout, &prepared[position]));
@@ -831,7 +831,7 @@ impl Tree {
         index: usize,
         option: &Arc<ComputedValues>,
         (cb, cb_mode): (Rect<f32>, WritingMode),
-        mut offsets: HashMap<NodeId, Point<f32>>,
+        mut offsets: FxHashMap<NodeId, Point<f32>>,
     ) -> Prepared {
         let self_mode = option.writing_mode;
         let default = self.default_anchor(layout, context, index, option);
@@ -1337,7 +1337,7 @@ struct Query<'a> {
     default: Option<usize>,
     scrollers: Vec<Scroller>,
     axes: Point<bool>,
-    offsets: HashMap<NodeId, Point<f32>>,
+    offsets: FxHashMap<NodeId, Point<f32>>,
 }
 
 impl Query<'_> {

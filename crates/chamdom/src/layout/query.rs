@@ -1,12 +1,16 @@
 use euclid::default::Transform3D;
+use html5ever::{local_name, ns};
 use parley::PositionedLayoutItem;
 use style::Atom;
 use style::computed_values::position::T as Position;
+use style::computed_values::transform_style::T as TransformStyle;
 use style::logical_geometry::PhysicalSide;
-use style::properties::{LonghandId, PropertyId};
+use style::properties::{ComputedValues, LonghandId, PropertyId};
 use style::values::computed::position::Inset;
 use style::values::computed::transform::{Matrix3D, TransformOperation};
-use style::values::computed::{CSSPixelLength, TransformBox};
+use style::values::computed::{CSSPixelLength, Perspective, TransformBox};
+use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
+use style::values::specified::box_::{Contain, DisplayInside, DisplayOutside, WillChangeBits};
 use style_traits::ToCss;
 use stylo_taffy::TaffyStyloStyle;
 use taffy::{CoreStyle, DetailedGridTracksInfo, GridItemStyle, Rect, Size};
@@ -573,5 +577,146 @@ impl Tree {
             ]));
         }
         rects
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub fn offset_parent(&mut self, element: NodeId, in_top_layer: bool) -> Option<NodeId> {
+        if !self.is_connected(element) || self.node_type(element) != NodeType::Element {
+            return None;
+        }
+        let document = self.owner_document(element);
+        let boxless = if self.layout_metrics(element, None).is_some() {
+            false
+        } else {
+            let is_table_row = self.computed_style(element).is_some_and(|style| {
+                let display = style.get_box().display;
+                matches!(
+                    (display.outside(), display.inside()),
+                    (DisplayOutside::InternalTable, _)
+                ) && matches!(
+                    display.inside(),
+                    DisplayInside::TableRow
+                        | DisplayInside::TableRowGroup
+                        | DisplayInside::TableHeaderGroup
+                        | DisplayInside::TableFooterGroup
+                )
+            });
+            !(is_table_row && self.is_being_rendered(element))
+        };
+        if boxless
+            || self.document_element(document) == Some(element)
+            || self.is_html_element(element, &local_name!("body"))
+        {
+            return None;
+        }
+        let own_pos = self
+            .computed_style(element)
+            .map_or(Position::Static, |style| style.get_box().position);
+        let viewport_fixed = |tree: &mut Self, node: NodeId| {
+            let pos = tree
+                .computed_style(node)
+                .map_or(Position::Static, |style| style.get_box().position);
+            pos == Position::Fixed && tree.containing_block(node).is_none()
+        };
+        if own_pos == Position::Fixed && self.containing_block(element).is_none() {
+            return None;
+        }
+        if in_top_layer {
+            return self.body(document);
+        }
+        let body = self.body(document);
+        let hidden = |tree: &Self, ancestor: NodeId| {
+            let root = tree.root(ancestor);
+            if !tree.is_shadow_root(root) {
+                return false;
+            }
+            let mut node = Some(element);
+            while let Some(current) = node {
+                if current == root {
+                    return false;
+                }
+                node = if tree.is_shadow_root(current) {
+                    tree.shadow_host(current)
+                } else {
+                    tree.parent(current)
+                };
+            }
+            true
+        };
+        let flat_parent = |tree: &Self, node: NodeId| {
+            tree.store.assigned_slot(node).or_else(|| {
+                let parent = tree.parent(node)?;
+                tree.shadow_host(parent).or(Some(parent))
+            })
+        };
+        let contains_absolute = |style: &ComputedValues| {
+            let box_style = style.get_box();
+            let effects = style.get_effects();
+            !box_style.transform.0.is_empty()
+                || box_style.translate != GenericTranslate::None
+                || box_style.rotate != GenericRotate::None
+                || box_style.scale != GenericScale::None
+                || box_style.perspective != Perspective::None
+                || !effects.filter.0.is_empty()
+                || !effects.backdrop_filter.0.is_empty()
+                || box_style.transform_style == TransformStyle::Preserve3d
+                || box_style
+                    .contain
+                    .intersects(Contain::PAINT | Contain::LAYOUT)
+                || box_style
+                    .will_change
+                    .bits
+                    .intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE)
+                || (!box_style.will_change.bits.is_empty()
+                    && box_style
+                        .will_change
+                        .to_css_string()
+                        .split(',')
+                        .map(str::trim)
+                        .any(|feature| {
+                            matches!(
+                                feature,
+                                "transform"
+                                    | "translate"
+                                    | "rotate"
+                                    | "scale"
+                                    | "perspective"
+                                    | "filter"
+                            )
+                        }))
+        };
+        let mut ancestor = flat_parent(self, element);
+        while let Some(node) = ancestor {
+            if self.node_type(node) != NodeType::Element {
+                break;
+            }
+            if hidden(self, node) {
+                if viewport_fixed(self, node) {
+                    return None;
+                }
+                ancestor = flat_parent(self, node);
+                continue;
+            }
+            let matched = if Some(node) == body
+                || (own_pos == Position::Static
+                    && self.element(node).is_some_and(|el| {
+                        el.name.ns == ns!(html)
+                            && matches!(
+                                el.name.local,
+                                local_name!("td") | local_name!("th") | local_name!("table")
+                            )
+                    })) {
+                true
+            } else {
+                self.computed_style(node).is_some_and(|style| {
+                    style.get_box().position != Position::Static || contains_absolute(&style)
+                })
+            };
+            if matched {
+                return Some(node);
+            }
+            ancestor = flat_parent(self, node);
+        }
+        None
     }
 }

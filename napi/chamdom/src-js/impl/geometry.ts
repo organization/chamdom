@@ -346,71 +346,13 @@ const position = (id: number): string => {
   return binding.computedValue(id, 'position') ?? 'static';
 };
 
-const EFFECTS = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdrop-filter'];
-
-const containsAbsolute = (id: number): boolean => {
-  const value = (property: string): string => binding.computedValue(id, property) ?? 'none';
-  return (
-    EFFECTS.some((property) => value(property) !== 'none') ||
-    value('transform-style') === 'preserve-3d' ||
-    /\b(paint|layout|strict|content)\b/.test(value('contain')) ||
-    /\b(transform|translate|rotate|scale|perspective|filter)\b/.test(value('will-change'))
-  );
-};
-
-const TABLE_ROWS = new Set(['table-row', 'table-row-group', 'table-header-group', 'table-footer-group']);
-
 const offsetParent = (id: number): number => {
-  const document = ownerDocumentOf(id);
-  const boxless =
-    metrics(id) === null &&
-    !(TABLE_ROWS.has(binding.computedValue(id, 'display') ?? '') && binding.isBeingRendered(id));
-  if (boxless || id === documentElementOf(document) || isHTML(id, 'body')) {
+  if (layoutDisabled(id)) {
     return 0;
   }
-  const own = position(id);
-  const viewportFixed = (element: number): boolean =>
-    position(element) === 'fixed' && binding.containingBlock(element) === 0;
-  if (viewportFixed(id)) {
-    return 0;
-  }
-  if (inTopLayer(id)) {
-    return bodyOf(document);
-  }
-  const hidden = (ancestor: number): boolean => {
-    const root = rootOf(ancestor);
-    if (!isShadowRootId(root)) {
-      return false;
-    }
-    for (let node = id; node !== 0; node = isShadowRootId(node) ? hooks.shadowHost(node) : parentOf(node)) {
-      if (node === root) {
-        return false;
-      }
-    }
-    return true;
-  };
-  const flatTreeParent = (node: number): number => hooks.assignedSlot(node) || parentOrHost(node);
-  for (
-    let ancestor = flatTreeParent(id);
-    ancestor !== 0 && kindOf(ancestor) === NodeType.ELEMENT;
-    ancestor = flatTreeParent(ancestor)
-  ) {
-    if (hidden(ancestor)) {
-      if (viewportFixed(ancestor)) {
-        return 0;
-      }
-      continue;
-    }
-    if (
-      position(ancestor) !== 'static' ||
-      containsAbsolute(ancestor) ||
-      ancestor === bodyOf(document) ||
-      (own === 'static' && (isHTML(ancestor, 'td') || isHTML(ancestor, 'th') || isHTML(ancestor, 'table')))
-    ) {
-      return ancestor;
-    }
-  }
-  return 0;
+  syncStates(id);
+  loadImports(id);
+  return binding.offsetParent(id, inTopLayer(id));
 };
 
 const offsetEdge = (id: number, axis: 0 | 1): number => {

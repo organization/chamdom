@@ -8,6 +8,7 @@ pub use keyframes::animatable_property;
 pub(crate) use keyframes::recascade;
 pub use timing::parse_easing;
 
+use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -319,7 +320,7 @@ impl BeforeChange {
         }
     }
 
-    fn forget(&mut self, nodes: &HashSet<NodeId>) {
+    fn forget(&mut self, nodes: &FxHashSet<NodeId>) {
         if self.0.is_empty() {
             return;
         }
@@ -627,7 +628,7 @@ impl Animations {
         self.documents.contains(&document)
     }
 
-    pub fn forget_nodes(&mut self, released: &HashSet<NodeId>) {
+    pub fn forget_nodes(&mut self, released: &FxHashSet<NodeId>) {
         let mut unannounced = Vec::new();
         self.changes.retain(|change| match change {
             Change::Animation { id, key, .. } | Change::Transition { id, key, .. }
@@ -744,11 +745,11 @@ impl Animations {
         if nodes.is_empty() {
             return;
         }
-        let set: HashSet<NodeId> = nodes.iter().copied().collect();
+        let set: FxHashSet<NodeId> = nodes.iter().copied().collect();
         self.disconnect(&set);
     }
 
-    pub fn disconnect(&mut self, nodes: &HashSet<NodeId>) {
+    pub fn disconnect(&mut self, nodes: &FxHashSet<NodeId>) {
         self.before_change.forget(nodes);
         if !self.after_change.is_empty() {
             if nodes.len() < self.after_change.len() {

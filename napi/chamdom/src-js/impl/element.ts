@@ -33,7 +33,6 @@ import {
   hasAsciiUpper,
   htmlUppercasedQualifiedName,
   idOfSelf,
-  qualifiedNameOf,
   selectorError,
 } from './node';
 import { bumpAttributeVersion, firstChildOf, forEachDescendant, kindOf, nextSiblingOf, parentOf } from './tree';
@@ -685,17 +684,10 @@ export const NamedNodeMap = {
 
 const documentOf = (id: number): number => (kindOf(id) === NodeType.DOCUMENT ? id : ownerDocumentOf(id));
 
-const tagNameCollection = (R: Realm, root: number, qualifiedName: string): object => {
-  if (qualifiedName === '*') {
-    return createCollection(R, root, () => true);
-  }
-  const lowered = asciiLowercase(qualifiedName);
-  const htmlDocument = !isXMLDocument(documentOf(root));
-  return createCollection(R, root, (id) => {
-    const name = qualifiedNameOf(id);
-    return htmlDocument && namespaceOf(id) === NamespaceCode.HTML ? name === lowered : name === qualifiedName;
+const tagNameCollection = (R: Realm, root: number, qualifiedName: string): object =>
+  createCollection(R, root, () => true, {
+    source: () => Array.from(binding.elementsByTagName(root, qualifiedName)),
   });
-};
 
 const tagNameNSCollection = (R: Realm, root: number, namespace: string | null, localName: string): object => {
   const ns = namespace === '' ? null : namespace;
@@ -707,28 +699,11 @@ const tagNameNSCollection = (R: Realm, root: number, namespace: string | null, l
   });
 };
 
-const classNameCollection = (R: Realm, root: number, classNames: string): object => {
-  const classes = orderedSet(classNames);
-  const document = kindOf(root) === NodeType.DOCUMENT ? root : ownerDocumentOf(root);
-  const quirks = binding.quirksMode(document) === 2;
-  if (classes.length === 0) {
-    return createCollection(R, root, () => false);
-  }
-  const wanted = quirks ? classes.map(asciiLowercase) : classes;
-  return createCollection(
-    R,
-    root,
-    (id) => {
-      const value = getAttributeValue(id, 'class');
-      if (value === null) {
-        return false;
-      }
-      const own = splitOnWhitespace(quirks ? asciiLowercase(value) : value);
-      return wanted.every((name) => own.includes(name));
-    },
-    { attributes: ['class'] },
-  );
-};
+const classNameCollection = (R: Realm, root: number, classNames: string): object =>
+  createCollection(R, root, () => true, {
+    source: () => Array.from(binding.elementsByClassName(root, classNames)),
+    attributes: ['class'],
+  });
 
 export const GetElements = {
   getElementsByTagName: (R: Realm, self: Platform, qualifiedName: string) =>

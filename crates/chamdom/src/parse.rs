@@ -1,6 +1,6 @@
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell, RefMut};
-use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -26,15 +26,15 @@ use crate::tree::{Flags, NodeId, NodeType, QuirksMode, Tree};
 struct Sink {
     tree: RefCell<Option<NonNull<Tree>>>,
     document: NodeId,
-    annotation_xml_integration_points: RefCell<HashSet<NodeId>>,
+    annotation_xml_integration_points: RefCell<FxHashSet<NodeId>>,
     allow_shadow_roots: bool,
     line: Cell<u64>,
     locator: Option<Locator>,
     run_scripts: bool,
     sanitizer: Option<Sanitizer>,
-    actions: RefCell<HashMap<NodeId, SanitizerAction>>,
-    redirects: RefCell<HashMap<NodeId, (NodeId, Option<NodeId>)>>,
-    patches: RefCell<HashMap<NodeId, (NodeId, Patch, bool)>>,
+    actions: RefCell<FxHashMap<NodeId, SanitizerAction>>,
+    redirects: RefCell<FxHashMap<NodeId, (NodeId, Option<NodeId>)>>,
+    patches: RefCell<FxHashMap<NodeId, (NodeId, Patch, bool)>>,
     question: Cell<bool>,
     ending: Cell<bool>,
     bulk: bool,
@@ -320,7 +320,10 @@ impl Recorder {
         if before == after.as_slice() {
             return;
         }
-        let mut delta = std::collections::HashMap::<NodeId, isize>::with_capacity(before.len());
+        let mut delta = FxHashMap::<NodeId, isize>::with_capacity_and_hasher(
+            before.len(),
+            rustc_hash::FxBuildHasher,
+        );
         for &node in before {
             *delta.entry(node).or_insert(0) += 1;
         }

@@ -136,9 +136,10 @@ pub(super) fn scroll_size(layout: &DocumentLayout, index: usize, extent: Size<f3
 }
 
 fn scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {
-    *layout.boxes[index]
-        .scrollable_overflow
-        .get_or_init(|| own_scrollable_overflow(layout, index))
+    *layout.boxes[index].scrollable_overflow.get_or_init(|| {
+        layout.has_scrollable_overflow.set(true);
+        own_scrollable_overflow(layout, index)
+    })
 }
 
 fn own_scrollable_overflow(layout: &DocumentLayout, index: usize) -> Option<Rect<f32>> {

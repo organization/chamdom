@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use app_units::Au;
 use html5ever::local_name;
@@ -28,7 +28,7 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 use super::replaced::unsigned_attribute;
 use crate::tree::{NodeId, NodeType, Tree};
 
-type Styles = HashMap<NodeId, Arc<ComputedValues>>;
+type Styles = FxHashMap<NodeId, Arc<ComputedValues>>;
 
 const MAX_SPAN: usize = 1000;
 
@@ -334,15 +334,15 @@ impl Tree {
         &self,
         document: NodeId,
         styles: &mut Styles,
-    ) -> HashMap<NodeId, TableWrapper> {
-        let mut wrappers = HashMap::new();
+    ) -> FxHashMap<NodeId, TableWrapper> {
+        let mut wrappers = FxHashMap::default();
         let mut tables: Vec<NodeId> = styles
             .iter()
             .filter(|(_, style)| style.get_box().display.inside() == DisplayInside::Table)
             .map(|(&node, _)| node)
             .collect();
         tables.sort_by_cached_key(|&table| self.inclusive_ancestors(table).count());
-        let mut placed = HashSet::new();
+        let mut placed = FxHashSet::default();
         for table in tables {
             let mut hidden = Vec::new();
             let mut others = Vec::new();

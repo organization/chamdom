@@ -55,6 +55,7 @@ napi-build = "2.7.0"
 napi-derive = "3.8.0"
 psl = "2.1.282"
 quick-xml = "0.43.0"
+rustc-hash = "2.1.5"
 
 [patch.crates-io]
 html5ever = { path = "vendor/html5ever" }
