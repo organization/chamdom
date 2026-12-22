@@ -617,7 +617,7 @@ hooks.afterClone = (R, source, copy, deep, fallback) => {
       realmOf(source),
       copy,
       { url, origin, contentType, encoding, aboutBaseURL, baseURLOverride: baseURL(source) },
-      documentInterfaces[source],
+      documentInterfaces.get(source),
     );
   }
   clonedCustomElements(source, copy, deep, (fallback ?? null) as Parameters<typeof clonedCustomElements>[3]);

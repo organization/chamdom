@@ -5,7 +5,8 @@ import type { Realm } from '../realm';
 
 export interface PathEntry {
   invocationTarget: object;
-  targetImpl?: EventTargetImpl | null;
+  invocationId: number;
+  targetImpl: EventTargetImpl | null | undefined;
   inShadowTree: boolean;
   shadowAdjustedTarget: object | null;
   effectiveTarget: object | null;

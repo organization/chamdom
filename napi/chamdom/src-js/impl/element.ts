@@ -128,7 +128,8 @@ const createAttributeCache = (load: (id: number, name: string) => string | null)
 };
 
 const matchResults = new Map<string, Map<number, boolean>>();
-let matchVersions = [-1, -1];
+let matchTreeVersion = -1;
+let matchAttrVersion = -1;
 let matchEntries = 0;
 
 const PSEUDO_CLASS = 1;
@@ -153,9 +154,10 @@ const traitsOf = (selectors: string): number => {
 const matchesFor = (selectors: string): Map<number, boolean> => {
   const tree = treeVersion();
   const attributes = attributeVersion();
-  if (matchVersions[0] !== tree || matchVersions[1] !== attributes || matchEntries > 100_000) {
+  if (matchTreeVersion !== tree || matchAttrVersion !== attributes || matchEntries > 100_000) {
     matchResults.clear();
-    matchVersions = [tree, attributes];
+    matchTreeVersion = tree;
+    matchAttrVersion = attributes;
     matchEntries = 0;
   }
   let results = matchResults.get(selectors);

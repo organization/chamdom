@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { ATTRIBUTES, END, IFACE } from '../generated/ids';
 import { domException, typeError } from '../errors';
-import { NodeField, NodeType, elementLocalName, isHTMLElement, read, treeVersion } from '../native';
+import { NodeField, NodeFlag, NodeType, elementLocalName, isHTMLElement, read, treeVersion } from '../native';
 import { EventTargetImpl, EventTargetStateImpl, NodeImpl, StateImpl, WindowImpl } from '../objects';
 import { Platform, create, create1, hasIsolatedRealms, proxyOf, proxyRealms, realmsByPrototype } from '../platform';
 import { nodeId, ownerDocumentOf, peekWrapper, realmOfNode, wrap } from '../wrap';
@@ -48,11 +48,15 @@ const pooledPath: PathEntry[] = [];
 const pooledEntries: PathEntry[] = [];
 let dispatchDepth = 0;
 
+const entryTarget = (entry: PathEntry): object =>
+  entry.invocationId !== 0 ? wrap(entry.invocationId)! : entry.invocationTarget;
+
 const pushPooledEntry = (
   path: PathEntry[],
   index: number,
   usePool: boolean,
   invocationTarget: object,
+  invocationId: number,
   targetImpl: EventTargetImpl | null,
   shadowAdjustedTarget: object | null,
   effectiveTarget: object | null,
@@ -62,6 +66,7 @@ const pushPooledEntry = (
     if (entry === undefined) {
       entry = {
         invocationTarget,
+        invocationId,
         targetImpl,
         inShadowTree: false,
         shadowAdjustedTarget,
@@ -73,6 +78,7 @@ const pushPooledEntry = (
       pooledEntries[index] = entry;
     } else {
       entry.invocationTarget = invocationTarget;
+      entry.invocationId = invocationId;
       entry.targetImpl = targetImpl;
       entry.shadowAdjustedTarget = shadowAdjustedTarget;
       entry.effectiveTarget = effectiveTarget;
@@ -81,6 +87,7 @@ const pushPooledEntry = (
   } else {
     path.push({
       invocationTarget,
+      invocationId,
       targetImpl,
       inShadowTree: false,
       shadowAdjustedTarget,
@@ -122,14 +129,17 @@ const eventConstructor =
   (R: Realm, newTarget: AnyConstructor, type: string, init: Record<string, unknown>): object =>
     createEvent(R, iface, type, init, newTarget);
 
+const DEFAULT_LISTENER_FLAGS = { capture: false, passive: null, once: false, signal: null } as const;
+const CAPTURE_LISTENER_FLAGS = { capture: true, passive: null, once: false, signal: null } as const;
+
 const listenerFlags = (
   options: unknown,
 ): { capture: boolean; passive: boolean | null; once: boolean; signal: unknown } => {
   if (typeof options === 'boolean') {
-    return { capture: options, passive: null, once: false, signal: null };
+    return options ? CAPTURE_LISTENER_FLAGS : DEFAULT_LISTENER_FLAGS;
   }
   if (options === undefined || options === null) {
-    return { capture: false, passive: null, once: false, signal: null };
+    return DEFAULT_LISTENER_FLAGS;
   }
   const dictionary = options as Record<string, unknown>;
   return {
@@ -372,6 +382,7 @@ const appendToPath = (
   }
   event.path.push({
     invocationTarget,
+    invocationId: 0,
     targetImpl,
     inShadowTree,
     shadowAdjustedTarget,
@@ -419,21 +430,26 @@ export const dispatch = (
         state.path = fastPath;
         dispatchDepth++;
         try {
+          const lazyWrap = !state.realm.runScripts;
           let anyCapture = EventTargetImpl.captureCount(targetImpl) > 0;
           let pathLen = 0;
-          pushPooledEntry(fastPath, pathLen++, usePool, target, targetImpl, target, target);
+          pushPooledEntry(fastPath, pathLen++, usePool, target, 0, targetImpl, target, target);
           let currentId = id;
           for (
             let nextId = read(currentId, NodeField.PARENT);
             nextId !== 0;
             nextId = read(currentId, NodeField.PARENT)
           ) {
-            const wrapped = wrap(nextId)!;
-            const impl = Platform.unwrap(wrapped) as EventTargetImpl | null;
-            if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
-              anyCapture = true;
+            if (lazyWrap && (read(nextId, NodeField.KIND) & NodeFlag.WRAPPED) === 0) {
+              pushPooledEntry(fastPath, pathLen++, usePool, EMPTY_TARGET, nextId, null, null, target);
+            } else {
+              const wrapped = wrap(nextId)!;
+              const impl = Platform.unwrap(wrapped) as EventTargetImpl | null;
+              if (impl !== null && EventTargetImpl.captureCount(impl) > 0) {
+                anyCapture = true;
+              }
+              pushPooledEntry(fastPath, pathLen++, usePool, wrapped, 0, impl, null, target);
             }
-            pushPooledEntry(fastPath, pathLen++, usePool, wrapped, impl, null, target);
             currentId = nextId;
           }
           if ((read(currentId, NodeField.KIND) & 0xf) === NodeType.DOCUMENT && state.type !== 'load') {
@@ -442,7 +458,7 @@ export const dispatch = (
               if (EventTargetImpl.captureCount(realm.window) > 0) {
                 anyCapture = true;
               }
-              pushPooledEntry(fastPath, pathLen++, usePool, windowObject(realm.window), realm.window, null, target);
+              pushPooledEntry(fastPath, pathLen++, usePool, windowObject(realm.window), 0, realm.window, null, target);
             }
           }
           const bubbles = state.init.bubbles === true;
@@ -466,36 +482,33 @@ export const dispatch = (
               invoke(state, event, i, 'capturing', activeDoc);
             }
           }
-          if (fastRealm && !state.realm.runScripts && windowState !== undefined) {
+          if (fastRealm && lazyWrap && windowState !== undefined) {
             const startTree = treeVersion();
             const eventObject = proxyOf(event);
             const type = state.type;
             const trusted = state.trusted;
-            for (let i = 0; i < pathLen; i++) {
+            const limit = bubbles ? pathLen : 1;
+            state.target = target;
+            state.relatedTarget = null;
+            for (let i = 0; i < limit; i++) {
               const entry = fastPath[i];
-              if (entry.shadowAdjustedTarget !== null) {
-                state.phase = EventPhase.AT_TARGET;
-              } else {
-                if (!bubbles) {
-                  continue;
-                }
-                state.phase = EventPhase.BUBBLING_PHASE;
-              }
-              state.target = target;
-              state.relatedTarget = null;
+              state.phase = entry.shadowAdjustedTarget !== null ? EventPhase.AT_TARGET : EventPhase.BUBBLING_PHASE;
               if ((state.flags & EventFlag.STOP) !== 0) {
                 continue;
               }
-              state.currentTarget = entry.invocationTarget;
               const impl = entry.targetImpl;
-              const list =
-                impl === undefined || impl === null ? undefined : EventTargetImpl.peekListeners(impl)?.get(type);
+              if (impl === undefined || impl === null) {
+                continue;
+              }
+              const list = EventTargetImpl.peekListeners(impl)?.get(type);
               if (list === undefined || list.length === 0) {
                 if (trusted && LEGACY_TYPES[type] !== undefined) {
+                  state.currentTarget = entryTarget(entry);
                   invoke(state, event, i, 'bubbling', activeDoc);
                 }
                 continue;
               }
+              state.currentTarget = entry.invocationTarget;
               if (list.length === 1) {
                 const listener = list[0];
                 if (
@@ -545,6 +558,7 @@ export const dispatch = (
             for (let i = 0; i < fastPath.length; i++) {
               const entry = fastPath[i];
               entry.invocationTarget = EMPTY_TARGET;
+              entry.invocationId = 0;
               entry.targetImpl = null;
               entry.shadowAdjustedTarget = null;
               entry.effectiveTarget = null;
@@ -708,9 +722,8 @@ const invoke = (
   if (state.flags & EventFlag.STOP) {
     return;
   }
-  state.currentTarget = entry.invocationTarget;
-  const target =
-    entry.targetImpl !== undefined ? entry.targetImpl : (entry.targetImpl = targetOf(entry.invocationTarget));
+  state.currentTarget = entry.invocationId !== 0 ? entryTarget(entry) : entry.invocationTarget;
+  const target = entry.targetImpl !== undefined ? entry.targetImpl : (entry.targetImpl = targetOf(state.currentTarget));
   if (target === null) {
     return;
   }
@@ -1373,7 +1386,7 @@ const Event = {
         currentHiddenLevel++;
       }
       if (currentHiddenLevel <= maxHiddenLevel) {
-        before.push(path[index].invocationTarget);
+        before.push(entryTarget(path[index]));
       }
       if (path[index].slotInClosedTree) {
         currentHiddenLevel--;
@@ -1391,7 +1404,7 @@ const Event = {
         currentHiddenLevel++;
       }
       if (currentHiddenLevel <= maxHiddenLevel) {
-        composedPath.push(path[index].invocationTarget);
+        composedPath.push(entryTarget(path[index]));
       }
       if (path[index].rootOfClosedTree) {
         currentHiddenLevel--;

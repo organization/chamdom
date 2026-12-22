@@ -39,14 +39,23 @@ const listIds = (state: NodeListState): number[] => {
 };
 
 export const childNodesList = (R: Realm, parent: number): object =>
-  tie(createProxied1(R, IFACE.NodeList, NodeListImpl, { parent, version: -1, ids: null }), parent);
+  tie(
+    createProxied1(R, IFACE.NodeList, NodeListImpl, {
+      parent,
+      version: -1,
+      treeVersion: -1,
+      ids: null,
+      collection: undefined,
+    }),
+    parent,
+  );
 
 export const staticNodeList = (R: Realm, ids: number[]): object =>
   createProxied1(
     R,
     IFACE.NodeList,
     NodeListImpl,
-    { parent: 0, version: 0, ids },
+    { parent: 0, version: 0, treeVersion: -1, ids, collection: undefined },
     ids.length > 0 ? retain(ids[0]) : undefined,
   );
 
@@ -54,6 +63,7 @@ export const liveNodeList = (R: Realm, iface: number, source: () => number[]): o
   create1(R, iface, NodeListImpl, {
     parent: 0,
     version: 0,
+    treeVersion: -1,
     ids: null,
     collection: collectionStateOf(0, () => true, { source, attributeSensitive: true }),
   });
@@ -68,6 +78,7 @@ export const filteredNodeList = (
     create1(R, IFACE.NodeList, NodeListImpl, {
       parent: 0,
       version: 0,
+      treeVersion: -1,
       ids: null,
       collection: collectionStateOf(root, filter, { attributes }),
     }),
@@ -140,6 +151,8 @@ const collectionStateOf = (
     attributeVersion: -1,
     ids: null,
     source: options.source,
+    names: undefined,
+    firstByName: undefined,
   };
 };
 

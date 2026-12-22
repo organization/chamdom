@@ -80,6 +80,30 @@ const namesOf = (state: StyleState): string[] => {
   return state.names.list;
 };
 
+const makeStyleState = (
+  element: number,
+  readonly: boolean,
+  computed: ComputedValues | null,
+  computedId: number | undefined,
+  context: number,
+  rule: { sheet: number; key: number; fontFace?: true } | null,
+): StyleState => ({
+  element,
+  readonly,
+  text: '',
+  names: null,
+  serializedSource: null,
+  serializedText: '',
+  inlineVersion: -1,
+  lastProp: '',
+  lastValue: '',
+  lastPriority: '',
+  computed,
+  computedId,
+  context,
+  rule,
+});
+
 const commit = (R: Realm, state: StyleState, text: string): void => {
   state.inlineVersion = -1;
   if (state.rule?.fontFace === true) {
@@ -89,7 +113,8 @@ const commit = (R: Realm, state: StyleState, text: string): void => {
   } else if (state.element === 0) {
     state.text = text;
   } else {
-    state.serialized = { source: text, text };
+    state.serializedSource = text;
+    state.serializedText = text;
     setAttributeValue(R, state.element, 'style', text);
   }
 };
@@ -138,8 +163,9 @@ const setValue = (R: Realm, state: StyleState, property: string, value: string, 
   }
   if (state.element !== 0 && !wantsOldValue(state.element, 'style')) {
     const prop = propertyName(property);
+    const canCache = !value.includes('(');
     if (
-      !value.includes('(') &&
+      canCache &&
       state.inlineVersion === currentStyleAttrVersion() &&
       state.lastProp === prop &&
       state.lastValue === value &&
@@ -149,10 +175,11 @@ const setValue = (R: Realm, state: StyleState, property: string, value: string, 
     }
     const next = binding.setInlineStyle(state.element, prop, value, priority !== '');
     if (next !== null) {
-      state.serialized = { source: next, text: next };
+      state.serializedSource = next;
+      state.serializedText = next;
       setLocalAttributeCache(state.element, 'style', next);
       notifyAttributeChanged(R, state.element, 'style', null, null, next);
-      if (!value.includes('(')) {
+      if (canCache) {
         state.inlineVersion = currentStyleAttrVersion();
         state.lastProp = prop;
         state.lastValue = value;
@@ -201,10 +228,11 @@ export const CSSStyleDeclaration = {
     if (state.rule !== null) {
       return source;
     }
-    if (state.serialized?.source !== source) {
-      state.serialized = { source, text: binding.styleText(state.context, 0, source) };
+    if (state.serializedSource !== source) {
+      state.serializedSource = source;
+      state.serializedText = binding.styleText(state.context, 0, source);
     }
-    return state.serialized.text;
+    return state.serializedText;
   },
   set_cssText(R: Realm, self: Platform, value: string): void {
     const state = styleState(self);
@@ -212,7 +240,8 @@ export const CSSStyleDeclaration = {
     if (state.rule === null && state.element !== 0) {
       state.inlineVersion = -1;
       const text = commitStyleAttribute(R, state.element, state.context, value);
-      state.serialized = { source: text, text };
+      state.serializedSource = text;
+      state.serializedText = text;
       return;
     }
     commit(R, state, state.rule !== null ? value : binding.styleText(state.context, inlineOf(state), value));
@@ -230,20 +259,51 @@ export const CSSStyleDeclaration = {
   indexedGetter(R: Realm, self: Platform, index: number): string {
     return CSSStyleDeclaration.item(R, self, index);
   },
-  fastGet(_: Realm, self: Platform, key: string, miss: symbol): unknown {
+  fastGet(R: Realm, self: Platform, key: string, miss: symbol): unknown {
     const state = styleState(self);
     if (state.computedId !== undefined) {
       const canon = simpleCssMap.get(key);
       if (canon !== undefined) {
         return getSimpleComputed(state.computedId, canon);
       }
+    } else if (state.computed === null && state.rule === null) {
+      const prop = allCssMap.get(key);
+      if (prop !== undefined) {
+        return binding.styleValue(state.context, sourceOf(state), prop);
+      }
+    }
+    if (key === 'cssText') {
+      return CSSStyleDeclaration.get_cssText(R, self);
     }
     return miss;
   },
   fastSet(R: Realm, self: Platform, key: string, value: unknown): boolean {
     const prop = allCssMap.get(key);
     if (prop === undefined) {
-      return false;
+      if (key !== 'cssText') {
+        return false;
+      }
+      let text: string;
+      if (typeof value === 'string') {
+        text = value;
+      } else {
+        try {
+          text = value === null ? '' : `${value as string}`;
+        } catch (error) {
+          throw error instanceof TypeError ? new R.intrinsics.TypeError(error.message) : error;
+        }
+      }
+      if (hasCustomElements()) {
+        cePush();
+        try {
+          CSSStyleDeclaration.set_cssText(R, self, text);
+        } finally {
+          cePop();
+        }
+      } else {
+        CSSStyleDeclaration.set_cssText(R, self, text);
+      }
+      return true;
     }
     const state = styleState(self);
     if (
@@ -252,13 +312,13 @@ export const CSSStyleDeclaration = {
       state.rule === null &&
       !state.readonly &&
       value !== '' &&
-      !value.includes('(') &&
       !hasObservers() &&
       !hasCustomElements() &&
       state.inlineVersion === currentStyleAttrVersion() &&
       state.lastProp === prop &&
       state.lastValue === value &&
-      state.lastPriority === ''
+      state.lastPriority === '' &&
+      !value.includes('(')
     ) {
       return true;
     }
@@ -312,24 +372,13 @@ export const CSSStyleProperties = {
 export const inlineStyle = (R: Realm, self: Platform): object => {
   const extra = NodeImpl.extra(self as NodeImpl);
   const id = idOfSelf(self);
-  return (extra.style ??= tie(
-    createStyle(R, { element: id, readonly: false, text: '', names: null, computed: null, context: id, rule: null }),
-    self,
-  ));
+  return (extra.style ??= tie(createStyle(R, makeStyleState(id, false, null, undefined, id, null)), self));
 };
 
 export const fontFaceStyle = (R: Realm, sheet: number, key: number, owner: object): object =>
   tie(
     create(R, IFACE.CSSFontFaceDescriptors, CSSStyleDeclarationImpl, [
-      {
-        element: 0,
-        readonly: false,
-        text: '',
-        names: null,
-        computed: null,
-        context: 0,
-        rule: { sheet, key, fontFace: true },
-      },
+      makeStyleState(0, false, null, undefined, 0, { sheet, key, fontFace: true }),
     ]),
     owner,
   );
@@ -356,18 +405,7 @@ export const CSSPositionTryDescriptors = descriptors(ATTRIBUTES.CSSPositionTryDe
 export const CSSPageDescriptors = descriptors(ATTRIBUTES.CSSPageDescriptors);
 
 export const ruleStyle = (R: Realm, sheet: number, key: number, context: number, owner: object): object =>
-  tie(
-    createStyle(R, {
-      element: 0,
-      readonly: false,
-      text: '',
-      names: null,
-      computed: null,
-      context,
-      rule: { sheet, key },
-    }),
-    owner,
-  );
+  tie(createStyle(R, makeStyleState(0, false, null, undefined, context, { sheet, key })), owner);
 
 export const descriptorStyle = (
   R: Realm,
@@ -378,9 +416,7 @@ export const descriptorStyle = (
   owner: object,
 ): object =>
   tie(
-    create(R, iface, CSSStyleDeclarationImpl, [
-      { element: 0, readonly: false, text: '', names: null, computed: null, context, rule: { sheet, key } },
-    ]),
+    create(R, iface, CSSStyleDeclarationImpl, [makeStyleState(0, false, null, undefined, context, { sheet, key })]),
     owner,
   );
 
@@ -994,16 +1030,7 @@ export const computedStyle = (R: Realm, element: object, pseudo?: string | null)
   const fastId = Platform.targetId(element, IFACE.Element, END[IFACE.Element]);
   const id = fastId >= 0 ? fastId : nodeId(element);
   if (pseudo === undefined || pseudo === null || !pseudo.startsWith(':')) {
-    return createStyle(R, {
-      element: 0,
-      readonly: true,
-      text: '',
-      names: null,
-      computed: null,
-      computedId: id,
-      context: id,
-      rule: null,
-    });
+    return createStyle(R, makeStyleState(0, true, null, id, id, null));
   }
   const name = pseudoElement(pseudo);
   const missing = name === '::picker(select)' && elementLocalName(id) === 'select' && !rendersAsDropDown(id);
@@ -1011,15 +1038,17 @@ export const computedStyle = (R: Realm, element: object, pseudo?: string | null)
     syncStates(id);
   }
   const picker = name === '::picker(select)' && !missing ? selectPickerOf(id) : 0;
-  return createStyle(R, {
-    element: 0,
-    readonly: true,
-    text: '',
-    names: null,
-    computed: picker === 0 ? new ComputedValues(id, missing ? null : name) : new ComputedValues(picker, undefined),
-    context: id,
-    rule: null,
-  });
+  return createStyle(
+    R,
+    makeStyleState(
+      0,
+      true,
+      picker === 0 ? new ComputedValues(id, missing ? null : name) : new ComputedValues(picker, undefined),
+      undefined,
+      id,
+      null,
+    ),
+  );
 };
 
 export const escapeIdentifier = (identifier: string): string => {

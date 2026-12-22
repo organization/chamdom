@@ -146,7 +146,7 @@ export const registerDocument = (
     binding.setContentType(document, state.contentType);
   }
   if (iface !== undefined) {
-    documentInterfaces[document] = iface;
+    documentInterfaces.set(document, iface);
   }
 };
 

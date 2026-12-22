@@ -29,14 +29,14 @@ const makeHoleyArray = (): (object | undefined)[] => {
 
 const EMPTY_WRAPPERS = makeHoleyArray();
 
-const pinnedDocs: (WeakRef<PinnedDoc> | undefined)[] = [];
-const pinned: boolean[] = [];
-const documentRealms: (WeakRef<Realm> | undefined)[] = [];
+const pinnedDocs = new Map<number, WeakRef<PinnedDoc>>();
+const pinned = new Set<number>();
+const documentRealms = new Map<number, WeakRef<Realm>>();
 const realmHeld = new WeakMap<Realm, RealmHeld>();
 const realmTokens = new WeakMap<Realm, object>();
 const realmPinned = new WeakMap<Realm, Map<number, PinnedDoc>>();
-export const documentInterfaces: (number | undefined)[] = [];
-export const elementInterfaces: (number | undefined)[] = [];
+export const documentInterfaces = new Map<number, number>();
+export const elementInterfaces = new Map<number, number>();
 
 let hotWrappers: (object | undefined)[] = EMPTY_WRAPPERS;
 let hotBase = 0;
@@ -123,7 +123,7 @@ export const documentRealm = (document: number): Realm | undefined => {
   if (document === hotRealmDoc) {
     return hotRealm;
   }
-  const realm = documentRealms[document]?.deref();
+  const realm = documentRealms.get(document)?.deref();
   if (realm !== undefined) {
     setHotRealm(document, realm);
   }
@@ -131,7 +131,7 @@ export const documentRealm = (document: number): Realm | undefined => {
 };
 
 export const setDocumentRealm = (document: number, R: Realm): void => {
-  const previous = documentRealms[document]?.deref();
+  const previous = documentRealms.get(document)?.deref();
   if (previous === R) {
     return;
   }
@@ -152,7 +152,7 @@ export const setDocumentRealm = (document: number, R: Realm): void => {
       nextPinned.set(document, previousPinned);
     }
   }
-  documentRealms[document] = new WeakRef(R);
+  documentRealms.set(document, new WeakRef(R));
   ensureRealmHeld(R).documents.add(document);
   setHotRealm(document, R);
 };
@@ -196,7 +196,7 @@ export const resolveDocumentRealm = (document: number): Realm | undefined => {
         : 0;
     source !== 0 && realm === undefined;
   ) {
-    realm = documentRealms[source]?.deref();
+    realm = documentRealms.get(source)?.deref();
     if (realm !== undefined) {
       setDocumentRealm(document, realm);
     }
@@ -222,9 +222,11 @@ export const ownerDocumentOf = (id: number): number =>
 export const realmOfNode = (id: number): Realm => realmOf(ownerDocumentOf(id));
 
 const elementInterface = (id: number): number => {
-  const custom = elementInterfaces[id];
-  if (custom !== undefined) {
-    return custom;
+  if (elementInterfaces.size > 0) {
+    const custom = elementInterfaces.get(id);
+    if (custom !== undefined) {
+      return custom;
+    }
   }
   switch (namespaceOf(id)) {
     case NamespaceCode.HTML:
@@ -251,7 +253,7 @@ const interfaceOf = (id: number, kind: number): number => {
     case NodeType.PROCESSING_INSTRUCTION:
       return IFACE.ProcessingInstruction;
     case NodeType.DOCUMENT:
-      return documentInterfaces[id] ?? IFACE.Document;
+      return documentInterfaces.get(id) ?? IFACE.Document;
     case NodeType.DOCUMENT_TYPE:
       return IFACE.DocumentType;
     case NodeType.DOCUMENT_FRAGMENT:
@@ -261,15 +263,15 @@ const interfaceOf = (id: number, kind: number): number => {
   }
 };
 
-const groups: (WeakRef<Group> | undefined)[] = [];
-const tokens: (object | undefined)[] = [];
+const groups = new Map<number, WeakRef<Group>>();
+const tokens = new Map<number, object>();
 let collected: (document: number) => void = () => {};
 
 const pinnedDocFor = (document: number): PinnedDoc | undefined => {
   if (hotDoc?.document === document) {
     return hotDoc;
   }
-  const doc = pinnedDocs[document]?.deref();
+  const doc = pinnedDocs.get(document)?.deref();
   if (doc !== undefined) {
     setHot(doc);
   }
@@ -277,7 +279,7 @@ const pinnedDocFor = (document: number): PinnedDoc | undefined => {
 };
 
 const peekPinnedDoc = (document: number): PinnedDoc | undefined =>
-  hotDoc?.document === document ? hotDoc : pinnedDocs[document]?.deref();
+  hotDoc?.document === document ? hotDoc : pinnedDocs.get(document)?.deref();
 
 const getDocWrapper = (doc: PinnedDoc, id: number): object | undefined => {
   const slot = id - doc.base;
@@ -329,6 +331,7 @@ const ensurePinnedDoc = (R: Realm, document: number): PinnedDoc => {
       document,
       base: document,
       wrappers: makeHoleyArray(),
+      overflow: undefined,
       strongCreated: 0,
       strongLive: 0,
       liveAtSweep: 0,
@@ -336,12 +339,18 @@ const ensurePinnedDoc = (R: Realm, document: number): PinnedDoc => {
     };
     map.set(document, doc);
   }
-  pinnedDocs[document] = new WeakRef(doc);
+  pinnedDocs.set(document, new WeakRef(doc));
   return doc;
 };
 
 const storePinned = (id: number, object: object, document = ownerDocumentOf(id)): void => {
-  if (pinned[document] === true) {
+  if (hotDoc !== undefined && hotDoc.document === document) {
+    if (setDocWrapper(hotDoc, id, object)) {
+      hotDoc.strongLive++;
+    }
+    return;
+  }
+  if (pinned.has(document)) {
     const doc = pinnedDocFor(document);
     if (doc !== undefined) {
       if (setDocWrapper(doc, id, object)) {
@@ -357,9 +366,9 @@ const storePinned = (id: number, object: object, document = ownerDocumentOf(id))
 };
 
 const registry = new FinalizationRegistry<{ document: number; token: object }>(({ document, token }) => {
-  if (tokens[document] === token) {
-    tokens[document] = undefined;
-    groups[document] = undefined;
+  if (tokens.get(document) === token) {
+    tokens.delete(document);
+    groups.delete(document);
     collected(document);
   }
 });
@@ -369,12 +378,12 @@ export const onCollected = (callback: (document: number) => void): void => {
 };
 
 const groupOf = (document: number): Group => {
-  let group = groups[document]?.deref();
+  let group = groups.get(document)?.deref();
   if (group === undefined) {
     const token = {};
     group = { document, wrappers: new Map(), token };
-    groups[document] = new WeakRef(group);
-    tokens[document] = token;
+    groups.set(document, new WeakRef(group));
+    tokens.set(document, token);
     registry.register(group, { document, token }, token);
   }
   return group;
@@ -385,15 +394,15 @@ export const pinDocument = (document: number): void => {
   if (R === undefined) {
     return;
   }
-  pinned[document] = true;
+  pinned.add(document);
   const doc = ensurePinnedDoc(R, document);
-  const group = groups[document]?.deref();
+  const group = groups.get(document)?.deref();
   if (group === undefined) {
     return;
   }
   registry.unregister(group.token);
-  tokens[document] = undefined;
-  groups[document] = undefined;
+  tokens.delete(document);
+  groups.delete(document);
   for (const [id, object] of group.wrappers) {
     Platform.keep(Platform.unwrap(object)!, undefined);
     if (setDocWrapper(doc, id, object)) {
@@ -404,14 +413,14 @@ export const pinDocument = (document: number): void => {
 
 export const retain = (id: number): object | undefined => {
   const document = ownerDocumentOf(id);
-  if (pinned[document] === true) {
+  if ((hotDoc !== undefined && hotDoc.document === document) || pinned.has(document)) {
     return ((read(id, NodeField.KIND) & NodeFlag.CONNECTED) !== 0 ? wrap(document) : wrap(id)) ?? undefined;
   }
   return groupOf(document);
 };
 
 const detached = new Map<number, WeakRef<Detached>>();
-const memberOf: (WeakRef<Detached> | undefined)[] = [];
+const memberOf = new Map<number, WeakRef<Detached>>();
 let exact = true;
 let released: (ids: Uint32Array, realm: Realm | undefined) => void = () => {};
 
@@ -432,8 +441,8 @@ const detachedRegistry = new FinalizationRegistry<Held>(({ root, ref, ids }) => 
       ? undefined
       : documentRealm((kind & 0xf) === NodeType.DOCUMENT ? root : read(root, NodeField.OWNER_DOCUMENT));
   for (const id of ids) {
-    if (memberOf[id] === ref) {
-      memberOf[id] = undefined;
+    if (memberOf.get(id) === ref) {
+      memberOf.delete(id);
       write(id, NodeField.KIND, read(id, NodeField.KIND) & ~NodeFlag.WRAPPED);
     }
   }
@@ -480,14 +489,14 @@ const join = (group: Detached, id: number, object: object): void => {
   group.members.set(id, object);
   group.held.ids.add(id);
   if (group.held.ref !== undefined) {
-    memberOf[id] = group.held.ref;
+    memberOf.set(id, group.held.ref);
   }
   Platform.keep(Platform.unwrap(object)!, group);
 };
 
 const leave = (id: number): object | undefined => {
-  const group = memberOf[id]?.deref();
-  memberOf[id] = undefined;
+  const group = memberOf.get(id)?.deref();
+  memberOf.delete(id);
   if (group === undefined) {
     return undefined;
   }
@@ -642,7 +651,7 @@ const regroupSubtree = (start: number): void => {
   const shadows = shadowProbe();
   const pending = [start];
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    const group = memberOf[id]?.deref();
+    const group = memberOf.get(id)?.deref();
     if (group !== undefined) {
       if (connected) {
         strengthen(id);
@@ -685,7 +694,7 @@ export const regroup = (node: number, parent: number): void => {
   if (group === undefined) {
     return;
   }
-  const hasNode = fragment && memberOf[node] === group.held.ref;
+  const hasNode = fragment && memberOf.get(node) === group.held.ref;
   if (hasNode && group.members.size === 1) {
     return;
   }
@@ -711,7 +720,7 @@ export const tie = <T extends object>(object: T, owner: number | object): T => {
 };
 
 export const retainDocument = (document: number, keep: object | undefined): void => {
-  if (pinned[document] !== true && keep !== undefined) {
+  if (!pinned.has(document) && keep !== undefined) {
     groupOf(document).keep = keep;
   }
 };
@@ -722,7 +731,7 @@ export const peekWrapper = (id: number): object | undefined => {
     return hot;
   }
   const document = ownerDocumentOf(id);
-  if (pinned[document] === true) {
+  if ((hotDoc !== undefined && hotDoc.document === document) || pinned.has(document)) {
     const doc = pinnedDocFor(document);
     if (doc !== undefined) {
       setHot(doc);
@@ -732,12 +741,28 @@ export const peekWrapper = (id: number): object | undefined => {
       }
     }
   }
-  return memberOf[id]?.deref()?.members.get(id) ?? groups[document]?.deref()?.wrappers.get(id);
+  return memberOf.get(id)?.deref()?.members.get(id) ?? groups.get(document)?.deref()?.wrappers.get(id);
 };
 
 export const registerWrapper = (id: number, object: object, document = ownerDocumentOf(id)): void => {
   write(id, NodeField.KIND, read(id, NodeField.KIND) | NodeFlag.WRAPPED);
-  if (pinned[document] === true) {
+  if (hotDoc !== undefined && hotDoc.document === document) {
+    if (setDocWrapper(hotDoc, id, object)) {
+      hotDoc.strongLive++;
+    }
+    const memory = nativeMemoryKib();
+    if (memory < hotDoc.memoryAtSweep) {
+      hotDoc.memoryAtSweep = memory;
+    }
+    if (
+      ++hotDoc.strongCreated > Math.max(32_768, hotDoc.liveAtSweep * 2) ||
+      memory - hotDoc.memoryAtSweep > SWEEP_MEMORY_KIB
+    ) {
+      sweep(hotDoc);
+    }
+    return;
+  }
+  if (pinned.has(document)) {
     const doc = pinnedDocFor(document);
     if (doc !== undefined) {
       if (setDocWrapper(doc, id, object)) {
@@ -778,7 +803,7 @@ export const syncAdopted = (): void => {
     const previous = moved[index + 1];
     documents.add(previous);
     let object: object | undefined;
-    if (pinned[previous] === true) {
+    if (pinned.has(previous)) {
       const previousDoc = peekPinnedDoc(previous);
       const previousWrapper = previousDoc === undefined ? undefined : getDocWrapper(previousDoc, id);
       object = previousWrapper ?? leave(id);
@@ -790,7 +815,7 @@ export const syncAdopted = (): void => {
         hotWrappers[id - hotBase] = undefined;
       }
     } else {
-      const group = groups[previous]?.deref();
+      const group = groups.get(previous)?.deref();
       object = group?.wrappers.get(id);
       group?.wrappers.delete(id);
     }
@@ -812,45 +837,54 @@ export const forgetReleased = (ids: Uint32Array): void => {
   }
   for (const id of ids) {
     const owner = read(id, NodeField.OWNER_DOCUMENT);
-    if (owner !== 0 && pinned[owner] === true) {
+    if (owner !== 0 && pinned.has(owner)) {
       const ownerDoc = peekPinnedDoc(owner);
       if (ownerDoc !== undefined && deleteDocWrapper(ownerDoc, id)) {
         ownerDoc.strongLive--;
       }
     }
-    const selfDoc = pinnedDocs[id]?.deref();
-    if (selfDoc !== undefined) {
-      selfDoc.wrappers.length = 0;
-      selfDoc.overflow?.clear();
-      selfDoc.strongLive = 0;
-      pinnedDocs[id] = undefined;
-    } else if (pinnedDocs[id] !== undefined) {
-      pinnedDocs[id] = undefined;
+    if (pinnedDocs.size > 0) {
+      const selfRef = pinnedDocs.get(id);
+      if (selfRef !== undefined) {
+        const selfDoc = selfRef.deref();
+        if (selfDoc !== undefined) {
+          selfDoc.wrappers.length = 0;
+          selfDoc.overflow?.clear();
+          selfDoc.strongLive = 0;
+        }
+        pinnedDocs.delete(id);
+      }
     }
-    if (elementInterfaces[id] !== undefined) {
-      elementInterfaces[id] = undefined;
+    if (elementInterfaces.size > 0) {
+      elementInterfaces.delete(id);
     }
-    if (memberOf[id] !== undefined) {
+    if (memberOf.size > 0 && memberOf.has(id)) {
       leave(id);
     }
-    if (tokens[id] !== undefined) {
-      registry.unregister(tokens[id]);
-      tokens[id] = undefined;
-      groups[id] = undefined;
+    if (tokens.size > 0) {
+      const token = tokens.get(id);
+      if (token !== undefined) {
+        registry.unregister(token);
+        tokens.delete(id);
+        groups.delete(id);
+      }
     }
-    if (pinned[id] === true) {
-      pinned[id] = false;
+    if (pinned.size > 0) {
+      pinned.delete(id);
     }
-    const realm = documentRealms[id]?.deref();
-    if (realm !== undefined) {
-      realmPinned.get(realm)?.delete(id);
-      realmHeld.get(realm)?.documents.delete(id);
+    if (documentRealms.size > 0) {
+      const realmRef = documentRealms.get(id);
+      if (realmRef !== undefined) {
+        const realm = realmRef.deref();
+        if (realm !== undefined) {
+          realmPinned.get(realm)?.delete(id);
+          realmHeld.get(realm)?.documents.delete(id);
+        }
+        documentRealms.delete(id);
+      }
     }
-    if (documentRealms[id] !== undefined) {
-      documentRealms[id] = undefined;
-    }
-    if (documentInterfaces[id] !== undefined) {
-      documentInterfaces[id] = undefined;
+    if (documentInterfaces.size > 0) {
+      documentInterfaces.delete(id);
     }
   }
 };

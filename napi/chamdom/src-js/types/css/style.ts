@@ -5,13 +5,14 @@ export interface StyleState {
   readonly: boolean;
   text: string;
   names: { source: string; list: string[] } | null;
-  serialized?: { source: string; text: string };
-  inlineVersion?: number;
-  lastProp?: string;
-  lastValue?: string;
-  lastPriority?: string;
+  serializedSource: string | null;
+  serializedText: string;
+  inlineVersion: number;
+  lastProp: string;
+  lastValue: string;
+  lastPriority: string;
   computed: ComputedValues | null;
-  computedId?: number;
+  computedId: number | undefined;
   context: number;
   rule: { sheet: number; key: number; fontFace?: true } | null;
 }

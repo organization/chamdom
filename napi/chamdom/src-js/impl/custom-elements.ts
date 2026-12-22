@@ -751,7 +751,7 @@ export const createElement = (
       const id = created || check(R, binding.createElement(document, localName));
       const state = elementState(id);
       state.state = 'failed';
-      elementInterfaces[id] = IFACE.HTMLUnknownElement;
+      elementInterfaces.set(id, IFACE.HTMLUnknownElement);
       setRegistry(id, registry);
       return wrap(id)!;
     } finally {

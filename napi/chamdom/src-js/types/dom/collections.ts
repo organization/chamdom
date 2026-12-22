@@ -1,9 +1,9 @@
 export interface NodeListState {
   parent: number;
   version: number;
-  treeVersion?: number;
+  treeVersion: number;
   ids: number[] | null;
-  collection?: CollectionState;
+  collection: CollectionState | undefined;
 }
 
 export interface CollectionState {
@@ -16,9 +16,9 @@ export interface CollectionState {
   treeVersion: number;
   attributeVersion: number;
   ids: number[] | null;
-  source?: () => number[];
-  names?: { ids: number[]; version: number; names: string[] };
-  firstByName?: { ids: number[]; version: number; map: Map<string, number> };
+  source: (() => number[]) | undefined;
+  names: { ids: number[]; version: number; names: string[] } | undefined;
+  firstByName: { ids: number[]; version: number; map: Map<string, number> } | undefined;
 }
 
 export interface CollectionOptions {
