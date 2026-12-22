@@ -40,19 +40,19 @@ Selected benchmarks from [docs/benchmarks/baseline.md](docs/benchmarks/baseline.
 
 | Workload                               | chamdom       | linkedom                      | happy-dom           | jsdom           |
 | -------------------------------------- | ------------- | ----------------------------- | ------------------- | --------------- |
-| `import`                               | 34.3 ms       | 28.1 ms                       | 74.7 ms             | 148.2 ms        |
-| Parse 2,000-row table                  | 5.59 ms       | 22.99 ms                      | 84.91 ms            | 108.72 ms       |
-| Serialize article (`outerHTML`)        | 35.29 µs      | 364.86 µs                     | 654.49 µs           | 699.30 µs       |
-| `getAllByRole(body, 'button')`         | 635.40 µs     | fails (no `getComputedStyle`) | 380.84 µs           | 3.84 ms         |
-| Toggle class + `getComputedStyle` x100 | 557.37 µs     | fails (no `getComputedStyle`) | 18.47 ms            | 8.21 ms         |
-| Parse 11.4 MB document                 | 62 ms         | 349 ms                        | 1,088 ms            | 1,150 ms        |
-| 11.4 MB document heap / RSS growth     | 0 MB / 180 MB | 199 MB / 264 MB               | 1,690 MB / 5,474 MB | 467 MB / 527 MB |
+| `import`                               | 35.8 ms       | 37.3 ms                       | 77.5 ms             | 128.9 ms        |
+| Parse 2,000-row table                  | 5.52 ms       | 23.35 ms                      | 86.86 ms            | 67.64 ms        |
+| Serialize article (`outerHTML`)        | 34.41 µs      | 367.96 µs                     | 685.82 µs           | 617.32 µs       |
+| `getAllByRole(body, 'button')`         | 573.63 µs     | fails (no `getComputedStyle`) | 415.03 µs           | 2.06 ms         |
+| Toggle class + `getComputedStyle` x100 | 558.39 µs     | fails (no `getComputedStyle`) | 18.34 ms            | 727.93 µs       |
+| Parse 11.4 MB document                 | 62 ms         | 363 ms                        | 1,121 ms            | 991 ms          |
+| 11.4 MB document heap / RSS growth     | 0 MB / 189 MB | 199 MB / 273 MB               | 1,690 MB / 5,495 MB | 321 MB / 356 MB |
 
 linkedom, happy-dom, and jsdom do no layout and return zeros from `getBoundingClientRect` and `offsetHeight`, whereas chamdom computes box layout incrementally with taffy and Parley (or skips it when `createWindow({ layout: false })` is passed). chamdom is faster than jsdom on all 21 non-layout workloads including event dispatch, while linkedom and happy-dom are faster on some lightweight DOM mutation, traversal, and cached query workloads. See [docs/benchmarks/baseline.md](docs/benchmarks/baseline.md) for all workloads.
 
 ## Usage
 
-Requires Node.js 22.14 or later. Installing `chamdom` pulls in the matching prebuilt native addon via `@chamdom/binding-*` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`, glibc and musl), and Windows (`x64`). `@chamdom/binding-wasm32-wasi` is published separately as a WASI fallback.
+Requires Node.js 22.14 or later. Installing `chamdom` pulls in the matching prebuilt native addon via `@chamdom/binding-*` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`, glibc and musl), and Windows (`x64`, `arm64`). `@chamdom/binding-wasm32-wasi` is published separately as a WASI fallback.
 
 ```bash
 npm install chamdom
